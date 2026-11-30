@@ -332,6 +332,22 @@ test('P8 · un ítem sin ficha y sin rastro en las bases se descarta (Arica)', (
   assert.equal(items.length, 2);
 });
 
+test('P8 · categoría mal clasificada de la API (OCR en un tomógrafo, 2427) se descarta aunque venga de la API', () => {
+  const bases = 'Tomógrafo computarizado Arbotom con 64 cortes y estativo. Equipo de diagnóstico por imágenes. '.repeat(10);
+  const items = [{ nombre: 'Tomógrafo', caracteristicas: ['64 cortes'] }, { nombre: 'Software de escáner o lector óptico (OCR)', caracteristicas: [] }];
+  const api = [{ nombre: 'Software de escáner o lector óptico (OCR)', descripcion: 'Equipo Arbotom 64 cortes' }];
+  const fuera = descartarItemsInventados(items, [bases], api.map(a => a.nombre), api);
+  assert.deepEqual(fuera.map(x => x.nombre), ['Software de escáner o lector óptico (OCR)']);
+  assert.deepEqual(items.map(x => x.nombre), ['Tomógrafo']);
+});
+
+test('P8 · un ítem sin ficha cuyo nombre sí está en las bases no se descarta aunque coincida con la API', () => {
+  const bases = 'Tomógrafo computarizado. Software de escáner o lector óptico (OCR) incluido. '.repeat(10);
+  const items = [{ nombre: 'Tomógrafo', caracteristicas: ['64 cortes'] }, { nombre: 'Software de escáner o lector óptico (OCR)', caracteristicas: [] }];
+  const api = [{ nombre: 'Software de escáner o lector óptico (OCR)', descripcion: 'Equipo Arbotom' }];
+  assert.deepEqual(descartarItemsInventados(items, [bases], api.map(a => a.nombre), api), []);
+});
+
 test('P2 · contrato de suministro: excluye con vigencia+OC o "hasta agotar"; cantidades referenciales solas no', () => {
   assert.equal(decidirSuministro([{ tipo: 'VIGENCIA_CON_PEDIDOS', cita: { frase: 'x', verificada: true, semantica: 'SI' } }]).excluido, true);
   assert.equal(decidirSuministro([{ tipo: 'CANTIDADES_REFERENCIALES', cita: { frase: 'x', verificada: true } }]).excluido, false);

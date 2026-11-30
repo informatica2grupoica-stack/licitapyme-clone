@@ -184,6 +184,7 @@ const VACIAS = new Set(['para', 'como', 'tipo', 'unidad', 'unidades', 'marca', '
 
 export function descartarItemsInventados(items: any[], textosBases: string[], nombresApi: string[] = [], apiItems: Array<{ nombre?: string; descripcion?: string }> = []): any[] {
   const base = normTxt(textosBases.join('\n') + '\n' + nombresApi.join('\n'));
+  const soloBases = normTxt(textosBases.join('\n')).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ');   // sin los nombres de la API: también trae categorías mal clasificadas
   if (base.length < 200) return [];   // sin texto no hay con qué comparar: no descarta nada
   const conFicha = (it: any) => Array.isArray(it?.caracteristicas) && it.caracteristicas.some((c: unknown) => String(c ?? '').trim());
   if (!items.some(conFicha)) return [];   // lista genérica "a secas": todos sin ficha es normal
@@ -202,6 +203,13 @@ export function descartarItemsInventados(items: any[], textosBases: string[], no
       return items.some(o => o !== it && conFicha(o) && ad.includes(normTxt(String(o?.nombre || '')).trim()) && normTxt(String(o?.nombre || '')).trim().length >= 4);
     });
     if (esRotuloApi) { descartados.push(...items.splice(i, 1)); continue; }
+    // Categoría mal clasificada de la API (2427: «Software de escáner o lector óptico (OCR)» para un tomógrafo): el nombre solo existe
+    // como `nombre` de una línea de la API cuya descripción no lo contiene, y las bases no lo mencionan.
+    if (nombre.length >= 4 && !soloBases.includes(nombre) && apiItems.some(a => {
+      const lim = (t: string) => normTxt(String(t || '')).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const ad = lim(a?.descripcion || '');
+      return lim(a?.nombre || '') === nombre && ad.length >= 4 && !ad.includes(nombre);
+    })) { descartados.push(...items.splice(i, 1)); continue; }
     if (nombre.length < 4 || base.includes(nombre)) continue;
     const raices = nombre.split(' ').filter(t => t.length >= 4 && !VACIAS.has(t)).map(t => t.slice(0, 5));
     if (!raices.length) continue;

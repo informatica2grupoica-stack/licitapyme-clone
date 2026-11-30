@@ -19,7 +19,13 @@ Los informes guardados no cambian hasta re-analizar.
 **Re-análisis de las 3 de Carolina ya desplegado (`73ad9af4`)**, las tres ASIGNADO: 2427 quedó REFERENCIAL con margen 30 % (tope
 $36,4M) en pantalla; 1300 sin monto repetido y resumen «en total (34 líneas…)» (34 cantidades iguales; el desglose «solo admin» aún
 nombra «Línea N: $111,8M»); 539119 con tope de multa 15 % guardado (esta vez la IA no dio subfactores).
-**ERROR NUEVO, pendiente:** 2427 quedó con producto «Software de escáner o lector óptico (OCR)» (no está en las bases; es un tomógrafo
+**CORREGIDO EN CÓDIGO (sin commit ni desplegar; 2427 NO re-analizada, falta OK del dueño):** causa confirmada en `descartarItemsInventados`
+(`app/lib/viabilidad-v4/productos.ts` y espejo `app/lib/cv/v4/productos.ts`): la base de comparación incluía los `nombresApi`, así que un ítem
+sin ficha cuyo nombre venía de la categoría mal clasificada de la API se «encontraba» a sí mismo. Ahora se descarta si su nombre coincide con el
+`nombre` de una línea de la API cuya descripción no lo contiene y las bases (sin API) no lo mencionan. Tests nuevos en
+`app/lib/__tests__/viabilidad-v4.test.mts` (48/48; 297 de viabilidad pasan; tsc limpio). Límite: si el ítem inventado no coincide
+exactamente con un `nombre` de la API, el control sigue como antes. Para sanar 2427 hay que re-analizarla (decide el dueño).
+**ERROR NUEVO (ya corregido arriba):** 2427 quedó con producto «Software de escáner o lector óptico (OCR)» (no está en las bases; es un tomógrafo
 Arbotom). Origen probable, sin confirmar: el ítem mal clasificado de la API de MP (el control de inventados acepta nombres de la API).
 Respondió el respaldo glm-4.5-air; bajó a MEDIO y los ítems del análisis quedan mal.
 **Asesor:** 3978-26-LE26 y 1250360-1-LE26 sin criterios (grupo `admisibilidad_criterios` caído el 29-nov sin saldo; el informe se guarda

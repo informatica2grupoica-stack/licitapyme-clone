@@ -83,17 +83,18 @@ const tcNumero = (s: string) => Number(s.trim().replace(',', '.'));
 type EstadoProveedorObuma = 'idle' | 'cargando' | 'existe' | 'no_existe' | 'sin_rut';
 
 
-const normNombre = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/s+/g, ' ').trim();
+const normNombre = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const normRut = (s: string | null | undefined) => String(s ?? '').replace(/[^0-9kK]/g, '').toLowerCase();
 /** El proveedor del grupo con OC propia: por RUT, o por sus dos primeras palabras del nombre (la fila puede venir sin RUT). */
 function esProveedorOcultado(p: { proveedorNombre: string; proveedorRut: string | null }, o: { nombre: string; rut: string } | null | undefined): boolean {
   if (!o) return false;
   if (normRut(p.proveedorRut) && normRut(p.proveedorRut) === normRut(o.rut)) return true;
   const raiz = normNombre(o.nombre).split(' ').slice(0, 2).join(' ');
-  return raiz.length > 5 && normNombre(p.proveedorNombre).startsWith(raiz);
+  // `includes` y no `startsWith`: una cotización cargada sin RUT queda con el nombre del archivo («(por completar) cotizacion-inversiones-claro-a-comercial-mp»).
+  return raiz.length > 5 && normNombre(p.proveedorNombre).includes(raiz);
 }
 
-export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocultarProveedor = null }: { negocioId: number; puedeOperar: boolean; parte?: 'todo' | 'oc' | 'hitos'; /** Proveedor del grupo cuya compra va por OC propia (Comercial MP → Inversiones Claro): no se ofrece emitirle OC por Obuma. */ ocultarProveedor?: { nombre: string; rut: string } | null }) {
+export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocultarProveedor = null, ocultarProductos = [] }: { negocioId: number; puedeOperar: boolean; parte?: 'todo' | 'oc' | 'hitos'; /** Proveedor del grupo cuya compra va por OC propia (Comercial MP → Inversiones Claro): no se ofrece emitirle OC por Obuma. */ ocultarProveedor?: { nombre: string; rut: string } | null; /** Productos que ya van en una OC propia vigente: una fila de proveedor cuyos productos están todos ahí no se ofrece (cotización cargada sin RUT, etc.). */ ocultarProductos?: number[] }) {
   const toast = useToast();
   const { recargar: recargarCompartido } = useCompras();
   const [visible, setVisible] = useState(false);
@@ -126,7 +127,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // (como ya se hacía), el "con IVA" es siempre calculado, nunca un campo aparte que se desincronice.
   const [proveedoresOCTodos, setProveedoresOC] = useState<ProveedorOC[]>([]);
   // Se filtra al dibujar (no al cargar): el proveedor a ocultar llega después, cuando la tarjeta de OC propia termina de cargar.
-  const proveedoresOC = useMemo(() => proveedoresOCTodos.filter(p => !esProveedorOcultado(p, ocultarProveedor)), [proveedoresOCTodos, ocultarProveedor]);
+  const proveedoresOC = useMemo(() => proveedoresOCTodos.filter(p => !esProveedorOcultado(p, ocultarProveedor) && !(ocultarProductos.length > 0 && p.items.length > 0 && p.items.every(i => ocultarProductos.includes(i.productoId)))), [proveedoresOCTodos, ocultarProveedor, ocultarProductos]);
   // Pagos por OC con comprobante (pedido del dueño, 21-oct-2026) y las OC de Obuma con su factura.
   const [pagosOc, setPagosOc] = useState<PagoOc[]>([]);
   const [ocsObuma, setOcsObuma] = useState<OcObuma[]>([]);
