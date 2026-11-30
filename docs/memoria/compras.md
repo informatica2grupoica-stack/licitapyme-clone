@@ -3,6 +3,20 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 (noche, 7) — Etiquetas como formato de DESPACHO: armar bultos con clic (en conversación; solo maqueta, sin código)
+- **Pedido del dueño:** antes del commit, definir las etiquetas: deben ser formato de despacho y poder elegir con clic qué va en cada bulto. La etiqueta actual repite TODOS los ítems en cada bulto: no sirve. Maqueta del selector mostrada en el chat (falta su aprobación). Sin definir: si se arma antes o después de embalar, papel y formato modelo. Propuesta: etiqueta con remitente, destinatario (dirección de despacho editable, atención y teléfono), OC/licitación/nota/guía, «Bulto i de N» y solo su contenido; guardar el armado.
+- **Muestra pedida:** borrador creado en 142 (759-21-LE26) y ELIMINADO (id 3). 13 líneas sin faltantes; neto $52.955.185 y total $63.016.670 = nota 985 de Obuma. Detalles: despacho «Morande 107» (la ficha muestra otra dirección para facturar, Moneda 1155); en el PDF los totales pasaron solos a la hoja 2.
+
+## 2026-11-30 (noche, 6) — Notas de venta EN MINIATURA (pedido del dueño; tsc ok, 13 pruebas ok; visto en el local en su Chrome, escritorio claro; sin commit ni desplegar)
+- Obuma no entrega PDF de las notas de venta (no son documentos tributarios): LICITANK arma una **copia de consulta** (`compras-nota-venta-pdf.ts`, carta: emisor y logo de la empresa del negocio, cliente, líneas, neto/IVA/total, pie «no es un documento tributario»). Rutas: `nota-venta-obuma?notaId=&documento=1` y `nota-venta?pdf=<id>` (anti-IDOR en ambas).
+- Las dos tarjetas usan `MiniaturaDoc` (clic en la miniatura = PDF en otra pestaña; en el borrador, clic en la fila = editar). El detalle de cada nota de Obuma se recuerda 5 min (`obuma.ts`; «Actualizar» lo borra). `emisorDeNegocio` reemplaza al lector de logo que estaba en la ruta de Obuma.
+- Verificado con la 980: subtotales suman el neto $1.227.280 y el total $1.460.463 = lista de Obuma. Borrador de 104 líneas = 4 hojas.
+- Sin probar: modo oscuro, 800/1366 px, etiquetas después de este cambio. Hay DOS borradores en el 315 (ids 1 y 2, $0, a nombre de Alexis Tobar; la sesión no los creó ni los tocó).
+
+## 2026-11-30 (noche, 5) — Revisado en PRODUCCIÓN (licitank.cl, commit 3429eae1; solo mirar)
+- En el 315: 5 notas de Obuma, pestañas 38/38 px, casillas oscuras (modo oscuro forzado con la clase), vista previa en media carta con 3 bultos = 3 hojas «Bulto i de 3» sin panel de miniaturas; sin errores de consola desde que se empezó a leer. Descarga del PDF sin probar.
+- **Hay un borrador propio** (id 1, a nombre de Alexis Tobar, 30-nov): 104 líneas, las 104 sin SKU ni precio, total $0, sin folio Obuma. No lo creó la sesión de revisión (nunca pulsó el botón); no se tocó. Confirma que el borrador propio no sirve de base en negocios viejos como el 315.
+
 ## 2026-11-30 (noche, 4) — Corregidos los 3 detalles de la revisión (OK del dueño; tsc ok; visto en su Chrome en el 315; sin commit ni desplegar)
 - Casillas en oscuro: regla en `globals.css` (`color-scheme: dark` solo para checkbox y radio dentro de `.dark`; vale para toda la app).
 - Barrita vertical en las pestañas (`compras/[negocioId]/Pestanas.tsx`, todas las etapas): la línea base pasó de `border-b` + `-mb-px` a sombra interior. Medido 38/38 px, visto en claro.

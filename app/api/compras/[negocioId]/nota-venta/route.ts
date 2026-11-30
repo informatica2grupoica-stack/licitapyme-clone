@@ -1,13 +1,14 @@
 // app/api/compras/[negocioId]/nota-venta/route.ts
 // Notas de venta del negocio (Logística). Compras y admin: el mismo permiso de Compras de siempre, sin perfil nuevo.
-// Esta fase NO toca Obuma. GET = notas del negocio; POST = crear borrador con los productos del negocio;
+// Esta fase NO toca Obuma. GET = notas del negocio (?pdf=<id> = PDF de esa nota);POST = crear borrador con los productos del negocio;
 // PUT {notaId, datos, lineas} = guardar el borrador; DELETE ?notaId= = eliminar un borrador.
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarCompras, puedeVerCompras } from '@/app/api/compras/[negocioId]/route';
-import { crearBorrador, eliminarBorrador, guardarBorrador, notasDelNegocio } from '@/app/lib/compras-nota-venta';
+import { crearBorrador, eliminarBorrador, emisorDeNegocio, guardarBorrador, notasDelNegocio, obtenerNota } from '@/app/lib/compras-nota-venta';
+import { generarPdfNotaVenta } from '@/app/lib/compras-nota-venta-pdf';
 import { leerLineas } from '@/app/lib/compras-nota-venta-core';
 
 export const runtime = 'nodejs';
@@ -35,6 +36,21 @@ export async function GET(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId, false);
     if ('error' in a) return a.error;
+    const pdfDe = parseInt(request.nextUrl.searchParams.get('pdf') || '');
+    if (Number.isFinite(pdfDe)) {
+      const n = await obtenerNota(a.id, pdfDe);   // anti-IDOR: solo una nota de este negocio
+      if (!n) return NextResponse.json({ error: 'No encontré esa nota de venta.' }, { status: 404 });
+      const { emisor, logo } = await emisorDeNegocio(a.id);
+      const pdf = await generarPdfNotaVenta({
+        titulo: n.obumaFolio ? `Nota de venta N° ${n.obumaFolio}` : n.estado === 'BORRADOR' ? 'Nota de venta · borrador' : 'Nota de venta',
+        aviso: n.estado === 'BORRADOR' ? 'Borrador guardado en LICITANK: no se ha enviado a Obuma. No es un documento tributario.' : 'Copia de consulta de LICITANK. No es un documento tributario.',
+        fecha: '', licitacion: null, cliente: { rut: n.clienteRut, razonSocial: n.clienteRazonSocial, direccion: n.clienteDireccion },
+        direccionDespacho: n.direccionDespacho, observacion: n.observacion,
+        lineas: n.lineas.map(l => ({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, precio: l.precioNeto, subtotal: Math.round(l.cantidad * l.precioNeto) })),
+        neto: n.neto, iva: n.iva, total: n.total,
+      }, emisor, await logo());
+      return new NextResponse(Buffer.from(pdf), { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store', 'Content-Disposition': `inline; filename="nota-de-venta-${n.id}.pdf"` } });
+    }
     return NextResponse.json({ success: true, notas: await notasDelNegocio(a.id) });
   } catch (error) {
     console.error('[compras/nota-venta][GET]', String(error));

@@ -4,6 +4,8 @@
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { clienteDeNegocio } from '@/app/lib/tenant';
+import { fetchSeguro } from '@/app/lib/url-segura';
+import type { EmisorNota } from '@/app/lib/compras-nota-venta-pdf';
 import { IVA, lineasDesdeProductos, totalesNota, faltantesNota, type LineaNota, type DatosNota } from '@/app/lib/compras-nota-venta-core';
 
 export type EstadoNota = 'BORRADOR' | 'EMITIDA' | 'ANULADA';
@@ -139,6 +141,29 @@ export async function eliminarBorrador(negocioId: number, notaId: number): Promi
   if (actual.estado !== 'BORRADOR') throw new Error('Solo se puede eliminar una nota en borrador.');
   await pool.query('DELETE FROM compras_nota_venta_linea WHERE nota_id = ?', [notaId]);
   await pool.query('DELETE FROM compras_nota_venta WHERE id = ? AND negocio_id = ?', [notaId, negocioId]);
+}
+
+/** Empresa que emite en este negocio (datos y logo), para los PDF de notas de venta y etiquetas. El logo solo se usa si es PNG o JPG. */
+export async function emisorDeNegocio(negocioId: number): Promise<{ emisor: EmisorNota; logo: () => Promise<{ bytes: Uint8Array; tipo: 'png' | 'jpg' } | null> }> {
+  const [rows] = await pool.query(
+    `SELECT e.razon_social, e.rut, e.giro, e.direccion, e.logo_url FROM negocios n LEFT JOIN empresas e ON e.id = n.empresa_id WHERE n.id = ? LIMIT 1`, [negocioId]) as any;
+  const f = (rows as any[])[0] ?? {};
+  const url: string | null = f.logo_url || null;
+  return {
+    emisor: { razonSocial: String(f.razon_social || ''), rut: String(f.rut || ''), giro: String(f.giro || ''), direccion: String(f.direccion || '') },
+    logo: async () => {
+      if (!url) return null;
+      try {
+        const r = await fetchSeguro(url);
+        if (!r.ok) return null;
+        const b = new Uint8Array(await r.arrayBuffer());
+        if (!b.length || b.length > 4_000_000) return null;
+        if (b[0] === 0x89 && b[1] === 0x50) return { bytes: b, tipo: 'png' };
+        if (b[0] === 0xff && b[1] === 0xd8) return { bytes: b, tipo: 'jpg' };
+        return null;   // webp, svg… no se dibujan: el PDF sale sin logo
+      } catch { return null; }
+    },
+  };
 }
 
 /** Todas las notas del cliente (para la pantalla de Logística). El cliente sale de la sesión; el filtro va en el SQL. */

@@ -7,6 +7,7 @@ import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { Vacio } from '@/app/components/ui/kit/Estructura';
+import { MiniaturaDoc } from './MiniaturaDoc';
 import { IconTags as Etiquetas, IconRefresh as Refrescar, IconDownload as Descargar } from '@tabler/icons-react';
 import { FORMATOS, type FormatoEtiqueta, type OpcionesEtiqueta } from '@/app/lib/compras-etiqueta-core';
 
@@ -77,19 +78,18 @@ export function NotasObumaEtiquetasCard({ negocioId }: { negocioId: number }) {
       {!notas && <div className="h-12 rounded-lg bg-slate-100 dark:bg-slate-800" />}
       {notas && notas.length === 0 && !aviso && <Vacio titulo="Esta licitación aún no tiene notas de venta en Obuma" texto="Cuando el equipo la cree en Obuma aparecerá aquí (pulsa «Actualizar»)." />}
       {notas && notas.length > 0 && (
-        <ul className="divide-y divide-linea dark:divide-slate-800">
-          {notas.map(n => (
-            <li key={n.id} className="flex items-center justify-between gap-3 py-2.5">
-              <span className="min-w-0">
-                <span className="block text-sm font-medium text-tinta dark:text-slate-100">Nota de venta N° {n.folio}</span>
-                <span className={`flex items-center gap-1.5 text-xs ${SUAVE}`}><span className={`h-1.5 w-1.5 rounded-full ${PUNTO[n.estado] ?? 'bg-slate-400'}`} />{TEXTO[n.estado] ?? n.estado} · {fecha(n.fecha)}</span>
-              </span>
-              <span className="flex items-center gap-4 shrink-0">
-                <span className="text-sm font-semibold tabular-nums text-tinta dark:text-slate-100">{clp(n.total)}</span>
+        <ul className="flex flex-wrap gap-4">
+          {notas.map(n => {
+            const doc = `${base}?notaId=${n.id}&documento=1`;
+            return (
+              <li key={n.id} className="flex w-[142px] flex-col gap-1">
+                <MiniaturaDoc src={doc} ancho={140} titulo={`Nota de venta ${n.folio}`} detalle={fecha(n.fecha)} onAbrir={() => window.open(doc, '_blank', 'noopener')} />
+                <span className="text-xs font-semibold tabular-nums text-tinta dark:text-slate-100">{clp(n.total)}</span>
+                <span className={`flex items-center gap-1.5 text-xs ${SUAVE}`}><span className={`h-1.5 w-1.5 rounded-full ${PUNTO[n.estado] ?? 'bg-slate-400'}`} />{TEXTO[n.estado] ?? n.estado}</span>
                 <Boton tamano="sm" variante="primario" onClick={() => abrir(n)} disabled={n.anulada}>Etiquetas</Boton>
-              </span>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       )}
 

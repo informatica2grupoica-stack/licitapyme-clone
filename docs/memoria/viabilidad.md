@@ -2,6 +2,17 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 (noche, 3) — Corregido «sin presupuesto» (sin commit ni desplegar)
+**Regla del dueño:** una nota de pedido interna NO es el presupuesto de la licitación; a lo más se menciona.
+Reemplaza el PENDIENTE de la entrada de abajo. En los dos flujos (ICA y `cv/`): `limpiarSinPresupuesto` deja bruto/neto vacíos y quita
+la nota del art. 32, la cita de portada y los montos de `atractivo`; un neto de la IA sin total exige cifra en las bases y ≥ $84.000;
+`detectarNotaDePedido` guarda `presupuesto.mencion_interna`. La tarjeta dice «No declarado» con la mención o el rango del tipo; `/analizadas`
+y Compras ya no toman el 0 como monto; el chat de la licitación limpia los informes guardados y tiene la regla 9c.
+**Probado:** tsc; 2.192 pruebas (3 nuevas); limpieza y detector en memoria sobre 3141 y 1376 (solo lectura; el detector encuentra 1 de las 35
+licitaciones que nombran «nota de pedido», las otras no se revisaron). **NO probado:** pantallas, chat real ni análisis completo.
+La mención y la lectura comercial en la pantalla de viabilidad de 3141 no cambian hasta re-analizar (antes revisar que no esté descartada).
+No se tocó `json-ia.ts` (`28.151.260.504` es ambiguo).
+
 ## 2026-11-30 (noche, 2) — Revisión de código de los dos pendientes (3141-6 y 1376-22), sin código tocado
 Solo lectura del código y de la BD.
 - **3141-6, hoy:** el grupo «decisiones» no informó monto (`monto_texto` «reservado / no informado», que repite la línea «PRESUPUESTO PORTADA

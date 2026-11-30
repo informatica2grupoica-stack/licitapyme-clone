@@ -62,7 +62,7 @@ import { CATALOGO, decidirAdjudicacion, deduplicarEvidencias, evidenciasDeDetect
 import { HITO_LABEL, NOTA_ACEPTACION_OC, calcularPlazoPrevio, detectarNegaciones, feriadosPara, normalizarHitos, type HitoInforme } from '@/app/lib/cv/v4/plazo-previo';
 import { calcularMulta, detectarTopeMultasPorcentaje, indicadorNecesario } from '@/app/lib/cv/v4/multa';
 import { extraerPasajesPlazosMultas, necesitaLecturaDirigida, aplicarLecturaDirigida, repararGarantiaPorTexto, SYSTEM_LECTURA_DIRIGIDA, promptUsuarioLecturaDirigida } from '@/app/lib/cv/v4/lectura-dirigida';
-import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, detectarToleranciaPresupuesto, notaTolerancia, corregirTextosDeTope, normalizarCaracter, sumaLineasCuadra } from '@/app/lib/cv/v4/presupuesto';
+import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, detectarToleranciaPresupuesto, notaTolerancia, corregirTextosDeTope, normalizarCaracter, sumaLineasCuadra, limpiarSinPresupuesto, detectarNotaDePedido } from '@/app/lib/cv/v4/presupuesto';
 import { barridoConsecuencias, consolidarVisitaYMuestras, decidirSuministro, detectarSenalesSuministro, esObviedad } from '@/app/lib/cv/v4/admisibilidad';
 import { normalizarTextosInforme } from '@/app/lib/cv/v4/textos';
 import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/cv/v4/productos';
@@ -1585,7 +1585,9 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   {
     const bruto = _num(pres.bruto);
     if (bruto != null && bruto > 0) pres.neto = Math.round(exentoPres ? bruto : bruto / 1.19);
-    else if (_num(pres.neto) != null && Number(pres.neto) > 0) pres.bruto = exentoPres ? Number(pres.neto) : Math.round(Number(pres.neto) * 1.19);
+    // Un neto sin total solo vale si las bases dieron una cifra y es de tamaño de presupuesto.
+    else if (Number(_num(pres.neto)) >= 84_000 && /\d/.test(String(pres.monto_texto ?? ''))) pres.bruto = exentoPres ? Number(pres.neto) : Math.round(Number(pres.neto) * 1.19);
+    else pres.neto = null;
     if (_num(pres.bruto) && Number(pres.bruto) > 0) {
       const atr = obj('atractivo');
       atr.presupuesto_neto = pres.neto;
@@ -2186,6 +2188,12 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
 
   // Con margen tolerado, ningún texto de la IA puede decir que pasar el presupuesto a secas deja fuera.
   if (p3.presupuesto?.tolerancia_pct) corregirTextosDeTope(p3, String(p3.presupuesto.nota_art_32 || ''));
+
+  // Sin presupuesto declarado: sin ceros ni montos sueltos de la IA; una nota de pedido interna queda solo como mención.
+  if (limpiarSinPresupuesto(p3)) {
+    const nota = detectarNotaDePedido(fuentes);
+    if (nota) p3.presupuesto.mencion_interna = { texto: nota.texto, cita: loc.localizar({ documento: nota.documento, numeral: '', frase: nota.frase }) };
+  }
 
   // ─── VALIDADOR POST-FASE 2 (v4) ────────────────────────────────────────────────────────────
   // Corre sobre el informe YA armado. Autocorrige lo que tiene arreglo, re-valida y escala a

@@ -1471,6 +1471,7 @@ let cacheNotasVenta: { en: number; datos: ObumaNotaVentaFila[] } | null = null;
 /** Todas las notas de venta de Obuma (más nuevas primero), cacheadas 5 min: el listado no filtra por centro de costo. Una llamada por cada 1.000 notas. */
 export async function listarNotasVentaObuma(forzar = false): Promise<ObumaNotaVentaFila[]> {
   if (!forzar && cacheNotasVenta && Date.now() - cacheNotasVenta.en < 5 * 60_000) return cacheNotasVenta.datos;
+  if (forzar) detallesNotaVenta.clear();
   const datos: ObumaNotaVentaFila[] = [];
   for (let page = 1; page <= 6; page++) {
     const r = await llamar<ObumaListado<any>>(BASE_V1, '/ventas.list.json', { tipo_dcto: 4, limit: 1000, page });
@@ -1493,8 +1494,18 @@ export interface ObumaNotaVentaDetalle {
   lineas: { sku: string; nombre: string; cantidad: number; precio: number; subtotal: number }[];
   referencias: { tipo: string; folio: string; razon: string }[];
 }
+// Cada miniatura pide el detalle de su nota y Obuma tiene tope diario por método: se recuerda 5 minutos («Actualizar» lo borra).
+const detallesNotaVenta = new Map<string, { en: number; pedido: Promise<ObumaNotaVentaDetalle | null> }>();
 /** Una nota con sus líneas (ventas.listOne). null si Obuma no la devuelve o no es una nota de venta. */
-export async function notaVentaObumaPorId(id: string): Promise<ObumaNotaVentaDetalle | null> {
+export function notaVentaObumaPorId(id: string): Promise<ObumaNotaVentaDetalle | null> {
+  const previo = detallesNotaVenta.get(id);
+  if (previo && Date.now() - previo.en < 5 * 60_000) return previo.pedido;
+  const pedido = leerNotaVentaObuma(id);
+  detallesNotaVenta.set(id, { en: Date.now(), pedido });
+  pedido.then(n => { if (!n) detallesNotaVenta.delete(id); }, () => { detallesNotaVenta.delete(id); });
+  return pedido;
+}
+async function leerNotaVentaObuma(id: string): Promise<ObumaNotaVentaDetalle | null> {
   if (!/^\d{1,12}$/.test(id)) return null;
   const r = await llamar<{ data?: any[] }>(BASE_V1, `/ventas.listOne.json/${id}`);
   const d = r.data?.[0];

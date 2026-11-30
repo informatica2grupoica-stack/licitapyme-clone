@@ -2,6 +2,7 @@
 // Notas de venta que el equipo ya hizo en Obuma para este negocio (se reconocen por el centro de costo de la licitación) y sus etiquetas.
 // SOLO LECTURA en Obuma. Solo negocios de empresas con Obuma (Inversiones Claro y Comercial MP).
 // GET            → lista de notas del negocio.
+// GET ?notaId=…&documento=1 → PDF de consulta de la nota (para verla en miniatura).
 // GET ?notaId=…  → PDF de etiquetas de esa nota (opciones por query: formato, bultos, logo, items, sku, cantidad, nombre, nroNota, cliente, direccion, licitacion; &descargar=1).
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
@@ -12,7 +13,8 @@ import { negocioEsDeClaro } from '@/app/lib/compras-guia-despacho-obuma';
 import { buscarCentroCostoPorLicitacion, listarNotasVentaObuma, notaVentaObumaPorId } from '@/app/lib/obuma';
 import { leerOpcionesEtiqueta } from '@/app/lib/compras-etiqueta-core';
 import { generarPdfEtiquetas } from '@/app/lib/compras-etiqueta-pdf';
-import { fetchSeguro } from '@/app/lib/url-segura';
+import { emisorDeNegocio } from '@/app/lib/compras-nota-venta';
+import { generarPdfNotaVenta } from '@/app/lib/compras-nota-venta-pdf';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,27 +34,12 @@ async function acceso(request: NextRequest, negocioId: string) {
   return { id };
 }
 
-/** Código de la licitación, logo de la empresa del negocio y centro de costo de Obuma. */
+/** Código de la licitación y su centro de costo de Obuma. */
 async function contexto(negocioId: number) {
-  const [rows] = await pool.query(
-    `SELECT n.licitacion_codigo, e.logo_url FROM negocios n LEFT JOIN empresas e ON e.id = n.empresa_id WHERE n.id = ? LIMIT 1`, [negocioId]) as any;
-  const f = (rows as any[])[0] ?? {};
-  const codigo: string | null = f.licitacion_codigo || null;
+  const [rows] = await pool.query('SELECT licitacion_codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
+  const codigo: string | null = (rows as any[])[0]?.licitacion_codigo || null;
   const cc = codigo ? await buscarCentroCostoPorLicitacion(codigo).catch(() => null) : null;
-  return { codigo, logoUrl: (f.logo_url as string | null) ?? null, centroCostoId: cc?.id ?? null };
-}
-
-async function logoDeEmpresa(url: string | null): Promise<{ bytes: Uint8Array; tipo: 'png' | 'jpg' } | null> {
-  if (!url) return null;
-  try {
-    const r = await fetchSeguro(url);
-    if (!r.ok) return null;
-    const b = new Uint8Array(await r.arrayBuffer());
-    if (!b.length || b.length > 4_000_000) return null;
-    if (b[0] === 0x89 && b[1] === 0x50) return { bytes: b, tipo: 'png' };
-    if (b[0] === 0xff && b[1] === 0xd8) return { bytes: b, tipo: 'jpg' };
-    return null;   // webp, svg… no se dibujan: la etiqueta sale sin logo
-  } catch { return null; }
+  return { codigo, centroCostoId: cc?.id ?? null };
 }
 
 export async function GET(request: NextRequest, { params }: Params) {
@@ -71,17 +58,27 @@ export async function GET(request: NextRequest, { params }: Params) {
     if (!notas.some(n => n.id === notaId)) return NextResponse.json({ error: 'Esa nota de venta no es de este negocio.' }, { status: 404 });
     const nota = await notaVentaObumaPorId(notaId);
     if (!nota) return NextResponse.json({ error: 'Obuma no devolvió esa nota de venta.' }, { status: 404 });
+    const { emisor, logo } = await emisorDeNegocio(a.id);
+    const responder = (pdf: Uint8Array, nombre: string) => new NextResponse(Buffer.from(pdf), {
+      headers: {
+        'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store',
+        'Content-Disposition': `${sp.get('descargar') === '1' ? 'attachment' : 'inline'}; filename="${nombre}-${nota.folio}.pdf"`,
+      },
+    });
+    if (sp.get('documento') === '1') {
+      return responder(await generarPdfNotaVenta({
+        titulo: `Nota de venta N° ${nota.folio}`, aviso: 'Copia de consulta armada en LICITANK con los datos de Obuma. No es un documento tributario.',
+        // La fecha sale de la lista (aaaa-mm-dd); el detalle de Obuma la trae en otro formato.
+        fecha: (notas.find(n => n.id === notaId)?.fecha ?? '').split('-').reverse().join('-'), licitacion: ctx.codigo, cliente: nota.cliente, direccionDespacho: nota.cliente.direccion,
+        observacion: nota.observacion, lineas: nota.lineas, neto: nota.neto, iva: nota.total - nota.neto, total: nota.total,
+      }, emisor, await logo()), 'nota-de-venta');
+    }
     const opciones = leerOpcionesEtiqueta(sp);
     const pdf = await generarPdfEtiquetas({
       folioNota: nota.folio, clienteRazonSocial: nota.cliente.razonSocial, clienteDireccion: nota.cliente.direccion, direccionDespacho: nota.cliente.direccion,
       licitacion: ctx.codigo, lineas: nota.lineas.filter(l => l.cantidad > 0).map(l => ({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad })),
-    }, opciones, opciones.logo ? await logoDeEmpresa(ctx.logoUrl) : null);
-    return new NextResponse(Buffer.from(pdf), {
-      headers: {
-        'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store',
-        'Content-Disposition': `${sp.get('descargar') === '1' ? 'attachment' : 'inline'}; filename="etiquetas-nota-venta-${nota.folio}.pdf"`,
-      },
-    });
+    }, opciones, opciones.logo ? await logo() : null);
+    return responder(pdf, 'etiquetas-nota-venta');
   } catch (error) {
     console.error('[compras/nota-venta-obuma][GET]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudieron cargar las notas de venta de Obuma.') }, { status: 500 });

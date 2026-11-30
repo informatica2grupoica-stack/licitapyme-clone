@@ -203,6 +203,13 @@ export function TarjetasClaveV4({ informe, onVerPlazos }: { informe: any; onVerP
   const porLinea: any[] = Array.isArray(pres.por_linea_interpretado) ? pres.por_linea_interpretado : [];
   const evidencia = (Array.isArray(adj.evidencias) ? adj.evidencias : []).filter((e: any) => e?.cuenta).find((e: any) => e?.cita?.frase) || null;
   const excluyente = pres.caracter === 'EXCLUYENTE';
+  const hayPres = Number(pres.bruto) > 0;
+  // Sin total declarado: la mención interna de las bases si la hay; si no, el rango según el tipo de licitación.
+  const rangoTipo: string | undefined = (informe.score?.avisos || []).find((a: string) => a.startsWith('Presupuesto no publicado'));
+  const sinPres: string = pres.mencion_interna?.texto
+    || (porLinea.some(l => Number(l.monto_pesos) > 0) ? 'Las bases no declaran un total; sí montos por línea.'
+      : ['Las bases no declaran un presupuesto.', rangoTipo?.replace('Presupuesto no publicado: ', 'Por el tipo de licitación: ')].filter(Boolean).join(' '));
+  const citaPres = hayPres ? pres.cita : pres.mencion_interna?.cita;
   const dias = pp ? Number(pp.total_dias_corridos) : null;
   const sinPlazo = !!pp && dias === 0;
   const plazoNoExigido = hitos.length > 0 && hitos.every(h => String(h.estado || '').toUpperCase() === 'NO_EXISTE');
@@ -213,13 +220,13 @@ export function TarjetasClaveV4({ informe, onVerPlazos }: { informe: any; onVerP
   return (
     <div className="grid grid-cols-1 @xl:grid-cols-2 @6xl:grid-cols-4 gap-3 items-stretch">
       <TarjetaClave i={0} etiqueta="Presupuesto" icono={<Wallet size={16} />} color={excluyente ? '#dc2626' : '#047857'} alerta={excluyente}
-        valor={pres.bruto ? fmt(pres.bruto) : 'No publicado'} numero={pres.bruto ? Number(pres.bruto) : undefined} formato={fmt} unidad={pres.bruto && !pres.regimen_fora ? 'IVA incl.' : undefined}
-        clave={excluyente
+        valor={hayPres ? fmt(pres.bruto) : 'No declarado'} numero={pres.bruto ? Number(pres.bruto) : undefined} formato={fmt} unidad={pres.bruto && !pres.regimen_fora ? 'IVA incl.' : undefined}
+        clave={!hayPres && !excluyente ? undefined : excluyente
           ? <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-urgente"><Ban size={14} /> Excluyente</span>
           : <Marca color="#94a3b8">{mayus(cap(pres.caracter || 'NO_DECLARADO').toLowerCase())}</Marca>}
-        texto={excluyente ? 'Si lo superas, tu oferta queda fuera de la licitación.' : pres.nota_art_32 ? mayus(pres.nota_art_32) : 'Las bases no declaran si superarlo deja fuera la oferta.'}
+        texto={excluyente ? 'Si lo superas, tu oferta queda fuera de la licitación.' : !hayPres ? sinPres : pres.nota_art_32 ? mayus(pres.nota_art_32) : 'Las bases no declaran si superarlo deja fuera la oferta.'}
         textoClase={excluyente ? 'text-red-700 font-medium dark:text-red-300' : undefined}
-        pie={pres.cita ? <Cita cita={pres.cita} compacta /> : undefined}>
+        pie={citaPres && !/PRESUPUESTO\s+PORTADA/i.test(`${citaPres.frase} ${citaPres.numeral}`) ? <Cita cita={citaPres} compacta /> : undefined}>
         {porLinea.length >= 2 && <PresupuestoPorLinea lineas={porLinea} />}
       </TarjetaClave>
       <TarjetaClave i={1} etiqueta="Cómo se adjudica" icono={<Gavel size={16} />} color={adj.resultado === 'NO_CLARO' ? '#d97706' : '#0f766e'} alerta={false}
@@ -871,7 +878,7 @@ export function AdmisibilidadV4({ informe }: { informe: any }) {
               </Aparece>
             )}
           </div>
-          {pres.caracter !== 'EXCLUYENTE' && pres.nota_art_32 && <p className="text-[13px] text-tinta-2 dark:text-slate-400 mt-4 pt-4 border-t border-linea/80 dark:border-slate-800">{mayus(pres.nota_art_32)}</p>}
+          {pres.caracter !== 'EXCLUYENTE' && pres.nota_art_32 && (Number(pres.bruto) > 0 || pres.tolerancia_pct) && <p className="text-[13px] text-tinta-2 dark:text-slate-400 mt-4 pt-4 border-t border-linea/80 dark:border-slate-800">{mayus(pres.nota_art_32)}</p>}
         </Bloque>
       </div>
     </div>

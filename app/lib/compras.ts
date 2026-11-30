@@ -293,7 +293,8 @@ export async function construirResumenEjecutivoCompras(
     if (nucleo?.presupuesto) {
       const pres = nucleo.presupuesto;
       const exento = !!pres.presupuesto_exento || !!pres.regimen_fora || pres.con_iva === false;
-      presupuestoProyecto = Number(pres.neto) || (pres.bruto != null ? (exento ? Number(pres.bruto) : Number(pres.bruto) / IVA) : null);
+      // Un 0 es «sin presupuesto» (informes guardados): queda vacío para que valga el respaldo de MP.
+      presupuestoProyecto = Number(pres.neto) || (exento ? Number(pres.bruto) : Number(pres.bruto) / IVA) || null;
     }
     if (!adm && !nucleo?.plazos && !nucleo?.linea_tiempo) {
       faltantes.push('Sin informe de viabilidad IA con datos de bases: boleta, contrato e inicio del plazo no se pudieron determinar automáticamente.');

@@ -105,7 +105,7 @@ export async function GET(request: NextRequest) {
         nivel_num: esV4 && Number.isFinite(Number(inf.score?.nivel_num)) ? Number(inf.score.nivel_num) : null,
         nivel_presupuesto_neto: esV4 ? (inf.score?.presupuesto_neto_orden ?? null) : null,
         accion: esV4 ? (inf.score?.accion_texto || null) : null,
-        presupuesto,
+        presupuesto: Number(presupuesto) > 0 ? presupuesto : null, // 0 = sin presupuesto declarado
         modalidad,
         n_lineas: nLineas,
         confianza: inf.confianza_global ?? (r.confianza_analisis != null ? Number(r.confianza_analisis) : null),

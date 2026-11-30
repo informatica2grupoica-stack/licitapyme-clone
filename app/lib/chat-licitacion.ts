@@ -22,6 +22,7 @@ import pool from './db';
 import { crearChatIAChatbot, MOTOR_CHAT } from './chat-ia';
 import { ocrTieneHuecos } from './zai-ocr';
 import { filtroDocsVisibles, codigoAlmacenDocs, CLIENTE_ICA } from './tenant';
+import { limpiarSinPresupuesto } from './viabilidad-v4/presupuesto';
 
 // AUDITORÍA ago-2026 (alucinaciones reportadas por el dueño): medido en BD, 27.6% de las
 // licitaciones (291/1053) tenían un corpus > 180_000 chars y se truncaban — perdiendo bases
@@ -215,6 +216,8 @@ export async function construirContextoProyecto(codigo: string, clienteId: numbe
       let informe: unknown = v.informe_ejecutivo;
       if (typeof informe === 'string') { try { informe = JSON.parse(informe); } catch { /* texto crudo */ } }
       const ia = (informe as any)?._informe_ia ?? informe;
+      // Informes ya guardados sin presupuesto: que el chat no reciba ceros, montos sueltos ni la nota del art. 32.
+      if (limpiarSinPresupuesto(ia?._informe_ia_v3 ?? ia)) delete ia.presupuesto_display;
       bloques.push(`[[ANÁLISIS: VIABILIDAD (generada ${v.updated_at ? new Date(v.updated_at).toISOString().slice(0, 10) : 's/f'})]]\n${recortar(JSON.stringify(ia ?? {}))}`);
     }
   } catch { /* sin viabilidad */ }
@@ -231,7 +234,9 @@ export async function construirContextoProyecto(codigo: string, clienteId: numbe
       const [rows] = await pool.query(
         `SELECT informe, nivel_atractivo, created_at FROM cliente_viabilidad_v4 WHERE cliente_id = ? AND licitacion_codigo = ? ORDER BY id DESC LIMIT 1`, [clienteId, codigo]);
       const v = (rows as any[])[0];
-      if (v?.informe) bloques.push(`[[ANÁLISIS: VIABILIDAD V4 (generada ${v.created_at ? new Date(v.created_at).toISOString().slice(0, 10) : 's/f'}; atractivo ${v.nivel_atractivo ?? 's/d'})]]\n${recortar(String(v.informe))}`);
+      let texto = v?.informe ? (typeof v.informe === 'string' ? v.informe : JSON.stringify(v.informe)) : '';
+      try { const obj = JSON.parse(texto); if (limpiarSinPresupuesto(obj?._informe_ia_v3 ?? obj)) texto = JSON.stringify(obj); } catch { /* texto crudo */ }
+      if (texto) bloques.push(`[[ANÁLISIS: VIABILIDAD V4 (generada ${v.created_at ? new Date(v.created_at).toISOString().slice(0, 10) : 's/f'}; atractivo ${v.nivel_atractivo ?? 's/d'})]]\n${recortar(texto)}`);
     } catch { /* sin viabilidad v4 propia */ }
   }
 
@@ -430,6 +435,8 @@ PROCEDIMIENTO OBLIGATORIO (síguelo en orden antes de responder):
 9. Los documentos rotulados "DOCUMENTO PROPIO" los subimos NOSOTROS (anexos ya rellenados, órdenes de compra, planillas): muestran qué ofertamos o qué hemos avanzado, NO lo que exige la licitación. Nunca los uses para decir qué pide la licitación; sí para decir qué hicimos o qué falta respecto de lo que ella pide.
 
 9b. Las fechas y horas que vienen en los bloques [[ANÁLISIS]] y en los datos de la base ya están en HORA DE CHILE: léelas tal cual. NUNCA las conviertas de zona horaria ni les sumes o restes horas (18:43 es 18:43, no 21:43). No comentes esta regla ni digas que te la dieron: da la hora sin más.
+
+9c. PRESUPUESTO: una nota de pedido interna o su imputación presupuestaria NO es el presupuesto de la licitación. Solo lo es un monto que las bases o la ficha presenten como presupuesto, monto estimado, disponible, referencial o máximo. Si no hay, di que no está declarado; puedes mencionar la nota de pedido aclarando que no es el presupuesto, sin suponer si incluye IVA ni hablar del 30 % sobre el estimado.
 
 Estilo de respuesta:
 - Cita el documento en paréntesis y sin los corchetes del marcador: (Nombre del documento, pág. N). Nunca copies "[[DOCUMENTO: …]]" tal cual.

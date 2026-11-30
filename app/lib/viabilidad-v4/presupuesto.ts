@@ -185,6 +185,56 @@ export function corregirTextosDeTope(informe: any, nota: string): number {
   return quitadas;
 }
 
+const esMonto = (x: unknown) => Number(x) > 0;
+
+/** La «cita» que repite la línea del prompt con el monto de la API de MP no es de las bases. */
+export const esCitaDePortada = (cita: any) => /PRESUPUESTO\s+PORTADA/i.test(String(cita?.frase ?? '') + ' ' + String(cita?.numeral ?? ''));
+
+/**
+ * Sin total declarado no queda ningún monto ni texto que lo suponga: ni ceros (en Compras un 0 marcaba «excede el
+ * presupuesto»), ni la nota del art. 32 («se puede ofertar sobre el estimado»), ni los montos que la IA escribe aparte
+ * en «atractivo» (3141-6-LE26: «28151.26» y «el monto total es de $33.500.000»). Muta; sirve también para informes ya
+ * guardados. Devuelve false si había presupuesto y no se tocó nada.
+ */
+export function limpiarSinPresupuesto(informe: any): boolean {
+  const pres = informe?.presupuesto;
+  if (!pres || typeof pres !== 'object' || esMonto(pres.bruto) || esMonto(pres.neto)) return false;
+  pres.bruto = null;
+  pres.neto = null;
+  if (!pres.tolerancia_pct) delete pres.nota_art_32;
+  if (esCitaDePortada(pres.cita)) delete pres.cita;
+  if (!/\d/.test(String(pres.monto_texto ?? ''))) pres.monto_texto = '';
+  const atr = informe.atractivo;
+  if (atr && typeof atr === 'object') {
+    atr.presupuesto_neto = null;
+    atr.presupuesto_mostrar = '';
+    if (typeof atr.lectura_comercial === 'string') {
+      atr.lectura_comercial = atr.lectura_comercial.split(/(?<=[.!?])\s+/)
+        .filter((f: string) => !(/(monto\s+(total|estimado|disponible|referencial)|presupuesto)/i.test(f) && /\$\s*\d/.test(f))).join(' ');
+    }
+  }
+  return true;
+}
+
+/**
+ * Nota de pedido interna con monto, citada en las bases. NO es el presupuesto de la licitación (regla del dueño,
+ * 30-nov-2026): solo se muestra como mención cuando no hay presupuesto declarado; no entra en el nivel ni en el costeo.
+ */
+export function detectarNotaDePedido(docs: { nombre: string; texto: string }[]): { documento: string; frase: string; texto: string } | null {
+  const re = /nota\s+de\s+pedido\b[^;]{0,200}?\bpor\s+(?:un\s+)?(?:monto|valor|total)\s+(?:de\s+)?\$\s*(\d{1,3}(?:\.\d{3})+)[^;]{0,60}/i;
+  for (const d of docs) {
+    if (!d.texto || /^COSTEO_/i.test(d.nombre)) continue;
+    const m = d.texto.replace(/\s+/g, ' ').match(re);
+    if (!m) continue;
+    const iva = /\biva\b|impuesto/i.test(m[0]);
+    return {
+      documento: d.nombre, frase: m[0].trim().slice(0, 300),
+      texto: 'Las bases mencionan una nota de pedido interna por $' + m[1] + '; no dicen que sea el presupuesto de la licitación' + (iva ? '.' : ' ni si incluye IVA.'),
+    };
+  }
+  return null;
+}
+
 export type CaracterPresupuesto = 'EXCLUYENTE' | 'REFERENCIAL' | 'NO_DECLARADO';
 export function normalizarCaracter(x: unknown): CaracterPresupuesto {
   const s = String(x ?? '').toUpperCase();

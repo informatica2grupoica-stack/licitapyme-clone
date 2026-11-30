@@ -9,13 +9,14 @@ import { useConfirm } from '@/app/components/ui/confirm';
 import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Vacio } from '@/app/components/ui/kit/Estructura';
+import { MiniaturaDoc } from './MiniaturaDoc';
 import { IconLoader2 as Loader2, IconFileInvoice as IconoNota, IconX as Quitar } from '@tabler/icons-react';
 import { totalesNota } from '@/app/lib/compras-nota-venta-core';
 
 interface Linea { productoId: number | null; sku: string; nombre: string; cantidad: number; precioNeto: number }
 interface Nota {
   id: number; estado: 'BORRADOR' | 'EMITIDA' | 'ANULADA'; clienteRut: string; clienteRazonSocial: string; clienteDireccion: string; direccionDespacho: string;
-  observacion: string; bultos: number; obumaFolio: string | null; lineas: Linea[]; neto: number; iva: number; total: number; faltan: string[]; creadoPorNombre: string | null; creadaAt: string;
+  observacion: string; bultos: number; obumaFolio: string | null; lineas: Linea[]; neto: number; iva: number; total: number; faltan: string[]; creadoPorNombre: string | null; creadaAt: string; actualizadaAt: string;
 }
 
 const mensaje = (e: unknown) => (e instanceof Error ? e.message : 'Error desconocido');
@@ -109,8 +110,11 @@ export function NotaVentaCard({ negocioId, puedeOperar }: { negocioId: number; p
       {notas && notas.length > 0 && (
         <ul className="divide-y divide-linea dark:divide-slate-800">
           {notas.map(n => (
-            <li key={n.id}>
-              <button type="button" onClick={() => setEdit(n)} className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04] rounded-lg px-2 -mx-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
+            <li key={n.id} className="flex items-center gap-4 py-2">
+              {/* actualizadaAt en la dirección: al guardar cambios la miniatura se vuelve a pedir. */}
+              <MiniaturaDoc src={`${url}?pdf=${n.id}&v=${encodeURIComponent(n.actualizadaAt)}`} ancho={96} titulo={n.obumaFolio ? `Nota ${n.obumaFolio}` : PUNTO[n.estado].texto}
+                onAbrir={() => window.open(`${url}?pdf=${n.id}`, '_blank', 'noopener')} />
+              <button type="button" onClick={() => setEdit(n)} className="flex min-w-0 flex-1 items-center justify-between gap-3 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04] rounded-lg px-2 -mx-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-tinta dark:text-slate-100 truncate">{n.clienteRazonSocial || 'Cliente sin completar'}</span>
                   <span className={`block text-xs ${SUAVE}`}>{n.lineas.length} línea(s) · {n.bultos} bulto(s){n.obumaFolio ? ` · folio ${n.obumaFolio}` : ''}</span>
