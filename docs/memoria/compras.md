@@ -25,6 +25,12 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - Probado: PDF real 1847 → 1847 y 24-11-2026; una guía y una foto no dan número. En 609 la tarjeta se ve con los botones; no se pulsaron (la 1847 sigue sin N°). Subida nueva sin probar en pantalla.
 - Multiempresa: lectura genérica de factura chilena, sin datos de empresa.
 
+## 2026-11-30 (4) — «Factura y cierre» suma líneas perdidas como venta: causa y propuesta (solo lectura; falta OK del dueño)
+- Causa: `costoRealDeNegocios` toma venta y costo estimado de TODO el costeo (`entradaComparativoDeEstado`); la OC del cliente solo entra si el costeo da 0. No mira el acta. Afecta también a `resultadosParaDashboard`.
+- 609: pantalla $145.208.549; acta (línea 4) = OC = costeo de la línea 4 = $25.749.900. Los productos ya están bien en NO_ADJUDICADA. 1385: $88.023.494 vs OC $36.398.961. 138: $22.112.920 vs OC y acta $20.696.240.
+- Cuidado: cruzar solo por número de línea no basta. En 457, 1008, 1110 y 1382 la pantalla ya es igual a la OC y ese cruce daría $0 (acta sin líneas nuestras o numeración distinta).
+- Propuesta: venta = OC del cliente; líneas ganadas = acta cruzada con el costeo y validada contra OC/acta; si no cuadra, preguntar una vez y guardar. Costo estimado solo de lo ganado.
+
 ## 2026-11-27 (11) — Fichas técnicas con varios modelos: basta con que UNO cumpla (pedido del dueño; sin commit ni desplegar)
 - Antes un solo modelo «No cumple» dejaba todo el producto en «No cumple». Ahora (`compras-fichas-estado.ts`): algún Cumple → Cumple (la fila dice cuál cumple si hay varios); si no, Falta dato; «No cumple» solo si no cumple ninguno; si queda uno sin comparar, «Sin comparar».
 - No cambia la tabla de aprobación (`compras-aprobacion-tabla.ts`), que juzga la ficha del proveedor que se compra.
