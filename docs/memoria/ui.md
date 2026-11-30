@@ -2,6 +2,10 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 — Guía de despacho (Compras → Gestionar documentos) en modal con licitank-ui
+- `GuiaDespachoObumaCard.tsx`. Visto en el local, claro y oscuro a ancho de escritorio; falta ~800 px y aprobación del dueño.
+
+
 ## 2026-11-25 — Menú lateral: grupos plegables (tsc OK; SIN ver en navegador ni desplegar)
 **Pedido del dueño:** «re-organiza todo ese menú» (captura: 7 grupos, ~30 ítems, había que hacer scroll; no dio más criterio).
 **Cómo quedó (`AppLayout.tsx`):** cada grupo se pliega con un clic en su título (flecha); abiertos por defecto Principal, Ejecución y Oportunidades; plegados Análisis, Mi empresa, Administración y Soporte; el grupo de la página actual siempre queda abierto; con el menú angosto (iconos) se ven todos; el estado se recuerda en localStorage (`licitank_nav_grupos_cerrados`); un grupo plegado muestra la suma de sus alertas (ej. Puente 20) para que no se escondan. Iconos propios para Proveedores, Perfil de mi empresa y Empresas-cliente (los 4 usaban el mismo). El orden de los grupos y de los ítems NO se tocó (decisión del 28-oct: por etapa).

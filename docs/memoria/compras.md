@@ -39,6 +39,10 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - Cuidado: cruzar solo por número de línea no basta. En 457, 1008, 1110 y 1382 la pantalla ya es igual a la OC y ese cruce daría $0 (acta sin líneas nuestras o numeración distinta).
 - Propuesta: venta = OC del cliente; líneas ganadas = acta cruzada con el costeo y validada contra OC/acta; si no cuadra, preguntar una vez y guardar. Costo estimado solo de lo ganado.
 
+## 2026-11-30 (13) — La guía de despacho se crea en un MODAL (dueño: «como todo lo demás, con nuestros estilos»; sin commit ni desplegar)
+- En «Gestionar documentos» queda el resumen (guías emitidas) y el botón «Crear guía de despacho». El modal usa `Modal`, `Select` y `Boton`; pie con «Cancelar» + un solo botón principal (Ver borrador → Actualizar borrador → Crear guía en Obuma) y el motivo si no se puede. Cancelar, X y Esc descartan; mientras se envía no se cierra. Productos como lista (no tabla); estados con punto, sin pastillas.
+- Visto en 708: claro y oscuro, 155 sin serigrafía, Cancelar/Esc cierran y al reabrir está limpio. NO se probó en ventana angosta (no se pudo achicar) ni el envío.
+
 ## 2026-11-30 (12) — Guía parcial: cambiar cantidades y quitar líneas (OK del dueño; sin commit ni desplegar)
 - El borrador parte con la OC de compra; cada línea tiene «Cantidad en esta guía» (no más que la OC) y «Quitar / Volver a agregar». Cambiar obliga a «Actualizar borrador»; el control de duplicados corre con lo cambiado.
 - 708 sin enviar: 155 basureros sin serigrafía = $35.510.345 neto, IVA 6.746.966, total 42.257.311, permite; 156 bloquea. Visto en el local (casilla sin marcar, nada creado).
