@@ -10,6 +10,7 @@ import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Vacio } from '@/app/components/ui/kit/Estructura';
 import { MiniaturaDoc } from './MiniaturaDoc';
+import { AgregarProductosNota } from './AgregarProductosNota';
 import { IconLoader2 as Loader2, IconFileInvoice as IconoNota, IconX as Quitar } from '@tabler/icons-react';
 import { totalesNota } from '@/app/lib/compras-nota-venta-core';
 
@@ -65,7 +66,9 @@ export function NotaVentaCard({ negocioId, puedeOperar }: { negocioId: number; p
 
   async function crear() {
     setOcupado(true);
-    try { const d = await llamar('POST'); await cargar(); setEdit(d.nota ?? null); toast.success('Borrador creado', 'Revisa las líneas y el despacho.'); }
+    // Si ya hay un borrador, el servidor devuelve ese mismo (no se repiten).
+    const yaHabia = !!notas?.some(n => n.estado === 'BORRADOR');
+    try { const d = await llamar('POST'); await cargar(); setEdit(d.nota ?? null); toast.success(yaHabia ? 'Ya tenías un borrador' : 'Borrador creado', yaHabia ? 'Se abre ese mismo.' : 'Revisa las líneas y el despacho.'); }
     catch (e) { toast.error('No se pudo crear la nota de venta', mensaje(e)); }
     finally { setOcupado(false); }
   }
@@ -90,7 +93,14 @@ export function NotaVentaCard({ negocioId, puedeOperar }: { negocioId: number; p
 
   const cambiar = (c: Partial<Nota>) => setEdit(e => (e ? { ...e, ...c } : e));
   const cambiarLinea = (i: number, c: Partial<Linea>) => setEdit(e => (e ? { ...e, lineas: e.lineas.map((l, j) => (j === i ? { ...l, ...c } : l)) } : e));
-  const girador = ocupado ? <Loader2 size={16} className="animate-spin" /> : undefined;
+  // Agregar desde el selector: si el SKU ya está en la nota se suma la cantidad.
+  const agregarProducto = (p: { sku: string; nombre: string; cantidad: number; precioNeto: number }) => setEdit(e => {
+    if (!e) return e;
+    const i = e.lineas.findIndex(l => l.sku === p.sku);
+    return { ...e, lineas: i < 0 ? [...e.lineas, { productoId: null, ...p }] : e.lineas.map((l, j) => (j === i ? { ...l, cantidad: Math.round((l.cantidad + p.cantidad) * 1000) / 1000 } : l)) };
+  });
+  const vacias = edit?.lineas.filter(l => !l.sku && !(l.precioNeto > 0)).length ?? 0;
+  const girador = ocupado ?<Loader2 size={16} className="animate-spin" /> : undefined;
   const editable = edit?.estado === 'BORRADOR' && puedeOperar;
   const tot = edit ? totalesNota(edit.lineas) : null;
 
@@ -170,7 +180,10 @@ export function NotaVentaCard({ negocioId, puedeOperar }: { negocioId: number; p
                         <td className="pr-2 text-right">
                           {editable ? <input type="number" min={0} step="any" value={l.cantidad} onChange={e => cambiarLinea(i, { cantidad: Number(e.target.value) })} className={`${ENTRADA} h-8 w-20 text-right tabular-nums border-linea dark:border-slate-700`} aria-label={`Cantidad de ${l.nombre}`} /> : <span className="tabular-nums">{l.cantidad}</span>}
                         </td>
-                        <td className="pr-2 text-right tabular-nums">{l.precioNeto > 0 ? clp(l.precioNeto) : <span className="text-urgente">falta</span>}</td>
+                        <td className="pr-2 text-right tabular-nums">
+                          {editable ? <input type="number" min={0} step={1} value={l.precioNeto || ''} placeholder="falta" onChange={e => cambiarLinea(i, { precioNeto: Math.max(0, Math.round(Number(e.target.value)) || 0) })} className={`${ENTRADA} !h-8 !w-28 text-right tabular-nums ${l.precioNeto > 0 ? 'border-linea dark:border-slate-700' : 'border-amber-400'}`} aria-label={`Precio neto de ${l.nombre}`} />
+                            : l.precioNeto > 0 ? clp(l.precioNeto) : <span className="text-urgente">falta</span>}
+                        </td>
                         <td className="text-right tabular-nums">{clp(Math.round(l.cantidad * l.precioNeto))}</td>
                         <td className="text-right">{editable && <button type="button" aria-label={`Quitar ${l.nombre}`} onClick={() => cambiar({ lineas: edit.lineas.filter((_, j) => j !== i) })} className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-urgente focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60"><Quitar size={16} stroke={1.75} /></button>}</td>
                       </tr>
@@ -178,12 +191,16 @@ export function NotaVentaCard({ negocioId, puedeOperar }: { negocioId: number; p
                   </tbody>
                 </table>
               </div>
+              {!edit.lineas.length && <p className={`py-3 text-sm ${SUAVE}`}>La nota está vacía: agrega los productos de esta entrega más abajo.</p>}
+              {editable && vacias > 0 && <div className="mt-2"><Boton tamano="sm" onClick={() => cambiar({ lineas: edit.lineas.filter(l => l.sku || l.precioNeto > 0) })}>Quitar las {vacias} líneas sin SKU ni precio</Boton></div>}
               <dl className="mt-3 ml-auto w-full max-w-xs space-y-1 text-sm">
                 <div className="flex justify-between"><dt className={SUAVE}>Neto</dt><dd className="tabular-nums">{clp(tot.neto)}</dd></div>
                 <div className="flex justify-between"><dt className={SUAVE}>IVA 19 %</dt><dd className="tabular-nums">{clp(tot.iva)}</dd></div>
                 <div className="flex justify-between font-semibold text-tinta dark:text-slate-100"><dt>Total</dt><dd className="tabular-nums">{clp(tot.total)}</dd></div>
               </dl>
             </div>
+
+            {editable && <AgregarProductosNota url={url} netoNota={tot.neto} enNota={new Map(edit.lineas.filter(l => l.sku).map(l => [l.sku, l.cantidad]))} onAgregar={agregarProducto} />}
 
             {edit.estado === 'BORRADOR' && edit.faltan.length > 0 && (
               <p className="text-xs text-alerta">Para poder enviarla falta: {edit.faltan.join(', ')}. (Se actualiza al guardar.)</p>

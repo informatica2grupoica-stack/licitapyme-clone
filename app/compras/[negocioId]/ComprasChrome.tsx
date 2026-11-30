@@ -992,7 +992,7 @@ export function ComprasChrome({ negocioId }: { negocioId: number }) {
                   { clave: 'entrega', titulo: 'Entrega y acta', ayuda: 'Preparación, despacho y el acta de entrega que firma el cliente. El acta cierra el proyecto.',
                     contenido: <><OcMiniaturas negocioId={negocioId} /><EntregaCard negocioId={negocioId} puedeOperar={puedeOperar} puedeVerificar={esBodega} /></> },
                   { clave: 'notaventa', titulo: 'Nota de venta', ayuda: 'La nota de venta del despacho al cliente: se arma con los productos del negocio y su precio de venta.',
-                    contenido: <div className="space-y-4"><NotasObumaEtiquetasCard negocioId={negocioId} /><NotaVentaCard negocioId={negocioId} puedeOperar={puedeOperar} /></div> },
+                    contenido: <div className="space-y-4"><NotasObumaEtiquetasCard negocioId={negocioId} puedeOperar={puedeOperar} /><NotaVentaCard negocioId={negocioId} puedeOperar={puedeOperar} /></div> },
                   { clave: 'costoreal', titulo: 'Factura y cierre', ayuda: 'La factura de venta al cliente (al subirla se marca sola la tarea de cierre) y el resultado final: lo costeado contra lo realmente gastado.',
                     contenido: <><FacturaVentaCard negocioId={negocioId} puedeOperar={puedeOperar} /><ResumenCierreCard negocioId={negocioId} /><CostoRealCard negocioId={negocioId} puedeOperar={puedeOperar} /></> },
                   ...(hayPostventa ? [

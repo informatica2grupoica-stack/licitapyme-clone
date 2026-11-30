@@ -9,6 +9,8 @@ import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarCompras, puedeVerCompras } from '@/app/api/compras/[negocioId]/route';
 import { crearBorrador, eliminarBorrador, emisorDeNegocio, guardarBorrador, notasDelNegocio, obtenerNota } from '@/app/lib/compras-nota-venta';
 import { generarPdfNotaVenta } from '@/app/lib/compras-nota-venta-pdf';
+import { negocioEsDeClaro } from '@/app/lib/compras-guia-despacho-obuma';
+import { buscarEnCatalogo, fuentesDeNota, notasVigentesDeObuma } from '@/app/lib/compras-nota-fuentes';
 import { leerLineas } from '@/app/lib/compras-nota-venta-core';
 
 export const runtime = 'nodejs';
@@ -51,6 +53,13 @@ export async function GET(request: NextRequest, { params }: Params) {
       }, emisor, await logo());
       return new NextResponse(Buffer.from(pdf), { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store', 'Content-Disposition': `inline; filename="nota-de-venta-${n.id}.pdf"` } });
     }
+    // Productos para agregar a la nota: solo en empresas con Obuma.
+    const buscar = request.nextUrl.searchParams.get('buscar');
+    if (buscar != null || request.nextUrl.searchParams.get('fuentes') === '1') {
+      if (!(await negocioEsDeClaro(a.id))) return NextResponse.json({ success: true, disponible: false });
+      if (buscar != null) return NextResponse.json({ success: true, disponible: true, resultados: await buscarEnCatalogo(buscar.slice(0, 80)) });
+      return NextResponse.json({ success: true, disponible: true, ...(await fuentesDeNota(a.id)) });
+    }
     return NextResponse.json({ success: true, notas: await notasDelNegocio(a.id) });
   } catch (error) {
     console.error('[compras/nota-venta][GET]', String(error));
@@ -62,7 +71,8 @@ async function __POST(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId, true);
     if ('error' in a) return a.error;
-    return NextResponse.json({ success: true, nota: await crearBorrador(a.id, a.userId, a.nombre) });
+    const obuma = (await negocioEsDeClaro(a.id)) ? { tieneNotas: (await notasVigentesDeObuma(a.id)).length > 0 } : undefined;
+    return NextResponse.json({ success: true, nota: await crearBorrador(a.id, a.userId, a.nombre, obuma) });
   } catch (error) {
     console.error('[compras/nota-venta][POST]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo crear la nota de venta.') }, { status: 500 });

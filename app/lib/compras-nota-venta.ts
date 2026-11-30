@@ -98,11 +98,17 @@ export async function notasDelNegocio(negocioId: number): Promise<NotaVenta[]> {
 }
 
 /** Crea el borrador con todos los productos del negocio y el cliente de la OC de Mercado Público. */
-export async function crearBorrador(negocioId: number, actorId: number, actorNombre: string | null): Promise<NotaVenta> {
+export async function crearBorrador(negocioId: number, actorId: number, actorNombre: string | null, obuma?: { tieneNotas: boolean }): Promise<NotaVenta> {
   await asegurarTablasNotaVenta();
+  // Un solo borrador por negocio (sirve para el despacho completo): si ya hay uno, se abre ese en vez de repetirlo.
+  const existente = (await notasDelNegocio(negocioId)).find(n => n.estado === 'BORRADOR');
+  if (existente) return existente;
   const [productos, cliente] = await Promise.all([productosDelNegocio(negocioId), clienteSugerido(negocioId)]);
-  const lineas = lineasDesdeProductos(productos);
-  if (!lineas.length) throw new Error('Este negocio no tiene productos con cantidad para armar la nota de venta.');
+  let lineas = lineasDesdeProductos(productos);
+  // Con Obuma la ventana permite agregar productos: solo se precargan los que ya traen SKU y precio, y ninguno si ya hay notas
+  // (volvería a ofrecer lo ya entregado). Sin Obuma se mantienen todos, como antes.
+  if (obuma) lineas = obuma.tieneNotas ? [] : lineas.filter(l => l.sku && l.precioNeto > 0);
+  else if (!lineas.length) throw new Error('Este negocio no tiene productos con cantidad para armar la nota de venta.');
   const ahora = ahoraChileSQL();
   const [res] = await pool.query(
     `INSERT INTO compras_nota_venta (negocio_id, estado, cliente_rut, cliente_razon_social, cliente_direccion, direccion_despacho, bultos, creado_por, creado_por_nombre, created_at, updated_at)

@@ -475,6 +475,13 @@ export async function siguienteSkuMercadoPublico(subcategoriaId: string): Promis
   return `${prefijo}${String(siguiente).padStart(3, '0')}`;
 }
 
+/** Catálogo con el precio de venta neto de lista, para armar notas de venta (por código comercial o por nombre). */
+export async function catalogoVentaObuma(): Promise<{ sku: string; nombre: string; precio: number }[]> {
+  return (await catalogoObumaCompleto()).map(p => ({
+    sku: String(p.producto_codigo_comercial || '').trim(), nombre: String(p.producto_nombre || '').trim(), precio: Math.round(Number(p.producto_precio_clp_neto) || 0),
+  })).filter(p => p.sku);
+}
+
 export interface ObumaProductoCoincidencia {
   id: string; nombre: string; codigoComercial: string; categoriaId: string; subcategoriaId: string;
 }

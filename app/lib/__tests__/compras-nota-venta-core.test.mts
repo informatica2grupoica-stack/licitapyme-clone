@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lineasDesdeProductos, totalesNota, faltantesNota, leerLineas } from '../compras-nota-venta-core';
+import { lineasDesdeProductos, totalesNota, faltantesNota, leerLineas, combinarProductos } from '../compras-nota-venta-core';
 
 test('borrador: deja fuera los productos sin cantidad y redondea el precio', () => {
   const l = lineasDesdeProductos([
@@ -24,6 +24,18 @@ test('faltantes: lista lo que impide enviar', () => {
   const d = { clienteRut: '', clienteRazonSocial: 'X', clienteDireccion: '', direccionDespacho: '', bultos: 0 };
   const f = faltantesNota(d, [{ productoId: 1, sku: '', nombre: 'a', cantidad: 1, precioNeto: 0 }]);
   assert.deepEqual(f, ['RUT del cliente', 'dirección de despacho', '1 línea(s) sin SKU', '1 línea(s) sin precio de venta', 'cantidad de bultos (1 a 500)']);
+});
+
+test('productos: manda el precio de la nota más nueva y lo comprado sin nota usa el del catálogo', () => {
+  const r = combinarProductos(
+    [{ sku: 'A', nombre: 'Copla', cantidad: 5, precio: 120 }, { sku: 'A', nombre: 'Copla vieja', cantidad: 2.5, precio: 90 }, { sku: '', nombre: 'sin código', cantidad: 1, precio: 1 }],
+    [{ sku: 'A', nombre: 'COPLA', cantidad: 20 }, { sku: 'B', nombre: 'Buje', cantidad: 800 }, { sku: 'B', nombre: 'Buje', cantidad: 200 }, { sku: 'C', nombre: 'Anulada', cantidad: 0 }],
+    s => (s === 'B' ? 676.6 : 999),
+  );
+  assert.deepEqual(r, [
+    { sku: 'B', nombre: 'Buje', precio: 677, origen: 'compra', anotado: 0, comprado: 1000 },
+    { sku: 'A', nombre: 'Copla', precio: 120, origen: 'nota', anotado: 7.5, comprado: 20 },
+  ]);
 });
 
 test('faltantes: nota completa no falta nada', () => {
