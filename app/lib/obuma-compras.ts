@@ -15,7 +15,7 @@
 import pool from '@/app/lib/db';
 import { CLIENTE_ICA } from '@/app/lib/tenant';
 import { estadoCompraEfectivo } from '@/app/lib/compras-estado-core';
-import { listarComprasOc, listarComprasOcItems, listarComprasDte, comprasCompleto, proveedorPorId, centrosDeCostoCompleto, proyectosExtCompleto, type ObumaCompraOc } from '@/app/lib/obuma';
+import { listarComprasOc, listarComprasOcItems, listarComprasDte, comprasCompleto, proveedorPorId, centrosDeCostoCompleto, proyectosExtCompleto, compraOcPorId, type ObumaCompraOc } from '@/app/lib/obuma';
 import { mencionaCodigo, licitacionesOfertadas } from '@/app/lib/ordenes-compra';
 import { ajustesDeLicitacion, claveLineaOc, type AjusteLineaOc } from '@/app/lib/compras-oc-lineas-negocio';
 import { paresFacturaDeOc, dinesDeOc, TIPO_DOC_DIN } from '@/app/lib/obuma-facturas-enlace';
@@ -102,6 +102,43 @@ function ocSinMovimiento(c: ObumaCompraOc, prev: any): boolean {
   try { return firmaOc(JSON.parse(String(prev.raw_json))) === firmaOc(c as any); } catch { return false; }
 }
 
+/** ¿A una OC ya enlazada le quitaron la licitación en Obuma? Solo si quedó SIN referencia y tampoco la nombran la observación ni el
+ *  centro de costo. Una referencia cambiada por otro texto no basta: al enlazar la factura Obuma a veces la reemplaza sola (OC 4045). */
+export function ocPerdioLaLicitacion(
+  c: Pick<ObumaCompraOc, 'compra_oc_referencia' | 'compra_oc_observacion'>, codigo: string, codigoDelCentro: string | null,
+): boolean {
+  return !String(c.compra_oc_referencia || '').trim() && !mencionaCodigo(c.compra_oc_observacion || '', codigo) && codigoDelCentro !== codigo;
+}
+
+/** Desenlaza las OC guardadas que Obuma ya no relaciona con su licitación (OC 3811, 4152-22-LE26: se enlazó por la referencia, se la
+ *  quitaron y seguía sumando al costo). No toca las que emitió Licitank. La fila se conserva: si vuelve el código, se enlaza de nuevo.
+ *  `leidas` = cabeceras de esta corrida; con `pedirFaltantes` (botón del negocio) las que no vinieron se consultan una por una. */
+async function desenlazarOcSinCodigo(
+  codigos: string[], leidas: Map<string, ObumaCompraOc>, centroACodigo: Map<string, string>, pedirFaltantes: boolean,
+): Promise<string[]> {
+  const [rows] = await pool.query(
+    `SELECT c.compra_oc_id, c.folio, c.licitacion_codigo FROM obuma_compras c
+      WHERE c.licitacion_codigo IN (?)
+        AND NOT EXISTS (SELECT 1 FROM compras_orden_compra_obuma o JOIN compras_asignacion a ON a.negocio_id = o.negocio_id
+                         WHERE o.obuma_compra_oc_id = c.compra_oc_id AND a.licitacion_codigo = c.licitacion_codigo)`,
+    [codigos]) as any;
+  const afectados = new Set<string>();
+  for (const r of rows as any[]) {
+    let c = leidas.get(String(r.compra_oc_id)) ?? null;
+    if (!c && pedirFaltantes) {
+      c = await compraOcPorId(r.compra_oc_id).catch(() => null);
+      await dormir(PAUSA_MS);
+    }
+    if (!c || !ocPerdioLaLicitacion(c, r.licitacion_codigo, centroACodigo.get(String(c.compra_oc_centro_costo)) ?? null)) continue;
+    await pool.query(
+      `UPDATE obuma_compras SET licitacion_codigo = NULL, empresa_id = NULL, referencia = NULL, raw_json = ? WHERE compra_oc_id = ?`,
+      [JSON.stringify(c), r.compra_oc_id]);
+    console.log(`[obuma-compras] OC ${r.folio} quedó sin referencia en Obuma: se desenlaza de ${r.licitacion_codigo}.`);
+    afectados.add(r.licitacion_codigo);
+  }
+  return [...afectados];
+}
+
 // Revisar notas de crédito obliga a bajar compras.list entero (~17 llamadas): en el cron se hace como máximo cada 6 h.
 const NC_CADA_MS = 6 * 3600_000;
 let ultimaRevisionNc = 0;
@@ -172,6 +209,7 @@ export async function sincronizarComprasObuma(
   // la OC sí queda en el centro de costo del Proyecto, y el Proyecto lleva el código en su Referencia.
   // centro de costo → código de licitación. Si falla, el cruce sigue solo por referencia, como antes.
   const centroACodigo = new Map<string, string>();
+  let hayCentros = false;   // sin este cruce no se desenlaza nada: una OC podría pertenecer solo por su centro de costo
   try {
     const [{ datos: proyectos }, centros] = await Promise.all([proyectosExtCompleto(), centrosDeCostoCompleto()]);
     for (const p of proyectos) {
@@ -179,6 +217,7 @@ export async function sincronizarComprasObuma(
       if (!cod) continue;
       for (const ce of centros) if (ce.relProyectoId === p.proyecto_id) centroACodigo.set(ce.id, cod);
     }
+    hayCentros = proyectos.length > 0 && centros.length > 0;
   } catch (err) {
     console.warn('[obuma-compras] cruce por centro de costo no disponible:', String(err).slice(0, 150));
   }
@@ -189,6 +228,7 @@ export async function sincronizarComprasObuma(
     || centroACodigo.get(String(c.compra_oc_centro_costo)) || null;
 
   const candidatas: ObumaCompraOc[] = [];
+  const leidas = new Map<string, ObumaCompraOc>();
   for (let page = 1; page <= paginas; page++) {
     let lote: ObumaCompraOc[];
     try {
@@ -202,12 +242,20 @@ export async function sincronizarComprasObuma(
     if (lote.length === 0) break;
     resumen.vistas += lote.length;
     for (const c of lote) {
+      leidas.set(String(c.compra_oc_id), c);
       const cod = codigoDe(c);
       if (cod && (!soloCodigo || (Array.isArray(soloCodigo) ? soloCodigo.includes(cod) : cod === soloCodigo))) candidatas.push(c);   // soloCodigo: sincronizar YA una sola licitación (botón de la pantalla)
     }
     await dormir(PAUSA_MS);
   }
   resumen.candidatas = candidatas.length;
+  if (hayCentros) {
+    const alcance = soloCodigo ? codigos.filter(c => (Array.isArray(soloCodigo) ? soloCodigo : [soloCodigo]).includes(c)) : codigos;
+    if (alcance.length) {
+      try { resumen.codigos.push(...await desenlazarOcSinCodigo(alcance, leidas, centroACodigo, !!soloCodigo)); }
+      catch (err) { console.warn('[obuma-compras] no se pudieron revisar las OC ya enlazadas:', String(err).slice(0, 150)); }
+    }
+  }
   if (candidatas.length === 0) { await revisarNotasDeCredito(); return resumen; }
 
   // Proveedor: se resuelve una vez por id y se cachea en memoria para esta corrida — varias

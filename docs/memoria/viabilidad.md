@@ -15,6 +15,15 @@ si no suman más que su criterio y están escritos (`depurarSubfactores`; si ven
 Probado: tsc, 2.161 pruebas, las 3 reales sin IA; en 507 informes guardados: 5 con margen (revisados 5), 214 con tope en % (muestra
 revisada), 14 de 84 con subcriterios pierden el número, 28 cambian de resumen. NO probado: análisis completo ni pantalla.
 Los informes guardados no cambian hasta re-analizar.
+**Regla del dueño (30-nov): no se analiza ni re-analiza una licitación DESCARTADA (ya no vale la pena).** Revisar el estado antes de lanzar.
+**Re-análisis de las 3 de Carolina ya desplegado (`73ad9af4`)**, las tres ASIGNADO: 2427 quedó REFERENCIAL con margen 30 % (tope
+$36,4M) en pantalla; 1300 sin monto repetido y resumen «en total (34 líneas…)» (34 cantidades iguales; el desglose «solo admin» aún
+nombra «Línea N: $111,8M»); 539119 con tope de multa 15 % guardado (esta vez la IA no dio subfactores).
+**ERROR NUEVO, pendiente:** 2427 quedó con producto «Software de escáner o lector óptico (OCR)» (no está en las bases; es un tomógrafo
+Arbotom). Origen probable, sin confirmar: el ítem mal clasificado de la API de MP (el control de inventados acepta nombres de la API).
+Respondió el respaldo glm-4.5-air; bajó a MEDIO y los ítems del análisis quedan mal.
+**Asesor:** 3978-26-LE26 y 1250360-1-LE26 sin criterios (grupo `admisibilidad_criterios` caído el 29-nov sin saldo; el informe se guarda
+incompleto); 2831-51-LR26 y 966131-82-LR26 sin viabilidad (mismo corte). Sin analizar: falta OK del dueño.
 **Detalle de lo encontrado (5 a 8 siguen pendientes):**
 1. 2427: presupuesto marcado EXCLUYENTE en $28M; las bases dicen referencial e inadmisible solo si supera en más de 30 % ($36,4M).
 2. 1300: adjudica por línea sin presupuesto por línea y `score.lineas` asigna el TOTAL ($111,8M neto) a cada una de las 34 (todas

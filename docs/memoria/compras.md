@@ -3,6 +3,14 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 — La OC 3811 sigue en 4152-22-LE26 (negocio 256) aunque en Obuma ya no es de esa licitación (solo revisado: Obuma en Chrome + BD en lectura; NADA cambiado)
+- Obuma hoy: la 3811 (está en «Órdenes de Compra **Internacionales**», no en la lista normal) quedó con 1 rodillo + repuestos ($3.641.845) y sin referencia en el listado; el otro rodillo pasó a la 4087 ($3.300.400, ref. 4152-22-LE26; la 4085 y 4086 anuladas). Última edición de la 3811: 25-11 18:15.
+- Licitank guarda la foto del 24-11 (ref. «PR-203 ID4152-22-LE26 HUALPEN RODILLO COMPACTADOR»). Causa: `sincronizarComprasObuma` solo toma OC que HOY mencionan el código (o por centro de costo) y `licitacion_codigo` se guarda con COALESCE: una OC a la que le quitan la referencia nunca se actualiza ni se desenlaza (tampoco con «Sincronizar con Obuma ahora»).
+- Efecto: el negocio 256 cuenta dos veces el rodillo. Además los 5 ajustes «Para este negocio» de la 3811 (`compras_oc_linea_negocio`, linea_id 1437752–56) quedaron huérfanos porque al editar la OC cambiaron los id de línea (ahora 1444997–1445001).
+- **Hecho con OK del dueño (30-nov):** en producción la 3811 quedó con `licitacion_codigo` NULL (respaldo de la fila solo en el scratchpad de la sesión) y se sacó del `oc_numero` del reparto del 256.
+- **Regla nueva** (`desenlazarOcSinCodigo`, `obuma-compras.ts`; test `obuma-oc-desenlazar.test.mts` ok; sin commit ni desplegar): la sync desenlaza una OC guardada solo si en Obuma quedó SIN referencia, la observación y el centro de costo no la relacionan y no la emitió Licitank; si falla la lectura de centros/proyectos no desenlaza nada. El botón del negocio consulta una por una las que no vengan en las 500 últimas; el cron solo mira las que sí vienen.
+- **Pendiente:** OC 4020, enlazada a 1095439-8-LP26 pero hoy en Obuma con referencia «PR-171 BARREDORA ANGULAR» (la regla no la toca; preguntar al equipo). Ajustes huérfanos de la 3811 en `compras_oc_linea_negocio` (negocio 256, ids 1–5) no se borraron. Confirmar con Contabilidad el pago de la 4087 (adjunto «3811.PNG»). Falta mirar el 256 en pantalla.
+
 ## 2026-11-30 — Guías de Obuma: se extraen SOLO con botón (pedido del dueño; sin commit ni desplegar; visto en el local en Chrome el 30-nov, ancho de escritorio, modo claro)
 - Visto: 1154 muestra lo guardado y el PDF de la 1909 abre bien. 609: el botón extrajo 1901, 1904 y 1914 (10:04) y al recargar salen de lo guardado. NO se pulsó «Enlazar».
 - Por confirmar (609, 2827-72-LP26): las 3 guías referencian la OC 2827-722-SE26 y «LICITACION ID2827-72-R126», en otro centro de costo; 1901 y 1904 traen lo mismo (20 tinetas).
@@ -30,6 +38,13 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - 609: pantalla $145.208.549; acta (línea 4) = OC = costeo de la línea 4 = $25.749.900. Los productos ya están bien en NO_ADJUDICADA. 1385: $88.023.494 vs OC $36.398.961. 138: $22.112.920 vs OC y acta $20.696.240.
 - Cuidado: cruzar solo por número de línea no basta. En 457, 1008, 1110 y 1382 la pantalla ya es igual a la OC y ese cruce daría $0 (acta sin líneas nuestras o numeración distinta).
 - Propuesta: venta = OC del cliente; líneas ganadas = acta cruzada con el costeo y validada contra OC/acta; si no cuadra, preguntar una vez y guardar. Costo estimado solo de lo ganado.
+
+## 2026-11-30 (12) — Guía parcial: cambiar cantidades y quitar líneas (OK del dueño; sin commit ni desplegar)
+- El borrador parte con la OC de compra; cada línea tiene «Cantidad en esta guía» (no más que la OC) y «Quitar / Volver a agregar». Cambiar obliga a «Actualizar borrador»; el control de duplicados corre con lo cambiado.
+- 708 sin enviar: 155 basureros sin serigrafía = $35.510.345 neto, IVA 6.746.966, total 42.257.311, permite; 156 bloquea. Visto en el local (casilla sin marcar, nada creado).
+- Dueño confundido con la alerta vieja: con cambios sin actualizar ahora NO se muestra el control anterior; sale «Cambiaste el borrador» con el botón y se dice por qué la casilla está apagada (visto en 708; sin commit). El dueño habló de 300 basureros: OC del cliente, acta y OC de compra dicen 200 (por confirmar).
+- Botón «Cancelar» en el borrador de la guía (el dueño: «es básico»): descarta todo sin llamar a Obuma; apagado mientras se envía. No anula guías ya emitidas. Probado en 708 (visto; sin commit).
+- Pendiente: la 1922 lleva además referencia 802 (nota de pedido 1007) y otro nombre de producto («CONTENEDOR 1.100 LT CON LOGO Y NUMERADOS…»); LICITANK manda el nombre de la OC y solo la 801.
 
 ## 2026-11-30 (11) — Guía parcial 1202333-67-LE26 (708, basureros): falta que el dueño confirme la cantidad
 - Vendidos 200 a $229.099; guía 1922 (emitida 20-11) lleva 45 ($10.309.455). Pendiente máximo 155 = $35.510.345 neto. Nada emitido.
