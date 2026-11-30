@@ -254,12 +254,21 @@ export interface GuiaDelNegocio {
   esVenta: boolean;   // false = $0 o traslado que no es venta: se muestra, pero no se enlaza a la entrega (guía 1918, de otro proyecto)
 }
 
+/** Respaldo cuando el centro de costo no trae el código de la licitación (readjudicada: 2827-72-LP26 quedó en el centro «…Readjudicada en Id
+ *  2827-72-R126»): el centro donde están sus OC de compra, solo si todas están en uno mismo. Solo para mostrar, no para buscar guías. */
+async function centroDeSusOc(codigo: string): Promise<string | null> {
+  const [rows] = await pool.query(
+    `SELECT DISTINCT centro_costo FROM obuma_compras WHERE licitacion_codigo = ? AND COALESCE(estado, '') <> 'ANULADA' AND COALESCE(centro_costo, '') NOT IN ('', '0')`, [codigo]) as any;
+  return (rows as any[]).length === 1 ? String((rows as any[])[0].centro_costo) : null;
+}
+
 /** Número de proyecto (PR) y centro de costo de Obuma de la licitación del negocio. */
 export async function proyectoDelNegocio(negocioId: number): Promise<{ folio: string | null; centro: string | null }> {
   const codigo = await licitacionDelNegocio(negocioId);
   const cc = codigo ? await buscarCentroCostoPorLicitacion(codigo).catch(() => null) : null;
-  const ccFull = cc ? (await centrosDeCostoCompleto().catch(() => [])).find(c => c.id === cc.id) : undefined;
-  return { folio: codigo ? await folioProyectoPorLicitacion(codigo, cc?.relProyectoId).catch(() => null) : null, centro: ccFull?.codigo || null };
+  const idCc = cc?.id ?? (codigo ? await centroDeSusOc(codigo) : null);
+  const ccFull = idCc ? (await centrosDeCostoCompleto().catch(() => [])).find(c => c.id === idCc) : undefined;
+  return { folio: codigo ? await folioProyectoPorLicitacion(codigo, ccFull?.relProyectoId).catch(() => null) : null, centro: ccFull?.codigo || null };
 }
 
 /** Guías 52 emitidas en Obuma para este negocio (desde LICITANK o a mano), con PDF y estado ante el SII.
@@ -316,14 +325,15 @@ async function guardarXmlGuia(negocioId: number, folio: string, enlace: string |
 
 export interface GuiasGuardadas { guias: GuiaDelNegocio[]; proyecto: { folio: string | null; centro: string | null }; consultadoAt: string }
 
-/** Las guías del negocio desde LICITANK. Solo consulta Obuma la primera vez o con `actualizar` (botón «Actualizar desde Obuma»). */
-export async function guiasGuardadasDelNegocio(negocioId: number, actualizar = false): Promise<GuiasGuardadas> {
+/** Las guías del negocio desde LICITANK. Solo consulta Obuma con `actualizar` (botones «Extraer» / «Actualizar desde Obuma»);
+ *  sin eso devuelve lo guardado, o null si todavía nadie las extrajo. */
+export async function guiasGuardadasDelNegocio(negocioId: number, actualizar = false): Promise<GuiasGuardadas | null> {
   await asegurarTablasGuias();
   if (!actualizar) {
     const [rows] = await pool.query(
       `SELECT datos_json, DATE_FORMAT(consultado_at, '%Y-%m-%d %H:%i') AS consultado FROM compras_guia_obuma_lista WHERE negocio_id = ? LIMIT 1`, [negocioId]) as any;
     const r = (rows as any[])[0];
-    if (r) return { ...JSON.parse(r.datos_json), consultadoAt: r.consultado };
+    return r ? conFechaEmision(negocioId, { ...JSON.parse(r.datos_json), consultadoAt: r.consultado }) : null;
   }
   // Si Obuma falla, esto lanza y NO se guarda nada: una lista incompleta quedaría pegada.
   const guias = await guiasDelNegocio(negocioId);
@@ -332,7 +342,15 @@ export async function guiasGuardadasDelNegocio(negocioId: number, actualizar = f
     .catch(e => console.warn('[guias-obuma] XML no guardado:', String(e).slice(0, 160)))));
   const ahora = ahoraChileSQL();
   await pool.query('REPLACE INTO compras_guia_obuma_lista (negocio_id, datos_json, consultado_at) VALUES (?,?,?)', [negocioId, JSON.stringify(datos), ahora]);
-  return { ...datos, consultadoAt: ahora.slice(0, 16) };
+  return conFechaEmision(negocioId, { ...datos, consultadoAt: ahora.slice(0, 16) });
+}
+
+/** La fecha que se muestra es la de EMISIÓN del documento (FchEmis del XML), no la de ingreso en Obuma (1914: ingreso 16-11, emitida 26-10).
+ *  Sin XML guardado queda la del listado. */
+async function conFechaEmision(negocioId: number, g: GuiasGuardadas): Promise<GuiasGuardadas> {
+  const [rows] = await pool.query('SELECT folio, xml FROM compras_guia_obuma_xml WHERE negocio_id = ?', [negocioId]) as any;
+  const fechas = new Map<string, string>((rows as any[]).map(r => [String(r.folio), leerXmlGuia(r.xml).fecha]));
+  return { ...g, guias: g.guias.map(x => ({ ...x, fecha: fechas.get(x.folio) || x.fecha })) };
 }
 
 /** Guías 52 recientes que se reconocen como de este negocio (sin consultar PDF ni estado). */
@@ -362,11 +380,14 @@ async function guiasPropiasDelNegocio(negocioId: number) {
     || foliosPorReferencia.has(g.folio)
     || reCodigo.test(g.observacion)
     || folios.some(f => new RegExp(`OC Obuma ${f}(?!\\d)`).test(g.observacion));
+  const idPorOc = cc ? null : await centroDeSusOc(codigo);
+  const ccPorOc = idPorOc ? centros.find(x => x.id === idPorOc) : undefined;
+  const marcasProyecto = new Set([...marcasCc, ...[ccPorOc?.codigo, ccPorOc?.id, ccPorOc?.nombre].filter((x): x is string => !!x && x !== '0')]);
   return guias.filter(esDelNegocio).map(g => {
     const marca = g.centroCosto.trim();
     const c = marca && marca !== '0' ? centros.find(x => [x.id, x.codigo, x.nombre].includes(marca)) : undefined;
     return {
-      ...g, delProyecto: marcasCc.has(marca), centroNombre: c?.nombre || (marca && marca !== '0' ? marca : null),
+      ...g, delProyecto: marcasProyecto.has(marca), centroNombre: c?.nombre || (marca && marca !== '0' ? marca : null),
       esVenta: g.neto > 0 && ['', '0', '1'].includes(g.tipoTraslado),
     };
   // Fuera del centro del proyecto y sin ser venta = no es de esta licitación aunque traiga su referencia (1918, de Mañihuales).

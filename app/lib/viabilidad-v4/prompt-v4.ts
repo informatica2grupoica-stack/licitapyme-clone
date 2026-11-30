@@ -131,10 +131,13 @@ Ubica y extrae criterios y SU FORMA DE APLICACIÓN (insumo innegociable; aliment
 • CASCADA: 1) bases (forma de aplicación + subfactores; obligatoria); 2) API solo criterio + ponderación
   general; 3) si falta la forma de aplicación → ALERTA + acción.
 • "PTOS"/"PUNTOS" NO ES "SIN PONDERACIÓN": bases municipales/DAEM suelen repartir el puntaje en PUNTOS
-  SOBRE 100 en vez de "%" — ej. "OFERTA ECONÓMICA 40 PTOS · GARANTÍA TÉCNICA 15 PTOS · PLAZO DE ENTREGA
-  30 PTOS … TOTAL: 100 PTOS" y fórmulas del tipo "... x 100 x 0,40" (letra "x", no "×" ni "*"). Si el
+  SOBRE 100 en vez de "%" (cada criterio con "N PTOS" y un "TOTAL: 100 PTOS"), con fórmulas que usan la
+  letra "x" y un factor decimal. Si el
   total de la tabla es 100 puntos, cada "N PTOS" = N% de ponderación exacto — conviértelo así. NUNCA
   marques fuente_datos='incompleto' solo porque la tabla dice "PTOS" en vez de "%".
+• CERO INVENTOS: cada ponderación se COPIA de la tabla de ESTAS bases. Ningún número de estas instrucciones es un
+  dato de la licitación. Si no ves la ponderación de un criterio escrita en los documentos, déjala en 0 y dilo en
+  alertas: el sistema comprueba cada porcentaje contra el texto y descarta los que no estén.
 • JERARQUÍA: PONDERACIÓN EFECTIVA = padre × relativa.
 • POR CADA CRITERIO: nombre · ponderación REAL · FORMA DE APLICACIÓN (fórmula, tramos, qué acredita cada
   puntaje, medio de verificación; consolídala aunque viva en otra sección) · CLASE DE EVALUACIÓN · TEMA ·

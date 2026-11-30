@@ -46,6 +46,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { problemasCalidadGrupo } from '@/app/lib/cv/v4/saneo';
 import { anularPuntajesMinimosCero, validarInformeViabilidad, autocorregirHallazgos, escalarARevisionHumana, validarNivelV27 } from '@/app/lib/cv/validador-viabilidad';
 import { analizarRemisionACriterios, hayTablaDeCriterios, motivoCriteriosNoConfiables, extraerSeccionCriteriosEvaluacion } from '@/app/lib/criterios-en-anexo';
+import { comprobarCriterios, traePautaDeEvaluacion, type CriterioReleido } from '@/app/lib/criterios-verificacion';
+import { completarLineas, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { calcularNivel } from '@/app/lib/cv/score-viabilidad';
 import { nombresFamilias } from '@/app/lib/cv/v4/config';
@@ -58,7 +60,7 @@ import { CATALOGO, decidirAdjudicacion, deduplicarEvidencias, evidenciasDeDetect
 import { HITO_LABEL, NOTA_ACEPTACION_OC, calcularPlazoPrevio, detectarNegaciones, feriadosPara, normalizarHitos, type HitoInforme } from '@/app/lib/cv/v4/plazo-previo';
 import { calcularMulta, indicadorNecesario } from '@/app/lib/cv/v4/multa';
 import { extraerPasajesPlazosMultas, necesitaLecturaDirigida, aplicarLecturaDirigida, repararGarantiaPorTexto, SYSTEM_LECTURA_DIRIGIDA, promptUsuarioLecturaDirigida } from '@/app/lib/cv/v4/lectura-dirigida';
-import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, normalizarCaracter, sumaLineasCuadra } from '@/app/lib/cv/v4/presupuesto';
+import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, normalizarCaracter, sumaLineasCuadra } from '@/app/lib/cv/v4/presupuesto';
 import { barridoConsecuencias, consolidarVisitaYMuestras, decidirSuministro, detectarSenalesSuministro, esObviedad } from '@/app/lib/cv/v4/admisibilidad';
 import { normalizarTextosInforme } from '@/app/lib/cv/v4/textos';
 import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/cv/v4/productos';
@@ -749,35 +751,43 @@ ${sec}`);
 // OCR esté sucio. Usa GLM (crearChatIA), no Gemini —Gemini está retirado, ver nota en gemini.ts—.
 async function extraerPonderacionesCriteriosIA(
   seccionTexto: string,
-): Promise<{ nombre: string; ponderacion_pct: number }[]> {
+): Promise<CriterioReleido[]> {
   const sys = `Eres un extractor de tablas de ponderación de criterios de evaluación de licitaciones públicas chilenas.
-Te doy la sección "CRITERIOS DE EVALUACIÓN" de unas bases, extraída de un PDF por OCR de baja calidad: puede traer fórmulas ilegibles, palabras partidas por saltos de columna o de página, y "N*" en vez de "N°". A pesar del ruido, el nombre de cada criterio numerado (1, 2, 3…) y su ponderación en % SIGUEN presentes en el texto.
-IMPORTANTE: algunas bases (municipales/DAEM) NO usan "%" sino PUNTOS SOBRE 100 ("OFERTA ECONÓMICA 40 PTOS", "TOTAL: 100 PTOS") y fórmulas con "x 100 x 0,40" en vez de "%". Si la tabla suma 100 puntos, trata cada "N PTOS"/"N PUNTOS" como N% — es la misma ponderación, solo escrita distinto.
-TU ÚNICA TAREA: listar cada criterio numerado con su nombre corto y su ponderación en % (o su equivalente en puntos sobre 100). Reglas ESTRICTAS:
-- Usa el nombre del encabezado numerado ("1) Precio", "2) Plazo de entrega", etc.) para "nombre", no una frase suelta de alrededor.
-- La ponderación de un criterio suele aparecer DOS VECES (junto al nombre y de nuevo en la frase "la ponderación asignada a este ítem es de: NN%") — es EL MISMO número, no lo sumes ni lo dupliques.
-- Si un criterio numerado no muestra su % ni su puntaje en ninguna parte del texto, OMÍTELO — no inventes un número.
-- NO inventes criterios que no estén en el texto. NO agregues el criterio "genérico" de requisitos administrativos si no aparece numerado como los demás.
-Devuelve SOLO JSON válido: {"criterios":[{"nombre":"Precio","ponderacion_pct":45}, ...]}.`;
+Te doy un tramo de unas bases extraído por OCR: puede traer fórmulas ilegibles, palabras partidas y otras secciones alrededor de la pauta.
+Algunas bases NO usan "%" sino PUNTOS SOBRE 100: si la tabla suma 100 puntos, cada punto es 1 % de ponderación.
+TU ÚNICA TAREA: listar los criterios de la tabla que REPARTE EL 100 % del puntaje (si la tabla agrupa los criterios bajo grandes grupos y cada criterio tiene su propio peso sobre el total, lista esos criterios y NO los grupos; no listes las tablas de puntaje internas de cada criterio). Reglas ESTRICTAS:
+- Cada ponderación se COPIA del texto. Si un criterio no muestra su ponderación en el texto, OMÍTELO.
+- NO completes ni ajustes números para que sumen 100. NO agregues criterios que no estén en el texto.
+- "tema": PRECIO, PLAZO_ENTREGA, GARANTIA u OTRO.
+- "clase": LEY_DEL_MINIMO, LEY_DEL_MAXIMO, POR_TRAMOS, ACUMULATIVO o BINARIO; "" si el texto no permite saberlo.
+- "forma_aplicacion": cómo se asigna el puntaje, SOLO con lo que dice el texto; "" si no lo dice.
+Devuelve SOLO JSON válido: {"criterios":[{"nombre":"<nombre tal como aparece>","ponderacion_pct":<número del texto>,"tema":"","clase":"","forma_aplicacion":""}]}.`;
   const user = `Extrae los criterios y su ponderación de esta sección de bases:\n\n${seccionTexto}`;
   try {
-    const completion = await crearChatIA({
-      messages: [
-        { role: 'system', content: sys },
-        { role: 'user', content: user },
-      ],
-      temperature: 0.1, stream: false, max_tokens: 2_000,
-      response_format: { type: 'json_object' },
-    }, { timeoutMs: 60_000, soloGlm: true });
-    const txt = String(completion.choices?.[0]?.message?.content ?? '');
-    const parsed = parseJsonIA<any>(txt);
+    const parsed = await llamarGlmJSON(sys, user, undefined, process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7');
     const arr = Array.isArray(parsed?.criterios) ? parsed.criterios : [];
     return arr
-      .map((c: any) => ({ nombre: _str(c?.nombre).trim(), ponderacion_pct: Number(c?.ponderacion_pct) }))
-      .filter((c: { nombre: string; ponderacion_pct: number }) =>
+      .map((c: any) => ({ nombre: _str(c?.nombre).trim(), ponderacion_pct: Number(c?.ponderacion_pct), tema: _str(c?.tema), clase: _str(c?.clase), forma_aplicacion: _str(c?.forma_aplicacion) }))
+      .filter((c: CriterioReleido) =>
         c.nombre.length >= 2 && Number.isFinite(c.ponderacion_pct) && c.ponderacion_pct > 0 && c.ponderacion_pct <= 100);
   } catch (e) {
     console.warn('[viabilidad-ia-v3] extraerPonderacionesCriteriosIA falló:', String(e).slice(0, 140));
+    return [];
+  }
+}
+
+// Lectura dedicada de productos línea por línea: solo cuando a la lista le falta una línea o es una tabla de requisitos.
+// Lo que devuelve no se usa tal cual: manifiesto-por-linea.ts comprueba cada frase contra las bases.
+async function extraerProductosPorLineaIA(docsTexto: string, lineas: number[]): Promise<ProductoLeido[]> {
+  try {
+    const parsed = await llamarGlmJSON(PROMPT_PRODUCTOS_POR_LINEA, `La licitación tiene estas líneas: ${lineas.join(', ')}.
+${docsTexto}`, undefined, process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7');
+    return (Array.isArray(parsed?.productos) ? parsed.productos : []).map((x: any) => ({
+      linea: Number(String(x?.linea ?? '').match(/\d+/)?.[0]), nombre: _str(x?.nombre).trim(),
+      cantidad: _num(x?.cantidad), frase: _str(x?.frase),
+    })).filter((x: ProductoLeido) => x.linea > 0 && x.nombre.length >= 2);
+  } catch (e) {
+    console.warn('[viabilidad-ia] lectura de productos por línea falló:', String(e).slice(0, 140));
     return [];
   }
 }
@@ -1160,7 +1170,8 @@ function recortarDocsParaAnalisis(leidos: DocLeido[], docFuentePlanilla?: string
   const partes = leidos.map(d => {
     // La planilla puede venir de VARIOS formularios unidos ("A + B", ver parsearPlanillaCosteo):
     // todos son fuente y ninguno se recorta.
-    const protegido = prioridadDoc(d.nombre, d.categoria) <= 3 || d.nombre === docFuentePlanilla
+    // Con la pauta de evaluación tampoco se recorta, tenga la categoría que tenga (324-57-LP26: bases sin categoría, tabla en el carácter 44.388).
+    const protegido = prioridadDoc(d.nombre, d.categoria) <= 3 || d.nombre === docFuentePlanilla || traePautaDeEvaluacion(d.texto)
       || (docFuentePlanilla ?? '').split(' + ').includes(d.nombre);
     let txt = compactarTextoVertical(d.texto);
     if (txt.length !== d.texto.length) {
@@ -1553,6 +1564,14 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   }
   if (escalarLineasEnMiles(porLinea, _num(pres.bruto))) console.log(`[viabilidad-ia-v4] ${codigo}: montos por línea en miles (la suma ×1.000 da el total) → multiplicados por 1.000.`);
   { const t = totalPorEscalaDeLineas(_num(pres.bruto), porLinea); if (t) { console.log(`[viabilidad-ia-v4] ${codigo}: el total ${Number(pres.bruto).toLocaleString('es-CL')} descuadra ×1.000 con la suma de las líneas → se usa la suma: ${t.toLocaleString('es-CL')}.`); pres.bruto = t; } }
+  {
+    const t = totalQueEsUnaSolaLinea(_num(pres.bruto), porLinea);
+    if (t) {
+      console.log('[viabilidad-ia-v4] ' + codigo + ': el total ' + pres.bruto + ' era el de una sola línea; se usa la suma de las ' + porLinea.length + ' líneas: ' + t + '.');
+      pres.bruto = t;
+      pres.monto_texto = 'Suma de los montos por línea: $' + t.toLocaleString('es-CL');
+    }
+  }
   // Sin total en el texto (las bases remiten a "el monto de cada línea"), el total es la suma de las líneas.
   if (!(_num(pres.bruto) && Number(pres.bruto) > 0) && porLinea.length >= 2 && porLinea.every(l => l.monto_pesos != null)) {
     pres.bruto = porLinea.reduce((a, l) => a + (l.monto_pesos as number), 0);
@@ -1857,6 +1876,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   // 1057922-23-LE26): descripciones reales, sin rótulos, sin degradar las líneas, y que RECONOZCA el
   // listado que el modelo ya identificó.
   const planillaSana = !!planilla
+    && !pareceTablaDeRequisitos(planilla.items)
     && planilla.items.filter(i => /[a-záéíóúñ]/i.test(i.descripcion)).length >= planilla.items.length * 0.7
     && planilla.items.filter(i => esFilaNoProducto(i.descripcion)).length < planilla.items.length * 0.1;
   const planillaDegradaLineas = !!planilla
@@ -1923,6 +1943,27 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       origenManifiesto = 'modelo';
     }
   }
+  // NINGUNA LÍNEA SE PIERDE: si la lista no cubre las líneas de las bases, o son requisitos técnicos, se leen los
+  // productos línea por línea y solo entra lo que está copiado de los documentos (324-57-LP26, 3920-26-LR26).
+  try {
+    // Con adjudicación global los montos por línea no obligan a partir la lista.
+    const esperadas = tipoCosteo === 'por_linea' ? lineasEsperadas(porLinea.map(l => l.numero), fuentes.map(d => d.nombre)) : [];
+    const comp = await completarLineas<ManifiestoLinea>(
+      manifiesto, esperadas, fuentes.map(d => d.texto || ''),
+      lineas => extraerProductosPorLineaIA(docsTexto, lineas),
+      p => ({ linea: p.linea, categoria: null, descripcion: p.nombre, modelo: '', cantidad: p.cantidad, unidad_medida: '', unidad_inferida: true,
+        presupuesto_linea: presupuestoDeLinea(p.linea), tipo: 'generico', ruta: '' }),
+    );
+    if (comp.cambiado) {
+      console.warn(`[viabilidad-ia-v4] ${codigo}: lista rehecha por línea (${manifiesto.length} → ${comp.manifiesto.length} productos).`);
+      manifiesto = comp.manifiesto;
+      origenManifiesto = 'extraccion_lineas_producto';
+      aRevision(`Productos: la primera lista no cubría bien las líneas de las bases; se releyó línea por línea (${manifiesto.length} productos).${comp.descartados.length ? ` Quedaron fuera por no poder comprobarlos en las bases: ${comp.descartados.slice(0, 8).join('; ')}.` : ''} Revisarla contra las bases antes de cotizar.`);
+    }
+    if (comp.faltan.length) aRevision(`Productos: no se pudo armar una lista comprobada de la(s) línea(s) ${comp.faltan.join(', ')}. NO cotizar con esta lista: revisar las bases.`);
+    else if (pareceTablaDeRequisitos(manifiesto)) aRevision('Productos: la lista parece ser la tabla de requisitos técnicos y no los productos a cotizar. Revisar las bases.');
+  } catch (e) { console.warn(`[viabilidad-ia-v4] ${codigo}: control de líneas del manifiesto falló:`, String(e).slice(0, 140)); }
+
   // UNA SOLA LISTA (P11): productos.items y manifiesto_productos salen de la misma lista final.
   {
     const r = reasignarLineasPorTablaDeMontos(manifiesto as any, porLinea as any);
@@ -2023,6 +2064,24 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       }
     }
   } catch (e) { console.warn(`[viabilidad-ia-v4] ${codigo}: recuperación enfocada de criterios falló:`, String(e).slice(0, 140)); }
+
+  // ─── P4b · NINGUNA PONDERACIÓN SIN RESPALDO ───────────────────────────────────────────────
+  // Cada porcentaje tiene que estar escrito en las bases junto a su criterio; si no, se relee la pauta y, si tampoco,
+  // no se muestra (3920-26-LR26 y 324-57-LP26: la IA entregó los números de un ejemplo del prompt).
+  try {
+    const comp = await comprobarCriterios(p3.criterios_evaluacion, fuentes.map(d => d.texto || ''), extraerPonderacionesCriteriosIA);
+    if (comp.estado !== 'ok') {
+      console.warn(`[viabilidad-ia-v4] ${codigo}: criterios ${comp.estado} — ${comp.motivo}`);
+      p3.criterios_evaluacion = comp.criterios_evaluacion;
+      // Las jugadas se escribieron en otra llamada sobre la misma lectura equivocada: no se muestran.
+      p3.estrategia = { ...(p3.estrategia || {}), jugadas: [], donde_se_decide: null };
+      if (p3.tarjeta_decision) p3.tarjeta_decision = { ...p3.tarjeta_decision, para_ganar: [] };
+      aRevision(`Criterios de evaluación: ${comp.motivo}`);
+    }
+  } catch (e) {
+    console.warn(`[viabilidad-ia-v4] ${codigo}: comprobación de ponderaciones falló:`, String(e).slice(0, 140));
+    aRevision('Criterios de evaluación: no se pudieron comprobar contra las bases; revisarlos antes de decidir.');
+  }
 
   // ─── P6 · ADMISIBILIDAD: requisitos del sistema + barrido de consecuencias + conteo ────────
   {

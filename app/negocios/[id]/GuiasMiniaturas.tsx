@@ -6,11 +6,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 import { MiniaturaDoc } from './MiniaturaDoc';
+import { Boton } from '@/app/components/ui/kit/Boton';
 
 interface Guia { folio: string; fecha: string; neto: number; anulada: boolean; xml: string | null; pdf: string | null; centroNombre: string | null; delProyecto: boolean; esVenta: boolean }
 interface Datos { guias: Guia[]; proyecto: { folio: string | null; centro: string | null }; consultadoAt: string }
 
-// Las guías quedan guardadas en LICITANK: solo la primera vez (o con «Actualizar desde Obuma») se consulta Obuma.
+// Las guías quedan guardadas en LICITANK: Obuma se consulta solo con los botones «Extraer guías desde Obuma» / «Actualizar desde Obuma».
 const LISTAS = new Map<number, Datos>();
 const BLOBS = new Map<string, string>();
 
@@ -38,11 +39,12 @@ function MiniaturaGuia({ url, guia, enEntrega }: { url: string; guia: Guia; enEn
     return () => { vivo = false; };
   }, [visible, guia.xml, verPdf, clave]);
   return (
-    <div ref={caja} className="flex-shrink-0 w-[150px]">
-      <MiniaturaDoc ancho={148} src={src} titulo={`Guía ${guia.folio}${guia.anulada ? ' (anulada)' : ''}`} detalle={`${fechaCorta(guia.fecha)} · ${clp(guia.neto)} neto`}
+    <div ref={caja} className="flex-shrink-0 w-[114px]">
+      <MiniaturaDoc src={src} titulo={`Guía ${guia.folio}${guia.anulada ? ' (anulada)' : ''}`} detalle={fechaCorta(guia.fecha)}
         onAbrir={() => { const destino = guia.xml ? verPdf : guia.pdf; if (destino) window.open(destino, '_blank', 'noopener'); }} />
-      <p className={`mt-1 text-[10.5px] leading-snug ${guia.delProyecto ? 'text-teal-700' : 'text-amber-700'}`}>
-        {guia.delProyecto ? 'Centro de costo del proyecto' : `Otro centro de costo: ${guia.centroNombre || 'sin centro'}`}
+      <p className="mt-1 text-[11px] font-semibold tabular-nums leading-snug text-tinta dark:text-slate-200">{clp(guia.neto)} neto</p>
+      <p title={guia.centroNombre || undefined} className={`text-[10.5px] leading-snug ${guia.delProyecto ? 'text-teal-700' : 'text-amber-700'}`}>
+        {guia.delProyecto ? 'Centro de costo del proyecto' : guia.centroNombre ? 'Otro centro de costo' : 'Sin centro de costo'}
       </p>
       {!guia.esVenta && <p className="text-[10.5px] font-semibold leading-snug text-zinc-500">No se enlaza: $0 o traslado que no es venta</p>}
       {enEntrega && <p className="text-[10.5px] font-semibold text-teal-800">En la entrega</p>}
@@ -59,6 +61,7 @@ export function GuiasMiniaturas({ negocioId, actuales, puedeOperar, guardando, o
   const [noAplica, setNoAplica] = useState(false);
 
   const [actualizando, setActualizando] = useState(false);
+  const [sinExtraer, setSinExtraer] = useState(false);
 
   const cargar = useCallback(async (actualizar: boolean) => {
     setError(false); setActualizando(actualizar);
@@ -67,6 +70,8 @@ export function GuiasMiniaturas({ negocioId, actuales, puedeOperar, guardando, o
       if (r.status === 403) { setNoAplica(true); return; }
       const d = await r.json();
       if (!d?.success) throw new Error();
+      if (d.sinExtraer) { setSinExtraer(true); return; }
+      setSinExtraer(false);
       // Al actualizar, las miniaturas se vuelven a pedir.
       if (actualizar) for (const k of BLOBS.keys()) if (k.startsWith(`${url}:`)) BLOBS.delete(k);
       LISTAS.set(negocioId, d); setDatos(d);
@@ -104,9 +109,18 @@ export function GuiasMiniaturas({ negocioId, actuales, puedeOperar, guardando, o
         )}
         </div>
       </div>
-      {!datos && !error && <p className="inline-flex items-center gap-2 text-[12px] text-zinc-500"><Loader2 size={13} className="animate-spin" /> Cargando guías… (la primera vez se traen de Obuma y tarda unos 20 segundos)</p>}
-      {error && <p className="text-[12px] text-zinc-500">No se pudieron consultar las guías en Obuma. <button onClick={() => cargar(!!datos)} className="font-semibold text-teal-700 hover:underline">Reintentar</button></p>}
-      {datos && guias.length === 0 && <p className="text-[12px] text-zinc-500">No hay guías de esta licitación en Obuma. Puedes subir la guía firmada más abajo.</p>}
+      {!datos && !error && !sinExtraer && <p className="inline-flex items-center gap-2 text-[12px] text-zinc-500"><Loader2 size={13} className="animate-spin" /> Cargando guías…</p>}
+      {!datos && !error && sinExtraer && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <Boton variante="primario" tamano="sm" onClick={() => cargar(true)} disabled={actualizando} data-testid="extraer-guias"
+            icono={actualizando ? <Loader2 size={14} className="animate-spin" /> : undefined}>
+            {actualizando ? 'Extrayendo…' : 'Extraer guías desde Obuma'}
+          </Boton>
+          <p className="text-[12px] text-tinta-2 dark:text-slate-400">Busca las guías del proyecto de esta licitación y las guarda en LICITANK. Tarda unos 20 segundos.</p>
+        </div>
+      )}
+      {error && <p className="text-[12px] text-zinc-500">No se pudieron consultar las guías en Obuma. <button onClick={() => cargar(!!datos || sinExtraer)} className="font-semibold text-teal-700 hover:underline">Reintentar</button></p>}
+      {datos && guias.length === 0 && <p className="text-[12px] text-zinc-500">No se encontraron guías de esta licitación entre las más recientes de Obuma. Puedes subir la guía firmada más abajo.</p>}
       {guias.length > 0 && <div className="flex gap-3 overflow-x-auto pb-1">{guias.map(g => <MiniaturaGuia key={g.folio} url={url} guia={g} enEntrega={anotados.includes(g.folio)} />)}</div>}
     </div>
   );

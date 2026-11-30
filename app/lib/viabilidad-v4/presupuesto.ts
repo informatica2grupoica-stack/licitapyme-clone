@@ -115,6 +115,20 @@ export function sumaLineasCuadra(lineas: LineaPresupuesto[], totalBruto: number 
   return Math.abs(suma - totalBruto) / totalBruto <= 0.01;
 }
 
+/**
+ * El «total» es en realidad el monto de UNA sola línea (324-57-LP26: «$73.616.000 para una línea y $50.682.039 para la
+ * otra» dejaba el total en $73.616.000): coincide con el de una línea y las demás también tienen monto propio, así que el
+ * total es la suma. null = no es el caso.
+ */
+export function totalQueEsUnaSolaLinea(totalBruto: number | null, lineas: LineaPresupuesto[]): number | null {
+  if (!totalBruto || lineas.length < 2 || lineas.some(l => !((l.monto_pesos ?? 0) > 0))) return null;
+  const montos = lineas.map(l => l.monto_pesos as number);
+  const suma = montos.reduce((a, b) => a + b, 0);
+  const esUnaLinea = montos.some(m => Math.abs(m - totalBruto) / totalBruto <= 0.001);
+  // Líneas todas por el mismo monto = tope repetido (convenio), no un desglose que se sume.
+  return esUnaLinea && new Set(montos).size > 1 && suma > totalBruto * 1.01 ? suma : null;
+}
+
 export type CaracterPresupuesto = 'EXCLUYENTE' | 'REFERENCIAL' | 'NO_DECLARADO';
 export function normalizarCaracter(x: unknown): CaracterPresupuesto {
   const s = String(x ?? '').toUpperCase();

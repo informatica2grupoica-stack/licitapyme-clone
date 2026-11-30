@@ -1292,6 +1292,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   let numEsLinea = false; // la columna numerada se llama «LÍNEA»: el número ES la línea de la licitación
   const porNumero = new Map<number, ItemPlanilla>();
   const vistosSinNumero = new Set<string>();
+  const fichas = new Map<ItemPlanilla, string>();
   const items: ItemPlanilla[] = [];
   // CATÁLOGO DE SUMINISTRO SIN CANTIDADES (caso real 2731-21-LE26: "Solicitud de Compra" municipal
   // con ~290 productos de ferretería, columna Cantidad VACÍA en todas las filas): las filas con
@@ -1345,7 +1346,12 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     if (numero != null) {
       if (!porNumero.has(numero)) { porNumero.set(numero, item); items.push(item); }
     } else {
-      const k = `${desc.toUpperCase()}|${cantidad ?? ''}|${unidad.toUpperCase()}`;
+      // Mismo nombre y cantidad pero OTRA ficha = otro producto (324-57-LP26: maleta de 32 L de la moto y de 55 L de la
+      // cuatrimoto). Una copia de la misma tabla trae la misma ficha, aunque cambie el espaciado.
+      const ficha = celdas.reduce((x, c, i) => (i !== col!.desc && c.length > x.length ? c : x), '');
+      const huella = ficha.length > 60 ? normalizar(ficha).replace(/[^a-z0-9]/g, '').slice(0, 80) : '';
+      const k = `${desc.toUpperCase()}|${cantidad ?? ''}|${unidad.toUpperCase()}|${huella}`;
+      fichas.set(item, huella);
       if (!vistosSinNumero.has(k)) { vistosSinNumero.add(k); items.push(item); }
     }
   }
@@ -1423,6 +1429,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     if (items[i].numero != null) continue;
     const t = tokensProducto(items[i].descripcion);
     const igual = items.slice(0, i).some(o => o.numero == null && o.cantidad === items[i].cantidad
+      && !(fichas.get(o) && fichas.get(items[i]) && fichas.get(o) !== fichas.get(items[i]))
       && (() => { const u = tokensProducto(o.descripcion); return u.length === t.length && t.filter((w, k) => !mismaPalabra(w, u[k])).length === 0; })());
     if (igual) items.splice(i, 1);
   }

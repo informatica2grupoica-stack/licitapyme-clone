@@ -3,6 +3,23 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 — Guías de Obuma: se extraen SOLO con botón (pedido del dueño; sin commit ni desplegar; visto en el local en Chrome el 30-nov, ancho de escritorio, modo claro)
+- Visto: 1154 muestra lo guardado y el PDF de la 1909 abre bien. 609: el botón extrajo 1901, 1904 y 1914 (10:04) y al recargar salen de lo guardado. NO se pulsó «Enlazar».
+- Por confirmar (609, 2827-72-LP26): las 3 guías referencian la OC 2827-722-SE26 y «LICITACION ID2827-72-R126», en otro centro de costo; 1901 y 1904 traen lo mismo (20 tinetas).
+- Pendiente: la lista muestra la fecha de ingreso en Obuma y no la de emisión del XML (1914: 16-11 vs 26-10; 1904: 31-10 vs 23-10).
+- Reemplaza «la primera vez se consulta sola» (27-nov (6)): abrir «Entrega y cierre» o «Gestionar documentos» solo lee lo guardado; sin nada guardado sale «Extraer guías desde Obuma». Después queda «Actualizar desde Obuma».
+- Probado sin Obuma: 1525 y 1154 devuelven lo guardado; 609 «sin extraer». 1154 (PR-205, extraída hoy 09:54): guías 1909, 1910 y 1911 del centro del proyecto, aceptadas por el SII, con XML y PDF propio. La lista muestra 06-11 y el XML dice emisión 09-11 (sin cambiar).
+- Se busca entre las 300 guías más recientes (hoy llegan hasta abril 2025) y se muestran máx. 15.
+- Crear guías por la API sigue sin probarse en real (botón en «Gestionar documentos» intacto; emite al SII).
+- Multiempresa: sin cambios; sigue solo para Inversiones Claro (cuenta Obuma única).
+
+## 2026-11-30 (2) — Guías: fecha de emisión, miniaturas iguales y centro de costo de la readjudicada (visto en el local, 609; sin commit ni desplegar)
+- La fecha es la de emisión del XML (también en lo ya guardado). Miniaturas 114×193, igual que las de OC.
+- Si el centro de costo no trae el código de la licitación, se muestra el centro de sus OC de compra (si es uno solo): 609 pasó a PR-199 y sin aviso naranjo. Solo para mostrar, no para buscar guías.
+- 609: las 3 guías NO se repiten: 20+20+45 = 85 tinetas = producto; neto $25.749.900 = OC 2827-722-SE26 (de la R126). No se pulsó «Enlazar».
+- Pendiente 609: «Facturada · N° s/n» = factura subida a mano (John Gonzáles, 24-11, «F - 1847…pdf») sin N°; la tarjeta no deja escribirlo después. El panel «En Obuma» no la encuentra porque la OC propia cuelga de la R126.
+- Pendiente 609 (grave, sin revisar causa): «Factura y cierre» muestra venta $145.208.549 y utilidad 87,8 %; la OC 2827-722-SE26 es de $25.749.900 neto.
+
 ## 2026-11-27 (11) — Fichas técnicas con varios modelos: basta con que UNO cumpla (pedido del dueño; sin commit ni desplegar)
 - Antes un solo modelo «No cumple» dejaba todo el producto en «No cumple». Ahora (`compras-fichas-estado.ts`): algún Cumple → Cumple (la fila dice cuál cumple si hay varios); si no, Falta dato; «No cumple» solo si no cumple ninguno; si queda uno sin comparar, «Sin comparar».
 - No cambia la tabla de aprobación (`compras-aprobacion-tabla.ts`), que juzga la ficha del proveedor que se compra.

@@ -2,6 +2,39 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 — Diagnóstico: criterios inventados y líneas perdidas (324-57-LP26, 3920-26-LR26). SIN arreglar
+Solo lectura en la BD; no se usó IA ni se re-analizó.
+- **Criterios:** el prompt (`viabilidad-v4/prompt-v4.ts` y copia `cv/`, regla «PTOS») trae un ejemplo con precio 40, garantía técnica 15,
+  plazo 30 y «x 100 x 0,40»; `glm-4.7-flashx` lo devuelve como si fuera de las bases. Las citas pasan porque solo se comprueba que la
+  frase exista, no que contenga el porcentaje. Real 3920: 35/20/20/10/5/5/5; real 324: 50 precio, 20 garantía, 18 plazo y 4 de 3 %.
+- 324 además: la tabla (carácter 44.388) nunca llegó al modelo: `2084-2~1.PDF` sin categoría → `recortarDocsParaAnalisis` lo corta a 15.000.
+  3920 sí la recibió completa (`docs_hash` igual).
+- 17 de 502 informes v4 repiten 40/15/30; en 14 no se encontraron esos % en el texto (búsqueda simple, revisar uno por uno).
+- **Líneas 324:** el lector de planillas saca 15 ítems solo de `EETT_LINEA_1.pdf` (de `EETT_LINEA_2.pdf` no saca nada) y reemplaza la lista;
+  nada avisa que la API y el presupuesto tienen 2 líneas. Lo correcto es 19 en L1 (faltan 3 vehículos y la maleta ATV) y 8 en L2.
+- **3920 productos:** desde `ANEXOS_Maquinaria.docx` salen filas de especificaciones como productos (son 2 + 1 camiones y 1 motoniveladora).
+- El chat acierta: manda todo el texto sin corte por documento (hasta 350.000), con Kimi K2.6 y una sola pregunta.
+
+### Arreglado el mismo día (sin commit ni desplegar)
+**Regla del dueño: «que eso no pase y la IA no invente nada».** Un dato de la IA solo vale si se puede comprobar en las bases.
+En los dos motores (`viabilidad-ia.ts` y `cv/viabilidad-ia.ts`):
+- Prompts sin ponderaciones ni nombres de ejemplo, más la regla «cero inventos».
+- `criterios-verificacion.ts`: cada % debe estar escrito junto a su criterio. Si no: se relee solo la pauta (glm-4.7); si tampoco,
+  no se muestra (queda `ponderacion_sin_respaldo`; con la mitad o más sin respaldo cae la lista), se vacían las jugadas y va a revisión.
+- Un documento con la pauta de evaluación no se recorta a 15.000.
+- `manifiesto-por-linea.ts`: si faltan líneas (presupuesto por línea o documentos «LINEA_n», solo adjudicación por línea) o la lista es
+  una tabla de requisitos, se leen productos por línea; solo entra lo copiado de las bases, la cantidad es la escrita (si no, vacía) y
+  lo ya leído no se pierde. Más de 12 líneas o 80 productos: solo avisa.
+- Lector de planillas: mismo nombre y cantidad con otra ficha = otro producto.
+- Presupuesto: si el total es el monto de una sola línea, vale la suma.
+**Probado:** tsc; 2.120 pruebas (nuevas en `viabilidad-sin-inventos.test.mts`); sobre 507 informes guardados, la comprobación marca 64 de
+484 (se revisó una muestra: puede haber algún falso positivo, que se relee), el detector de requisitos marca solo 3920, y la lectura de
+planillas cambia en 3 (1028897-47, 3035-12 sin revisar una a una; 324). Relecturas con IA real: 3920 = 35/20/20/10/5/5/5 y 3 productos;
+324 = 50/20/18/3/3/3/3, L1 19 y L2 8 (cantidad vacía en el equipamiento del sedán: no está escrita por producto).
+**NO probado:** análisis completo de punta a punta ni la pantalla. No se guardó ningún informe: los viejos siguen mal hasta re-analizar.
+**No cubierto:** la comprobación es de porcentajes, productos y total; textos libres (forma de aplicación, estrategia) no se comprueban.
+**Multiempresa:** igual para todas las empresas (mismos módulos en el motor de clientes); sin datos de empresa en el código.
+
 ## 2026-11-26 — Prueba LICITANK vs Comercial MP (1548962-3-LE26) + grupo crítico con 3 intentos
 **Prueba (producción, dueño lanzó las dos desde pantalla):** lectura de documentos COMPARTIDA (`documentos_cache` cliente_id 0; MP no releyó nada, fue directo a «analizando_ia»); veredicto separado (`viabilidad_licitacion` vs `cliente_viabilidad_v4`). Resultado casi idéntico: MEDIO_BAJO, L1 $25.692.437 neto, 30 productos, REVISION_HUMANA, mismas reglas V-21/V-25/V-26; difiere en citas no verificadas (7 vs 5) y MP no trae `_reglas_activas` (ICA 21). La de MP tardó ~7 min y falló una vez («no se puede completar», texto no guardado; sospecha: grupo crítico caído en 2 intentos).
 **Cambio:** en `viabilidad-ia.ts` y `cv/viabilidad-ia.ts`, los grupos críticos (`decisiones`, `productos`) hacen 3 intentos en vez de 2 antes de tumbar el análisis. Causa del error NO confirmada. Sin desplegar. Idea abierta: compartir entre empresas los hechos de la licitación y que cada una corra solo su síntesis (más rápido).

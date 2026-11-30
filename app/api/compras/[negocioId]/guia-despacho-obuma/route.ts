@@ -34,9 +34,10 @@ export async function GET(request: NextRequest, { params }: Params) {
     const a = await acceso(request, (await params).negocioId);
     if ('error' in a) return a.error;
     // ?guias=1 → guías ya emitidas en Obuma para este negocio, con PDF y estado SII (consulta aparte: es la más lenta).
-    // Salen de lo guardado en LICITANK; &actualizar=1 vuelve a consultar Obuma.
+    // Salen de lo guardado en LICITANK; solo &actualizar=1 consulta Obuma. Sin nada guardado: sinExtraer.
     if (request.nextUrl.searchParams.get('guias') === '1') {
-      return NextResponse.json({ success: true, ...await guiasGuardadasDelNegocio(a.id, request.nextUrl.searchParams.get('actualizar') === '1') });
+      const guardadas = await guiasGuardadasDelNegocio(a.id, request.nextUrl.searchParams.get('actualizar') === '1');
+      return NextResponse.json({ success: true, ...(guardadas ?? { sinExtraer: true }) });
     }
     // ?pdf=<folio> → copia de consulta en PDF armada desde el XML de la guía (se ve sin sesión de Obuma; sin timbre del SII).
     const folioPdf = request.nextUrl.searchParams.get('pdf');

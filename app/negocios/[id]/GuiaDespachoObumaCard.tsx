@@ -49,12 +49,17 @@ function estadoSii(g: GuiaEmitida): { texto: string; clase: string } {
 function GuiasEmitidas({ url, recargar }: { url: string; recargar: number }) {
   const [guias, setGuias] = useState<GuiaEmitida[] | null>(null);
   const [error, setError] = useState(false);
+  const [sinExtraer, setSinExtraer] = useState(false);
+  const [pedidas, setPedidas] = useState(0);   // clics en «Extraer guías desde Obuma»
   useEffect(() => {
-    setGuias(null); setError(false);
-    fetch(`${url}?guias=1${recargar ? '&actualizar=1' : ''}`).then(x => x.json()).then(d => { if (d?.success) setGuias(d.guias); else setError(true); }).catch(() => setError(true));
-  }, [url, recargar]);
+    setGuias(null); setError(false); setSinExtraer(false);
+    fetch(`${url}?guias=1${recargar || pedidas ? '&actualizar=1' : ''}`).then(x => x.json())
+      .then(d => { if (!d?.success) setError(true); else if (d.sinExtraer) setSinExtraer(true); else setGuias(d.guias); })
+      .catch(() => setError(true));
+  }, [url, recargar, pedidas]);
 
   if (error) return <p className="text-[12px] text-zinc-500">No se pudieron consultar las guías emitidas en Obuma.</p>;
+  if (sinExtraer) return <button onClick={() => setPedidas(n => n + 1)} className="text-[12.5px] font-semibold text-teal-700 hover:underline">Extraer guías desde Obuma</button>;
   if (guias === null) return <p className="inline-flex items-center gap-2 text-[12px] text-zinc-500"><Loader2 size={13} className="animate-spin" /> Buscando guías emitidas en Obuma…</p>;
   if (guias.length === 0) return <p className="text-[12px] text-zinc-500">Todavía no hay guías de despacho emitidas en Obuma para esta licitación.</p>;
   return (
