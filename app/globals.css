@@ -4,6 +4,8 @@
    ThemeProvider (app/lib/theme-context.tsx) en <html>. Sin esto, Tailwind v4 usa
    por defecto la preferencia del sistema operativo e ignora el toggle manual. */
 @custom-variant dark (&:where(.dark, .dark *));
+/* Sin esto el navegador pinta las casillas sin marcar en blanco aunque la pantalla esté en oscuro. */
+.dark input:where([type="checkbox"], [type="radio"]) { color-scheme: dark; }
 
 /* ── Tipografía (Tailwind v4) ──────────────────────────────────────────────── */
 /* Roboto como fuente principal (importada vía next/font en layout.tsx, pedido

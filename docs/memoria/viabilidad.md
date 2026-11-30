@@ -2,6 +2,19 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 (noche, 2) — Revisión de código de los dos pendientes (3141-6 y 1376-22), sin código tocado
+Solo lectura del código y de la BD.
+- **3141-6, hoy:** el grupo «decisiones» no informó monto (`monto_texto` «reservado / no informado», que repite la línea «PRESUPUESTO PORTADA
+  (API MP)» del prompt, citada como si fuera del PDF). Por eso `bruto`/`neto` = 0 y `nivel_presupuesto_neto` null. «28151.26» está en
+  `atractivo.presupuesto_neto`, que escribe el grupo «síntesis» y el código solo pisa si `bruto > 0`; su `presupuesto_mostrar` sí dice $33.500.000.
+- **Escalas:** probado en `parseJsonIA`: `28.151.260.504` → 28151260504 y `28151.260` → 28151.26 (33,5M / 1,19 = 28.151.260,504). Origen
+  probable de ambos valores; la respuesta cruda no se guarda. Además un `presupuesto.neto` del modelo sin `bruto` se acepta sin control.
+- **Sin presupuesto en pantalla (leído en código, no visto):** la tarjeta muestra «No publicado» + la nota del art. 32 («se puede ofertar sobre
+  el estimado») y una cita falsa (también en la copia `components/cv`); `/analizadas` mostraría «$0»; en Compras `pres.neto = 0` deja
+  `presupuestoProyecto = 0`: salta el respaldo de MP, muestra $0 y marca «excede presupuesto» con cualquier costeo.
+- **1376-22:** los $4.201.681 (= $5.000.000 / 1,19) están en `COSTEO_1376-22-LE26_2026-11-25.xlsx` (DOCUMENTOS_PROPIOS); no se hallaron en las bases.
+- **PENDIENTE (decide el dueño):** si una nota de pedido cuenta como presupuesto referencial; OK para corregir lo anterior.
+
 ## 2026-11-30 (noche) — Revisión de la viabilidad de las 38 asignadas vigentes de Carolina González (usuario 12), sin código tocado
 Pedido del dueño: ver cuáles asignadas (ASIGNADO/EN_PROCESO, no descartadas) no tenían viabilidad. Las 38 tienen fila en `viabilidad_licitacion`;
 10 no traen semáforo ni puntaje porque el análisis v4 solo guarda `nivel_atractivo` (los 28 con semáforo son de antes; no es error).

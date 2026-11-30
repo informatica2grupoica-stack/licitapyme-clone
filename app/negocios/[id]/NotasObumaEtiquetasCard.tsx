@@ -130,7 +130,9 @@ export function NotasObumaEtiquetasCard({ negocioId }: { negocioId: number }) {
                 </div>
               </fieldset>
             ))}
-            {vista && <iframe title="Vista previa de las etiquetas" src={vista} className="h-[26rem] w-full rounded-lg border border-linea dark:border-slate-700" />}
+            {/* Sin el panel de miniaturas y ajustada al ancho; al cargar se desplaza para que se vea. */}
+            {vista && <iframe title="Vista previa de las etiquetas" src={`${vista}#navpanes=0&view=FitH`} onLoad={e => e.currentTarget.scrollIntoView({ block: 'nearest' })}
+              className="h-[26rem] w-full rounded-lg border border-linea dark:border-slate-700" />}
           </div>
         )}
       </Modal>

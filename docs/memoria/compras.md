@@ -3,6 +3,18 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 (noche, 4) — Corregidos los 3 detalles de la revisión (OK del dueño; tsc ok; visto en su Chrome en el 315; sin commit ni desplegar)
+- Casillas en oscuro: regla en `globals.css` (`color-scheme: dark` solo para checkbox y radio dentro de `.dark`; vale para toda la app).
+- Barrita vertical en las pestañas (`compras/[negocioId]/Pestanas.tsx`, todas las etapas): la línea base pasó de `border-b` + `-mb-px` a sombra interior. Medido 38/38 px, visto en claro.
+- Vista previa de etiquetas: sin panel de miniaturas y ajustada al ancho (`#navpanes=0&view=FitH`), y la ventana se desplaza sola al cargar. Visto en carta, oscuro.
+- ESLint marca `react-hooks/set-state-in-effect` en `Pestanas.tsx` y `NotasObumaEtiquetasCard.tsx`, en líneas no tocadas: sin corregir.
+
+## 2026-11-30 (noche, 3) — «Nota de venta» y etiquetas VISTAS en pantalla (Chrome del dueño, local 315; sin cambios de código; sin commit ni desplegar)
+- **Funciona:** la tarjeta de Obuma lista las 5 notas (977-981, todas «Facturada»; tarda unos 30 s la primera vez, con la compilación local incluida); ventana de etiquetas de la 980 y vista previa en carta y 10×15 con logo; `/logistica/notas-venta` en vacío; sin errores de consola desde que abrió la pestaña. A 800 y 1366 px (en un marco, la ventana estaba maximizada) sin desborde horizontal; modo oscuro bien (forzado con la clase `dark`).
+- **Detalles sin corregir:** en oscuro las casillas sin marcar salen blancas (la app no define `color-scheme`); la barra de pestañas de «Entrega y cierre» muestra una barrita de scroll vertical (1 px de desborde); la vista previa queda bajo el pliegue de la ventana y el visor de Chrome gasta la mitad en miniaturas.
+- **No probado:** descargar el PDF, media carta, varios bultos, ventana de etiquetas a 1366 en marco. NO se pulsó «Crear nota de venta».
+- **Ojo:** abrir la pestaña ejecuta `CREATE TABLE IF NOT EXISTS` de `compras_nota_venta` y `_linea` en la base configurada en local (sin insertar notas).
+
 ## 2026-11-30 (noche, 2) — Etiquetas de despacho DESDE LAS NOTAS DE OBUMA, Fase 2 (dueño; tsc/eslint ok, 13 pruebas, PDF probado con la nota 980 real de 1422051-16-LP26; pantalla sin ver; sin commit ni desplegar)
 - **Decisión del dueño:** las etiquetas salen de las notas de venta que el equipo YA hace a mano en Obuma (sirve para entregas parciales: 1422051-16-LP26 tiene 5 notas, 977-981, por $13,7M de $25,1M neto de la OC); el borrador propio de la Fase 1 queda aparte (los negocios viejos, como el 315, tienen productos sin SKU ni precio y no sirven de base).
 - **Cómo:** tarjeta «Notas de venta en Obuma · etiquetas» (`NotasObumaEtiquetasCard.tsx`, arriba en la pestaña «Nota de venta» de Entrega y cierre; se oculta sola si el negocio no es de una empresa con Obuma). Ruta `/api/compras/[negocioId]/nota-venta-obuma` (SOLO lectura en Obuma): sin parámetros lista las notas del negocio (tipo 4 con el mismo centro de costo de la licitación; `ventas.list` no filtra por centro, se baja todo con limit 1000 y se cachea 5 min en `obuma.ts`, 2 llamadas); con `?notaId=` entrega el PDF (anti-IDOR: la nota debe estar en esa lista). Líneas por `ventas.listOne/{id}`.

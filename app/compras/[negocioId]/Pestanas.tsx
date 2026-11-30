@@ -49,12 +49,13 @@ export function Pestanas({ id, pestanas, inicial }: { id: string; pestanas: Pest
 
   return (
     <div className="space-y-3" data-testid={`pestanas-${id}`}>
-      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-linea dark:border-slate-800 -mx-1 px-1">
+      {/* La línea base va como sombra interior: con borde + -mb-px sobraba 1 px y salía una barra de scroll vertical. */}
+      <div role="tablist" className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-linea)] dark:shadow-[inset_0_-1px_0_var(--color-slate-800)] -mx-1 px-1">
         {pestanas.map(p => {
           const on = p.clave === actual?.clave;
           return (
             <button key={p.clave} type="button" role="tab" aria-selected={on} onClick={() => elegir(p.clave)} data-testid={`pestana-${p.clave}`}
-              className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap ${on ? 'border-teal-600 text-teal-800' : 'border-transparent text-tinta-2 dark:text-slate-400 hover:text-zinc-800 hover:border-zinc-300'}`}>
+              className={`flex-shrink-0 flex items-center gap-1.5 px-3.5 py-2 text-[13px] font-semibold border-b-2 transition-colors whitespace-nowrap ${on ? 'border-teal-600 text-teal-800' : 'border-transparent text-tinta-2 dark:text-slate-400 hover:text-zinc-800 hover:border-zinc-300'}`}>
               {p.titulo}
               {p.badge != null && p.badge !== '' && <span className={`text-xs font-semibold px-1.5 py-0.5 rounded-full ${chip(p.tono)}`}>{p.badge}</span>}
             </button>
