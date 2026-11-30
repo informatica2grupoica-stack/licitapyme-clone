@@ -27,7 +27,7 @@ interface Entrega {
   actaConformidad: string | null; actaFirma: FirmaDatos | null; guiaFirma: FirmaDatos | null; guiaTimbre: boolean;
   cerradaAt: string | null; puntos: Punto[];
 }
-interface Escaneo { id: number; tipo: 'acta' | 'guia' | 'capacitacion' | 'otro' | 'foto'; archivoUrl: string; archivoNombre: string; subidoPorNombre: string | null; creadoAt: string }
+interface Escaneo { id: number; tipo: 'acta' | 'guia' | 'capacitacion' | 'otro' | 'foto' | 'boleta' | 'contrato'; archivoUrl: string; archivoNombre: string; subidoPorNombre: string | null; creadoAt: string }
 interface DocGenerado { id: number; titulo: string; plantillaNombre: string; createdAt: string }
 
 const esPdf = (n: string) => /\.pdf$/i.test(n);
@@ -186,7 +186,7 @@ function FormRecepcion({ inicial, guiaInicial, recintoPorDefecto, guardando, onG
 // `puedeVerificar`: además del encargado (`puedeOperar`), el perfil "bodega" (§2.2) puede marcar Conforme/No conforme (§16.4). Lo demás es solo del encargado.
 export function EntregaCard({ negocioId, puedeOperar, puedeVerificar = false }: { negocioId: number; puedeOperar: boolean; puedeVerificar?: boolean }) {
   const toast = useToast();
-  const { recargar: recargarCompartido } = useCompras();
+  const { recargar: recargarCompartido, tareas } = useCompras();
   const [entrega, setEntrega] = useState<Entrega | null>(null);
   const [loading, setLoading] = useState(true);
   const [guardando, setGuardando] = useState(false);
@@ -257,7 +257,8 @@ export function EntregaCard({ negocioId, puedeOperar, puedeVerificar = false }: 
       const d = await res.json();
       if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo subir');
       setEscaneos(d.archivos || []);
-      toast.success('Documento cargado', d.llenado?.length ? `Se llenó solo: ${d.llenado.join(', ')}. Revisa lo escrito a mano: la letra no siempre se lee bien.` : (tipo === 'capacitacion' || tipo === 'foto' || tipo === 'otro' ? undefined : 'No se pudieron leer datos: puedes escribirlos con «Corregir».'));
+      if (tipo === 'boleta' || tipo === 'contrato') toast.success('Documento cargado', d.llenado?.length ? `${d.llenado.join(' · ')}.` : 'La tarea ya estaba hecha o este negocio no la tiene.');
+      else toast.success('Documento cargado', d.llenado?.length ? `Se llenó solo: ${d.llenado.join(', ')}. Revisa lo escrito a mano: la letra no siempre se lee bien.` : (tipo === 'capacitacion' || tipo === 'foto' || tipo === 'otro' ? undefined : 'No se pudieron leer datos: puedes escribirlos con «Corregir».'));
       await cargar(); recargarCompartido();
     } catch (e: any) { toast.error('No se pudo subir el documento', e.message); }
     finally { setSubiendoTipo(null); }
@@ -345,6 +346,11 @@ export function EntregaCard({ negocioId, puedeOperar, puedeVerificar = false }: 
             subiendo={subiendoTipo === 'guia'} {...comunes}
             extra={puedeOperar && guiaCargada ? <button onClick={() => releer(guiaCargada.id)} disabled={leyendo} title="Volver a leer el documento" className="text-[11.5px] font-semibold text-zinc-500 hover:text-teal-700 flex items-center gap-1 disabled:opacity-50">{leyendo ? <Loader2 size={12} className="animate-spin" /> : <Leer size={12} />} Leer datos</button> : null} />
           <TarjetaDoc titulo="Capacitación (listado de asistentes)" tipo="capacitacion" vacio="Si hubo capacitación, sube el listado firmado." subiendo={subiendoTipo === 'capacitacion'} {...comunes} />
+          {/* Boleta de fiel cumplimiento y contrato firmado: solo si las bases los exigen (existe su tarea) o ya hay un archivo. Al subirlos se cierra su tarea. */}
+          {(tareas.some(t => t.catalogoClave === 'boleta_fiel_cumplimiento') || escaneos.some(e => e.tipo === 'boleta')) &&
+            <TarjetaDoc titulo="Boleta de fiel cumplimiento" tipo="boleta" vacio="Sube la boleta: la tarea «Entrega de boleta» se da por hecha." subiendo={subiendoTipo === 'boleta'} {...comunes} />}
+          {(tareas.some(t => t.catalogoClave === 'firma_contrato') || escaneos.some(e => e.tipo === 'contrato')) &&
+            <TarjetaDoc titulo="Contrato firmado" tipo="contrato" vacio="Sube el contrato firmado: la tarea «Firma de contrato» se da por hecha." subiendo={subiendoTipo === 'contrato'} {...comunes} />}
         </div>
 
         <RespaldoFotos escaneos={escaneos} puedeOperar={puedeOperar} subiendo={subiendoTipo === 'foto'} onSubir={subirEscaneo} onQuitar={quitarEscaneo} onAbrir={setVisor} />

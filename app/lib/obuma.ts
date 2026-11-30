@@ -1464,3 +1464,46 @@ export async function referenciasGuiasObuma(): Promise<Array<{ folioGuia: string
   cacheRefsGuias = { en: Date.now(), datos };
   return datos;
 }
+
+// ── Notas de venta (ventas tipo 4) — solo lectura. Las crea el equipo a mano en Obuma; de ellas salen las etiquetas de despacho. ──
+export interface ObumaNotaVentaFila { id: string; folio: string; fecha: string; estado: string; neto: number; total: number; centroCostoId: string; anulada: boolean }
+let cacheNotasVenta: { en: number; datos: ObumaNotaVentaFila[] } | null = null;
+/** Todas las notas de venta de Obuma (más nuevas primero), cacheadas 5 min: el listado no filtra por centro de costo. Una llamada por cada 1.000 notas. */
+export async function listarNotasVentaObuma(forzar = false): Promise<ObumaNotaVentaFila[]> {
+  if (!forzar && cacheNotasVenta && Date.now() - cacheNotasVenta.en < 5 * 60_000) return cacheNotasVenta.datos;
+  const datos: ObumaNotaVentaFila[] = [];
+  for (let page = 1; page <= 6; page++) {
+    const r = await llamar<ObumaListado<any>>(BASE_V1, '/ventas.list.json', { tipo_dcto: 4, limit: 1000, page });
+    const lote = (r.data || []).filter(v => String(v.venta_tipo_dcto) === '4');
+    datos.push(...lote.map(v => ({
+      id: String(v.venta_id), folio: String(v.venta_nro_dcto || ''), fecha: String(v.venta_fecha_ingreso || '').slice(0, 10), estado: String(v.venta_estado || ''),
+      neto: Math.round(Number(v.venta_neto) || 0), total: Math.round(Number(v.venta_total) || 0), centroCostoId: String(v.venta_centro_costo ?? ''),
+      anulada: String(v.venta_anulada) === '1' || String(v.venta_estado) === 'ANULADA',
+    })));
+    if ((r.data || []).length < 1000) break;
+  }
+  cacheNotasVenta = { en: Date.now(), datos };
+  return datos;
+}
+
+export interface ObumaNotaVentaDetalle {
+  id: string; folio: string; fecha: string; estado: string; neto: number; total: number; centroCostoId: string;
+  cliente: { rut: string; razonSocial: string; direccion: string; comuna: string; contacto: string };
+  observacion: string; bodega: string;
+  lineas: { sku: string; nombre: string; cantidad: number; precio: number; subtotal: number }[];
+  referencias: { tipo: string; folio: string; razon: string }[];
+}
+/** Una nota con sus líneas (ventas.listOne). null si Obuma no la devuelve o no es una nota de venta. */
+export async function notaVentaObumaPorId(id: string): Promise<ObumaNotaVentaDetalle | null> {
+  if (!/^\d{1,12}$/.test(id)) return null;
+  const r = await llamar<{ data?: any[] }>(BASE_V1, `/ventas.listOne.json/${id}`);
+  const d = r.data?.[0];
+  if (!d || String(d.doc_tipo) !== '4') return null;
+  return {
+    id: String(d.doc_id), folio: String(d.doc_folio || ''), fecha: String(d.doc_fecha_emision || ''), estado: '', neto: Math.round(Number(d.doc_total_neto) || 0), total: Math.round(Number(d.doc_total) || 0),
+    centroCostoId: '', cliente: { rut: String(d.cliente_rut || ''), razonSocial: String(d.cliente_razon_social || '').trim(), direccion: String(d.cliente_direccion || ''), comuna: String(d.cliente_comuna || ''), contacto: String(d.cliente_contacto || '') },
+    observacion: String(d.doc_observaciones || ''), bodega: String(d.doc_bodega || ''),
+    lineas: (d.doc_detalle || []).map((l: any) => ({ sku: String(l.sku || ''), nombre: String(l.nombre || '').trim(), cantidad: Number(l.cantidad) || 0, precio: Number(l.precio) || 0, subtotal: Number(l.subtotal) || 0 })),
+    referencias: (d.doc_detalle_referencia || []).map((x: any) => ({ tipo: String(x.ref_tipodcto || ''), folio: String(x.ref_folio || ''), razon: String(x.ref_razon || '') })),
+  };
+}

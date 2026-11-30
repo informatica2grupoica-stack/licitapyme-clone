@@ -9,10 +9,12 @@ import { aplicarEscaneoFirmado, aplicarLecturaEntrega } from '@/app/lib/compras-
 import { leerDocumentoEntrega } from '@/app/lib/compras-entrega-lectura';
 import { borrarDocumentoR2 } from '@/app/lib/r2';
 
-export type TipoEscaneoEntrega = 'acta' | 'guia' | 'capacitacion' | 'otro' | 'foto';
-export const TIPOS_ESCANEO: TipoEscaneoEntrega[] = ['acta', 'guia', 'capacitacion', 'otro', 'foto'];
+export type TipoEscaneoEntrega = 'acta' | 'guia' | 'capacitacion' | 'otro' | 'foto' | 'boleta' | 'contrato';
+export const TIPOS_ESCANEO: TipoEscaneoEntrega[] = ['acta', 'guia', 'capacitacion', 'otro', 'foto', 'boleta', 'contrato'];
 // Tipos que solo se guardan: no se leen ni cierran tareas del ciclo (foto = respaldo fotográfico de la entrega).
-const SIN_LECTURA: TipoEscaneoEntrega[] = ['capacitacion', 'otro', 'foto'];
+const SIN_LECTURA: TipoEscaneoEntrega[] = ['capacitacion', 'otro', 'foto', 'boleta', 'contrato'];
+// Boleta de fiel cumplimiento y contrato firmado: se guardan aquí (con miniatura) y además cierran su tarea de «Plazos administrativos» (compras-tarea-archivo.ts).
+const ADMINISTRATIVOS: TipoEscaneoEntrega[] = ['boleta', 'contrato'];
 
 export interface EscaneoEntrega {
   id: number; tipo: TipoEscaneoEntrega; archivoUrl: string; archivoNombre: string; subidoPorNombre: string | null; creadoAt: string;
@@ -38,12 +40,26 @@ export async function listarEscaneosEntrega(negocioId: number): Promise<EscaneoE
 
 const hayEscaneo = (l: EscaneoEntrega[], t: TipoEscaneoEntrega) => l.some(x => x.tipo === t);
 
+/** Solo guarda la fila (sin leer ni cerrar nada): lo usa la subida desde la tarea, que cierra la tarea por su cuenta. */
+export async function guardarEscaneoSinLeer(negocioId: number, tipo: TipoEscaneoEntrega, archivo: { url: string; nombre: string }, actorId: number, actorNombre: string | null): Promise<void> {
+  if (!TIPOS_ESCANEO.includes(tipo)) throw new Error('Tipo de documento inválido.');
+  await asegurarTabla();
+  await pool.query(
+    `INSERT INTO compras_entrega_archivo (negocio_id, tipo, archivo_url, archivo_nombre, subido_por, subido_por_nombre, created_at) VALUES (?,?,?,?,?,?,?)`,
+    [negocioId, tipo, archivo.url, archivo.nombre.slice(0, 255), actorId, actorNombre, ahoraChileSQL()]);
+}
+
 export async function registrarEscaneoEntrega(negocioId: number, tipo: TipoEscaneoEntrega, archivo: { url: string; nombre: string; buffer?: Buffer }, actorId: number, actorNombre: string | null): Promise<string[]> {
   if (!TIPOS_ESCANEO.includes(tipo)) throw new Error('Tipo de documento inválido.');
   await asegurarTabla();
   await pool.query(
     `INSERT INTO compras_entrega_archivo (negocio_id, tipo, archivo_url, archivo_nombre, subido_por, subido_por_nombre, created_at) VALUES (?,?,?,?,?,?,?)`,
     [negocioId, tipo, archivo.url, archivo.nombre.slice(0, 255), actorId, actorNombre, ahoraChileSQL()]);
+  if (ADMINISTRATIVOS.includes(tipo)) {
+    const { aplicarArchivoATarea } = await import('@/app/lib/compras-tarea-archivo');   // dinámico: compras-tarea-archivo importa este módulo
+    const r = await aplicarArchivoATarea(negocioId, tipo as 'boleta' | 'contrato', archivo, { id: actorId, nombre: actorNombre });
+    return [...(r.tareaMarcada ? ['la tarea quedó hecha'] : []), ...(r.lectura ? [`leído del PDF: ${r.lectura}`] : [])];
+  }
   if (SIN_LECTURA.includes(tipo)) return [];
   const lista = await listarEscaneosEntrega(negocioId);
   await aplicarEscaneoFirmado(negocioId, tipo as 'acta' | 'guia', false, { acta: hayEscaneo(lista, 'acta'), guia: hayEscaneo(lista, 'guia') }, actorId, actorNombre);
@@ -77,6 +93,11 @@ export async function quitarEscaneoEntrega(negocioId: number, id: number, actorI
   // El mismo archivo puede estar cargado dos veces: solo se borra de R2 si ya nadie más lo usa.
   const [otros] = await pool.query(`SELECT 1 FROM compras_entrega_archivo WHERE archivo_url = ? LIMIT 1`, [r.archivo_url]) as any;
   if (!(otros as any[]).length) await borrarDocumentoR2(r.archivo_url).catch(() => {});
+  if (ADMINISTRATIVOS.includes(r.tipo)) {
+    const { alQuitarArchivoDeTarea } = await import('@/app/lib/compras-tarea-archivo');
+    await alQuitarArchivoDeTarea(negocioId, r.tipo, r.archivo_url).catch(() => {});
+    return;
+  }
   if (SIN_LECTURA.includes(r.tipo)) return;
   const lista = await listarEscaneosEntrega(negocioId);
   await aplicarEscaneoFirmado(negocioId, r.tipo, true, { acta: hayEscaneo(lista, 'acta'), guia: hayEscaneo(lista, 'guia') }, actorId, actorNombre);

@@ -138,7 +138,7 @@ export function TareasComprasCard() {
       if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo subir el archivo');
       borradores.current.delete(t.id);
       if (tareaAbierta === t.id) setTareaAbierta(null);
-      toast.success(data.tareaMarcada ? 'Archivo subido y tarea hecha' : 'Archivo reemplazado',
+      toast.success(data.tareaMarcada ? 'Archivo subido y tarea hecha' : 'Archivo agregado',
         data.leido ? `Leído del PDF: ${data.lectura}` : 'El PDF no trae texto que se pueda leer (¿es una foto o un escaneo?). Completa los datos a mano si quieres.');
       await recargar();
     } catch (e: any) {
@@ -234,12 +234,12 @@ export function TareasComprasCard() {
                           {puedeOperar && (
                             <label className={`inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${url ? 'text-tinta-2 dark:text-slate-400 bg-white dark:bg-slate-900 border-linea dark:border-slate-800 hover:bg-slate-50' : 'text-white bg-teal-600 border-teal-600 hover:bg-teal-700'} ${subiendoArchivo === t.id ? 'opacity-60 pointer-events-none' : ''}`}>
                               {subiendoArchivo === t.id ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-                              {subiendoArchivo === t.id ? 'Subiendo…' : url ? 'Reemplazar archivo' : cfg.boton}
+                              {subiendoArchivo === t.id ? 'Subiendo…' : url ? 'Subir otro' : cfg.boton}
                               <input type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" className="sr-only" disabled={subiendoArchivo === t.id}
                                 onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; void subirArchivoTarea(t, f); }} />
                             </label>
                           )}
-                          {!url && <span className="text-xs text-tinta-2">Al subirlo, la tarea se da por hecha.</span>}
+                          <span className="text-xs text-tinta-2">{url ? 'También está en Entrega y cierre → Entrega y acta.' : 'Al subirlo, la tarea se da por hecha y el archivo queda en Entrega y cierre → Entrega y acta.'}</span>
                         </div>
                       );
                     })()}
