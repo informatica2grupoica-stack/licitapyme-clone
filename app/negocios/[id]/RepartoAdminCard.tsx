@@ -230,8 +230,13 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     window.addEventListener('compras-pagos-oc', recargar);
     return () => window.removeEventListener('compras-pagos-oc', recargar);
   }, [cargarPagos]);
+  // El proyecto de Obuma se vincula o cambia desde la cabecera (ProyectoObumaFila): se vuelve a leer aquí.
   useEffect(() => {
-    if (parte === 'oc') return;
+    const releer = () => { void cargar(); };
+    window.addEventListener('compras-proyecto-obuma', releer);
+    return () => window.removeEventListener('compras-proyecto-obuma', releer);
+  }, [cargar]);
+  useEffect(() => {
     fetchJsonReintento(`/api/compras/${negocioId}/proyecto-obuma`)
       .then((d: any) => setProyectos(d.success ? d.proyectos || [] : []))
       .catch(() => setProyectos([]));
@@ -491,7 +496,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // Con una OC ya hecha en Obuma que solo cubre parte de los productos, por defecto se marca lo que le falta (enOcObuma === false).
   const idsSel = (p: ProveedorOC): number[] => seleccion[p.proveedorNombre] ?? p.items.filter(it => it.aprobado !== false && it.estadoLinea !== 'RECHAZADA' && (compuertasOk || it.compraRapida) && !(p.ocRealObuma && p.items.some(x => x.enOcObuma === false) && it.enOcObuma !== false)).map(it => it.productoId);
   // ¿Se puede emitir esta orden? Con las dos compuertas, siempre; si no, solo si TODO lo marcado es compra rápida aprobada.
-  const puedeEmitirOC = (p: ProveedorOC) => compuertasOk || (idsSel(p).length > 0 && idsSel(p).every(id => p.items.find(it => it.productoId === id)?.compraRapida));
+  // Además hace falta el proyecto de Obuma vinculado (dueño, 30-nov-2026): así toda OC nace en su proyecto (el servidor también lo exige).
+  const proyectoOk = !!reparto.carpetaProyectoCreadaAt;
+  const puedeEmitirOC = (p: ProveedorOC) => proyectoOk && (compuertasOk || (idsSel(p).length > 0 && idsSel(p).every(id => p.items.find(it => it.productoId === id)?.compraRapida)));
   // Lo marcado que aún no tiene SKU de Obuma: no se puede emitir (el servidor también lo rechaza).
   const marcadosSinSku = (p: ProveedorOC) => p.items.filter(it => idsSel(p).includes(it.productoId) && !it.obumaProductoId && !it.obumaCodigoComercial);
   // ¿Lo marcado repite algo que la OC de Obuma ya trae? Si solo va lo que a esa OC le falta, no es duplicado.
@@ -509,10 +516,44 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     const act = prev[p.proveedorNombre] ?? idsSel(p);
     return { ...prev, [p.proveedorNombre]: act.includes(id) ? act.filter(x => x !== id) : [...act, id] };
   });
+  // Tarjeta «Primero el proyecto de Obuma»: se ve desde el principio (también antes de aprobar la compra) y encima de las órdenes.
+  const tarjetaProyecto = (
+    <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3" data-testid="proyecto-obuma-primero">
+      <p className="text-[13.5px] font-semibold text-amber-900">Primero el proyecto de Obuma</p>
+      <p className="text-[12.5px] text-amber-900/80 mt-0.5">
+        Toda compra de esta licitación va con su proyecto de Obuma (PR-…): así las órdenes, los gastos y las facturas quedan juntos desde el principio. Hasta vincularlo no se pueden emitir órdenes de compra.
+        Si todavía no existe, créalo en Obuma (desde aquí no se puede) y vuelve: la lista se actualiza sola.
+      </p>
+      {puedeOperar ? (
+        <div className="mt-2.5 flex items-center gap-2 flex-wrap">
+          <select value={proyectoElegido} onChange={e => setProyectoElegido(e.target.value)} data-testid="proyecto-obuma-select-primero"
+            className="min-w-0 w-full sm:w-[420px] text-xs border border-amber-300 rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-600 bg-white">
+            <option value="">{proyectos == null ? 'Cargando proyectos de Obuma…' : 'Elige el proyecto de Obuma…'}</option>
+            {(proyectos ?? []).some(x => x.sugerido) && (
+              <optgroup label="Mencionan esta licitación">
+                {(proyectos ?? []).filter(x => x.sugerido).map(x => <option key={x.folio} value={x.folio}>N° {x.folio} · {x.nombre}{x.cliente ? ` · ${x.cliente}` : ''}</option>)}
+              </optgroup>
+            )}
+            <optgroup label="Todos los proyectos">
+              {(proyectos ?? []).filter(x => !x.sugerido).map(x => <option key={x.folio} value={x.folio}>N° {x.folio} · {x.nombre}{x.estado ? ` · ${x.estado}` : ''}</option>)}
+            </optgroup>
+          </select>
+          <button type="button" onClick={vincularProyecto} disabled={!proyectoElegido || guardando === 'carpetaProyectoCreada'}
+            className="text-[12px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-40 px-3 py-1.5 rounded-lg">Vincular</button>
+          <a href="https://app.obuma.cl/obuma2.0/home.php" target="_blank" rel="noreferrer" className="text-[12px] font-medium text-teal-700 hover:text-teal-900">Crear el proyecto en Obuma ↗</a>
+        </div>
+      ) : (
+        <p className="mt-2 text-[12px] text-amber-900/80">Lo vincula quien lleva esta compra.</p>
+      )}
+    </div>
+  );
   if (!visible) return parte === 'oc'
-    ? <div className="text-[13px] text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 flex items-center gap-3 flex-wrap">
+    ? <div className="space-y-3">
+      {!proyectoOk && tarjetaProyecto}
+      <div className="text-[13px] text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 flex items-center gap-3 flex-wrap">
         <span className="flex-1 min-w-[220px]"><b className="text-zinc-800">Aún no se pueden emitir órdenes de compra.</b> Primero el jefe de ventas debe aprobar la compra y el margen.</span>
         <button type="button" onClick={() => irAFase('aprobacion')} className="text-[12.5px] font-semibold text-teal-700 hover:text-teal-900">Ir a Aprobación y SKU →</button>
+      </div>
       </div>
     : <div className="text-[13px] text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">
         <b className="text-zinc-800">Aún no hay nada que marcar.</b> El pago, la factura y la carpeta del proyecto aparecen cuando la compra está aprobada (después de «Aprobación y SKU»).
@@ -522,6 +563,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     <div className="space-y-3">
       {ocDocAbierta && <OrdenCompraVisor negocioId={negocioId} folio={ocDocAbierta} onCerrar={() => setOcDocAbierta(null)} />}
       {facturaAbierta && <FacturaVisor negocioId={negocioId} dteId={facturaAbierta} onCerrar={() => setFacturaAbierta(null)} />}
+      {parte !== 'hitos' && !proyectoOk && tarjetaProyecto}
       {parte === 'oc' && proveedoresOC.length === 0 && (
         <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">Todavía no hay una forma de comprar elegida: las órdenes de compra salen del escenario elegido en «Costeo y auditoría».</p>
       )}

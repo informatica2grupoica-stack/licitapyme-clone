@@ -19,7 +19,7 @@ interface Fila {
   obumaProveedor: string | null; obumaOc: string | null; obumaEstado: string | null; obumaSku: string | null;
   obumaUnit: number | null; obumaNeto: number | null; otroProveedor: boolean; ocPropia?: boolean;
 }
-interface PorOc { ocFolio: string; proveedor: string | null; estado: string | null; planNeto: number | null; obumaNeto: number; facturadoNeto: number; facturas: number; ocPropia?: boolean; respaldoInternoNeto?: number; din?: string[] }
+interface PorOc { ocFolio: string; proveedor: string | null; estado: string | null; planNeto: number | null; obumaNeto: number; facturadoNeto: number; facturas: number; ocPropia?: boolean; respaldoInternoNeto?: number; internoNeto?: number; internoFacturadoNeto?: number; internoFacturaFolio?: string | null; cubiertaPorInterna?: { ocFolio: string; facturaFolio: string | null }; din?: string[] }
 interface CuadreLado { obumaCantidad: number; obumaTotal: number; licitankCantidad: number; licitankTotal: number; diferencias: { concepto: string; monto: number; gastoPropio?: { descripcion: string; categoria: string } }[]; sinExplicar: number }
 interface Resumen {
   cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; cuadra: boolean } | null;
@@ -336,13 +336,20 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
             <tbody className="text-tinta-2 dark:text-slate-300">
               {r.porOc.map(o => (
                 <tr key={o.ocFolio} className={`${TR} align-middle`}>
-                  <td className="px-3 py-2 tabular-nums whitespace-nowrap">OC {o.ocFolio}{o.ocPropia && <span className="block text-[11px] text-tinta-3 whitespace-normal max-w-[220px]">propia (Licitank){o.respaldoInternoNeto ? ` · respaldo interno, ${fmt(o.respaldoInternoNeto)} no suma (ya está en las OC de Obuma)` : ""}</span>}</td>
+                  <td className="px-3 py-2 tabular-nums whitespace-nowrap">OC {o.ocFolio}{o.ocPropia && <span className="block text-[11px] text-tinta-3 whitespace-normal max-w-[220px]">propia (Licitank){o.respaldoInternoNeto ? ` · el costo ya está en la OC de Obuma del mismo producto, por eso no suma` : ""}</span>}</td>
                   <td className="px-3 py-2 font-semibold text-tinta dark:text-slate-100">{o.proveedor || '—'}</td>
                   <td className="px-3 py-2 whitespace-nowrap"><Estado color={colorEstadoOc(o.estado)}>{estadoLegible(o.estado)}</Estado></td>
                   <td className="px-3 py-2 text-right tabular-nums">{fmt(o.planNeto)}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{fmt(o.obumaNeto)}</td>
                   <td className="px-3 py-2 text-right tabular-nums">
-                    {o.facturas ? <span className="font-semibold text-tinta dark:text-slate-100">{fmt(o.facturadoNeto)}</span>
+                    {o.respaldoInternoNeto && o.internoNeto != null
+                      ? <>{fmt(o.internoNeto)}<span className="block text-[11px] text-tinta-3">interna del grupo, no suma</span></>
+                      : fmt(o.obumaNeto)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {o.respaldoInternoNeto && o.internoFacturadoNeto != null
+                      ? <>{fmt(o.internoFacturadoNeto)}<span className="block text-[11px] text-tinta-3">{o.internoFacturaFolio ? `factura N° ${o.internoFacturaFolio} · ` : ''}no suma</span></>
+                      : o.cubiertaPorInterna ? <span className="text-tinta-2 font-medium" title="Esta compra la hizo Inversiones Claro; Comercial MP la recibió con la OC interna y su factura">factura interna{o.cubiertaPorInterna.facturaFolio ? ` N° ${o.cubiertaPorInterna.facturaFolio}` : ''} ({o.cubiertaPorInterna.ocFolio})</span>
+                      : o.facturas ? <span className="font-semibold text-tinta dark:text-slate-100">{fmt(o.facturadoNeto)}</span>
                       : o.din?.length ? <span className="text-tinta-2 font-medium" title="Importación: la OC se cierra con la declaración de ingreso (DIN), no con una factura de compra">DIN N° {o.din.join(', ')}</span>
                       : <span className="text-alerta font-medium">{/facturad/i.test(o.estado || '') ? 'falta traer la factura' : 'sin factura'}</span>}
                   </td>

@@ -167,7 +167,14 @@ export async function tablaAprobacion(negocioId: number): Promise<TablaAprobacio
   }
 
   const sum = (f: (l: LineaAprobacion) => number | null) => lineas.reduce((s, l) => s + (f(l) || 0), 0);
-  const venta = sum(l => l.ventaTotal);
+  let venta = sum(l => l.ventaTotal);
+  // Sin costeo digital las líneas no traen precio de venta: lo que paga el cliente es el neto de su OC de Mercado Público
+  // (4152-22-LE26 mostraba «El cliente paga $0» y margen «—», 30-nov-2026).
+  if (venta === 0) {
+    const ventaOc = await (pool.query(`SELECT oc_total_neto FROM compras_asignacion WHERE negocio_id = ? LIMIT 1`, [negocioId]) as any)
+      .then(([r]: any) => Number(r[0]?.oc_total_neto) || 0).catch(() => 0);
+    if (ventaOc > 0) venta = ventaOc;
+  }
   const compra = sum(l => l.compraTotal);
   const costeadoTodo = sum(l => l.costeadoTotal);
   const costoTotalEsc = escenario ? Number(escenario.costo_total) : null;

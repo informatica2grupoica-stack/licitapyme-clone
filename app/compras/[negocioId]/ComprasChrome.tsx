@@ -12,6 +12,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useToast } from '@/app/components/ui/toast';
 import { ModalElegirEncargado } from './ModalElegirEncargado';
+import { ProyectoObumaFila } from './ProyectoObumaFila';
 import { EstadoCompraControl, ModalPasarEnProceso } from '../EstadoCompraControl';
 import { ChipFacturada } from '../ChipFacturada';
 import { Banner } from '@/app/components/ui/Banner';
@@ -389,6 +390,9 @@ export function ComprasChrome({ negocioId }: { negocioId: number }) {
           <Calculator size={14} /> Ver costeo
         </button>
       </div>
+
+      {/* Proyecto de Obuma de la licitación (dueño, 30-nov-2026): a la vista arriba, con alerta al cambiarlo. */}
+      <ProyectoObumaFila negocioId={negocioId} puedeOperar={puedeOperar || esAdministracion} />
 
       {/* Encargado: chico, una sola línea (pedido explícito, 17-sep-2026: "en encargado debe ser
           pequeño") — ahora es la fila de abajo de la tarjeta de cabecera. */}

@@ -26,7 +26,7 @@ async function acceso(request: NextRequest, negocioId: string) {
   if (!asignacion) return { error: NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 }) };
   if (!(await puedeOperarReparto(userId, request.headers.get('x-user-rol'), asignacion.asignadoA, asignacion.coencargados)))
     return { error: NextResponse.json({ error: 'Sin acceso.' }, { status: 403 }) };
-  if (!(await negocioEsDeClaro(id))) return { error: NextResponse.json({ error: 'Las guías de despacho solo están disponibles para Inversiones Claro.' }, { status: 403 }) };
+  if (!(await negocioEsDeClaro(id))) return { error: NextResponse.json({ error: 'Las guías de despacho solo están disponibles para Inversiones Claro y Comercial MP.' }, { status: 403 }) };
   return { id, userId };
 }
 

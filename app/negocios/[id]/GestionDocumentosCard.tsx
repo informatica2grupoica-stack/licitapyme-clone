@@ -129,8 +129,8 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
 
   return (
     <div className="space-y-4">
-      {/* Guías de despacho: solo Inversiones Claro (RUT 76.902.659-2), la única empresa con Obuma. La ruta también lo exige. */}
-      {ctx?.rutEmpresa.replace(/[^0-9kK]/g, '') === '769026592' && <GuiaDespachoObumaCard negocioId={negocioId} />}
+      {/* Guías de despacho: Inversiones Claro y Comercial MP (la cuenta de Obuma es la de Claro). La ruta también lo exige. */}
+      {['769026592', '783881756'].includes(ctx?.rutEmpresa.replace(/[^0-9kK]/g, '') ?? '') && <GuiaDespachoObumaCard negocioId={negocioId} />}
       <div className="flex flex-wrap items-center gap-2">
         {plantillas.map(p => (
           <span key={p.id} className="inline-flex items-stretch rounded-lg overflow-hidden bg-teal-600">

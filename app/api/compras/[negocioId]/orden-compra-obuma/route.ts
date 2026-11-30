@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { proveedoresParaOrdenCompra, crearOrdenCompraParaProveedor, marcarCompradosConOc } from '@/app/lib/compras-oc-obuma';
 import { revisarMargenAprobado } from '@/app/lib/compras-aprobaciones';
+import { obtenerReparto } from '@/app/lib/compras-reparto';
 import { puedeOperarCompras } from '@/app/api/compras/[negocioId]/route';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { sincronizarComprasObuma } from '@/app/lib/obuma-compras';
@@ -95,6 +96,10 @@ async function __POST(request: NextRequest, { params }: Params) {
 
     if (asignacion.precompra)
       return NextResponse.json({ error: 'Esto es una pre-compra: aún no hay adjudicación firme, así que no se pueden emitir órdenes de compra a proveedores.' }, { status: 409 });
+
+    // Toda OC nace en su proyecto de Obuma (dueño, 30-nov-2026): sin el proyecto vinculado no se emite.
+    if (!(await obtenerReparto(id)).carpetaProyectoCreadaAt)
+      return NextResponse.json({ error: 'Primero vincula el proyecto de Obuma de esta licitación. Si todavía no existe, créalo en Obuma y vuelve.' }, { status: 409 });
 
     const body = await request.json();
     const proveedorNombre = String(body.proveedorNombre || '').trim();

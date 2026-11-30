@@ -421,6 +421,12 @@ export async function resolverAprobacion(
     await notificarEncargadosCompras(negocioId, `COMPRAS_APROB_${tipo}_APROBADA`,
       `${actorNombre || 'El jefe de ventas'} aprobó ${que}.${comentario?.trim() ? ` Comentario: ${comentario.trim()}` : ''} Puedes seguir con el siguiente paso.`, actor,
       { resultado: 'APROBADA', que, comentario: comentario?.trim() || null });
+    // Sin el proyecto de Obuma vinculado no se pueden emitir órdenes de compra (dueño, 30-nov-2026): se avisa apenas se aprueba.
+    const { obtenerReparto } = await import('@/app/lib/compras-reparto');
+    if (!(await obtenerReparto(negocioId).catch(() => null))?.carpetaProyectoCreadaAt)
+      await notificarEncargadosCompras(negocioId, 'COMPRAS_FALTA_PROYECTO_OBUMA',
+        'Falta vincular el proyecto de Obuma de esta licitación: sin él no se pueden emitir las órdenes de compra. Si todavía no existe, créalo en Obuma y vincúlalo en «Compra y logística».',
+        actor, undefined, `/compras/${negocioId}?fase=compra`);
   }
 }
 

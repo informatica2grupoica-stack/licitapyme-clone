@@ -35,6 +35,10 @@ export interface FilaPorOc {
   ocPropia?: boolean;
   /** OC interna a una empresa del grupo: neto que es solo respaldo (los productos ya tienen OC externa) y no suma. */
   respaldoInternoNeto?: number;
+  /** Solo para mostrar: neto y factura reales de esa OC interna (obumaNeto y facturadoNeto ya descuentan el respaldo y es lo que suma). */
+  internoNeto?: number; internoFacturadoNeto?: number; internoFacturaFolio?: string | null;
+  /** OC externa (ej. NINGBO) cuyo producto ya está respaldado por una OC interna del grupo con factura: no se pide factura aparte. */
+  cubiertaPorInterna?: { ocFolio: string; facturaFolio: string | null };
   /** N° de DIN (declaración de ingreso, importación) enlazada a la OC: no es factura. */
   din?: string[];
 }
@@ -167,8 +171,19 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
     porOc.push({
       ocFolio: o.folio, proveedor: o.proveedor.nombre, estado: o.estado, planNeto: null, obumaNeto: r0(o.neto - resp),
       facturadoNeto: o.neto > 0 ? r0(facNeto * (1 - resp / o.neto)) : facNeto, facturas: o.factura ? 1 : 0, ocPropia: true,
-      ...(resp > 0 ? { respaldoInternoNeto: resp } : {}),
+      ...(resp > 0 ? { respaldoInternoNeto: resp, internoNeto: r0(o.neto), internoFacturadoNeto: facNeto, internoFacturaFolio: o.factura?.folio ?? null } : {}),
     });
+  }
+  // Productos cuya compra pasó por una OC interna del grupo (Comercial MP → Claro): el proveedor de la OC externa es el de Claro, no un cambio
+  // de proveedor, y su factura es la interna (4152-22-LE26, 30-nov-2026).
+  const cubiertos = new Map<number, { ocFolio: string; facturaFolio: string | null }>();
+  for (const o of propias) if ((respaldo.get(o.folio) ?? 0) > 0 && o.factura)
+    for (const it of o.items) if (it.productoId != null && parDe.has(it.productoId)) cubiertos.set(it.productoId, { ocFolio: o.folio, facturaFolio: o.factura.folio });
+  for (const f of filas) if (cubiertos.has(f.productoId)) f.otroProveedor = false;
+  for (const p of emp.pares) {
+    const c = cubiertos.get(p.item.productoId);
+    const fila = c && porOc.find(x => !x.ocPropia && x.ocFolio === (p.oc.folio || p.oc.compraOcId));
+    if (fila && c) fila.cubiertaPorInterna = c;
   }
 
   // Notas de crédito/débito del proyecto de Obuma: una factura anulada o corregida no puede seguir contando entera como «facturado».
@@ -227,12 +242,15 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
   const otro = filas.filter(f => f.otroProveedor);
   if (otro.length) avisos.push(`${otro.length} producto(s) se compraron a un proveedor distinto al de la cotización elegida: ${otro.map(f => `${f.producto} (cotización ${f.planProveedor}, Obuma ${f.obumaProveedor})`).join('; ')}.`);
   // Una OC en $0 (p. ej. la garantía de seriedad de FINFAST) no es una compra: no necesita factura.
-  const sinFactura = porOc.filter(o => o.facturas === 0 && o.obumaNeto > 0 && !o.din?.length);
+  const sinFactura = porOc.filter(o => o.facturas === 0 && o.obumaNeto > 0 && !o.din?.length && !o.cubiertaPorInterna);
   const anuladas = porOc.filter(o => o.notas?.length && o.obumaNeto > 0 && Math.abs(o.facturadoNeto) <= 2);
   if (anuladas.length) avisos.push(`${anuladas.length} OC con la factura anulada por nota de crédito y sin factura nueva: ${anuladas.map(o => `OC ${o.ocFolio} ${o.proveedor || ''}`).join('; ')}.`);
   if (sinFactura.length) avisos.push(`${sinFactura.length} OC sin factura todavía: ${sinFactura.map(o => `OC ${o.ocFolio} ${o.proveedor || ''} (${o.estado || '—'})`).join('; ')}.`);
   if (gastos.facturas.descartadas.length) avisos.push(`${gastos.facturas.descartadas.length} factura(s) no se suman por estar mal enlazadas o duplicadas en Obuma (ver el recuadro de arriba).`);
-  if (costeoTot > 0 && costoReal > costeoTot) avisos.push(`Lo comprado (${clp(costoReal)} entre OC de Obuma y gastos extra) supera lo costeado (${clp(costeoTot)}).`);
+  // Si solo algunos productos tienen costeo, se compara solo lo comprado de esos (el costeo no incluye fletes ni extras de otras líneas).
+  const todosConCosteo = filas.length > 0 && filas.every(f => f.costeoNeto != null);
+  const compradoComparable = todosConCosteo ? costoReal : sum(filas.filter(f => f.costeoNeto != null).map(f => f.obumaNeto));
+  if (costeoTot > 0 && compradoComparable > costeoTot) avisos.push(`Lo comprado (${clp(compradoComparable)}${todosConCosteo ? ' entre OC de Obuma y gastos extra' : ' de los productos costeados'}) supera lo costeado (${clp(costeoTot)}).`);
   const garantiasManuales = gastosExtra.filter(g => g.origen === 'licitank' && /garant[ií]a|boleta|p[oó]liza/i.test(`${g.categoria} ${g.descripcion}`));
   if (garantiasManuales.length && ocGarantia.length) avisos.push('La garantía aparece dos veces: una OC en Obuma y un gasto cargado a mano. Deja solo una para no contarla doble.');
   if (gastosExtra.some(g => /flete|transporte|despacho/i.test(`${g.categoria} ${g.descripcion}`)) && lineasSinPlan.some(l => /transporte|flete|despacho/i.test(l.producto)))

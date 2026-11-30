@@ -110,14 +110,25 @@ export function ocPerdioLaLicitacion(
   return !String(c.compra_oc_referencia || '').trim() && !mencionaCodigo(c.compra_oc_observacion || '', codigo) && codigoDelCentro !== codigo;
 }
 
+/** ¿Le cambiaron el proyecto en Obuma? (OC 4020: de PR-183 a PR-171 con la referencia ya escrita). La referencia ni la observación nombran la
+ *  licitación, el centro de costo ya no es el que se guardó y ahora es el de OTRO proyecto real que tampoco es el de esta licitación. */
+export function ocCambioDeProyecto(
+  c: Pick<ObumaCompraOc, 'compra_oc_referencia' | 'compra_oc_observacion' | 'compra_oc_centro_costo'>, codigo: string, codigoDelCentro: string | null,
+  centroGuardado: string | null, centrosConProyecto: Set<string>,
+): boolean {
+  if (mencionaCodigo(c.compra_oc_referencia || '', codigo) || mencionaCodigo(c.compra_oc_observacion || '', codigo) || codigoDelCentro === codigo) return false;
+  const centro = String(c.compra_oc_centro_costo ?? '').trim();
+  return !!centro && !!centroGuardado && centro !== centroGuardado && centrosConProyecto.has(centro);
+}
+
 /** Desenlaza las OC guardadas que Obuma ya no relaciona con su licitación (OC 3811, 4152-22-LE26: se enlazó por la referencia, se la
  *  quitaron y seguía sumando al costo). No toca las que emitió Licitank. La fila se conserva: si vuelve el código, se enlaza de nuevo.
  *  `leidas` = cabeceras de esta corrida; con `pedirFaltantes` (botón del negocio) las que no vinieron se consultan una por una. */
 async function desenlazarOcSinCodigo(
-  codigos: string[], leidas: Map<string, ObumaCompraOc>, centroACodigo: Map<string, string>, pedirFaltantes: boolean,
+  codigos: string[], leidas: Map<string, ObumaCompraOc>, centroACodigo: Map<string, string>, pedirFaltantes: boolean, centrosConProyecto: Set<string>,
 ): Promise<string[]> {
   const [rows] = await pool.query(
-    `SELECT c.compra_oc_id, c.folio, c.licitacion_codigo FROM obuma_compras c
+    `SELECT c.compra_oc_id, c.folio, c.licitacion_codigo, c.raw_json FROM obuma_compras c
       WHERE c.licitacion_codigo IN (?)
         AND NOT EXISTS (SELECT 1 FROM compras_orden_compra_obuma o JOIN compras_asignacion a ON a.negocio_id = o.negocio_id
                          WHERE o.obuma_compra_oc_id = c.compra_oc_id AND a.licitacion_codigo = c.licitacion_codigo)`,
@@ -129,7 +140,11 @@ async function desenlazarOcSinCodigo(
       c = await compraOcPorId(r.compra_oc_id).catch(() => null);
       await dormir(PAUSA_MS);
     }
-    if (!c || !ocPerdioLaLicitacion(c, r.licitacion_codigo, centroACodigo.get(String(c.compra_oc_centro_costo)) ?? null)) continue;
+    if (!c) continue;
+    const codigoDelCentro = centroACodigo.get(String(c.compra_oc_centro_costo)) ?? null;
+    let centroGuardado: string | null = null;
+    try { centroGuardado = String(JSON.parse(String(r.raw_json)).compra_oc_centro_costo ?? '').trim() || null; } catch { /* sin foto vieja: no se compara */ }
+    if (!ocPerdioLaLicitacion(c, r.licitacion_codigo, codigoDelCentro) && !ocCambioDeProyecto(c, r.licitacion_codigo, codigoDelCentro, centroGuardado, centrosConProyecto)) continue;
     await pool.query(
       `UPDATE obuma_compras SET licitacion_codigo = NULL, empresa_id = NULL, referencia = NULL, raw_json = ? WHERE compra_oc_id = ?`,
       [JSON.stringify(c), r.compra_oc_id]);
@@ -209,6 +224,7 @@ export async function sincronizarComprasObuma(
   // la OC sí queda en el centro de costo del Proyecto, y el Proyecto lleva el código en su Referencia.
   // centro de costo → código de licitación. Si falla, el cruce sigue solo por referencia, como antes.
   const centroACodigo = new Map<string, string>();
+  const centrosConProyecto = new Set<string>();   // centros de costo que pertenecen a un Proyecto real de Obuma
   let hayCentros = false;   // sin este cruce no se desenlaza nada: una OC podría pertenecer solo por su centro de costo
   try {
     const [{ datos: proyectos }, centros] = await Promise.all([proyectosExtCompleto(), centrosDeCostoCompleto()]);
@@ -218,6 +234,7 @@ export async function sincronizarComprasObuma(
       for (const ce of centros) if (ce.relProyectoId === p.proyecto_id) centroACodigo.set(ce.id, cod);
     }
     hayCentros = proyectos.length > 0 && centros.length > 0;
+    for (const ce of centros) if (ce.relProyectoId) centrosConProyecto.add(ce.id);
   } catch (err) {
     console.warn('[obuma-compras] cruce por centro de costo no disponible:', String(err).slice(0, 150));
   }
@@ -252,7 +269,7 @@ export async function sincronizarComprasObuma(
   if (hayCentros) {
     const alcance = soloCodigo ? codigos.filter(c => (Array.isArray(soloCodigo) ? soloCodigo : [soloCodigo]).includes(c)) : codigos;
     if (alcance.length) {
-      try { resumen.codigos.push(...await desenlazarOcSinCodigo(alcance, leidas, centroACodigo, !!soloCodigo)); }
+      try { resumen.codigos.push(...await desenlazarOcSinCodigo(alcance, leidas, centroACodigo, !!soloCodigo, centrosConProyecto)); }
       catch (err) { console.warn('[obuma-compras] no se pudieron revisar las OC ya enlazadas:', String(err).slice(0, 150)); }
     }
   }

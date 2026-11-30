@@ -491,11 +491,12 @@ async function guiasPropiasDelNegocio(negocioId: number) {
   }).filter(g => g.delProyecto || g.esVenta);
 }
 
-// Obuma de Grupo ICA funciona solo con Inversiones Claro (dueño, 13-nov-2026): las guías se ofrecen únicamente en sus negocios.
-const RUT_CLARO = '769026592';
+// La cuenta de Obuma de Grupo ICA es la de Inversiones Claro; sus guías se ofrecen en los negocios de Inversiones Claro y, desde el 30-nov-2026 (dueño), también de Comercial MP: ya se emiten ahí (negocio 256, guía 1923).
+export const RUTS_CON_GUIAS_OBUMA = ['769026592', '783881756'];   // Inversiones Claro, Comercial MP
 export async function negocioEsDeClaro(negocioId: number): Promise<boolean> {
   const [rows] = await pool.query(`SELECT e.rut FROM negocios n JOIN empresas e ON e.id = n.empresa_id WHERE n.id = ? LIMIT 1`, [negocioId]) as any;
-  return String((rows as any[])[0]?.rut || '').replace(/[^0-9kK]/g, '').toUpperCase() === RUT_CLARO;
+  const rut = String((rows as any[])[0]?.rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+  return RUTS_CON_GUIAS_OBUMA.includes(rut);
 }
 
 /** OC del negocio con folio de Obuma (las que sirven de base para una guía). */
