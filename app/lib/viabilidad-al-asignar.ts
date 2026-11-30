@@ -19,6 +19,8 @@ import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { procesarLicitacionCompleta } from '@/app/lib/pipeline-licitacion';
 import { ahoraChileSQL } from '@/app/lib/tz';
+import { colaEnPausaPorSaldo } from '@/app/lib/ia-saldo';
+import { conTurno } from '@/app/lib/viabilidad-turnos';
 
 /** Kill-switch: VIABILIDAD_AL_ASIGNAR=false apaga este camino (el cron sigue funcionando igual). */
 function habilitado(): boolean {
@@ -137,7 +139,13 @@ async function vaciarCola(): Promise<void> {
   corriendo = true;
   try {
     while (cola.length) {
-      const { codigo, descargar } = cola.shift()!;
+      // Sin saldo de IA no se gasta ningún intento: la cola espera y vuelve a probar sola.
+      if (colaEnPausaPorSaldo()) {
+        console.warn(`[viabilidad-al-asignar] IA sin saldo: ${cola.length} en cola esperando.`);
+        while (colaEnPausaPorSaldo()) await new Promise(r => setTimeout(r, 60_000));
+      }
+      const item = cola.shift()!;
+      const { codigo, descargar } = item;
       // Lo que viene del puente lo decidió el asesor: el prefiltro no lo puede bloquear.
       const ignorarPrefiltro = !!descargar;
       // Se re-chequea acá y no solo al encolar: entre que entró a la cola y le llegó el turno,
@@ -168,10 +176,10 @@ async function vaciarCola(): Promise<void> {
       const t0 = Date.now();
       console.log(`[viabilidad-al-asignar] ${codigo}: analizando… (${cola.length} en cola)`);
       try {
-        const r = await Promise.race([
+        const r = await conTurno(codigo, 1, () => Promise.race([
           procesarLicitacionCompleta(codigo, { ignorarPrefiltro }),
           new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`tope de ${Math.round(TOPE_MS / 60_000)} min`)), TOPE_MS)),
-        ]);
+        ]));
         const segs = ((Date.now() - t0) / 1000).toFixed(1);
         if (r?.ok) {
           console.log(`[viabilidad-al-asignar] ${codigo}: listo en ${segs}s.`);
@@ -179,6 +187,7 @@ async function vaciarCola(): Promise<void> {
           if (descargar) await persistirResultado(codigo, { ok: true });
         } else {
           const motivo = r?.error ?? 'motivo desconocido';
+          if (colaEnPausaPorSaldo()) { cola.unshift(item); continue; } // se repite cuando haya saldo
           console.warn(`[viabilidad-al-asignar] ${codigo}: sin informe tras ${segs}s — ${motivo} (queda para reintento).`);
           if (descargar) await persistirResultado(codigo, { ok: false, error: motivo, terminal: /EXCLUIDA/i.test(motivo) });
         }

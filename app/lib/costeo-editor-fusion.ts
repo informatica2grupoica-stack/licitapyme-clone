@@ -289,7 +289,13 @@ export function fusionarConViabilidad(
   for (const gNuevo of nuevo.grupos) {
     for (const f of gNuevo.filas) {
       if (f.lineaReal != null && lineasExcluidas.has(f.lineaReal)) continue;
-      if (!f.detalle?.trim() || yaEstan.has(f) || buscarMismoProducto(existentes, f.detalle)) continue;
+      const enSuLinea = (x: FilaEditorCosteo) => x.lineaReal === f.lineaReal;
+      // …y solo si a esa línea le faltan filas: con las mismas o más, la que «falta» es una renombrada a mano (2827-102).
+      const enVariasLineas = organizadoPorLinea && f.lineaReal != null && existentes.filter(enSuLinea).length < frescas.filter(enSuLinea).length
+        && new Set(frescas.filter(x => mismoProducto(x.detalle, f.detalle)).map(x => x.lineaReal ?? null)).size > 1;
+      // El mismo nombre en dos líneas del documento son dos filas: ahí solo cuenta lo que ya está en SU línea.
+      const contra = enVariasLineas ? existentes.filter(e => e.lineaReal == null || e.lineaReal === f.lineaReal) : existentes;
+      if (!f.detalle?.trim() || yaEstan.has(f) || buscarMismoProducto(contra, f.detalle)) continue;
 
       let destino = (f.lineaReal != null ? porLinea.get(f.lineaReal) : undefined) ?? porNombre.get(gNuevo.nombre);
       if (!destino) {
@@ -373,6 +379,17 @@ export function filasQueViabilidadYaNoTrae(
   const posicion = new Map(candidatas.map((f, i) => [f.id, i]));
   quitables.sort((a, b) => posicion.get(a.id)! - posicion.get(b.id)!);
   return { quitables, trabajadas };
+}
+
+/**
+ * ¿La licitación pasó de «una sola hoja» a «por línea» y nadie ha trabajado el costeo? Entonces se arma de nuevo desde
+ * el análisis: mezclar la hoja vieja con las nuevas dejaba filas repetidas y faltantes (324-57-LP26: 13 filas de 27).
+ * Con cualquier precio, link, SKU, recargo propio, hoja apagada, fila a mano o de Compras, NO se rearma.
+ */
+export function sePuedeRearmarPorLinea(actual: EstadoCosteoEditor, nuevo: EstadoCosteoEditor): boolean {
+  if (actual.modalidad !== 'suma_alzada' || nuevo.modalidad !== 'por_linea') return false;
+  return actual.grupos.every(g => g.ofertamos !== false && g.margenVenta == null && g.filas.every(f =>
+    !f.esCostoAdicional && !f.agregadoPorCompras && !filaTrabajada(f) && (f.lineaReal != null || !f.detalle?.trim())));
 }
 
 /** Saca del costeo las filas que filasQueViabilidadYaNoTrae da por quitables (sin precio, link, SKU,

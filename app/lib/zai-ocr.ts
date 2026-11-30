@@ -21,6 +21,7 @@
 // ABSOLUTA para que el chat y las citas puedan referenciar la página, igual que hacía el
 // OCR anterior.
 
+import { cortadaPorSaldo, marcarSinSaldo } from './ia-saldo';
 import { registrarUsoIA } from '@/app/lib/ia-uso';
 
 const ZAI_URL   = 'https://api.z.ai/api/paas/v4/layout_parsing';
@@ -182,10 +183,9 @@ export function esTextoBasuraOCR(texto: string): boolean {
 // Z.AI devuelve HTTP 429 con { code: 1113, "Insufficient balance ... recharge" } cuando
 // la cuenta NO tiene saldo. Eso es PERMANENTE, no transitorio: reintentarlo (4× por ventana
 // × N ventanas) desperdicia minutos. Al primer 1113 marcamos GLM-OCR como agotado para ESTE
-// proceso → las llamadas siguientes saltan GLM y caen directo al respaldo (Gemini). Se
-// resetea al reiniciar el server (p.ej. tras recargar saldo en Z.AI).
-let glmOcrSinSaldo = false;
-export function glmOcrDisponible(): boolean { return !glmOcrSinSaldo; }
+// unos minutos → las llamadas siguientes saltan GLM y caen al respaldo. El corte caduca
+// solo (ver ia-saldo.ts): al recargar saldo no hay que reiniciar nada.
+export function glmOcrDisponible(): boolean { return !cortadaPorSaldo('ocr'); }
 
 // ¿El cuerpo del error indica saldo agotado / recarga necesaria? (permanente)
 function esSaldoAgotado(body: string): boolean {
@@ -209,7 +209,7 @@ async function glmLayoutParsing(
   const apiKey = process.env.ZAI_API_KEY;
   if (!apiKey) throw new Error('ZAI_API_KEY no configurada para OCR (GLM-OCR)');
   // Circuit breaker: si ya sabemos que la cuenta no tiene saldo, no golpeamos GLM-OCR.
-  if (glmOcrSinSaldo) throw new Error('GLM-OCR sin saldo (circuit breaker) → respaldo');
+  if (cortadaPorSaldo('ocr')) throw new Error('GLM-OCR sin saldo (circuit breaker) → respaldo');
 
   // BUG REAL (2981-214-LE26, 19-ago-2026): el nombre del archivo trae acentos —"Resolex N° 608
   // Aprobación de Bases.pdf", lo más normal del mundo en Chile— y la URL viajaba con la "ó"
@@ -268,10 +268,8 @@ async function glmLayoutParsing(
     ultimoErr = `${res.status}: ${errBody.slice(0, 200)}`;
     // SALDO AGOTADO (1113): permanente → activar circuit breaker y fallar YA (respaldo Gemini).
     if (esSaldoAgotado(errBody)) {
-      if (!glmOcrSinSaldo) {
-        glmOcrSinSaldo = true;
-        console.warn('[glm-ocr] ⛔ Z.AI SIN SALDO (code 1113) → circuit breaker ON: se usará el respaldo (Gemini) el resto de la sesión. Recarga en https://z.ai para reactivar GLM-OCR.');
-      }
+      if (!cortadaPorSaldo('ocr')) console.warn('[glm-ocr] ⛔ Z.AI SIN SALDO (code 1113): se usa el respaldo y en 5 minutos se vuelve a probar. Recarga en https://z.ai.');
+      marcarSinSaldo('ocr');
       throw new Error(`GLM-OCR sin saldo (1113): ${errBody.slice(0, 120)}`);
     }
     // Transitorios → reintentar con backoff: 429/503, 5xx de red, o cuerpo que pide reintentar
@@ -375,7 +373,7 @@ export async function extraerTextoPdfPorUrlConGlmOcr(
   offsetAbsoluto = 0,
 ): Promise<string> {
   // Circuit breaker: cuenta sin saldo → ni lo intentamos, el llamador cae a Gemini.
-  if (glmOcrSinSaldo) return '';
+  if (cortadaPorSaldo('ocr')) return '';
 
   // Sin conteo confiable → una sola llamada al documento completo (GLM tolera ≤100 págs).
   if (!totalPaginas || totalPaginas < 1) {
@@ -432,7 +430,7 @@ export async function extraerTextoPdfPorUrlConGlmOcr(
   // que ya se despejaron. Serial para no volver a saturar. Sin esto, un fallo pasajero
   // borraba 8 páginas en silencio (p.ej. el bloque con el presupuesto).
   let fallidas = ventanas.map((_, i) => i).filter(i => !estado[i].ok);
-  if (fallidas.length && !glmOcrSinSaldo) {
+  if (fallidas.length && !cortadaPorSaldo('ocr')) {
     console.warn(`[glm-ocr] reintentando ${fallidas.length} ventana(s) fallida(s) en serie...`);
     await correr(fallidas, 1);
   }
@@ -444,7 +442,7 @@ export async function extraerTextoPdfPorUrlConGlmOcr(
   // fallo. Esta pasada automatiza esa espera dentro de la misma corrida en vez de depender de
   // que alguien vuelva a lanzar el análisis a mano. Solo corre si de verdad quedaron huecos.
   fallidas = ventanas.map((_, i) => i).filter(i => !estado[i].ok);
-  if (fallidas.length && !glmOcrSinSaldo) {
+  if (fallidas.length && !cortadaPorSaldo('ocr')) {
     const esperaMs = Math.max(1000, Number(process.env.GLM_OCR_ESPERA_3RA_PASADA_MS) || 45_000);
     console.warn(`[glm-ocr] ${fallidas.length} ventana(s) siguen sin OCR tras 2 pasadas — esperando ${Math.round(esperaMs / 1000)}s y reintentando una 3ª vez...`);
     await sleep(esperaMs);

@@ -93,7 +93,7 @@ docker compose build
 # interrumpió»: 3712-74-LP26, dos veces el 2026-10-27). Se espera a que terminen, hasta 15 min.
 # FORZAR=1 bash deploy.sh reinicia sin esperar.
 analisis_en_curso() {
-  docker exec licitapyme-db sh -c 'mysql -N -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT GROUP_CONCAT(licitacion_codigo) FROM viabilidad_jobs WHERE estado = '"'"'procesando'"'"' AND TIMESTAMPDIFF(SECOND, actualizado_at, UTC_TIMESTAMP()) < 150"' 2>/dev/null | grep -v '^NULL$' || true
+  docker exec licitapyme-db sh -c 'mysql -N -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" "$MYSQL_DATABASE" -e "SELECT GROUP_CONCAT(c) FROM (SELECT licitacion_codigo AS c FROM viabilidad_jobs WHERE estado = '"'"'procesando'"'"' AND TIMESTAMPDIFF(SECOND, actualizado_at, UTC_TIMESTAMP()) < 150 UNION ALL SELECT licitacion_codigo FROM cliente_viabilidad_jobs WHERE estado = '"'"'procesando'"'"' AND TIMESTAMPDIFF(SECOND, actualizado_at, UTC_TIMESTAMP()) < 150) t"' 2>/dev/null | grep -v '^NULL$' || true
 }
 if [ "${FORZAR:-0}" != "1" ]; then
   for i in $(seq 1 90); do

@@ -8,7 +8,7 @@ import { decidirLineasGanadas, TOLERANCIA_GANADAS, type DecisionGanadas, type Li
 
 const filasDeVenta = (estado: EstadoCosteoEditor): VentaDeFila[] => lineasDelCosteo(estado)
   .filter(l => l.ofertamos && !l.esGastoExtra)
-  .map(l => ({ linea: l.lineaReal, venta: (l.cantidad ?? 0) * (l.precioVentaUnitario ?? 0) }));
+  .map(l => ({ linea: l.lineaReal, venta: (l.cantidad ?? 0) * (l.precioVentaUnitario ?? 0), cantidad: l.cantidad, detalle: l.detalle }));
 
 /** Respuestas guardadas por negocio. Sin la tabla (nadie ha respondido todavía) devuelve vacío. */
 export async function lineasManuales(ids: number[]): Promise<Map<number, number[]>> {
@@ -34,13 +34,15 @@ export async function guardarLineasGanadas(negocioId: number, lineas: number[] |
 /** Decisión de un negocio. null = no aplica (costeo sin venta) o no se pudo leer: la venta queda como estaba. */
 export async function ganadasDeNegocio(e: {
   codigo: string; clienteId: number; estado: EstadoCosteoEditor; ocNeto: number | null; manual: number[] | null;
+  /** Leer el acta aunque los totales ya cuadren (para marcar productos hace falta reconocer cada línea). */
+  siempreActa?: boolean;
 }): Promise<DecisionGanadas | null> {
   try {
     const filas = filasDeVenta(e.estado);
     const total = filas.reduce((s, f) => s + f.venta, 0);
     if (!(total > 0)) return null;
     // Si todo el costeo ya cuadra con la OC no hace falta leer el acta (el panel calcula decenas de negocios de una vez).
-    const cuadraTodo = !e.manual && e.ocNeto != null && e.ocNeto > 0 && Math.abs(total - e.ocNeto) <= Math.max(10, e.ocNeto * TOLERANCIA_GANADAS);
+    const cuadraTodo = !e.siempreActa && !e.manual && e.ocNeto != null && e.ocNeto > 0 && Math.abs(total - e.ocNeto) <= Math.max(10, e.ocNeto * TOLERANCIA_GANADAS);
     let acta: LineaDeActa[] = [];
     if (!cuadraTodo) {
       const { obtenerAdjudicacion } = await import('@/app/lib/adjudicacion');

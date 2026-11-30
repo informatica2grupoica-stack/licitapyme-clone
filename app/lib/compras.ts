@@ -34,6 +34,7 @@ import { sinTareasRetiradas } from '@/app/lib/compras-tareas-retiradas';
 import { calcularHitosGantt, planificarTarea, type AnclaTarea, type EntradaAnclas, type FaseTarea, type HitosGantt } from '@/app/lib/compras-plan';
 import { emparejarProductos, type ProductoExistente } from '@/app/lib/compras-producto-sync';
 import { costeoGanadoDelNegocio } from '@/app/lib/compras-costeo-ganadas';
+import { actaEnNumeracionDelCosteo, type LineaDeActa } from '@/app/lib/compras-lineas-ganadas-core';
 import { decidirNoAdjudicadas, esSubestadoFuera, type DecisionNoAdjudicadas } from '@/app/lib/compras-no-adjudicadas';
 import { listarPagosOc, ocsConFacturas, ocPagada, ocSoloFacturasAnuladas } from '@/app/lib/compras-pagos-oc';
 import { estadoCompraEfectivo, type EstadoCompra } from '@/app/lib/compras-estado-core';
@@ -2804,6 +2805,8 @@ export interface ResultadoAdjudicacionPorLinea extends DecisionNoAdjudicadas {
   perdidas: Array<{ correlativo: number; proveedor: string | null; montoUnitario: number | null }>;
   /** Las líneas que el acta nos adjudicó (para el detalle del "Precio de venta ganado"). */
   ganadas: Array<{ correlativo: number | null; producto: string | null; descripcion: string | null; cantidad: number | null; unidad: string | null; montoUnitario: number | null }>;
+  /** Precio unitario adjudicado en el acta, por id de producto (solo los reconocidos sin duda). */
+  precioActa?: Record<number, number>;
 }
 
 /** Cruza "Productos y cobertura" con el acta de MP y deja NO_ADJUDICADA lo que ofertamos y no ganamos.
@@ -2825,8 +2828,10 @@ export async function aplicarAdjudicacionPorLinea(negocioId: number): Promise<Re
 
   const lineas = acta.lineasAdjudicadas || [];
   const productos = await productosP;
+  // Misma detección que la venta (compras-lineas-ganadas): el acta pasa a la numeración del costeo antes de marcar productos.
+  const lineasCosteo = await actaSegunCosteo(negocioId, codigo, lineas).catch(e => { console.error('[compras] líneas ganadas del costeo:', String(e).slice(0, 150)); return lineas; });
   // Las partes que se compran aparte repiten la línea de su producto: se deciden con él (si no, su correlativo repetido impedía cruzar).
-  const d = decidirNoAdjudicadas(productos.filter(p => p.productoPadreId == null && !p.esServicio).map(p => ({ id: p.id, correlativo: p.correlativo, subestado: p.subestado })), lineas, acta.esAdjudicada);
+  const d = decidirNoAdjudicadas(productos.filter(p => p.productoPadreId == null && !p.esServicio).map(p => ({ id: p.id, correlativo: p.correlativo, subestado: p.subestado })), lineasCosteo, acta.esAdjudicada);
   const partesDe = (ids: number[]) => productos.filter(p => p.productoPadreId != null && ids.includes(p.productoPadreId)).map(p => p.id);
   d.marcar.push(...partesDe(d.marcar).filter(id => ['PENDIENTE', 'COTIZANDO'].includes(productos.find(p => p.id === id)!.subestado)));
   d.restaurar.push(...partesDe(d.restaurar).filter(id => productos.find(p => p.id === id)!.subestado === 'NO_ADJUDICADA'));
@@ -2857,7 +2862,7 @@ export async function aplicarAdjudicacionPorLinea(negocioId: number): Promise<Re
     await invalidarAprobacionesCompras(negocioId, 'El acta corrigió la adjudicación: una línea vuelve a ser nuestra.');
   }
 
-  const perdidas = lineas
+  const perdidas = lineasCosteo
     .filter(l => l.correlativo != null && !l.esNuestra && String(l.rutProveedor || '').trim())
     .map(l => ({ correlativo: Number(l.correlativo), proveedor: l.proveedor ?? null, montoUnitario: l.montoUnitario ?? null }));
   const ganadas = lineas.filter(l => l.esNuestra).map(l => ({
@@ -2866,7 +2871,30 @@ export async function aplicarAdjudicacionPorLinea(negocioId: number): Promise<Re
     descripcion: l.descripcion ? String(l.descripcion).split(/[\r\n]/)[0].trim().slice(0, 200) : null,
     cantidad: l.cantidad ?? null, unidad: l.unidad ?? null, montoUnitario: l.montoUnitario ?? null,
   }));
-  return { ...d, perdidas, ganadas };
+  // Precio al que de verdad se ganó cada producto (el del acta), cuando su línea es UNA sola y la cantidad coincide.
+  const precioActa: Record<number, number> = {};
+  for (const p of productos) {
+    if (p.productoPadreId != null || p.esServicio || p.correlativo == null) continue;
+    const l = lineasCosteo.find(x => Number(x.correlativo) === Number(p.correlativo));
+    if (l?.esNuestra && Number(l.montoUnitario) > 0 && Number(l.cantidad) === Number(p.cantidad)) precioActa[p.id] = Number(l.montoUnitario);
+  }
+  return { ...d, perdidas, ganadas, precioActa };
+}
+
+async function actaSegunCosteo<T extends LineaDeActa>(negocioId: number, codigo: string, acta: T[]): Promise<T[]> {
+  const { cargarEstadoCosteo } = await import('@/app/lib/auditor-compras');
+  const { ganadasDeNegocio, lineasManuales } = await import('@/app/lib/compras-lineas-ganadas');
+  const estado = await cargarEstadoCosteo(negocioId);
+  if (!estado) return acta;
+  const [[fila], manuales] = await Promise.all([
+    pool.query(`SELECT n.cliente_id, ca.oc_total_neto FROM negocios n LEFT JOIN compras_asignacion ca ON ca.negocio_id = n.id WHERE n.id = ? LIMIT 1`, [negocioId]).then(([r]: any) => r as any[]),
+    lineasManuales([negocioId]),
+  ]);
+  const decision = await ganadasDeNegocio({
+    codigo, clienteId: Number(fila?.cliente_id ?? 1), estado, ocNeto: Number(fila?.oc_total_neto) || null,
+    manual: manuales.get(negocioId) ?? null, siempreActa: true,
+  });
+  return decision ? actaEnNumeracionDelCosteo(acta, decision) : acta;
 }
 
 // ── Contadores por pestaña (UI, sep-2026) ───────────────────────────────────────────────────────

@@ -49,12 +49,23 @@ export async function guardarPerfil(clienteId: number, p: Partial<PerfilCliente>
     [clienteId, t(p.descripcion, 3000), t(p.rubros, 2000), t(p.productos_si, 3000), t(p.productos_no, 3000), n(p.monto_min), n(p.monto_max), t(p.regiones, 500), t(p.reglas, 3000)]);
 }
 
-/** Dictámenes usados este mes y cupo del plan. */
+const colas = new Map<number, Promise<unknown>>();
+/** Corre `fn` de a una por empresa (la app es un solo proceso). */
+export function enSeriePorEmpresa<T>(clienteId: number, fn: () => Promise<T>): Promise<T> {
+  const turno = (colas.get(clienteId) ?? Promise.resolve()).catch(() => {}).then(fn);
+  colas.set(clienteId, turno.catch(() => {}));
+  return turno;
+}
+
+/** Dictámenes usados este mes y cupo del plan. Los análisis en curso de licitaciones nuevas ya ocupan cupo. */
 export async function estadoCupo(clienteId: number): Promise<{ usados: number; cupo: number }> {
   const [[c]] = await pool.query('SELECT cupo_ia_mensual FROM clientes WHERE id = ?', [clienteId]) as any;
   const [[u]] = await pool.query(
     `SELECT (SELECT COUNT(*) FROM cliente_viabilidad WHERE cliente_id = ? AND created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')) + (SELECT COUNT(*) FROM cliente_viabilidad_v4 WHERE cliente_id = ? AND created_at >= DATE_FORMAT(NOW(), '%Y-%m-01')) AS n`, [clienteId, clienteId]) as any;
-  return { usados: Number(u?.n) || 0, cupo: Number(c?.cupo_ia_mensual) || 0 };
+  const [[j]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM cliente_viabilidad_jobs t WHERE t.cliente_id = ? AND t.estado = 'procesando' AND TIMESTAMPDIFF(SECOND, t.actualizado_at, UTC_TIMESTAMP()) < 150
+        AND NOT EXISTS (SELECT 1 FROM cliente_viabilidad_v4 v WHERE v.cliente_id = t.cliente_id AND v.licitacion_codigo = t.licitacion_codigo)`, [clienteId]) as any;
+  return { usados: (Number(u?.n) || 0) + (Number(j?.n) || 0), cupo: Number(c?.cupo_ia_mensual) || 0 };
 }
 
 export async function leerDictamen(clienteId: number, codigo: string) {

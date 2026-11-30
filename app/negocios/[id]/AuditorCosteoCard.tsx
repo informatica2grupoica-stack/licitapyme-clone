@@ -10,7 +10,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import {
   IconLoader2 as Loader2, IconShieldCheck as ShieldCheck, IconAlertTriangle as AlertTriangle, IconRefresh as RefreshCw, IconChevronDown as ChevronDown,
-  IconChevronUp as ChevronUp, IconEye as Eye, IconX as X, IconFileText as FileText, IconExternalLink as ExternalLink, IconCopy as Copy, IconPhoto as Photo, IconScale as Scale, IconFlag as Flag, IconLock as Lock,
+  IconChevronUp as ChevronUp, IconEye as Eye, IconX as X, IconFileText as FileText, IconExternalLink as ExternalLink, IconCopy as Copy, IconPhoto as Photo, IconScale as Scale, IconFlag as Flag,
 } from '@tabler/icons-react';
 
 type Veredicto = 'VERIFICADO' | 'VERIFICADO_CON_ALERTAS' | 'REQUIERE_HABILITACION' | 'NO_VERIFICADO' | 'SIN_RESPALDO' | 'PENDIENTE_CRUCE_TECNICO';
@@ -195,17 +195,8 @@ export function AuditorCosteoCard({ negocioId, puedeOperar }: { negocioId: numbe
 
       <div className="space-y-2">
         <p className="text-[12px] font-semibold text-zinc-500 px-1">Una línea por producto del costeo. Toca una para ver su detalle y qué hacer.</p>
-        {panel.lineas.map(lp => {
-          if (lp.noAdjudicada) return (
-            <div key={lp.linea.id} aria-disabled className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 opacity-60 cursor-not-allowed select-none">
-              <span className="text-[11px] font-semibold text-zinc-400 w-6 shrink-0">#{lp.linea.lineaReal ?? lp.linea.item}</span>
-              <span className="flex-1 min-w-0">
-                <span className="block text-[12.5px] font-semibold text-zinc-600 truncate line-through decoration-zinc-400">{lp.linea.detalle || '(sin detalle)'}</span>
-                <span className="block text-[11px] text-zinc-500">Línea NO adjudicada: el acta de Mercado Público se la dio a otro proveedor. No se audita ni se compra.</span>
-              </span>
-              <span className="flex items-center gap-1 text-[10.5px] font-semibold px-2 py-0.5 rounded-full border bg-zinc-100 text-zinc-500 border-zinc-200"><Lock size={11} /> Bloqueada</span>
-            </div>
-          );
+        {/* Solo lo ganado (dueño, 30-nov-2026): lo que el acta dio a otro proveedor no se lista; se ve en Productos → «Fuera de la compra». */}
+        {panel.lineas.filter(lp => !lp.noAdjudicada).map(lp => {
           const abiertaEsta = abierta === lp.linea.id;
           const v = lp.derivada?.veredicto;
           const s = lp.guardada?.sistema;

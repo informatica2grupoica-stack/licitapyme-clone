@@ -12,7 +12,8 @@ import { registrarActividad } from '@/app/lib/actividad';
 import { analizarYGuardarViabilidadIA, conClienteCv } from '@/app/lib/cv/viabilidad-ia';
 import { normalizarTextosInforme } from '@/app/lib/cv/v4/textos';
 import { validarInformeViabilidad, validarNivelV27 } from '@/app/lib/cv/validador-viabilidad';
-import { estadoCupo } from '@/app/lib/cliente-viabilidad';
+import { estadoCupo, enSeriePorEmpresa } from '@/app/lib/cliente-viabilidad';
+import { conTurno } from '@/app/lib/viabilidad-turnos';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -82,7 +83,10 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!perfil || (!`${perfil.descripcion || ''}${perfil.productos_si || ''}${perfil.rubros || ''}`.trim()))
     return NextResponse.json({ error: 'Primero completa el perfil de tu empresa.', codigo: 'SIN_PERFIL' }, { status: 409 });
 
-  // Cupo del plan: un análisis NUEVO gasta uno; volver a analizar el mismo no.
+  const lockKey = `cv-viab:${cid}:${codigo}`;
+  // Cupo del plan: un análisis NUEVO gasta uno; volver a analizar el mismo no. Revisar el cupo y anotar el trabajo va
+  // en serie por empresa: dos arranques simultáneos no pueden ver los dos el mismo cupo libre.
+  const reservado = await enSeriePorEmpresa(cid, async () => {
   const yaTiene = await leerInforme(cid, codigo);
   const cupo = await estadoCupo(cid);
   if (!yaTiene && cupo.usados >= cupo.cupo)
@@ -91,7 +95,6 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!(await permitido(`cv-viab:${u.id}`, 20, 600))) return NextResponse.json({ error: 'Demasiados análisis seguidos. Espera unos minutos.' }, { status: 429 });
   const previo = await leerJob(cid, codigo);
   if (previo?.estado === 'procesando' && Number(previo.edad_seg) <= HUERFANO_S) return NextResponse.json({ success: true, status: 'procesando' }, { status: 202 });
-  const lockKey = `cv-viab:${cid}:${codigo}`;
   if (!(await tomarLock(lockKey, 300))) return NextResponse.json({ success: true, status: 'procesando' }, { status: 202 });
 
   const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -100,21 +103,25 @@ export async function POST(req: NextRequest, { params }: Params) {
      VALUES (?, ?, ?, 'procesando', 'leyendo_documentos', NULL, UTC_TIMESTAMP(), UTC_TIMESTAMP())
      ON DUPLICATE KEY UPDATE run_id = VALUES(run_id), estado = 'procesando', fase = 'leyendo_documentos', error = NULL, iniciado_at = UTC_TIMESTAMP(), actualizado_at = UTC_TIMESTAMP()`,
     [cid, codigo, runId]);
+  return { runId, yaTiene };
+  });
+  if (reservado instanceof NextResponse) return reservado;
+  const { runId, yaTiene } = reservado;
   registrarActividad({ usuarioId: u.id, accion: 'viabilidad', entidadTipo: 'licitacion', entidadId: codigo, descripcion: force || yaTiene ? 'Re-analizó la viabilidad IA' : 'Corrió el análisis de viabilidad IA', metadata: { licitacion_codigo: codigo } });
 
   const latido = setInterval(() => {
     void pool.query(`UPDATE cliente_viabilidad_jobs SET actualizado_at = UTC_TIMESTAMP() WHERE cliente_id = ? AND licitacion_codigo = ? AND run_id = ? AND estado = 'procesando'`, [cid, codigo, runId]).catch(() => {});
   }, LATIDO_MS);
   let settled = false;
-  const deadline = new Promise<never>((_, rej) => setTimeout(() => { settled = true; rej(new Error('TOPE_DURO')); }, TOPE_MS));
+  const deadline = () => new Promise<never>((_, rej) => setTimeout(() => { settled = true; rej(new Error('TOPE_DURO')); }, TOPE_MS));
 
-  Promise.race([
+  conTurno(codigo, cid, () => Promise.race([
     conClienteCv(cid, () => conUsuarioIA({ usuarioId: u.id, usuarioNombre: u.nombre || u.email || null },
       () => analizarYGuardarViabilidadIA(codigo, (fase) => {
         if (!settled) void pool.query(`UPDATE cliente_viabilidad_jobs SET fase = ?, actualizado_at = UTC_TIMESTAMP() WHERE cliente_id = ? AND licitacion_codigo = ? AND run_id = ?`, [fase, cid, codigo, runId]).catch(() => {});
       }, { fresco: true }))),
-    deadline,
-  ])
+    deadline(),
+  ]), () => { void pool.query(`UPDATE cliente_viabilidad_jobs SET fase = 'en_cola', actualizado_at = UTC_TIMESTAMP() WHERE cliente_id = ? AND licitacion_codigo = ? AND run_id = ?`, [cid, codigo, runId]).catch(() => {}); })
     .then(async (inf) => {
       if (!inf) { await marcarError(cid, codigo, runId, 'No hay documentos legibles para analizar. Descárgalos primero.'); return; }
       await pool.query('DELETE FROM cliente_viabilidad_jobs WHERE cliente_id = ? AND licitacion_codigo = ? AND run_id = ?', [cid, codigo, runId]);

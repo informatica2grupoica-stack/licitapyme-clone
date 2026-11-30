@@ -164,6 +164,40 @@ export interface ResultadoComprobacion {
   motivo: string | null;
 }
 
+// Rótulos que solo AGRUPAN criterios en las bases («ECONÓMICO 50 %», «TÉCNICO 47 %»): no son criterios por sí mismos.
+const RE_GRUPO = /^(criterios? |factores? |oferta |aspectos? |evaluacion )?(economic|tecnic|administrativ|complementari)[oa]?s?$/;
+
+const temaDe = (nombre: string) => {
+  const n = normalizar(nombre);
+  return /precio|econom/.test(n) ? 'PRECIO' : /plazo.*entrega|entrega.*plazo/.test(n) ? 'PLAZO_ENTREGA' : /garantia/.test(n) ? 'GARANTIA' : 'OTRO';
+};
+
+/**
+ * Si la lista son GRUPOS con los criterios reales adentro, muestra los criterios (324-57-LP26: 50/47/3 en vez de
+ * 50/20/18/3/3/3/3). Solo cuando los de adentro suman lo que su grupo; si no, la lista queda como está.
+ */
+export function aplanarGrupos(criterios: any[]): any[] {
+  const esGrupo = (c: any) => RE_GRUPO.test(normalizar(String(c?.nombre || '')).trim()) && Array.isArray(c?.subfactores) && c.subfactores.length > 0;
+  if (!(criterios || []).some(c => esGrupo(c) && c.subfactores.length >= 2)) return criterios;
+  const salida: any[] = [];
+  for (const c of criterios) {
+    if (!esGrupo(c)) { salida.push(c); continue; }
+    const subs = c.subfactores as any[];
+    const suma = subs.reduce((a, s) => a + (Number(s?.ponderacion_efectiva) || 0), 0);
+    if (Math.abs(suma - (Number(c.ponderacion_efectiva) || Number(c.ponderacion_nominal) || 0)) > 0.5) return criterios;
+    for (const s of subs) {
+      const peso = Number(s.ponderacion_efectiva);
+      const nombre = String(s.nombre || c.nombre || '');
+      salida.push({
+        ...c, nombre, tema: temaDe(nombre), ponderacion_nominal: peso, ponderacion_efectiva: peso, subfactores: [],
+        clase: s.clase || (subs.length === 1 ? c.clase : ''), forma_aplicacion: s.forma_aplicacion || (subs.length === 1 ? c.forma_aplicacion : ''),
+        medio_verificacion: s.medio_verificacion || '', cita: s.cita || c.cita, tramo_max_puntaje: { descripcion: '', borde_comodo: '' },
+      });
+    }
+  }
+  return salida;
+}
+
 const TEMAS = new Set(['PRECIO', 'PLAZO_ENTREGA', 'GARANTIA', 'OTRO']);
 const CLASES = new Set(['LEY_DEL_MINIMO', 'LEY_DEL_MAXIMO', 'POR_TRAMOS', 'ACUMULATIVO', 'BINARIO']);
 

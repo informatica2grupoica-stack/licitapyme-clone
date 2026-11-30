@@ -19,6 +19,7 @@
 // Protección (igual que los otros cron): x-vercel-cron:1 · Bearer <CRON_SECRET> · ?secret= · x-cron-secret.
 // GET → cuántas quedan (healthcheck). POST → procesa un lote.
 
+import { colaEnPausaPorSaldo } from '@/app/lib/ia-saldo';
 import { igualSecreto } from '@/app/lib/cron-secret';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
@@ -157,6 +158,7 @@ export async function POST(req: NextRequest) {
     const procesados: { codigo: string; exito: boolean; semaforo?: string; score?: number; error?: string }[] = [];
     for (const codigo of codigos) {
       if (Date.now() - t0 > PRESUPUESTO_MS) break; // sin tiempo → el resto queda para la próxima pasada
+      if (colaEnPausaPorSaldo()) break; // sin saldo de IA no se sigue probando con las demás
       try {
         const r = await procesarLicitacionCompleta(codigo);
         if (!r.ok || !r.viabilidad) {

@@ -14,6 +14,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
 import { analizarYGuardarViabilidadIA, calcularDocsHash } from '@/app/lib/viabilidad-ia';
 import { conUsuarioIA } from '@/app/lib/ia-uso';
+import { MENSAJE_SIN_SALDO } from '@/app/lib/ia-saldo';
+import { conTurno } from '@/app/lib/viabilidad-turnos';
 import { getAuthedUser, tomarLock, liberarLock, permitido, puedeVerLicitacion } from '@/app/lib/api-auth';
 import { iaTextoConfigurada } from '@/app/lib/gemini';
 import { registrarActividad } from '@/app/lib/actividad';
@@ -160,6 +162,7 @@ async function marcarJobListo(codigo: string, runId: string): Promise<void> {
 function mensajeErrorAnalisis(codigo: string, error: unknown): string {
   const msg = String((error as any)?.message ?? error);
   console.error(`[licitacion-viabilidad-ia] ${codigo}: Error de fondo — ${msg}`, (error as any)?.stack ? `\n${(error as any).stack}` : '');
+  if (msg === MENSAJE_SIN_SALDO) return msg;
   if (msg.includes('429') || msg.toLowerCase().includes('quota')) return 'El servicio de IA quedó sin cuota (429). Reintenta más tarde.';
   if (msg.includes('saturad') || msg.includes('503')) return 'El servicio de IA está saturado en este momento. Reintenta en unos minutos.';
   // 380 (antes 160): el detalle de la cadena de IA viene desglosado por eslabón
@@ -365,16 +368,16 @@ export async function POST(request: NextRequest, { params }: Params) {
   }, LATIDO_MS);
 
   let settled = false; // true en cuanto el tope duro dispara — evita que el resultado tardío pise un re-análisis nuevo sin querer (se sigue guardando por run_id de todas formas)
-  const deadline = new Promise<never>((_, reject) => {
+  const deadline = () => new Promise<never>((_, reject) => {
     setTimeout(() => { settled = true; reject(new Error(`TOPE_DURO_${VIABILIDAD_JOB_TIMEOUT_MS}ms`)); }, VIABILIDAD_JOB_TIMEOUT_MS);
   });
 
-  Promise.race([
+  conTurno(codigoDecoded, 1, () => Promise.race([
     // El gasto de IA de esta corrida queda a nombre de quien la pidió (la corrida sigue después de responder).
     conUsuarioIA({ usuarioId: usuario?.id ?? null, usuarioNombre: usuario?.nombre || usuario?.email || null },
       () => analizarYGuardarViabilidadIA(codigoDecoded, (fase) => { if (!settled) void actualizarFaseJob(codigoDecoded, runId, fase); }, { fresco: !!force })),
-    deadline,
-  ])
+    deadline(),
+  ]), () => { void actualizarFaseJob(codigoDecoded, runId, 'en_cola'); })
     .then((informeIA) => {
       if (!informeIA) {
         void marcarJobError(codigoDecoded, runId, 'No hay documentos legibles para analizar. Descárgalos primero.');

@@ -51,7 +51,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     // Lo que ya tiene OC emitida (desde Licitank o directo en Obuma) se muestra «Comprado» (solo lee la base, no llama a Obuma).
     await marcarCompradosConOc(id).catch(e => console.warn('[compras/productos] marcar Comprado por OC:', String(e).slice(0, 150)));
     const [productos, cobertura, linksCosteo] = await Promise.all([listarProductosCompra(id), coberturaProyecto(id), linksDelCosteoPorProducto(id).catch(() => ({}))]);
-    return NextResponse.json({ success: true, productos, cobertura, linksCosteo, perdidas: adj?.perdidas ?? [], ganadas: adj?.ganadas ?? [], conflictos: adj?.conflictos ?? [], aviso: adj?.revisarAMano ?? null });
+    return NextResponse.json({ success: true, productos, cobertura, linksCosteo, perdidas: adj?.perdidas ?? [], ganadas: adj?.ganadas ?? [], precioActa: adj?.precioActa ?? {}, conflictos: adj?.conflictos ?? [], aviso: adj?.revisarAMano ?? null });
   } catch (error) {
     console.error('[compras/productos][GET]', String(error));
     return NextResponse.json({ error: 'No se pudieron cargar los productos.' }, { status: 500 });

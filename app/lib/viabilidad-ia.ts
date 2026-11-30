@@ -45,8 +45,10 @@ import { cargarReglasLectura, bloqueReglasLectura, cargarReglasAprendidasConId, 
 import { problemasCalidadGrupo } from '@/app/lib/viabilidad-v4/saneo';
 import { anularPuntajesMinimosCero, validarInformeViabilidad, autocorregirHallazgos, escalarARevisionHumana, validarNivelV27 } from '@/app/lib/validador-viabilidad';
 import { analizarRemisionACriterios, hayTablaDeCriterios, motivoCriteriosNoConfiables, extraerSeccionCriteriosEvaluacion } from '@/app/lib/criterios-en-anexo';
-import { comprobarCriterios, traePautaDeEvaluacion, type CriterioReleido } from '@/app/lib/criterios-verificacion';
-import { completarLineas, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
+import { esMensajeSinSaldo, marcarAnalisisCaidoPorSaldo, MENSAJE_SIN_SALDO } from '@/app/lib/ia-saldo';
+import { conTurno } from '@/app/lib/viabilidad-turnos';
+import { aplanarGrupos, comprobarCriterios, traePautaDeEvaluacion, type CriterioReleido } from '@/app/lib/criterios-verificacion';
+import { completarLineas, sumarFaltantesDeTabla, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { calcularNivel } from '@/app/lib/score-viabilidad';
 import { nombresFamilias } from '@/app/lib/viabilidad-v4/config';
@@ -541,6 +543,7 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
   const modelos = new Set<string>();
   let reparado = false;
   const fallidos: string[] = [];
+  let sinSaldo = false;
   const resultados = await Promise.all(GRUPOS_ANALISIS.map(async g => {
     let ultimo = '';
     const ruta = rutaCheckpoint(systemPrompt, userPrompt, g.claves);
@@ -590,13 +593,14 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
           return { claves: g.claves, valor };
         }
         ultimo = 'respuesta sin ninguna de sus claves';
-      } catch (e: any) { ultimo = String(e?.message || e).slice(0, 200); }
+      } catch (e: any) { if (esMensajeSinSaldo(String(e?.message || e))) sinSaldo = true; ultimo = String(e?.message || e).slice(0, 200); }
       console.warn(`[viabilidad-ia] grupo "${g.nombre}" falló (intento ${intento + 1}/${MAX_INTENTOS_GRUPO}): ${ultimo}`);
     }
     fallidos.push(g.nombre);
     return { claves: g.claves, valor: null, critico: g.critico };
   }));
   const criticoFallo = resultados.some((r: any) => r.valor === null && r.critico);
+  if (criticoFallo && sinSaldo) { marcarAnalisisCaidoPorSaldo(); throw new Error(MENSAJE_SIN_SALDO); }
   if (criticoFallo) throw new Error(`Análisis dividido: falló un grupo crítico (${fallidos.join(', ')})`);
   if (traza) { traza.modelo = [...modelos].join(' + '); traza.reparado = reparado; traza.gruposFallidos = fallidos; traza.dividido = true; }
   return fusionarGrupos(resultados as any);
@@ -1935,6 +1939,18 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       origenManifiesto = 'modelo';
     }
   }
+  // LO LEÍDO DE LAS TABLAS NO SE PIERDE: la tabla de una sola línea no reemplaza la lista, pero lo que falte se suma.
+  if (planilla && planillaSana && planillaDegradaLineas && planillaReconoceAlLLM && origenManifiesto === 'modelo') {
+    const suma = sumarFaltantesDeTabla<ManifiestoLinea>(manifiesto, planilla.items, planilla.fuenteDoc,
+      (descripcion, cantidad, linea) => ({ linea, categoria: null, descripcion, modelo: '', cantidad, unidad_medida: '', unidad_inferida: true,
+        presupuesto_linea: presupuestoDeLinea(linea), tipo: 'generico', ruta: '' }));
+    if (suma.agregados.length) {
+      manifiesto = suma.manifiesto;
+      console.warn('[viabilidad-ia-v4] ' + codigo + ': ' + suma.agregados.length + ' producto(s) de la tabla "' + planilla.fuenteDoc + '" no estaban en la lista y se agregaron.');
+      aRevision('Productos: ' + suma.agregados.length + ' que están en la tabla de "' + planilla.fuenteDoc + '" faltaban en la lista de la IA y se agregaron: ' + suma.agregados.slice(0, 12).join('; ') + '. Revisar la lista contra las bases.');
+    }
+  }
+
   // NINGUNA LÍNEA SE PIERDE: si la lista no cubre las líneas de las bases, o son requisitos técnicos, se leen los
   // productos línea por línea y solo entra lo que está copiado de los documentos (324-57-LP26, 3920-26-LR26).
   try {
@@ -2061,6 +2077,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   // Cada porcentaje tiene que estar escrito en las bases junto a su criterio; si no, se relee la pauta y, si tampoco,
   // no se muestra (3920-26-LR26 y 324-57-LP26: la IA entregó los números de un ejemplo del prompt).
   try {
+    if (Array.isArray(p3.criterios_evaluacion?.criterios)) p3.criterios_evaluacion.criterios = aplanarGrupos(p3.criterios_evaluacion.criterios);
     const comp = await comprobarCriterios(p3.criterios_evaluacion, fuentes.map(d => d.texto || ''), extraerPonderacionesCriteriosIA);
     if (comp.estado !== 'ok') {
       console.warn(`[viabilidad-ia-v4] ${codigo}: criterios ${comp.estado} — ${comp.motivo}`);
@@ -2414,7 +2431,7 @@ export async function guardarColumnasNivel(codigo: string, score: any): Promise<
 export type FaseAnalisisIA = 'leyendo_documentos' | 'analizando_ia' | 'verificando' | 'guardando';
 // Atribuye todo el gasto de IA de la corrida a esta licitación (ver ia-uso.ts, /admin/gasto-ia).
 export function analizarYGuardarViabilidadIA(codigo: string, onFase?: (fase: FaseAnalisisIA) => void, opts: OpcionesAnalisis = {}): Promise<ViabilidadIAResult | null> {
-  return conUsuarioIA({ licitacion: codigo }, () => analizarYGuardarViabilidadIAImpl(codigo, onFase, opts));
+  return conTurno(codigo, 1, () => conUsuarioIA({ licitacion: codigo }, () => analizarYGuardarViabilidadIAImpl(codigo, onFase, opts)));
 }
 
 async function analizarYGuardarViabilidadIAImpl(codigo: string, onFase?: (fase: FaseAnalisisIA) => void, opts: OpcionesAnalisis = {}): Promise<ViabilidadIAResult | null> {
@@ -2473,9 +2490,10 @@ async function volcarManifiestoAItems(codigo: string, r: ViabilidadIAResult): Pr
   // ¿Cuántos ítems hay hoy? Solo reemplazamos si la IA trae igual o más (suele ser más completa).
   let actuales = 0;
   try {
-    const [ex] = await pool.query(`SELECT especificaciones_tecnicas FROM analisis_ia_licitacion WHERE licitacion_codigo = ? LIMIT 1`, [codigo]);
+    const [ex] = await pool.query(`SELECT especificaciones_tecnicas, modelo FROM analisis_ia_licitacion WHERE licitacion_codigo = ? LIMIT 1`, [codigo]);
     const cur = (ex as any[])[0];
-    if (cur?.especificaciones_tecnicas) {
+    // Lo que escribió la propia viabilidad se reemplaza siempre: una lista corregida puede ser más corta que la errónea.
+    if (cur?.especificaciones_tecnicas && !String(cur.modelo || '').startsWith('ia+v3+')) {
       const a = typeof cur.especificaciones_tecnicas === 'string' ? JSON.parse(cur.especificaciones_tecnicas) : cur.especificaciones_tecnicas;
       actuales = Array.isArray(a) ? a.length : 0;
     }

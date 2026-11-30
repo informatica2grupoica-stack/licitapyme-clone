@@ -11,7 +11,7 @@
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { adaptarViabilidadACosteo } from '@/app/lib/generar-costeo';
-import { datosCosteoAEditor, fusionarConViabilidad, quitarFilasQueViabilidadYaNoTrae, corregirDesdeViabilidad, ordenarComoViabilidad, unirEnUnaHoja, resumenCambiosCosteo, MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
+import { datosCosteoAEditor, fusionarConViabilidad, quitarFilasQueViabilidadYaNoTrae, corregirDesdeViabilidad, ordenarComoViabilidad, unirEnUnaHoja, sePuedeRearmarPorLinea, resumenCambiosCosteo, MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
 import { yaCongelado } from '@/app/lib/congelamiento';
 import { registrarEvento } from '@/app/lib/historial';
 
@@ -41,6 +41,11 @@ export async function actualizarCosteosTrasReanalisis(codigo: string, informeAnt
       // Si el re-análisis dejó la licitación global (una sola hoja) y el costeo seguía por línea, se unen
       // las hojas: solo mueve filas (no toca precios). Si alguna hoja está apagada a propósito, no se une.
       const unir = actual.modalidad === 'por_linea' && nuevo.modalidad === 'suma_alzada' && actual.grupos.length > 1 && actual.grupos.every(g => g.ofertamos);
+      if (sePuedeRearmarPorLinea(actual, nuevo)) {
+        const rearmado: EstadoCosteoEditor = { ...nuevo, margenVenta: actual.margenVenta };
+        await guardar(codigo, row.negocio_id, actual, rearmado, 'costeo rearmado por línea (nadie lo había trabajado)', {});
+        continue;
+      }
       // 1) Se sacan las filas que el documento ya no trae y nadie trabajó (sin precio, link, SKU, costo real,
       //    complemento ni foto): son puro espejo del documento y, si se quedan, bloquean el alta de la fila
       //    buena (2410-21-LE26: «MONTURA DE PRUEBA DE» cortada calzaba por prefijo con adulto y pediátrica).
@@ -54,19 +59,23 @@ export async function actualizarCosteosTrasReanalisis(codigo: string, informeAnt
       const c = corregirDesdeViabilidad(sinHojasVacias, nuevo, anterior);
       const o = ordenarComoViabilidad(c.estado, nuevo);
       if (!unir && !q.quitadas.length && !f.agregados && !f.reclasificados && !c.corregidos && !o.reordenados) continue;
-      const cambios = resumenCambiosCosteo(actual, o.estado);
-      await pool.query(
-        `UPDATE negocio_costeo_editor SET modalidad = ?, datos_json = ?, actualizado_por = NULL, actualizado_por_nombre = ?, actualizado_at = ? WHERE negocio_id = ?`,
-        [o.estado.modalidad, JSON.stringify(o.estado), ACTOR_REANALISIS, ahoraChileSQL(), row.negocio_id]);
-      const partes = [unir && 'hojas unidas en una (licitación global)', q.quitadas.length && `${q.quitadas.length} fila(s) sin trabajo que el documento ya no trae, quitadas`, f.agregados && `${f.agregados} producto(s) nuevo(s)`, f.reclasificados && `${f.reclasificados} reubicado(s) de línea`, c.corregidos && `${c.corregidos} corregido(s) en nombre o cantidad`, o.reordenados && `${o.reordenados} fila(s) ordenada(s) como el anexo económico`].filter(Boolean);
-      await registrarEvento({
-        tipo: 'COSTEO_ACTUALIZADO_VIABILIDAD', licitacionCodigo: codigo, actorNombre: ACTOR_REANALISIS,
-        mensaje: `El costeo se actualizó con el re-análisis de viabilidad: ${partes.join(', ')}.`.slice(0, 500),
-        metadata: { negocio_id: row.negocio_id, cambios, quitadas: q.quitadas.length, agregados: f.agregados, reclasificados: f.reclasificados, corregidos: c.corregidos, reordenados: o.reordenados },
-      });
-      console.log(`[costeo-reanalisis] ${codigo} negocio ${row.negocio_id}: ${partes.join(', ')}.`);
+      const partes = [unir && 'hojas unidas en una (licitación global)', q.quitadas.length && `${q.quitadas.length} fila(s) sin trabajo que el documento ya no trae, quitadas`, f.agregados && `${f.agregados} producto(s) nuevo(s)`, f.reclasificados && `${f.reclasificados} reubicado(s) de línea`, c.corregidos && `${c.corregidos} corregido(s) en nombre o cantidad`, o.reordenados && `${o.reordenados} fila(s) ordenada(s) como el anexo económico`].filter(Boolean).join(', ');
+      await guardar(codigo, row.negocio_id, actual, o.estado, partes, { quitadas: q.quitadas.length, agregados: f.agregados, reclasificados: f.reclasificados, corregidos: c.corregidos, reordenados: o.reordenados });
     } catch (e) {
       console.error(`[costeo-reanalisis] ${codigo} negocio ${row.negocio_id}: no se pudo actualizar el costeo:`, String(e).slice(0, 200));
     }
   }
+}
+
+async function guardar(codigo: string, negocioId: number, antes: EstadoCosteoEditor, despues: EstadoCosteoEditor, partes: string, extra: Record<string, number>): Promise<void> {
+  const cambios = resumenCambiosCosteo(antes, despues);
+  await pool.query(
+    `UPDATE negocio_costeo_editor SET modalidad = ?, datos_json = ?, actualizado_por = NULL, actualizado_por_nombre = ?, actualizado_at = ? WHERE negocio_id = ?`,
+    [despues.modalidad, JSON.stringify(despues), ACTOR_REANALISIS, ahoraChileSQL(), negocioId]);
+  await registrarEvento({
+    tipo: 'COSTEO_ACTUALIZADO_VIABILIDAD', licitacionCodigo: codigo, actorNombre: ACTOR_REANALISIS,
+    mensaje: `El costeo se actualizó con el re-análisis de viabilidad: ${partes}.`.slice(0, 500),
+    metadata: { negocio_id: negocioId, cambios, ...extra },
+  });
+  console.log(`[costeo-reanalisis] ${codigo} negocio ${negocioId}: ${partes}.`);
 }

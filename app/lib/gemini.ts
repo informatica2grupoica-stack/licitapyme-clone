@@ -3,6 +3,7 @@
 // Solo gemini-2.5-flash (único modelo habilitado en este proyecto).
 // Thinking desactivado para respuestas rápidas.
 
+import { cortadaPorSaldo, marcarSinSaldo } from './ia-saldo';
 import OpenAI from 'openai';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -365,7 +366,6 @@ function logTelemetriaIA(model: string, ms: number, usage: any, respaldo: boolea
 // Circuit breaker de TEXTO por saldo agotado (code 1113). Igual que en GLM-OCR: al primer
 // 1113 marcamos el proveedor principal como sin saldo y saltamos directo al respaldo el resto
 // de la sesión (evita perder ~2s y ensuciar el log tratando de usar GLM en cada llamada).
-let textoPrincipalSinSaldo = false;
 function esSaldoAgotadoTexto(e: any): boolean {
   const s = `${JSON.stringify(e?.error ?? '')} ${String(e?.code ?? '')} ${String(e?.message ?? '')}`;
   // GLM (1113 / insufficient balance) + Gemini ("prepayment credits are depleted"). Frases
@@ -465,6 +465,7 @@ async function intentarProveedor(cfg: ProveedorTexto, params: any, reqOpts: any,
         ? await completarStreaming(cfg, params, sdkOpts, idleMs, capMs)
         : await clienteProveedor(cfg).chat.completions.create(cuerpoPara(cfg, params), reqOpts);
       logTelemetriaIA(cfg.model, Date.now() - t0, (r as any).usage, respaldo);
+      if (!(r as any).model) (r as any).model = cfg.model;
       return r;
     } catch (e: any) {
       ultimo = e;
@@ -630,16 +631,16 @@ export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeo
 
   // Breaker: si el principal ya se declaró sin saldo y hay cadena, vamos directo al respaldo.
   const finLimite = opts.deadlineMs ? Date.now() + opts.deadlineMs : undefined;
-  if (textoPrincipalSinSaldo && respaldos.length) return intentarCadena(respaldos, params, reqOpts, finLimite, activo.keyEnv, [`${activo.model}: sin saldo (breaker)`]);
+  if (cortadaPorSaldo('texto') && respaldos.length) return intentarCadena(respaldos, params, reqOpts, finLimite, activo.keyEnv, [`${activo.model}: sin saldo (breaker)`]);
 
   try {
     if (dbg) console.log(`[ia-dbg] chat PRINCIPAL → ${activo.model} (${activo.baseURL})${timeoutPrimario ? ` timeout=${timeoutPrimario}ms` : ''}`);
     return await intentarProveedor(activo, params, reqOptsPrimario, false);
   } catch (e: any) {
-    // Saldo agotado (1113) → activar breaker para no reintentar el principal en toda la sesión.
-    if (esSaldoAgotadoTexto(e) && !textoPrincipalSinSaldo) {
-      textoPrincipalSinSaldo = true;
-      console.warn(`[ia] ⛔ ${activo.model} SIN SALDO (code 1113) → circuit breaker ON: se usará el respaldo el resto de la sesión. Recarga en https://z.ai para reactivar.`);
+    // Saldo agotado (1113) → no insistir con el principal por unos minutos; después se vuelve a probar solo.
+    if (esSaldoAgotadoTexto(e) && activo.keyEnv === 'ZAI_API_KEY') {
+      marcarSinSaldo('texto');
+      console.warn(`[ia] ⛔ ${activo.model} SIN SALDO (code 1113) → se usa el respaldo y en 5 minutos se vuelve a probar. Recarga en https://z.ai.`);
     }
     if (respaldos.length) {
       console.warn(`[ia] ${activo.model} falló (${String(e?.status ?? e?.message ?? e).slice(0, 80)}), respaldo → ${respaldos.map((r) => r.model).join(' → ')}`);

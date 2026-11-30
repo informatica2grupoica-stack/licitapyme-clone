@@ -50,6 +50,7 @@ export function ProductosCompraCard({ negocioId, puedeOperar, esJefeDeVentas }: 
   const [productos, setProductos] = useState<Producto[]>([]);
   const [cobertura, setCobertura] = useState<Cobertura | null>(null);
   const [perdidas, setPerdidas] = useState<LineaPerdida[]>([]);
+  const [precioActa, setPrecioActa] = useState<Record<number, number>>({});   // precio adjudicado según el acta
   const [aviso, setAviso] = useState<string | null>(null);
   const [linksCosteo, setLinksCosteo] = useState<Record<number, { nombre: string; links: string[] }>>({});
   const [conflictos, setConflictos] = useState<Array<{ productoId: number; correlativo: number; subestado: string }>>([]);
@@ -102,6 +103,7 @@ export function ProductosCompraCard({ negocioId, puedeOperar, esJefeDeVentas }: 
       setProductos(data.productos || []);
       setCobertura(data.cobertura || null);
       setPerdidas(data.perdidas || []);
+      setPrecioActa(data.precioActa || {});
       setLinksCosteo(data.linksCosteo || {});
       setAviso(data.aviso || null); setConflictos(data.conflictos || []);
     } catch (e: any) {
@@ -184,7 +186,7 @@ export function ProductosCompraCard({ negocioId, puedeOperar, esJefeDeVentas }: 
   // Las partes que se compran aparte repiten la línea de su producto: no cuentan para decidir la numeración.
   const principales = useMemo(() => productos.filter(p => p.productoPadreId == null && !p.esServicio), [productos]);
   const lineasUnicas = useMemo(() => new Set(principales.map(p => p.correlativo)).size === principales.length, [principales]);
-  const ventaTotal = useMemo(() => productos.filter(p => !p.esServicio && grupoDe(p.subestado) !== 'fuera').reduce((t, p) => t + (p.montoUnitario ?? 0) * (p.cantidad != null && Number(p.cantidad) > 0 ? Number(p.cantidad) : 1), 0), [productos]);
+  const ventaTotal = useMemo(() => productos.filter(p => !p.esServicio && grupoDe(p.subestado) !== 'fuera').reduce((t, p) => t + (precioActa[p.id] ?? p.montoUnitario ?? 0) * (p.cantidad != null && Number(p.cantidad) > 0 ? Number(p.cantidad) : 1), 0), [productos, precioActa]);
   // Cada parte va justo debajo de su producto.
   const ordenados = useMemo(() => {
     const partes = productos.filter(p => p.productoPadreId != null && !p.esServicio);
@@ -301,7 +303,10 @@ export function ProductosCompraCard({ negocioId, puedeOperar, esJefeDeVentas }: 
                       ? <td className="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap" title="Es un costo de la entrega: no tiene precio de venta">no se vende</td>
                       : padre
                       ? <td className="px-3 py-2 text-xs text-zinc-400 whitespace-nowrap" title="Lo que paga el cliente está en el producto del que es parte">en su producto</td>
-                      : <td className="px-3 py-2 text-[12.5px] text-zinc-600 whitespace-nowrap tabular-nums" title="Precio de venta unitario de la oferta (no es lo que cuesta comprarlo)">{fmtCLP(p.montoUnitario)}</td>}
+                      : <td className="px-3 py-2 text-[12.5px] text-zinc-600 whitespace-nowrap tabular-nums" title={precioActa[p.id] != null ? 'Precio unitario adjudicado según el acta' : 'Precio de venta unitario de la oferta (no es lo que cuesta comprarlo)'}>
+                          {fmtCLP(precioActa[p.id] ?? p.montoUnitario)}
+                          {precioActa[p.id] != null && p.montoUnitario != null && Math.abs(precioActa[p.id] - p.montoUnitario) > 1 && <span className="block text-[11px] text-amber-700">Costeo: {fmtCLP(p.montoUnitario)}</span>}
+                        </td>}
                     <td className="px-3 py-2">
                       {p.subestado === 'NO_ADJUDICADA' ? (
                         <span title="No se compra ni cuenta para la entrega; se muestra solo como referencia." className="text-[11.5px] text-zinc-500">No adjudicada · la ganó {l?.proveedor || 'otro proveedor'}{l?.montoUnitario != null && ` (${fmtCLP(l.montoUnitario)})`}</span>

@@ -2,6 +2,26 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 (tarde) — Arregladas las fallas vistas en vivo y lo de varias a la vez (sin commit ni desplegar)
+Pedido del dueño («ya desplegué y cargué GLM, realiza lo necesario»). Lo desplegado en el VPS (`622c4a04`) NO incluye esto.
+- **324:** lo que la tabla de una sola línea trae y la lista no, se suma (`sumarFaltantesDeTabla`); los grupos «Económico/Técnico/
+  Complementarios» se muestran como sus criterios (`aplanarGrupos`).
+- **Costeo:** si pasa de una hoja a por línea y nadie lo trabajó, se rearma; el mismo nombre en dos líneas son dos filas (solo si a esa
+  línea le faltan). Los ítems del análisis escritos por la viabilidad se reemplazan aunque la lista nueva sea más corta.
+- **Saldo de IA (`ia-saldo.ts`):** el corte caduca a los 5 min (texto y OCR); aviso en la campana a los superadmin de ICA (máx. 1 cada
+  6 h); error que dice «sin saldo»; la cola al asignar espera sin gastar intentos y los cron se detienen.
+- **Varias a la vez (`viabilidad-turnos.ts`):** tope general 3 (`VIABILIDAD_MAX_SIMULTANEAS`), una empresa no ocupa todos, entra primero
+  la que menos tiene; el plazo máximo cuenta desde el turno; fase «En fila» en pantalla; registros con `[código · empresa N]`; el cupo
+  mensual cuenta los análisis en curso y se revisa en serie; `deploy.sh` espera también los de clientes; el costo nombra el modelo real.
+**Probado:** tsc; 2.142 pruebas. Re-análisis real de las dos a la vez desde el PC: 324 = 7 criterios, 27 productos (19+8), costeo 19+8,
+27 ítems; 3920 = 7 criterios, 3 productos, costeo 3, 3 ítems (451 s y 501 s). En esa corrida la IA listó los 27 sola: la suma desde la
+tabla solo está probada con pruebas. Respaldos `_respaldo_viab_*_301126(b).json`.
+**NO probado:** la fila con más de 3 a la vez en el sitio, la pantalla «En fila», el aviso de saldo real ni `deploy.sh` en el VPS.
+**Multiempresa:** turnos y cupo por empresa; el aviso de saldo solo a ICA (la cuenta de IA es de la plataforma). El tope vive en memoria
+(un solo proceso); con más de una instancia hay que pasarlo a la base.
+**Pendiente:** GLM flashx se detuvo varias veces («stream sin datos 45s» / tope 200 s) y suma minutos; OCR que se repite en cada análisis;
+118 filas viejas en `puente_cola`; la cola al asignar sigue en memoria.
+
 ## 2026-11-30 — Re-análisis real de 324 y 3920 (a la vez, desde el PC con código nuevo) + revisión de la consola del VPS
 Respaldo previo en `scripts/scratch/_respaldo_viab_<código>_301126.json`. Los arreglos del día ya están en git (commit `a53c07b7`
 «viabilidad», en origin/master; reemplaza el «sin commit» de abajo). El VPS sigue en `a51b4346`: sin desplegar.

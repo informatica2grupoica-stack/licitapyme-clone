@@ -31,6 +31,16 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - Cuidado: cruzar solo por número de línea no basta. En 457, 1008, 1110 y 1382 la pantalla ya es igual a la OC y ese cruce daría $0 (acta sin líneas nuestras o numeración distinta).
 - Propuesta: venta = OC del cliente; líneas ganadas = acta cruzada con el costeo y validada contra OC/acta; si no cuadra, preguntar una vez y guardar. Costo estimado solo de lo ganado.
 
+## 2026-11-30 (7) — Decisión del dueño: el SKU se queda como está
+- Los SKU se siguen creando desde LICITANK al cotizar (precios actuales; varían mucho). NO cambiar por ahora el precio que propone el formulario al adjudicado. Las guías se hacen en Obuma.
+
+## 2026-11-30 (6) — Líneas ganadas AUTOMÁTICO en todo Compras (dueño: preguntar «no me sirve»; sin commit ni desplegar)
+- Cada línea del costeo se reconoce en el acta por cantidad + descripción (no por precio); además basta acta = OC con la numeración completa. Reemplaza la exigencia de que el precio del costeo cuadre. La pregunta manual queda solo si nada de eso alcanza (hoy 0 fichas). 83 fichas: 40 completo, 3 acta (138, 609, 1385), 1 «ninguna» (245).
+- Productos usan la misma detección (`actaEnNumeracionDelCosteo`): 1382 tenía las gafas GANADAS como «No adjudicada» (costeo línea 1, acta línea 3); se restaura solo al abrir sus Productos (no se abrió). «Verificar el costo» y «Revisado del Auditor» ya no listan lo no ganado.
+- «Se vendió a» muestra el precio del acta (138: $20.565; el costeo decía $17.767) cuando línea y cantidad calzan; total = $20.696.240 = OC.
+- Visto en el local (138): Resumen, Productos, Cotizaciones, Fichas, Verificar, Revisado. 379 pruebas y tsc ok.
+- Pendiente: `compras_producto.monto_unitario` sigue con el precio del costeo; lo usan el SKU y la guía de despacho en Obuma (138: saldría con precio menor al adjudicado).
+
 ## 2026-11-30 (5) — Líneas ganadas IMPLEMENTADO (OK del dueño; sin commit ni desplegar)
 - Regla (`compras-lineas-ganadas-core.ts`, sin IA): se descartan líneas solo si el acta las marca y los montos cuadran (0,5 %) con la OC o el acta, o si una persona respondió «¿Qué líneas ganamos?». Si no cuadra, se pregunta y no se descarta nada. Venta = OC del cliente, salvo OC parcial.
 - Aplica a «Factura y cierre», panel de resultados y «Monto costeado» del Resumen. Respuesta en `compras_lineas_ganadas` (cuelga de negocios; la tabla se crea sola al primer guardado, aún NO creada). Ruta PUT `/lineas-ganadas`.

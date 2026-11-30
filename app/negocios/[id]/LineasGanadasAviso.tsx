@@ -38,8 +38,9 @@ export function LineasGanadasAviso({ negocioId, decision, onGuardado }: { negoci
   };
 
   const titulo = revisar ? '¿Qué líneas ganamos?'
-    : decision.modo === 'acta' ? `Solo cuenta ${lista(decision.ganadas)}: así lo dice el acta y los montos cuadran.`
+    : decision.modo === 'acta' ? `Solo ${decision.ganadas.length === 1 ? 'cuenta' : 'cuentan'} ${lista(decision.ganadas)}, según el acta de adjudicación.`
     : decision.modo === 'manual' ? `Solo cuenta ${lista(decision.ganadas)}, según lo confirmado por el equipo.`
+    : decision.modo === 'ninguna' ? 'El acta no nos adjudica líneas de este costeo'
     : 'Revisa la venta de este proyecto';
 
   return (
@@ -59,7 +60,7 @@ export function LineasGanadasAviso({ negocioId, decision, onGuardado }: { negoci
                 onChange={e => setMarcadas(e.target.checked ? [...elegidas, o.linea].sort((a, b) => a - b) : elegidas.filter(n => n !== o.linea))} />
               <span className="font-medium text-tinta dark:text-slate-100 min-w-[64px]">Línea {o.linea}</span>
               <span className="tabular-nums min-w-[150px]">{clp(o.venta)} en el costeo</span>
-              <span>{o.segunActa === 'nuestra' ? 'El acta la marca nuestra' : o.segunActa === 'otro' ? 'El acta la dio a otro proveedor' : 'El acta no la identifica'}</span>
+              <span>{o.segunActa === 'nuestra' ? 'El acta la marca nuestra' : o.segunActa === 'otro' ? 'El acta la dio a otro proveedor' : 'El acta no la identifica'}{o.lineaActa != null && o.lineaActa !== o.linea ? ` (en el acta es la línea ${o.lineaActa})` : ''}</span>
             </label>
           ))}
           <p className="text-xs text-tinta-2 dark:text-slate-400 tabular-nums">

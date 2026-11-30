@@ -29,11 +29,11 @@ import pool from '@/app/lib/db';
 import {
   MARGEN_VENTA_DEFECTO, uid, normDesc, mismoProducto, casiIgual, mismoProductoEnSuLinea,
   paresReescritos, palabrasDeProducto, fusionarConViabilidad, filaTrabajada,
-  filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae,
+  filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, sePuedeRearmarPorLinea,
   type FilaEditorCosteo, type GrupoEditorCosteo, type EstadoCosteoEditor,
 } from '@/app/lib/costeo-editor-fusion';
 // Re-exportados: el resto del código los importa desde aquí desde siempre.
-export { MARGEN_VENTA_DEFECTO, fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae };
+export { MARGEN_VENTA_DEFECTO, fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, sePuedeRearmarPorLinea };
 export type { FilaEditorCosteo, GrupoEditorCosteo, EstadoCosteoEditor };
 
 

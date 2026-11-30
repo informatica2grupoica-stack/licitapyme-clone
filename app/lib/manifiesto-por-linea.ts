@@ -30,11 +30,16 @@ export function pareceTablaDeRequisitos(items: { descripcion: string }[]): boole
  * Cuántas líneas tiene que cubrir la lista. Solo con señales firmes: presupuesto propio por línea en las bases, o
  * documentos numerados por línea («EETT_LINEA_1», «EETT_LINEA_2»). Los ítems de la API no cuentan: no siempre son líneas.
  */
+/** Número de línea que declara el nombre de un documento («EETT_LINEA_2.pdf» → 2); null si no lo dice o junta varios. */
+export function lineaDeNombre(nombre: string): number | null {
+  if (nombre.includes(' + ')) return null;
+  const n = /(?:^|[^a-z])lineas?[ _.-]*(?:n[°º.]?[ _.-]*)?0?(\d{1,2})(?!\d)/.exec(normalizar(nombre))?.[1];
+  return n ? Number(n) : null;
+}
+
 export function lineasEsperadas(lineasConPresupuesto: number[], nombresDocs: string[]): number[] {
   const porPresupuesto = [...new Set(lineasConPresupuesto.filter(n => n > 0))];
-  const porNombre = [...new Set(nombresDocs
-    .map(n => /(?:^|[^a-z])lineas?[ _.-]*(?:n[°º.]?[ _.-]*)?0?(\d{1,2})(?!\d)/.exec(normalizar(n))?.[1])
-    .filter(Boolean).map(Number))];
+  const porNombre = [...new Set(nombresDocs.map(lineaDeNombre).filter((n): n is number => n != null))];
   const mejor = porNombre.length > porPresupuesto.length ? porNombre : porPresupuesto;
   return mejor.length >= 2 ? mejor.sort((a, b) => a - b) : [];
 }
@@ -167,6 +172,38 @@ function sinPareja<T extends FilaManifiesto>(antes: T[], nuevos: ProductoLeido[]
     if (pareja) pareja.usada = true;
     return !pareja;
   });
+}
+
+/**
+ * La tabla de un documento de UNA línea se leyó pero no puede reemplazar la lista (le faltan las demás líneas): lo que
+ * ella trae y la lista no, SE SUMA a esa línea. Caso real 324-57-LP26: la IA omitió los 9 equipos de la moto y la
+ * cuatrimoto que la tabla de EETT_LINEA_1.pdf sí tenía. Si la tabla casi no coincide con la lista, no es la misma y no
+ * se toca nada.
+ */
+export function sumarFaltantesDeTabla<T extends FilaManifiesto & { cantidad?: number | null }>(
+  manifiesto: T[],
+  tabla: { descripcion: string; cantidad?: number | null }[],
+  fuenteDoc: string,
+  crearFila: (descripcion: string, cantidad: number | null, linea: number) => T,
+): { manifiesto: T[]; agregados: string[] } {
+  const linea = lineaDeNombre(fuenteDoc);
+  const deLaLinea = manifiesto.filter(m => (m.linea || 1) === linea);
+  if (linea == null || !deLaLinea.length) return { manifiesto, agregados: [] };
+  const filasTabla = tabla.map(t => ({ ...t, linea }));
+  const faltan = sinPareja(filasTabla, deLaLinea.map(m => ({ linea, nombre: m.descripcion, cantidad: m.cantidad ?? null, frase: '' })));
+  if (!faltan.length || (tabla.length - faltan.length) < Math.min(3, tabla.length)) return { manifiesto, agregados: [] };
+  // Dos filas con el mismo nombre son dos productos (maleta de la moto y de la cuatrimoto): se distinguen con «(2)».
+  const vistos = new Map<string, number>();
+  for (const m of deLaLinea) vistos.set(compactar(m.descripcion), 1);
+  const nuevas = faltan.map(f => {
+    const k = compactar(f.descripcion);
+    const n = (vistos.get(k) || 0) + 1;
+    vistos.set(k, n);
+    return crearFila(n > 1 ? `${f.descripcion} (${n})` : f.descripcion, f.cantidad ?? null, linea);
+  });
+  let corte = 0;
+  manifiesto.forEach((m, i) => { if ((m.linea || 1) === linea) corte = i + 1; });
+  return { manifiesto: [...manifiesto.slice(0, corte), ...nuevas, ...manifiesto.slice(corte)], agregados: nuevas.map(f => f.descripcion) };
 }
 
 /**

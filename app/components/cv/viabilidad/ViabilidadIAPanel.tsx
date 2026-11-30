@@ -17,8 +17,9 @@ import { VistaV4 } from './VistaViabilidadV4';
 
 // Copia local del tipo de app/lib/viabilidad-ia.ts (server-only por gemini.ts/node:async_hooks —
 // ver [[project_gemini_server_only_boundary]] — no se puede importar directo en un Client Component).
-type FaseAnalisisIA = 'leyendo_documentos' | 'analizando_ia' | 'verificando' | 'guardando';
+type FaseAnalisisIA = 'en_cola' | 'leyendo_documentos' | 'analizando_ia' | 'verificando' | 'guardando';
 const FASE_LABEL: Record<FaseAnalisisIA, string> = {
+  en_cola: 'En fila: hay otros análisis corriendo; este parte solo apenas se libere un turno…',
   leyendo_documentos: 'Leyendo los documentos de la licitación…',
   analizando_ia: 'La IA está analizando las bases (puede encadenar un modelo de respaldo si el principal está lento)…',
   verificando: 'Verificando el informe generado…',

@@ -7,6 +7,8 @@
 //     Si ese mismo archivo ya está en Compras, solo se le suma el producto. Nunca duplica.
 //   · USAR una ficha → `asignarProductoDeFicha` (queda en el espacio `cmp:` de Compras, igual que una ficha subida allá).
 // El panel de fichas de Compras sigue sin leer el Auditor: lo único que cruza es lo que la persona decide usar.
+import { filasNoAdjudicadas } from '@/app/lib/auditor-compras';
+import { lineasDelCosteo } from '@/app/lib/auditor-compras-core';
 import pool from '@/app/lib/db';
 import { registrarEvento } from '@/app/lib/historial';
 import { publicarCambio } from '@/app/lib/sse-bus';
@@ -128,6 +130,8 @@ export async function panelDelAuditor(negocioId: number, licitacionCodigo: strin
     listarCotizaciones(negocioId), fichasYaEnCompras(negocioId), compraAprobadaDe(negocioId),
   ]);
   const lineas = lineasAuditables(estado);
+  // Solo lo ganado: las líneas que el acta dio a otro proveedor no se listan ni se cuentan (misma regla que «Verificar el costo»).
+  const perdidas = estado ? await filasNoAdjudicadas(negocioId, lineasDelCosteo(estado)) : new Set<string>();
   const vigentes = productos.filter(p => !['RENUNCIADO', 'NO_ADJUDICADA'].includes(p.subestado));
   const salida: ProductoDelAuditor[] = []; const sinProducto: PanelDelAuditor['sinProducto'] = [];
   let porUsar = 0;
@@ -141,7 +145,7 @@ export async function panelDelAuditor(negocioId: number, licitacionCodigo: strin
   };
   const resumenes = new Map<string, ResumenLineaAuditor>();
   for (const ld of panel.lineas) {
-    if (ld.noOfertada) continue;
+    if (ld.noOfertada || perdidas.has(ld.filaId)) continue;
     lineasVivas++;
     const vivas = ld.opciones.filter(o => o.estado !== 'descartada');
     for (const o of vivas) {
@@ -165,7 +169,7 @@ export async function panelDelAuditor(negocioId: number, licitacionCodigo: strin
     });
   }
   for (const ld of panel.lineas) {
-    if (ld.noOfertada) continue;
+    if (ld.noOfertada || perdidas.has(ld.filaId)) continue;
     const prod = vigentes.find(p => lineaDeProducto(p, lineas)?.id === ld.filaId) ?? null;
     const opciones = ld.opciones.filter(o => o.estado !== 'descartada');
     const items = opciones.flatMap(o => itemsDeOpcion(
