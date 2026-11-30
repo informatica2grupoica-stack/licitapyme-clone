@@ -20,6 +20,11 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - Pendiente 609: «Facturada · N° s/n» = factura subida a mano (John Gonzáles, 24-11, «F - 1847…pdf») sin N°; la tarjeta no deja escribirlo después. El panel «En Obuma» no la encuentra porque la OC propia cuelga de la R126.
 - Pendiente 609 (grave, sin revisar causa): «Factura y cierre» muestra venta $145.208.549 y utilidad 87,8 %; la OC 2827-722-SE26 es de $25.749.900 neto.
 
+## 2026-11-30 (3) — Factura de venta: el N° y la fecha se leen del PDF/XML (sin IA; sin commit ni desplegar)
+- `factura-venta-lectura.ts`: al subir llena solo lo que quedó en blanco (lo escrito manda). Factura ya subida sin N°: campo + «Guardar» y «Leer del archivo» en la tarjeta. Foto o escaneo: no se lee, se escribe a mano.
+- Probado: PDF real 1847 → 1847 y 24-11-2026; una guía y una foto no dan número. En 609 la tarjeta se ve con los botones; no se pulsaron (la 1847 sigue sin N°). Subida nueva sin probar en pantalla.
+- Multiempresa: lectura genérica de factura chilena, sin datos de empresa.
+
 ## 2026-11-27 (11) — Fichas técnicas con varios modelos: basta con que UNO cumpla (pedido del dueño; sin commit ni desplegar)
 - Antes un solo modelo «No cumple» dejaba todo el producto en «No cumple». Ahora (`compras-fichas-estado.ts`): algún Cumple → Cumple (la fila dice cuál cumple si hay varios); si no, Falta dato; «No cumple» solo si no cumple ninguno; si queda uno sin comparar, «Sin comparar».
 - No cambia la tabla de aprobación (`compras-aprobacion-tabla.ts`), que juzga la ficha del proveedor que se compra.

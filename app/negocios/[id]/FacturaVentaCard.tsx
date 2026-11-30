@@ -31,6 +31,8 @@ export function FacturaVentaCard({ negocioId, puedeOperar, razonSocialFactura }:
   const archivo = useRef<HTMLInputElement>(null);
   const [obuma, setObuma] = useState<{ ocs: string[]; facturas: FacturaObuma[]; error?: string } | null>(null);
   const [cargandoFolio, setCargandoFolio] = useState<string | null>(null);
+  const [completando, setCompletando] = useState<number | null>(null);
+  const [numeroDe, setNumeroDe] = useState<Record<number, string>>({});
 
   useEffect(() => {
     let vivo = true;
@@ -67,7 +69,8 @@ export function FacturaVentaCard({ negocioId, puedeOperar, razonSocialFactura }:
       const d = await res.json();
       if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo subir');
       setFacturas(d.facturas || []); setNumero(''); setEmitidaAt(''); setPagadaAt('');
-      toast.success('Factura subida', d.tareaMarcada ? 'La tarea «Factura y cierre del proyecto» quedó marcada como hecha.' : undefined);
+      toast.success(d.numero ? `Factura ${d.numero} subida` : 'Factura subida sin número',
+        [!d.numero && 'No pude leer el número del archivo: escríbelo junto a la factura.', d.tareaMarcada && 'La tarea «Factura y cierre del proyecto» quedó marcada como hecha.'].filter(Boolean).join(' ') || undefined);
       recargar();
     } catch (e: any) {
       toast.error('No se pudo subir la factura', e.message);
@@ -84,6 +87,20 @@ export function FacturaVentaCard({ negocioId, puedeOperar, razonSocialFactura }:
       if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo guardar');
       setFacturas(d.facturas || []);
     } catch (e: any) { toast.error('No se pudo guardar la fecha de pago', e.message); }
+  };
+
+  // Factura que quedó sin número: se lee del archivo o se escribe.
+  const completarNumero = async (id: number, cambio: { leer: true } | { numero: string }) => {
+    setCompletando(id);
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/factura-venta`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, ...cambio }) });
+      const d = await res.json();
+      if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo guardar');
+      setFacturas(d.facturas || []);
+      toast.success('Número de factura guardado');
+      recargar();
+    } catch (e: any) { toast.error('No se guardó el número', e.message); }
+    finally { setCompletando(null); }
   };
 
   const quitar = async (id: number) => {
@@ -153,6 +170,20 @@ export function FacturaVentaCard({ negocioId, puedeOperar, razonSocialFactura }:
                       <button type="button" onClick={() => setVisor({ nombre: f.archivoNombre, url: f.archivoUrl })} className="hover:text-zinc-800">PDF</button>
                       <a href={f.xmlUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 hover:text-zinc-800"><FileCode size={12} /> XML</a>
                     </p>)}
+                  {!f.numero && puedeOperar && (
+                    <div className="space-y-1">
+                      <label className="block" htmlFor={`numero-factura-${f.id}`}>N° de factura</label>
+                      <div className="flex items-center gap-2">
+                        <input id={`numero-factura-${f.id}`} inputMode="numeric" value={numeroDe[f.id] ?? ''} onChange={e => setNumeroDe(n => ({ ...n, [f.id]: e.target.value }))}
+                          className="w-24 text-[12px] border border-zinc-200 rounded-lg px-2 py-1 text-zinc-700 outline-none focus:ring-1 focus:ring-teal-500" />
+                        <button type="button" onClick={() => completarNumero(f.id, { numero: (numeroDe[f.id] ?? '').trim() })} disabled={completando !== null || !(numeroDe[f.id] ?? '').trim()}
+                          className="font-semibold text-teal-700 hover:text-teal-900 disabled:opacity-40">Guardar</button>
+                      </div>
+                      <button type="button" onClick={() => completarNumero(f.id, { leer: true })} disabled={completando !== null}
+                        className="flex items-center gap-1 font-semibold text-teal-700 hover:text-teal-900 disabled:opacity-50">
+                        {completando === f.id && <Loader2 size={12} className="animate-spin" />} Leer del archivo
+                      </button>
+                    </div>)}
                   <label className="block">Pago del cliente
                     <input type="date" defaultValue={f.pagadaAt || ''} disabled={!puedeOperar} onBlur={e => { if (e.target.value !== (f.pagadaAt || '')) guardarPago(f.id, e.target.value); }}
                       className="block mt-0.5 text-[12px] border border-zinc-200 rounded-lg px-2 py-1 text-zinc-700" />
@@ -168,7 +199,7 @@ export function FacturaVentaCard({ negocioId, puedeOperar, razonSocialFactura }:
           <div className="space-y-2">
             {facturas.length === 0 && <p className="text-[12px] font-semibold text-zinc-700">Todavía no se sube la factura de venta.</p>}
             <div className="grid gap-2 sm:grid-cols-3">
-              <input value={numero} onChange={e => setNumero(e.target.value)} placeholder="N° de factura (opcional)" className="text-[12px] border border-zinc-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-teal-500" />
+              <input value={numero} onChange={e => setNumero(e.target.value)} placeholder="N° de factura (se lee del PDF)" className="text-[12px] border border-zinc-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-teal-500" />
               <label className="text-[11px] text-zinc-500">Fecha de emisión (opcional)
                 <input type="date" value={emitidaAt} onChange={e => setEmitidaAt(e.target.value)} className="block w-full mt-0.5 text-[12px] border border-zinc-200 rounded-lg px-2 py-1 text-zinc-700" /></label>
               <label className="text-[11px] text-zinc-500">Fecha de pago del cliente (opcional)

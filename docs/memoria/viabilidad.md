@@ -2,6 +2,23 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 — Re-análisis real de 324 y 3920 (a la vez, desde el PC con código nuevo) + revisión de la consola del VPS
+Respaldo previo en `scripts/scratch/_respaldo_viab_<código>_301126.json`. Los arreglos del día ya están en git (commit `a53c07b7`
+«viabilidad», en origin/master; reemplaza el «sin commit» de abajo). El VPS sigue en `a51b4346`: sin desplegar.
+- **3920 bien:** 35/20/20/10/5/5/5, 3 productos, costeo de 3 filas. **Mal:** `analisis_ia_licitacion` quedó con los 10 ítems falsos
+  (`volcarManifiestoAItems` no reemplaza si la lista nueva es más corta). 533 s (231 s releyendo con OCR dos PDF).
+- **324 incompleta** (264 s): criterios agrupados 50/47/3 (los 7 reales quedaron como subfactores). Productos **18 de 27**: faltan los 9
+  de moto y cuatrimoto, aunque el lector de planillas los tenía (se descartó por «perdería las líneas»); los controles nuevos no actúan
+  porque están las dos líneas. El «19 y 8» anterior era solo de la relectura aislada. Costeo mezclado: hoja vieja «Costeo» + LINEA1/2, 13
+  filas, sigue `suma_alzada` (0 filas con precio).
+- **VPS:** Z.AI sin saldo (errores desde el 27-nov, masivos 29–30; fallaron ambas hoy en el sitio, ~15 min cada una); la cola lo mostraba
+  como «Gemini no respondió»; los cortes `glmOcrSinSaldo`/`textoPrincipalSinSaldo` no se apagan hasta reiniciar (OCR seguía cortado a las
+  12:51 UTC). 118 filas PENDIENTE en `puente_cola` (110 ya con informe; automatización pausada).
+- **Varias a la vez / multiempresa (pendiente):** solo la cola al asignar es de a una; botón e informe de clientes sin tope global; cupo
+  mensual se puede pasar con arranques simultáneos (`estadoCupo` cuenta solo terminados); registros sin código ni cliente; `deploy.sh` no
+  espera `cliente_viabilidad_jobs` ni la cola en memoria; una sola cuenta de IA para todos; el costo registra como flashx el respaldo glm-4.7.
+**Pendiente (sin OK aún):** lo anterior + reiniciar la app del VPS + corregir costeo e ítems de las dos.
+
 ## 2026-11-30 — Diagnóstico: criterios inventados y líneas perdidas (324-57-LP26, 3920-26-LR26). SIN arreglar
 Solo lectura en la BD; no se usó IA ni se re-analizó.
 - **Criterios:** el prompt (`viabilidad-v4/prompt-v4.ts` y copia `cv/`, regla «PTOS») trae un ejemplo con precio 40, garantía técnica 15,
