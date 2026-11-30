@@ -2,6 +2,12 @@
 
 **Antes de tocar cualquier llamada a Obuma, lee `docs/obuma/GUIA-API.md`** (spec oficial completa en `docs/obuma/openapi-v1.0.yaml`, índice en `docs/obuma/indice-endpoints.txt`). Todo se entrega por `app/lib/obuma.ts` (capa HTTP) y `app/lib/obuma-compras.ts` (cron).
 
+## 2026-11-30 (tarde) — Notas de venta (tipo 4): crear desde LICITANK PROBADO en vivo; «borrar» = ANULAR
+- **Crear funciona:** `ventasIntegracionExternas.create` con `venta_tipo_dcto: 4` y solo `cliente_id`, `venta_fecha`, neto/iva/total, `venta_detalle[{producto_nombre,cantidad,producto_precio,subtotal}]`, `venta_observacion` y `venta_external_id`. Respuesta `result_dte[0]` = `dte_id` (= `venta_id`) y `dte_folio`. Queda EMITIDA, sin stock, sin contabilidad, sin SII (`dte_pdf: no-procede`). Sin sucursal, bodega ni centro de costo si no se mandan (`rel_sucursal_id` 0, `venta_centro_costo` 0; las reales traen ambos): falta probar cómo mandarlos. Se creó con producto suelto por nombre (Obuma le puso un código propio); falta probar con `producto_id`/SKU real.
+- **Borrar NO elimina:** `ventas.deleteNotaVenta?id_venta=…` responde «anula nota venta» y la nota queda `ANULADA` con su folio (prueba: id 8607920, folio 1013, Comercial MP SPA, $1.190, obs «PRUEBA LICITANK - ELIMINAR»). El folio 1013 quedó ocupado y anulado: no se puede «des-crear». Lo borrado solo se ve anulado en Obuma; no se probó borrar una FACTURADA (no hacerlo).
+- **Se pueden leer:** `ventas.list?tipo_dcto=4` (1.010 al 30-nov, estados EMITIDA/FACTURADA/ANULADA) y `ventas.listOne/{id}` (trae cliente, líneas, referencias OC tipo 801, sucursal, bodega, centro de costo, canal «MERCADO PUBLICO»). `clientes.list` NO filtra por `cliente_razon_social` (devuelve todo igual); usar `clientes.findByRut.json/{rut}`.
+- Plan: `docs/plan-etiquetas-nota-venta.md`. Scripts de la prueba solo en el scratchpad, no en el repo.
+
 ## 2026-11-30 — ¿Guías 52 desde LICITANK? Documentado en parte, NUNCA probado (solo lecturas, nada creado)
 - `ventasIntegracionExternas.create` está en la spec (trae `venta_guia_tipo_traslado/despacho`; nombra tipos 4/33/34 «y otros DTE»; NO trae chofer ni patente). `venta_modo_borrador=5` NO es simulación: guarda y asigna folio.
 - **`api-test1` NO sirve como ambiente seguro:** devolvió las mismas guías que producción (empresa 1005, 1.826, últimas 1924-1926). No escribir ahí creyendo que es prueba.

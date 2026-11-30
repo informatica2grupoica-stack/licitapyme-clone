@@ -423,13 +423,13 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     setPagoNota(''); setPagoArchivos([]);
   };
 
-  const guardarPago = async (p: ProveedorOC, folio: string) => {
+  const guardarPago = async (proveedorNombre: string, folio: string) => {
     if (pagoArchivos.length === 0) { toast.error('Falta el comprobante', 'Adjunta el comprobante de la transferencia o del pago.'); return; }
     if (!(parsearMontoCL(pagoMonto) && parsearMontoCL(pagoMonto)! > 0)) { toast.error('Falta el monto', ''); return; }
     setGuardandoPago(true);
     try {
       const fd = new FormData();
-      fd.set('ocFolio', folio); fd.set('proveedorNombre', p.proveedorNombre); fd.set('tipo', pagoTipo);
+      fd.set('ocFolio', folio); fd.set('proveedorNombre', proveedorNombre); fd.set('tipo', pagoTipo);
       fd.set('monto', pagoMonto); fd.set('fecha', pagoFecha); fd.set('nota', pagoNota.trim());
       for (const f of pagoArchivos) fd.append('file', f);
       const res = await fetch(`/api/compras/${negocioId}/pagos-oc`, { method: 'POST', body: fd });
@@ -445,6 +445,62 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       setGuardandoPago(false);
     }
   };
+
+  // Formulario de pago de una OC (la de un proveedor de Obuma o la propia de Comercial MP): mismo formulario para las dos.
+  const formularioPago = (folio: string, nombre: string) => (
+    <div className="mt-2.5 rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-2.5 max-w-xl" data-testid={`oc-form-pago-${folio}`}>
+      <p className="text-xs font-medium text-slate-800">Registrar pago de la OC {folio} · {nombre}</p>
+      <div className="flex gap-4 flex-wrap">
+        {TIPOS_PAGO.map(t => (
+          <label key={t.key} className="inline-flex items-center gap-1.5 text-xs text-slate-700">
+            <input type="radio" name={`tipo-${folio}`} checked={pagoTipo === t.key} onChange={() => setPagoTipo(t.key)} className="accent-teal-700" />{t.label}
+          </label>
+        ))}
+      </div>
+      <p className="text-[11px] text-slate-500">{TIPOS_PAGO.find(t => t.key === pagoTipo)?.ayuda}</p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="text-[11px] text-slate-500">Monto pagado (con IVA)
+          <input value={pagoMonto} onChange={e => setPagoMonto(e.target.value)} inputMode="numeric"
+            className="mt-0.5 block w-full text-xs text-slate-800 border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-600 bg-white" />
+        </label>
+        <label className="text-[11px] text-slate-500">Fecha del pago
+          <input type="date" value={pagoFecha} onChange={e => setPagoFecha(e.target.value)}
+            className="mt-0.5 block w-full text-xs text-slate-800 border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-600 bg-white" />
+        </label>
+      </div>
+      <div className="text-[11px] text-slate-500">
+        <label className="block">Comprobantes del pago (al menos uno; puedes agregar varios)
+          {/* Cada selección se suma a la lista; value='' deja volver a elegir el mismo archivo. */}
+          <input type="file" multiple accept="application/pdf,image/*"
+            onChange={e => { const nuevos = Array.from(e.target.files ?? []); setPagoArchivos(prev => [...prev, ...nuevos]); e.target.value = ''; }}
+            className="mt-0.5 block text-xs text-transparent file:mr-2 file:text-xs file:font-medium file:text-teal-800 file:bg-teal-50 file:border-0 file:rounded-lg file:px-2.5 file:py-1" />
+        </label>
+        {pagoArchivos.length > 0 && (
+          <ul className="mt-1.5 space-y-1">
+            {pagoArchivos.map((f, i) => (
+              <li key={i} className="flex items-center gap-1.5 text-xs text-slate-700">
+                <Paperclip size={11} className="text-slate-400 shrink-0" />
+                <span className="truncate">{f.name}</span>
+                <button type="button" onClick={() => setPagoArchivos(prev => prev.filter((_, j) => j !== i))}
+                  className="ml-auto text-[11px] text-slate-400 hover:text-red-600">Quitar</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <label className="block text-[11px] text-slate-500">Nota (opcional)
+        <input value={pagoNota} onChange={e => setPagoNota(e.target.value)} placeholder="Ej: transferencia N° 123 desde la cuenta Santander"
+          className="mt-0.5 block w-full text-xs text-slate-800 border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-600 bg-white" />
+      </label>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={() => guardarPago(nombre, folio)} disabled={guardandoPago}
+          className="text-[12px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5">
+          {guardandoPago && <Loader2 size={12} className="animate-spin" />} Guardar pago
+        </button>
+        <button type="button" onClick={() => setPagoAbierto(null)} className="text-[12px] font-medium text-slate-500 hover:text-slate-800">Cancelar</button>
+      </div>
+    </div>
+  );
 
   const quitarPago = async (pago: PagoOc) => {
     if (!window.confirm(`¿Quitar el pago de ${fmtCLP(pago.monto)} de la OC ${pago.ocFolio}? Úsalo solo si se registró por error.`)) return;
@@ -821,60 +877,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                 ))}
                               </ul>
                             )}
-                            {pagoAbierto === folio && (
-                              <div className="mt-2.5 rounded-lg bg-slate-50 border border-slate-200 p-3 space-y-2.5 max-w-xl" data-testid={`oc-form-pago-${folio}`}>
-                                <p className="text-xs font-medium text-slate-800">Registrar pago de la OC {folio} · {p.proveedorNombre}</p>
-                                <div className="flex gap-4 flex-wrap">
-                                  {TIPOS_PAGO.map(t => (
-                                    <label key={t.key} className="inline-flex items-center gap-1.5 text-xs text-slate-700">
-                                      <input type="radio" name={`tipo-${folio}`} checked={pagoTipo === t.key} onChange={() => setPagoTipo(t.key)} className="accent-teal-700" />{t.label}
-                                    </label>
-                                  ))}
-                                </div>
-                                <p className="text-[11px] text-slate-500">{TIPOS_PAGO.find(t => t.key === pagoTipo)?.ayuda}</p>
-                                <div className="grid grid-cols-2 gap-2">
-                                  <label className="text-[11px] text-slate-500">Monto pagado (con IVA)
-                                    <input value={pagoMonto} onChange={e => setPagoMonto(e.target.value)} inputMode="numeric"
-                                      className="mt-0.5 block w-full text-xs text-slate-800 border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-600 bg-white" />
-                                  </label>
-                                  <label className="text-[11px] text-slate-500">Fecha del pago
-                                    <input type="date" value={pagoFecha} onChange={e => setPagoFecha(e.target.value)}
-                                      className="mt-0.5 block w-full text-xs text-slate-800 border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-600 bg-white" />
-                                  </label>
-                                </div>
-                                <div className="text-[11px] text-slate-500">
-                                  <label className="block">Comprobantes del pago (al menos uno; puedes agregar varios)
-                                    {/* Cada selección se suma a la lista; value='' deja volver a elegir el mismo archivo. */}
-                                    <input type="file" multiple accept="application/pdf,image/*"
-                                      onChange={e => { const nuevos = Array.from(e.target.files ?? []); setPagoArchivos(prev => [...prev, ...nuevos]); e.target.value = ''; }}
-                                      className="mt-0.5 block text-xs text-transparent file:mr-2 file:text-xs file:font-medium file:text-teal-800 file:bg-teal-50 file:border-0 file:rounded-lg file:px-2.5 file:py-1" />
-                                  </label>
-                                  {pagoArchivos.length > 0 && (
-                                    <ul className="mt-1.5 space-y-1">
-                                      {pagoArchivos.map((f, i) => (
-                                        <li key={i} className="flex items-center gap-1.5 text-xs text-slate-700">
-                                          <Paperclip size={11} className="text-slate-400 shrink-0" />
-                                          <span className="truncate">{f.name}</span>
-                                          <button type="button" onClick={() => setPagoArchivos(prev => prev.filter((_, j) => j !== i))}
-                                            className="ml-auto text-[11px] text-slate-400 hover:text-red-600">Quitar</button>
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                                <label className="block text-[11px] text-slate-500">Nota (opcional)
-                                  <input value={pagoNota} onChange={e => setPagoNota(e.target.value)} placeholder="Ej: transferencia N° 123 desde la cuenta Santander"
-                                    className="mt-0.5 block w-full text-xs text-slate-800 border border-slate-300 rounded-lg px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-600 bg-white" />
-                                </label>
-                                <div className="flex items-center gap-2">
-                                  <button type="button" onClick={() => guardarPago(p, folio)} disabled={guardandoPago}
-                                    className="text-[12px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5">
-                                    {guardandoPago && <Loader2 size={12} className="animate-spin" />} Guardar pago
-                                  </button>
-                                  <button type="button" onClick={() => setPagoAbierto(null)} className="text-[12px] font-medium text-slate-500 hover:text-slate-800">Cancelar</button>
-                                </div>
-                              </div>
-                            )}
+                            {pagoAbierto === folio && formularioPago(folio, p.proveedorNombre)}
                           </div>
                         );
                       })}
@@ -1087,6 +1090,82 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
           </div>
         </div>
       )}
+
+      {/* Pago de las OC propias de Comercial MP (MP-año-n): no están en la lista de proveedores de Obuma, así que su «Registrar pago» vive aquí
+          (4152-22-LE26, 30-nov-2026: la OC MP-2026-0002 quedaba como pendiente sin dónde registrar su pago). */}
+      {parte !== 'hitos' && (() => {
+        const propias = ocsObuma.filter(o => /^MP-d{4}-d+$/.test(o.folio) && !/anulad/i.test(o.estado || ''));
+        if (propias.length === 0) return null;
+        const nombre = ocultarProveedor?.nombre ?? 'proveedor del grupo';
+        return (
+          <div className="rounded-lg border border-slate-200 divide-y divide-slate-100" data-testid="oc-pagos-propias">
+            {propias.map(oc => {
+              const folio = oc.folio;
+              const pagos = pagosOc.filter(x => x.ocFolio === folio);
+              const pagado = pagos.reduce((sum, x) => sum + x.monto, 0);
+              const pagada = pagos.some(x => x.tipo !== 'ANTICIPO');
+              return (
+                <div key={folio} className="px-3 py-2.5">
+                  <dl className="grid grid-cols-2 sm:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)_9rem] gap-x-4 gap-y-2">
+                    <div>
+                      <dt className="text-[11px] text-slate-500">Orden propia</dt>
+                      <dd className="mt-0.5 text-xs font-semibold tabular-nums text-slate-900">OC {folio}</dd>
+                      <dd className="text-[11px] text-slate-500">{nombre}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-slate-500">Factura del proveedor</dt>
+                      <dd className="mt-0.5 text-xs text-slate-700">
+                        {oc.facturas.length ? oc.facturas.map(fa => (
+                          <div key={fa.dteId} className="flex items-center gap-1.5 flex-wrap">
+                            {conPunto('#059669', `N° ${fa.folio}`)}
+                            {fa.fecha && <span className="text-slate-500">{fechaCorta(fa.fecha)}</span>}
+                            {fa.total != null && <span className="tabular-nums text-slate-500">{fmtCLP(fa.total)}</span>}
+                            {fa.s3Link && <a href={fa.s3Link} target="_blank" rel="noopener noreferrer" className="font-medium text-teal-700 hover:text-teal-900">Ver factura</a>}
+                          </div>
+                        )) : conPunto('#94a3b8', 'Todavía no factura')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[11px] text-slate-500">Pago</dt>
+                      <dd className="mt-0.5 flex items-center gap-2 flex-wrap">
+                        {pagada ? conPunto('#059669', 'Pagada') : pagos.length ? conPunto('#d97706', 'Con anticipo') : conPunto('#94a3b8', 'Sin pagar')}
+                        <span className="text-xs text-slate-500"><b className="tabular-nums text-slate-800">{fmtCLP(pagado)}</b>{oc.total != null && <> de {fmtCLP(oc.total)} con IVA</>}</span>
+                      </dd>
+                    </div>
+                    <div className="self-center sm:text-right">
+                      {puedeOperar && !pagada && pagoAbierto !== folio && (
+                        <button type="button" onClick={() => abrirPago(folio)} data-testid={`oc-registrar-pago-${folio}`}
+                          className="text-[12px] font-semibold text-teal-700 border border-teal-200 hover:bg-teal-50 px-3 py-1.5 rounded-lg whitespace-nowrap">
+                          Registrar pago
+                        </button>
+                      )}
+                    </div>
+                  </dl>
+                  {pagos.length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {pagos.map(x => (
+                        <li key={x.id} className="flex items-center gap-2 flex-wrap text-xs text-slate-600">
+                          <span className="font-medium text-slate-800">{TIPOS_PAGO.find(t => t.key === x.tipo)?.label}</span>
+                          <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
+                          <span>{fechaCorta(x.fecha)}</span>
+                          {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
+                            <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
+                              <Paperclip size={11} /> {adj.nombre || 'comprobante'}
+                            </a>
+                          ))}
+                          {x.nota && <span className="text-slate-500">· {x.nota}</span>}
+                          {puedeOperar && <button type="button" onClick={() => quitarPago(x)} className="ml-auto text-[11px] text-slate-400 hover:text-red-600">Quitar</button>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {pagoAbierto === folio && formularioPago(folio, nombre)}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {parte !== 'oc' && (() => {
         // Avance administrativo (rehecho 21-oct-2026): ya no son 6 casillas a marcar a mano. Las OC,

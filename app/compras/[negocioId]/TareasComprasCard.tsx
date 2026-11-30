@@ -7,7 +7,8 @@
 import { useRef, useState } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { useCompras, fmtFecha, type Tarea } from './ComprasContext';
-import { IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconPlayerPlay as PlayCircle, IconCircle as Circle, IconFlag as Flag, IconCalendar as Calendar, IconClipboardList as ClipboardList, IconDeviceFloppy as Save, IconPlus as Plus, IconX as X } from '@tabler/icons-react';
+import { TAREAS_CON_ARCHIVO, ETIQUETA_CLAVE_ARCHIVO } from '@/app/lib/compras-tarea-archivo-config';
+import { IconUpload as Upload, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconPlayerPlay as PlayCircle, IconCircle as Circle, IconFlag as Flag, IconCalendar as Calendar, IconClipboardList as ClipboardList, IconDeviceFloppy as Save, IconPlus as Plus, IconX as X } from '@tabler/icons-react';
 
 const SI_NO = ['Sí', 'No'] as const;
 const CATEGORIA_LABEL: Record<string, string> = { VALIDACION: 'Validación', ADMINISTRATIVO: 'Plazos administrativos', ENTREGA: 'Entrega y cierre', MANUAL: 'Tareas propias del proyecto' };
@@ -29,6 +30,7 @@ export function TareasComprasCard() {
   const { negocioId, tareas, puedeOperar, recargar } = useCompras();
 
   const [guardandoTarea, setGuardandoTarea] = useState<number | null>(null);
+  const [subiendoArchivo, setSubiendoArchivo] = useState<number | null>(null);
   const [tareaAbierta, setTareaAbierta] = useState<number | null>(null);
   const [registroBorrador, setRegistroBorrador] = useState<Record<string, string>>({});
   const [hallazgoBorrador, setHallazgoBorrador] = useState(false);
@@ -125,6 +127,25 @@ export function TareasComprasCard() {
     }
   };
 
+  // Boleta de fiel cumplimiento / contrato firmado: se sube el PDF dentro de la tarea y la tarea se da por hecha sola.
+  const subirArchivoTarea = async (t: Tarea, file: File | null | undefined) => {
+    if (!file) return;
+    setSubiendoArchivo(t.id);
+    try {
+      const fd = new FormData(); fd.append('file', file);
+      const res = await fetch(`/api/compras/tarea/${t.id}/archivo`, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo subir el archivo');
+      borradores.current.delete(t.id);
+      if (tareaAbierta === t.id) setTareaAbierta(null);
+      toast.success(data.tareaMarcada ? 'Archivo subido y tarea hecha' : 'Archivo reemplazado',
+        data.leido ? `Leído del PDF: ${data.lectura}` : 'El PDF no trae texto que se pueda leer (¿es una foto o un escaneo?). Completa los datos a mano si quieres.');
+      await recargar();
+    } catch (e: any) {
+      toast.error('No se pudo subir el archivo', e.message);
+    } finally { setSubiendoArchivo(null); }
+  };
+
   const crearTareaManual = async () => {
     if (!tituloNuevaTarea.trim()) return;
     setCreandoTarea(true);
@@ -199,6 +220,29 @@ export function TareasComprasCard() {
                       )}
                     </div>
                     {t.descripcion && <p className="text-[12.5px] text-tinta-2 dark:text-slate-400 mt-0.5">{t.descripcion.replace(/\s*\((?:spec\s*)?§[^)]*\)/gi, '')}</p>}
+                    {t.catalogoClave && TAREAS_CON_ARCHIVO[t.catalogoClave] && (() => {
+                      const cfg = TAREAS_CON_ARCHIVO[t.catalogoClave!];
+                      const url = t.registro?.archivo; const nombre = t.registro?.archivo_nombre || cfg.nombre;
+                      return (
+                        <div className="mt-1.5 flex items-center gap-2 flex-wrap" data-testid={`archivo-tarea-${t.id}`}>
+                          {url && <a href={url} target="_blank" rel="noopener noreferrer" className="text-[12.5px] font-semibold text-teal-700 hover:text-teal-800 underline underline-offset-2 break-all">{nombre}</a>}
+                          {url && (t.registro?.fecha_documento || t.registro?.vencimiento || t.registro?.monto) && (
+                            <span className="text-xs text-tinta-2">
+                              {[t.registro?.fecha_documento && `del ${t.registro.fecha_documento}`, t.registro?.vencimiento && `vence ${t.registro.vencimiento}`, t.registro?.monto && `$${Number(t.registro.monto).toLocaleString('es-CL')}`].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
+                          {puedeOperar && (
+                            <label className={`inline-flex items-center gap-1.5 text-[12px] font-semibold px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${url ? 'text-tinta-2 dark:text-slate-400 bg-white dark:bg-slate-900 border-linea dark:border-slate-800 hover:bg-slate-50' : 'text-white bg-teal-600 border-teal-600 hover:bg-teal-700'} ${subiendoArchivo === t.id ? 'opacity-60 pointer-events-none' : ''}`}>
+                              {subiendoArchivo === t.id ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
+                              {subiendoArchivo === t.id ? 'Subiendo…' : url ? 'Reemplazar archivo' : cfg.boton}
+                              <input type="file" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" className="sr-only" disabled={subiendoArchivo === t.id}
+                                onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; void subirArchivoTarea(t, f); }} />
+                            </label>
+                          )}
+                          {!url && <span className="text-xs text-tinta-2">Al subirlo, la tarea se da por hecha.</span>}
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-center gap-3 mt-1 text-xs text-tinta-2">
                       {t.responsableNombre && <span>{t.responsableNombre}</span>}
                       {t.plazoAt && <span className="flex items-center gap-0.5"><Calendar size={10} /> {fmtFecha(t.plazoAt)}</span>}
@@ -217,9 +261,9 @@ export function TareasComprasCard() {
                     )}
                     {t.registro && tareaAbierta !== t.id && (t.estado !== 'HECHA' || registrosVisibles.has(t.id)) && (
                       <div className="mt-1.5 bg-slate-50 dark:bg-slate-950/40 border border-linea dark:border-slate-800 rounded-lg px-2.5 py-1.5 space-y-0.5">
-                        {Object.entries(t.registro).map(([k, v]) => (
+                        {Object.entries(t.registro).filter(([k]) => k !== 'archivo' && k !== 'archivo_nombre').map(([k, v]) => (
                           <p key={k} className="text-xs text-tinta-2 dark:text-slate-400">
-                            <span className="text-tinta-2">{t.campos.find(c => c.clave === k)?.etiqueta || k}: </span>{v}
+                            <span className="text-tinta-2">{t.campos.find(c => c.clave === k)?.etiqueta || ETIQUETA_CLAVE_ARCHIVO[k] || k}: </span>{v}
                           </p>
                         ))}
                         {t.registroAt && <p className="text-xs text-tinta-2 pt-0.5">Anotado {fmtFecha(t.registroAt)}</p>}
@@ -271,6 +315,18 @@ export function TareasComprasCard() {
                             )}
                           </label>
                         ))}
+                        {t.catalogoClave && TAREAS_CON_ARCHIVO[t.catalogoClave] && (
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            {(TAREAS_CON_ARCHIVO[t.catalogoClave].tipo === 'boleta' ? ['fecha_documento', 'vencimiento', 'monto'] : ['fecha_documento']).map(k => (
+                              <label key={k} className="block text-xs font-semibold text-tinta-2 dark:text-slate-400">
+                                {ETIQUETA_CLAVE_ARCHIVO[k]}
+                                <input value={registroBorrador[k] || ''} placeholder={k === 'monto' ? 'Sin puntos' : 'AAAA-MM-DD'}
+                                  onChange={e => setRegistroBorrador(b => ({ ...b, [k]: e.target.value }))}
+                                  className="mt-0.5 w-full text-[12.5px] font-normal text-tinta dark:text-slate-100 bg-white dark:bg-slate-900 border border-linea dark:border-slate-800 rounded-lg px-2 py-1.5 focus:ring-1 focus:ring-teal-500 outline-none" />
+                              </label>
+                            ))}
+                          </div>
+                        )}
                         {t.campos.length === 0 && (
                           <label className="block text-xs font-semibold text-tinta-2 dark:text-slate-400">
                             Qué se hizo

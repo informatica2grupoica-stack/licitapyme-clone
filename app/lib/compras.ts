@@ -18,6 +18,7 @@
 // explícita de Fase 1 — el peor caso es una tarea que aparece con un día de margen de más).
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
+import { TAREAS_CON_ARCHIVO, CLAVES_ARCHIVO_FIJAS, CLAVES_ARCHIVO_EDITABLES } from '@/app/lib/compras-tarea-archivo-config';
 import { registrarEvento } from '@/app/lib/historial';
 import { permisosDeUsuario } from '@/app/lib/api-auth';
 import { construirResumenEjecutivo, type ResumenEjecutivo } from '@/app/lib/entrega-proyecto';
@@ -1552,7 +1553,7 @@ export async function guardarRegistroTarea(
   actor?: { id: number; nombre: string | null },
 ): Promise<void> {
   const [rows] = await pool.query(
-    `SELECT t.registro_json, t.hallazgo, t.negocio_id, t.titulo, c.campos_json
+    `SELECT t.registro_json, t.hallazgo, t.negocio_id, t.titulo, t.catalogo_clave, c.campos_json
        FROM compras_tarea t LEFT JOIN compras_tarea_catalogo c ON c.clave = t.catalogo_clave
       WHERE t.id = ? LIMIT 1`,
     [tareaId],
@@ -1568,6 +1569,15 @@ export async function guardarRegistroTarea(
     if (v == null) continue;
     const txt = String(v).trim().slice(0, 4000);
     if (txt) limpio[c.clave] = txt;
+  }
+  // Boleta y contrato: el archivo y sus datos los escribe la subida y no están en el formulario del catálogo; se conservan al guardar.
+  // El archivo manda siempre lo ya guardado (no se acepta una URL que llegue del navegador); los datos leídos, la persona puede corregirlos.
+  const cfgArchivo = fila.catalogo_clave ? TAREAS_CON_ARCHIVO[fila.catalogo_clave] : null;
+  if (cfgArchivo) {
+    let previo: Record<string, unknown> = {};
+    try { previo = fila.registro_json ? JSON.parse(fila.registro_json) : {}; } catch { /* registro ilegible */ }
+    for (const k of CLAVES_ARCHIVO_FIJAS) if (typeof previo[k] === 'string' && previo[k]) limpio[k] = previo[k] as string;
+    for (const k of CLAVES_ARCHIVO_EDITABLES) { const v = String(p.registro[k] ?? '').trim().slice(0, 100); if (v) limpio[k] = v; }
   }
   // Una tarea manual (o una del catálogo sin formulario) igual puede llevar su nota: sin campos
   // declarados no hay nada que validar, así que se acepta el texto libre tal cual.
