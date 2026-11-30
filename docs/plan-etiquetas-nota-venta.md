@@ -34,7 +34,7 @@ Estado: PLAN, sin código (30-nov-2026). Decidido con el dueño: las etiquetas s
 - **Contenido (opciones que se marcan al imprimir):** con logo / sin logo (el logo sale de la empresa); SKU, cantidad y nombre de cada ítem; N° de nota de venta; cliente. Dirección de despacho y licitación quedan como opciones extra (sin confirmar con el dueño).
 - Una etiqueta por bulto «1/N»: con ítems largos, una etiqueta carta puede llevar muchas líneas; si no caben, sigue en la hoja siguiente.
 
-### Fase 1 — Nota de venta en LICITANK (sin Obuma)
+### Fase 1 — Nota de venta en LICITANK (sin Obuma) — HECHA EN CÓDIGO el 30-nov (sin ver en navegador ni desplegar)
 - Migración nueva: tabla `compras_nota_venta` (+ líneas) con `cliente_id` (multiempresa), `negocio_id`, `empresa_id` emisora, cliente, dirección de despacho, líneas (producto, cantidad, precio neto), estado (`BORRADOR`/`EMITIDA`/`ANULADA`), `obuma_venta_id` y `obuma_folio` nulos.
 - Núcleo puro `compras-nota-venta-core.ts` (armar líneas desde el acta/costeo con la regla «venta y costo solo con las líneas ganadas», totales neto/IVA/bruto) con pruebas.
 - Ruta API + tarjeta en «Entrega y cierre» o Logística: crear borrador, editar cantidades/dirección, ver.

@@ -84,6 +84,7 @@ const NAV_GROUPS: NavGroup[] = [
       // Fleteros (spec §13.3): catálogo de transporte/flete — mismo círculo de acceso que Compras,
       // concepto distinto a Proveedores (arriba). No cuelga de una licitación puntual.
       { label: 'Fleteros', href: '/logistica/fleteros', icon: <Truck size={17} />, adminOnly: true },
+      { label: 'Notas de venta', href: '/logistica/notas-venta', icon: <FileInvoice size={17} />, adminOnly: true },
     ],
   },
   {
@@ -151,7 +152,7 @@ const PERMISO_DE_NAV: Record<string, 'ver_descartadas' | 'analisis_licitacion' |
   '/': 'buscador_licitaciones', '/admin/etiquetas': 'admin_etiquetas', '/admin/usuarios': 'admin_usuarios',
   '/admin/errores': 'soporte_tecnico', '/admin/gasto-ia': 'soporte_tecnico', '/admin/whatsapp': 'soporte_tecnico', '/empresas': 'config_empresa',
 };
-const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/logistica/fleteros', '/ordenes-compra', '/entregas', '/mis-reportes'];
+const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/logistica/fleteros', '/logistica/notas-venta', '/ordenes-compra', '/entregas', '/mis-reportes'];
 const PAGINAS_SOLO_COMPRAS = ['/compras', '/logistica', '/ordenes-compra', '/entregas', '/perfil', '/mis-reportes', '/negocios/', '/licitacion/'];
 
 const AVATAR_BG: Record<string, string> = {
@@ -427,6 +428,7 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (i.href === '/puente' && puedeRepartir) return true;
       if (i.href === '/compras' && puedeVerCompras) return true;
       if (i.href === '/logistica/fleteros' && puedeVerCompras) return true;
+      if (i.href === '/logistica/notas-venta' && puedeVerCompras) return true;
       if (i.href === '/compras/proveedores' && puedeVerCompras) return true;
       if (i.href === '/compras/proyectos' && puedeVerCompras) return true;
       if (i.href === '/compras/oc-comercial-mp' && puedeVerCompras) return true;

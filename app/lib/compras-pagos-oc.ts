@@ -64,7 +64,9 @@ export async function ocsConFacturas(negocioId: number): Promise<OcConFacturas[]
   const propias: OcConFacturas[] = (propRows as any[]).map(r => ({
     folio: String(r.folio), estado: r.estado, total: r.total != null ? Number(r.total) : null, proveedorRut: r.proveedor_rut ?? null,
     facturas: r.factura_folio || r.factura_url ? [{
-      dteId: `propia-${r.id}`, folio: String(r.factura_folio || 's/folio'), fecha: r.factura_fecha ? String(r.factura_fecha).slice(0, 10) : null,
+      dteId: `propia-${r.id}`, folio: String(r.factura_folio || 's/folio'), fecha: r.factura_fecha instanceof Date   // una columna DATE llega como Date: String(Date) daba «Wed Nov 25» en pantalla
+        ? `${r.factura_fecha.getFullYear()}-${String(r.factura_fecha.getMonth() + 1).padStart(2, '0')}-${String(r.factura_fecha.getDate()).padStart(2, '0')}`
+        : r.factura_fecha ? String(r.factura_fecha).slice(0, 10) : null,
       total: r.factura_total != null ? Number(r.factura_total) : null, s3Link: r.factura_url ?? null,
     }] : [],
   }));
