@@ -2,6 +2,24 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-11-30 (noche) — Revisión de la viabilidad de las 38 asignadas vigentes de Carolina González (usuario 12), sin código tocado
+Pedido del dueño: ver cuáles asignadas (ASIGNADO/EN_PROCESO, no descartadas) no tenían viabilidad. Las 38 tienen fila en `viabilidad_licitacion`;
+10 no traen semáforo ni puntaje porque el análisis v4 solo guarda `nivel_atractivo` (los 28 con semáforo son de antes; no es error).
+**Re-analizadas con `scripts/reanalizar-viabilidad.mts` (BD de producción por túnel 3307, con OK del dueño):** las 10 sin semáforo (3791-98-LP26,
+4295-100-LP26, 4044-70-LE26, 539119-104-LE26, 966539-37-LE26, 2408-243-LE26, 1080089-59-LP26, 2427-115-LE26, 1300-65-LP26, 539119-105-LP26) y 5
+con datos dudosos (3141-6, 1376-22, 3065-65, 1057822-57, 617807-90). Todas terminaron OK; siguen sin semáforo. Cambios de nivel: 4044-70
+MEDIO_BAJO→MUY_ALTO (revisar contra bases), 539119-104 MEDIO_ALTO→MEDIO, 2427-115 MEDIO→MEDIO_ALTO, 3141-6 MUY_ALTO→MEDIO_BAJO, 1376-22 MEDIO→MEDIO_BAJO.
+Respaldos de las filas antes de re-analizar en el scratchpad de la sesión (`_respaldo_viab_10_301126.json`, `_respaldo_viab_5_301126.json`; pueden haberse borrado).
+**Hallazgos:**
+- 1057822-57 y 617807-90 EXCLUIDO es correcto: la causal está en `score.motivo_exclusion` (F4 Formulario N°7 Tecnovigilancia ISP; F3 ninguna línea llega al mínimo
+  de $10M), NO en `exclusion` (ese campo es solo contrato de suministro). No es bug.
+- **3141-6-LE26 (PENDIENTE, error de escala):** único monto en las bases = nota de pedido de $33.500.000 (IVA incl.) → neto $28.151.260. Primero se guardó
+  $28.151.260.504 (×1000), tras re-analizar quedó «28151.26» (÷1000) y `nivel_presupuesto_neto` en null → nivel MEDIO_BAJO sin presupuesto, no confiable.
+  Falta ver en el código por qué cambia la escala (ojo regla «montos en miles ×1000» de 2026-10-29) y si una nota de pedido cuenta como presupuesto referencial.
+- **1376-22-LE26:** las bases NO declaran presupuesto (hay instituciones que no lo ponen, dicho por el dueño); el $0 es correcto pero conviene mostrar «no declarado».
+  El costeo trae «Presupuesto licitación neto $4.201.681» que no está en las bases (origen desconocido). PENDIENTE: ver cómo se muestra el sin presupuesto en pantalla.
+- 3065-65-LE26: presupuesto $19.695 neto (EXCLUIDO), sin revisar contra bases. 3791-98, 4295-100 y 4044-70 siguen con «conteo de productos no cuadra» (V-21).
+
 ## 2026-11-30 (tarde, 2) — Prueba en el sitio ya desplegado (`7b336790`) con 3 vigentes de Carolina González, sin intervenir
 Lanzadas con el botón desde Chrome: 539119-105-LP26, 1300-65-LP26, 2427-115-LE26 (Carolina Sepúlveda sin pendientes; las otras 19 sin
 v4 de González están cerradas). Las 3 terminaron (366 s, 386 s y 198 s + ~5 min en fila). La fila funcionó («2 corriendo, 1 en fila»).

@@ -1,5 +1,13 @@
 # Plan: Nota de venta + etiquetas de despacho (Logística)
 
+## RETOMAR AQUÍ (30-nov-2026, noche)
+**Dónde quedó:** Fases 0, 1 y 2 hechas EN CÓDIGO, sin commit, sin desplegar y SIN VER EN PANTALLA (pide login del dueño). Falta la Fase 3 (enviar a Obuma) y verlo en el navegador.
+**Lo primero:** abrir `/compras/315` (licitación 1422051-16-LP26, 5 notas de Obuma: 977-981) en el navegador con la sesión del dueño → etapa «Entrega y cierre» → pestaña «Nota de venta». Revisar a 1366 y ~800 px, claro y oscuro: tarjeta «Notas de venta en Obuma · etiquetas» (lista, ventana de etiquetas, vista previa, descarga) y la tarjeta «Nota de venta» (borrador propio; en el 315 saldría con productos sin SKU ni precio: es lo esperado). NO pulsar «Crear nota de venta» en producción (escribe en la base real); mirar, no operar.
+**Archivos nuevos/tocados (todos sin commit salvo lo que el dueño haya subido):** `app/lib/compras-nota-venta-core.ts` + `compras-nota-venta.ts` + `docs/migration-213-notas-venta.sql`; `app/lib/compras-etiqueta-core.ts` + `compras-etiqueta-pdf.ts`; `app/lib/obuma.ts` (al final: `listarNotasVentaObuma`, `notaVentaObumaPorId`); rutas `app/api/compras/[negocioId]/nota-venta/`, `.../nota-venta-obuma/` y `app/api/logistica/notas-venta/`; pantallas `app/negocios/[id]/NotaVentaCard.tsx`, `NotasObumaEtiquetasCard.tsx` y `app/logistica/notas-venta/page.tsx`; menú en `AppLayout.tsx`; pestaña en `ComprasChrome.tsx`; pruebas en `app/lib/__tests__/compras-{nota-venta,etiqueta}-core.test.mts`.
+**Pendientes de decisión del dueño:** (1) ¿el 3.er formato de etiqueta es 10×15 cm térmica? (2) ¿se despacha todo de una vez o en partes (el borrador propio solo sirve para despacho completo)? (3) ¿precio de las líneas siempre el del costeo? (4) ¿seguimos con la Fase 3 (enviar la nota a Obuma, probar con UNA nota: canal CV002, bodega BOD002, vendedor 5707/2121, centro de costo, SKU real)?
+**Datos clave de Obuma:** crear nota tipo 4 funciona; «borrar» solo ANULA (folio 1013 quedó anulado por la prueba); bodega siempre BOD. MERCADO PUBLICO (BOD002). Ver `docs/memoria/obuma-api.md` y `docs/memoria/compras.md` (entradas del 30-nov, noche).
+
+
 Estado: PLAN, sin código (30-nov-2026). Decidido con el dueño: las etiquetas se hacen desde la nota de venta; la nota de venta se genera en LICITANK y después se manda a Obuma.
 
 ## Qué sabemos (verificado en la spec, nada probado contra Obuma)
@@ -40,7 +48,7 @@ Estado: PLAN, sin código (30-nov-2026). Decidido con el dueño: las etiquetas s
 - Ruta API + tarjeta en «Entrega y cierre» o Logística: crear borrador, editar cantidades/dirección, ver.
 - Nada de datos de empresa en el código; emisor y logo salen de la empresa (skill `multiempresa-escalable`).
 
-### Fase 2 — Etiquetas desde la nota de venta
+### Fase 2 — Etiquetas desde la nota de venta — HECHA EN CÓDIGO el 30-nov, DESDE LAS NOTAS DE OBUMA (decisión del dueño; sin ver en navegador)
 - PDF de etiquetas, una por bulto (`1/N`), generado desde la nota (patrón de `compras-guia-pdf.ts`).
 - Pantalla en Logística: elegir nota → cantidad de bultos → vista previa → imprimir.
 - Esta fase no depende de Obuma: se puede usar apenas esté lista.

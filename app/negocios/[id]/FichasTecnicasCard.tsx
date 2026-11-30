@@ -100,6 +100,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   const [linksCosteo, setLinksCosteo] = useState<LinksCosteo>({});
   const [incidenciaDe, setIncidenciaDe] = useState<ProductoFichasDTO[]>([]);
   const [marcados, setMarcados] = useState<Set<number>>(new Set());
+  const [busqueda, setBusqueda] = useState('');
   const { recargar: recargarCompras } = useCompras();   // las incidencias nacen como tareas: se refresca la lista de tareas
 
   const cargar = useCallback(async () => {
@@ -348,6 +349,12 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   if (panel.sinCosteo) return <p className="text-[13px] text-zinc-600 py-3">Este negocio no tiene un costeo con líneas, así que no hay requisitos ni productos contra los que comparar las fichas.</p>;
 
   const conFicha = panel.productos.filter(p => opcionesDeCompra(p).some(o => o.fichas.length > 0));
+  const normalizar = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const palabras = normalizar(busqueda).split(/\s+/).filter(Boolean);
+  const productosVisibles = palabras.length === 0 ? panel.productos : panel.productos.filter(p => {
+    const texto = normalizar([p.descripcion, ...p.cotizados.map(c => c.proveedor), ...p.opciones.flatMap(o => [o.proveedor ?? '', o.marca ?? '', o.modelo ?? '', ...o.fichas.map(f => f.nombre)])].join(' '));
+    return palabras.every(w => texto.includes(w));
+  });
   const estadoProducto = (p: ProductoFichasDTO) => estadoDeProductoConFichas(opcionesDeCompra(p).filter(o => o.fichas.length > 0).map(o => o.tecnico.estado));
   // Todos los documentos subidos aquí (asignados o no), para verlos y bajarlos sin abrir producto por producto.
   const subidas = (() => {
@@ -532,8 +539,16 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
             )}
           </div>
         )}
+        {panel.productos.length > 0 && (
+          <div className="mb-2 flex items-center gap-2">
+            <input type="search" value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar ficha: nombre del archivo, producto, marca, modelo o proveedor…" aria-label="Buscar ficha" data-testid="fichas-buscador"
+              className="w-full sm:w-[28rem] rounded-lg border border-linea bg-white px-3 py-1.5 text-[13px] text-tinta placeholder:text-tinta-3 outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-100" />
+            {busqueda.trim() && <span className="text-[12px] text-tinta-2">{productosVisibles.length} de {panel.productos.length}</span>}
+          </div>
+        )}
+        {busqueda.trim() && productosVisibles.length === 0 && <p className="text-[12.5px] text-zinc-400 py-2">Ninguna ficha coincide con «{busqueda.trim()}».</p>}
         <div className="space-y-2">
-          {panel.productos.map(p => {
+          {productosVisibles.map(p => {
             const est = estadoProducto(p);
             const abierta = abiertas.has(p.productoId);
             const conFichas = opcionesDeCompra(p).filter(o => o.fichas.length > 0);
