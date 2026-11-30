@@ -31,6 +31,26 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - Cuidado: cruzar solo por número de línea no basta. En 457, 1008, 1110 y 1382 la pantalla ya es igual a la OC y ese cruce daría $0 (acta sin líneas nuestras o numeración distinta).
 - Propuesta: venta = OC del cliente; líneas ganadas = acta cruzada con el costeo y validada contra OC/acta; si no cuadra, preguntar una vez y guardar. Costo estimado solo de lo ganado.
 
+## 2026-11-30 (11) — Guía parcial 1202333-67-LE26 (708, basureros): falta que el dueño confirme la cantidad
+- Vendidos 200 a $229.099; guía 1922 (emitida 20-11) lleva 45 ($10.309.455). Pendiente máximo 155 = $35.510.345 neto. Nada emitido.
+- LICITANK NO sirve hoy para la parcial: el borrador copia la OC de compra entera (4026: 200 basureros + 1 serigrafía sin precio de venta) y no deja cambiar cantidades ni quitar líneas; el control la bloquea. Además no manda la referencia 802 (nota de pedido) que lleva la 1922.
+
+## 2026-11-30 (10) — Control contra guías duplicadas (OK del dueño; sin commit ni desplegar; nunca se envió una guía real)
+- `compras-guia-control-core.ts`: al borrador y OTRA VEZ al enviar se leen las guías en Obuma sin caché. Bloquea (sin opción de forzar) si se pasa de la OC del cliente o, por código, de lo comprado; si hay guías y no hay OC del cliente o su XML no se lee; si Obuma no responde; si apareció una guía que no estaba en el borrador.
+- Un envío a la vez por negocio (GET_LOCK), intento anotado en `compras_guia_obuma_intento` (se crea en el primer envío real); si quedó sin respuesta, exige marcar «Revisé en Obuma». Sin reintento solo. Se manda `venta_external_id` + `venta_external_id_validar=1` (no probado con 52). Reemplaza el freno «mismo día y mismo neto».
+- Probado: 9 pruebas; guías reales 609, 195, 374 y 312 bloquean repetir; pantalla vista en 1154 (botón y casilla deshabilitados).
+- Límites: no ve guías que no se reconozcan como de la licitación (centro de costo, referencia 801 u observación) o fuera de las 300 más recientes, ni una hecha a mano en el mismo instante. El envío en sí no se probó.
+
+## 2026-11-30 (9) — Guías: chofer, RUT y patente OPCIONALES (dueño; sin commit ni desplegar; creación real sigue sin probar)
+- Guías reales (últimas 100, 1827-1926, solo lectura): 31 sin nombre, RUT ni patente (30 «ACEPTADO SII», 1 anulada), incluidas 1923-1926. Traslado venta 89, otros 11; despacho tipo 1 en 90 y tipo 2 en 10 (1923-1926 van con 2, que es el valor por defecto: no se cambió). Bodega 2916 en 94; centro de costo en 98; vendedor en 96 (LICITANK no lo envía); observación solo en 32 (LICITANK siempre pone «Guía desde OC Obuma N»).
+- Solo se envían a Obuma si se escriben. El correo a soporte ya no necesita exigirlos.
+
+## 2026-11-30 (8) — Prueba de guía desde LICITANK: solo borrador, nada emitido
+- No se emite una guía «de prueba» sobre entregas ya hechas: es documento real al SII. La prueba real va con un despacho pendiente de verdad.
+- 195, 312 y 374 parecían sin guía y en Obuma ya la tienen (1879, 1908, 1896): antes de crear hay que consultar las guías del negocio. Freno actual: solo misma fecha y mismo neto.
+- Borrador 195 (armado por script con OC 3857): falta precio de venta (sin SKU enlazado), chofer y patente. `ocsParaGuia` no ofrece OC en 195/312/374 aunque hay OC de compra en Obuma.
+- Idea del dueño: enviar la guía por correo desde LICITANK (según el perfil) o descargarla y enviarla. Ojo: el PDF propio no lleva timbre; falta confirmar si el oficial se baja sin sesión.
+
 ## 2026-11-30 (7) — Decisión del dueño: el SKU se queda como está
 - Los SKU se siguen creando desde LICITANK al cotizar (precios actuales; varían mucho). NO cambiar por ahora el precio que propone el formulario al adjudicado. Las guías se hacen en Obuma.
 

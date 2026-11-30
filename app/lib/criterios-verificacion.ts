@@ -146,6 +146,38 @@ export function seccionDePonderaciones(textos: string[]): string | null {
   return mejor?.texto ?? null;
 }
 
+/**
+ * Los puntajes de los SUBCRITERIOS tampoco se inventan (539119-105-LP26: cuatro «1 %» dentro de un criterio de 2 %,
+ * cuando las bases dan el total cumpliendo cualquiera). Valen solo si no suman más que su criterio y cada uno está
+ * escrito en las bases junto a su nombre; si no, quedan sus nombres SIN número. Modifica la lista y devuelve los
+ * criterios afectados.
+ */
+export function depurarSubfactores(criterios: any[], textos: string[]): string[] {
+  const planos = textos.map(textoPlano);
+  const afectados: string[] = [];
+  for (const c of criterios || []) {
+    const subs: any[] = Array.isArray(c?.subfactores) ? c.subfactores : [];
+    const conPeso = subs.filter(s => Number(s?.ponderacion_efectiva) > 0 || Number(s?.ponderacion_relativa) > 0);
+    if (!conPeso.length) continue;
+    const padre = Number(c.ponderacion_efectiva) || Number(c.ponderacion_nominal) || 0;
+    const suma = conPeso.reduce((a, s) => a + (Number(s.ponderacion_efectiva) || 0), 0);
+    const escritos = conPeso.every(s => [Number(s.ponderacion_efectiva), Number(s.ponderacion_relativa)]
+      .some(n => n > 0 && pesoRespaldado({ nombre: s.nombre }, n, planos)));
+    if (suma <= padre + 0.5 && escritos) continue;
+    // Pesos «sobre 100 dentro del criterio» escritos en las bases y puestos como si fueran reales (1042-15-LE26: 55/30/15
+    // bajo un criterio de 55 %): el peso real se calcula, no se borra.
+    const relativas = conPeso.map(s => Number(s.ponderacion_relativa) || 0);
+    if (padre > 0 && conPeso.length === subs.length && Math.abs(relativas.reduce((a, n) => a + n, 0) - 100) <= 0.5
+      && conPeso.every((s, i) => relativas[i] > 0 && pesoRespaldado({ nombre: s.nombre }, relativas[i], planos))) {
+      conPeso.forEach((s, i) => { s.ponderacion_efectiva = Math.round(padre * relativas[i]) / 100; });
+      continue;
+    }
+    for (const s of conPeso) { s.ponderacion_efectiva = null; s.ponderacion_relativa = null; }
+    afectados.push(String(c.nombre || ''));
+  }
+  return afectados;
+}
+
 // ─── QUÉ SE HACE CUANDO UN PORCENTAJE NO ESTÁ EN LAS BASES ────────────────────────────────
 
 export interface CriterioReleido {

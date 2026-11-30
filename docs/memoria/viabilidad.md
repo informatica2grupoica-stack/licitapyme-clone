@@ -2,7 +2,33 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-11-30 (tarde) — Arregladas las fallas vistas en vivo y lo de varias a la vez (sin commit ni desplegar)
+## 2026-11-30 (tarde, 2) — Prueba en el sitio ya desplegado (`7b336790`) con 3 vigentes de Carolina González, sin intervenir
+Lanzadas con el botón desde Chrome: 539119-105-LP26, 1300-65-LP26, 2427-115-LE26 (Carolina Sepúlveda sin pendientes; las otras 19 sin
+v4 de González están cerradas). Las 3 terminaron (366 s, 386 s y 198 s + ~5 min en fila). La fila funcionó («2 corriendo, 1 en fila»).
+**Bien (contra bases):** pesos de criterios de las 3; productos y cantidades (4, 34 de 34 exactas sumando 5 hogares, 1).
+**Corregidos el mismo día con OK del dueño (1 a 4; sin commit ni desplegar):** margen tolerado por código
+(`detectarToleranciaPresupuesto`: «inadmisible solo si supera en más de X %» = REFERENCIAL con tope, y se limpian los textos de la IA que
+decían tope duro); el nivel se sigue calculando con el total (regla aprobada, prueba Arica) pero el total ya no se publica como monto de
+cada línea ni como «Línea 1» (los chips siguen mostrando un nivel por línea: decisión pendiente del dueño); subcriterios solo con número
+si no suman más que su criterio y están escritos (`depurarSubfactores`; si venían «sobre 100» se calcula el peso real); tope de multas en
+% del contrato por código (`detectarTopeMultasPorcentaje`, se muestra junto al otro y el estimado usa el menor).
+Probado: tsc, 2.161 pruebas, las 3 reales sin IA; en 507 informes guardados: 5 con margen (revisados 5), 214 con tope en % (muestra
+revisada), 14 de 84 con subcriterios pierden el número, 28 cambian de resumen. NO probado: análisis completo ni pantalla.
+Los informes guardados no cambian hasta re-analizar.
+**Detalle de lo encontrado (5 a 8 siguen pendientes):**
+1. 2427: presupuesto marcado EXCLUYENTE en $28M; las bases dicen referencial e inadmisible solo si supera en más de 30 % ($36,4M).
+2. 1300: adjudica por línea sin presupuesto por línea y `score.lineas` asigna el TOTAL ($111,8M neto) a cada una de las 34 (todas
+   «Muy alto»); portada «Línea 1: $111,8M · 1 producto».
+3. 539119: subfactores de sustentabilidad con 1 % cada uno (4 bajo un criterio de 2 %); las bases dan el 100 % con cumplir una. La
+   comprobación no cubre subfactores.
+4. 539119: multa muestra tope 60 días (correcto, está en las bases) pero omite el tope del 15 % del contrato (el chat también).
+5. 1300: «Propuesta Técnica 60 %» no se aplana (`aplanarGrupos` no reconoce «propuesta»); es como la tabla de las bases.
+6. 539119: pide confirmar el presupuesto («cita no encontrada») aunque el monto está en una tabla.
+7. «En fila» convive con los textos «Analizando…» y «Leyendo los documentos…». Grupo ICA usa máx. 2 de 3 turnos aunque no haya otros.
+8. VPS: `GLM_TEXT_MODEL_FALLBACK=glm-5` y sin FALLBACK2: 1300 costó US$0,42 (≈0,40 en dos llamadas glm-5); flashx se cortó varias veces.
+El chat acertó en presupuesto de 2427, criterios y cantidades consultadas.
+
+## 2026-11-30 (tarde) — Arregladas las fallas vistas en vivo y lo de varias a la vez (desplegado: `7b336790`)
 Pedido del dueño («ya desplegué y cargué GLM, realiza lo necesario»). Lo desplegado en el VPS (`622c4a04`) NO incluye esto.
 - **324:** lo que la tabla de una sola línea trae y la lista no, se suma (`sumarFaltantesDeTabla`); los grupos «Económico/Técnico/
   Complementarios» se muestran como sus criterios (`aplanarGrupos`).

@@ -129,6 +129,62 @@ export function totalQueEsUnaSolaLinea(totalBruto: number | null, lineas: LineaP
   return esUnaLinea && new Set(montos).size > 1 && suma > totalBruto * 1.01 ? suma : null;
 }
 
+/**
+ * Margen sobre el presupuesto que las bases TOLERAN: «las ofertas que superen en más de un 30 % el monto referencial
+ * serán declaradas inadmisibles». Ese presupuesto NO es excluyente: el límite real es el monto más el margen. Caso real
+ * 2427-115-LE26: se mostraba «si lo superas ($28M), quedas fuera» y el límite era $36,4M. La frase debe hablar de la
+ * OFERTA y de una exclusión: la cláusula de ampliar el contrato hasta un 30 % no cuenta.
+ */
+export function detectarToleranciaPresupuesto(docs: { nombre: string; texto: string }[]): { pct: number; documento: string; frase: string } | null {
+  const re = /(?:(?:exced|super|sobrepas)\w*[^.\n]{0,40}?\ben\s+m[aá]s\s+de(?:l)?\s+(?:un\s+)?(\d{1,3})\s*%|\ben\s+m[aá]s\s+de(?:l)?\s+(?:un\s+)?(\d{1,3})\s*%[^.\n]{0,60}?(?:exced|super|sobrepas)\w*)[^.\n]{0,60}?(?:presupuesto|monto)/gi;
+  for (const d of docs) {
+    if (!d.texto || /^COSTEO_/i.test(d.nombre)) continue;
+    for (const m of d.texto.matchAll(re)) {
+      const pct = Number(m[1] || m[2]);
+      const i = m.index ?? 0;
+      const ini = Math.max(d.texto.lastIndexOf('.', i - 1) + 1, d.texto.lastIndexOf('\n', i - 1) + 1, 0);
+      const finPunto = d.texto.indexOf('.', i + m[0].length);
+      const frase = d.texto.slice(ini, finPunto < 0 ? i + m[0].length + 200 : finPunto + 1).replace(/\s+/g, ' ').trim();
+      if (pct > 0 && pct <= 100 && /(ofert|propuest)/i.test(frase) && /(inadmisib|rechaza|fuera\s+de\s+bases|quedar\w*\s+fuera|desestim|no\s+ser[aá]n?\s+(?:evaluad|considerad|admitid))/i.test(frase)) {
+        return { pct, documento: d.nombre, frase: frase.slice(0, 300) };
+      }
+    }
+  }
+  return null;
+}
+
+export const notaTolerancia = (pct: number, tope: number | null) =>
+  'Referencial con margen: la oferta queda inadmisible solo si lo supera en más de ' + pct + ' %'
+  + (tope ? ' (sobre $' + tope.toLocaleString('es-CL') + ')' : '') + '.';
+
+const DICE_TOPE_DURO = /(presupuesto|monto\s+(disponible|m[aá]ximo|referencial))/i;
+const DICE_EXCLUSION = /(super|exced|sobrepas|por\s+sobre|no\s+pas|dentro\s+del?\s+|m[aá]ximo|excluyente)/i;
+
+/**
+ * Quita de la tarjeta, las jugadas y las advertencias las frases que presentan el presupuesto como tope duro, y deja
+ * la regla correcta en «no quedes fuera». Solo se usa cuando las bases toleran un margen.
+ */
+export function corregirTextosDeTope(informe: any, nota: string): number {
+  const mala = (x: unknown) => { const t = typeof x === 'string' ? x : JSON.stringify(x ?? ''); return DICE_TOPE_DURO.test(t) && DICE_EXCLUSION.test(t); };
+  let quitadas = 0;
+  const limpiar = (arr: any) => {
+    if (!Array.isArray(arr)) return arr;
+    const out = arr.filter((x: any) => !mala(x && typeof x === 'object' ? [x.orden, x.por_que, x.riesgo, x.lectura, x.que].join(' ') : x));
+    quitadas += arr.length - out.length;
+    return out;
+  };
+  const t = informe?.tarjeta_decision;
+  if (t && typeof t === 'object') {
+    t.para_ganar = limpiar(t.para_ganar);
+    t.no_quedes_fuera = [...(limpiar(t.no_quedes_fuera) || []), nota.toUpperCase()];
+    if (t.antes_de_ir && mala(t.antes_de_ir)) { t.antes_de_ir = ''; quitadas++; }
+  }
+  const acc = informe?.acciones_y_advertencias;
+  if (acc) { acc.acciones = limpiar(acc.acciones); acc.advertencias = limpiar(acc.advertencias); }
+  if (informe?.estrategia?.jugadas) informe.estrategia.jugadas = limpiar(informe.estrategia.jugadas);
+  return quitadas;
+}
+
 export type CaracterPresupuesto = 'EXCLUYENTE' | 'REFERENCIAL' | 'NO_DECLARADO';
 export function normalizarCaracter(x: unknown): CaracterPresupuesto {
   const s = String(x ?? '').toUpperCase();

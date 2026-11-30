@@ -47,7 +47,7 @@ import { anularPuntajesMinimosCero, validarInformeViabilidad, autocorregirHallaz
 import { analizarRemisionACriterios, hayTablaDeCriterios, motivoCriteriosNoConfiables, extraerSeccionCriteriosEvaluacion } from '@/app/lib/criterios-en-anexo';
 import { esMensajeSinSaldo, marcarAnalisisCaidoPorSaldo, MENSAJE_SIN_SALDO } from '@/app/lib/ia-saldo';
 import { conTurno } from '@/app/lib/viabilidad-turnos';
-import { aplanarGrupos, comprobarCriterios, traePautaDeEvaluacion, type CriterioReleido } from '@/app/lib/criterios-verificacion';
+import { aplanarGrupos, depurarSubfactores, comprobarCriterios, traePautaDeEvaluacion, type CriterioReleido } from '@/app/lib/criterios-verificacion';
 import { completarLineas, sumarFaltantesDeTabla, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { calcularNivel } from '@/app/lib/score-viabilidad';
@@ -57,9 +57,9 @@ import { PROMPT_VERSION_V4, SYSTEM_PROMPT_V4, BLOQUE_BARRIDO_V4, construirUserPr
 import { LocalizadorCitas, localizarCitasInforme } from '@/app/lib/viabilidad-v4/citas';
 import { CATALOGO, conservarConfirmacionAdjudicacion, decidirAdjudicacion, deduplicarEvidencias, evidenciasDeDetectores, evidenciasDelModelo, marcarEvidenciasQueCuentan, type EvidenciaAdj, type SenalesDetectores } from '@/app/lib/viabilidad-v4/adjudicacion';
 import { HITO_LABEL, NOTA_ACEPTACION_OC, calcularPlazoPrevio, detectarNegaciones, feriadosPara, normalizarHitos, type HitoInforme } from '@/app/lib/viabilidad-v4/plazo-previo';
-import { calcularMulta, indicadorNecesario } from '@/app/lib/viabilidad-v4/multa';
+import { calcularMulta, detectarTopeMultasPorcentaje, indicadorNecesario } from '@/app/lib/viabilidad-v4/multa';
 import { extraerPasajesPlazosMultas, necesitaLecturaDirigida, aplicarLecturaDirigida, repararGarantiaPorTexto, SYSTEM_LECTURA_DIRIGIDA, promptUsuarioLecturaDirigida } from '@/app/lib/viabilidad-v4/lectura-dirigida';
-import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, normalizarCaracter, sumaLineasCuadra } from '@/app/lib/viabilidad-v4/presupuesto';
+import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, detectarToleranciaPresupuesto, notaTolerancia, corregirTextosDeTope, normalizarCaracter, sumaLineasCuadra } from '@/app/lib/viabilidad-v4/presupuesto';
 import { barridoConsecuencias, consolidarVisitaYMuestras, decidirSuministro, detectarSenalesSuministro, esObviedad } from '@/app/lib/viabilidad-v4/admisibilidad';
 import { normalizarTextosInforme } from '@/app/lib/viabilidad-v4/textos';
 import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/viabilidad-v4/productos';
@@ -1711,6 +1711,22 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     presu.caracter = 'NO_DECLARADO';
   }
 
+  {
+    const margen = detectarToleranciaPresupuesto(fuentes);
+    if (margen && p3.presupuesto) {
+      const pr = p3.presupuesto;
+      const tope = _num(pr.bruto) && Number(pr.bruto) > 0 ? Math.round(Number(pr.bruto) * (1 + margen.pct / 100)) : null;
+      if (pr.caracter !== 'REFERENCIAL') pr.caracter_detectado = { antes: pr.caracter };
+      pr.caracter = 'REFERENCIAL';
+      delete pr.caracter_corregido;
+      pr.tolerancia_pct = margen.pct;
+      pr.tope_admisible = tope;
+      pr.nota_art_32 = notaTolerancia(margen.pct, tope);
+      pr.cita = loc.localizar({ documento: margen.documento, numeral: pr.cita?.numeral || '', frase: margen.frase });
+      console.log('[viabilidad-ia-v4] ' + codigo + ': presupuesto con margen de ' + margen.pct + ' % (no es excluyente): "' + margen.frase.slice(0, 120) + '".');
+    }
+  }
+
   marcarEvidenciasQueCuentan(evidencias);
   const lineasApi = Array.isArray(ctx.itemsMP) ? ctx.itemsMP.length : 0;
   const hayDecisiva = evidencias.some(e => e.cuenta && CATALOGO[e.tipo].peso === 'DECISIVA');
@@ -1784,6 +1800,8 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     const atraso = mul.atraso && typeof mul.atraso === 'object' ? mul.atraso : null;
     const ind = indicadorNecesario(atraso);
     const valorInd = ind ? await obtenerTipoCambio(ind) : null;
+    const topePct = atraso && atraso.existe !== false ? detectarTopeMultasPorcentaje(fuentes) : null;
+    if (atraso && topePct) atraso.tope_contrato = { pct: topePct.pct, cita: loc.localizar({ documento: topePct.documento, numeral: '', frase: topePct.frase }) };
     if (atraso) atraso.calculo = calcularMulta(atraso, { bruto: _num(pres.bruto), neto: _num(pres.neto) }, valorInd);
   } catch (e) { console.warn(`[viabilidad-ia-v4] ${codigo}: cálculo de multa falló:`, String(e).slice(0, 140)); }
 
@@ -2087,6 +2105,12 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       if (p3.tarjeta_decision) p3.tarjeta_decision = { ...p3.tarjeta_decision, para_ganar: [] };
       aRevision(`Criterios de evaluación: ${comp.motivo}`);
     }
+    const sinSub = depurarSubfactores(p3.criterios_evaluacion?.criterios, fuentes.map(d => d.texto || ''));
+    if (sinSub.length) {
+      const aviso = 'Los puntajes de los subcriterios de ' + sinSub.map(n => '«' + n + '»').join(', ') + ' no están escritos así en las bases: se muestran sin número.';
+      console.warn('[viabilidad-ia-v4] ' + codigo + ': ' + aviso);
+      p3.criterios_evaluacion.alertas = [...(p3.criterios_evaluacion.alertas || []), aviso];
+    }
   } catch (e) {
     console.warn(`[viabilidad-ia-v4] ${codigo}: comprobación de ponderaciones falló:`, String(e).slice(0, 140));
     aRevision('Criterios de evaluación: no se pudieron comprobar contra las bases; revisarlos antes de decidir.');
@@ -2114,6 +2138,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     }
     // Presupuesto excluyente.
     if (pres.caracter === 'EXCLUYENTE') delSistema({ que: 'No superar el presupuesto disponible', cuanto: atrMostrar(p3), consecuencia: 'sobre el presupuesto la oferta queda fuera de bases', cita: pres.cita });
+    if (pres.tolerancia_pct) delSistema({ que: 'No superar el presupuesto en más de ' + pres.tolerancia_pct + ' %', cuanto: pres.tope_admisible ? 'hasta $' + Number(pres.tope_admisible).toLocaleString('es-CL') : atrMostrar(p3), consecuencia: 'sobre ese tope la oferta es inadmisible', cita: pres.cita });
     // Plazo de entrega fuera de rango.
     const pe = plazos.plazo_entrega;
     if (pe && pe.fuera_de_rango_inadmisible && (String(pe.min ?? '').trim() || String(pe.max ?? '').trim())) {
@@ -2150,6 +2175,9 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     }
     if (filtradas) console.log(`[viabilidad-ia-v4] ${codigo}: ${filtradas} obviedad(es) filtradas de acciones/advertencias.`);
   }
+
+  // Con margen tolerado, ningún texto de la IA puede decir que pasar el presupuesto a secas deja fuera.
+  if (p3.presupuesto?.tolerancia_pct) corregirTextosDeTope(p3, String(p3.presupuesto.nota_art_32 || ''));
 
   // ─── VALIDADOR POST-FASE 2 (v4) ────────────────────────────────────────────────────────────
   // Corre sobre el informe YA armado. Autocorrige lo que tiene arreglo, re-valida y escala a

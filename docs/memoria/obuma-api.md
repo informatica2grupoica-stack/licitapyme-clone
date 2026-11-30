@@ -2,6 +2,13 @@
 
 **Antes de tocar cualquier llamada a Obuma, lee `docs/obuma/GUIA-API.md`** (spec oficial completa en `docs/obuma/openapi-v1.0.yaml`, índice en `docs/obuma/indice-endpoints.txt`). Todo se entrega por `app/lib/obuma.ts` (capa HTTP) y `app/lib/obuma-compras.ts` (cron).
 
+## 2026-11-30 — ¿Guías 52 desde LICITANK? Documentado en parte, NUNCA probado (solo lecturas, nada creado)
+- `ventasIntegracionExternas.create` está en la spec (trae `venta_guia_tipo_traslado/despacho`; nombra tipos 4/33/34 «y otros DTE»; NO trae chofer ni patente). `venta_modo_borrador=5` NO es simulación: guarda y asigna folio.
+- **`api-test1` NO sirve como ambiente seguro:** devolvió las mismas guías que producción (empresa 1005, 1.826, últimas 1924-1926). No escribir ahí creyendo que es prueba.
+- Folios tipo 52: rango 1461-1960, último usado 1926 (quedan 34).
+- 30-nov: la spec en línea (`/v1.0/openapi.yaml`, enlazada desde `/v1.0/docs/`) es IDÉNTICA a la copia guardada: 207 operaciones; sin menciones de chofer ni patente.
+- Correo con las dudas listo (sin enviar): `docs/obuma/CORREO-soporte-guias-despacho.md`. Ojo: el botón «Crear guía en Obuma» de «Gestionar documentos» emite de verdad (sin `OBUMA_SIMULAR=1`).
+
 ## 2026-11-25 — Hallazgos nuevos (probados en vivo)
 - **`pg-bancos.list.json` SÍ existe** (id → nombre, código SBIF, RUT): `proveedor_banco_cuenta` es el ID del banco. Antes se creía que no había catálogo.
 - **No hay endpoints para crear/renombrar centros de costo ni proyectos** (`contabilidadCentrosDeCostos` y `ext-proyectos` solo `list`/`findById`). El número PR en el nombre del centro lo escribe quien lo crea en Obuma.

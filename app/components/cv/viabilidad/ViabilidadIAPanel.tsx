@@ -1620,7 +1620,7 @@ export function ViabilidadIAPanel({ codigo, onTambienAnalizar, onComplete }: { c
                           <div key={j} className="text-[11.5px]">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-slate-600">↳ {s.nombre}{s.abierto_o_topado ? ` (${s.abierto_o_topado})` : ''}</span>
-                              <span className="font-semibold text-slate-700 flex-shrink-0">{s.ponderacion_efectiva ?? 0}% real</span>
+                              {Number(s.ponderacion_efectiva) > 0 && <span className="font-semibold text-slate-700 flex-shrink-0">{s.ponderacion_efectiva}% real</span>}
                             </div>
                             {s.forma_aplicacion && <p className="text-slate-500 leading-snug">{s.forma_aplicacion}</p>}
                           </div>

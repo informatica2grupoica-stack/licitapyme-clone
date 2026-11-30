@@ -265,11 +265,12 @@ export function calcularNivel(inf: any, cfg: ConfigViabilidadV4, ctx: CtxNivel):
     for (const u of unidades) {
       // F3 por unidad (el monto de la línea, o el total si la línea no tiene propio).
       if (u.neto != null && u.neto <= cfg.minimo_neto) {
-        if (u.linea) lineas.push({ linea: u.linea, presupuesto_neto: u.neto, presupuesto_origen: u.origen, nivel: 'EXCLUIDO', viable: false });
+        if (u.linea) lineas.push({ linea: u.linea, presupuesto_neto: u.origen === 'TOTAL' && unidades.length > 1 ? null : u.neto, presupuesto_origen: u.origen, nivel: 'EXCLUIDO', viable: false });
         continue;
       }
       const n = nivelDeUnidad(u, inf, cfg, tipo, certMarca, pasos, avisos);
-      if (u.linea) lineas.push({ linea: u.linea, presupuesto_neto: u.neto, presupuesto_origen: u.origen, nivel: nivelDe(n), viable: true });
+      // El total NO se publica como presupuesto de la línea (1300-65-LP26: 34 líneas «con $111,8M» cada una).
+      if (u.linea) lineas.push({ linea: u.linea, presupuesto_neto: u.origen === 'TOTAL' && unidades.length > 1 ? null : u.neto, presupuesto_origen: u.origen, nivel: nivelDe(n), viable: true });
       // Gana la mejor línea; dentro del mismo nivel, la de mayor presupuesto (§5.5).
       if (!mejor || n > mejor.n || (n === mejor.n && (u.neto ?? 0) > (mejor.u.neto ?? 0))) mejor = { u, n };
     }
@@ -319,9 +320,13 @@ export function calcularNivel(inf: any, cfg: ConfigViabilidadV4, ctx: CtxNivel):
   const fams = new Map<string, number>();
   for (const it of u.productos) { const f = String(it?.familia || '').toUpperCase(); if (f) fams.set(f, (fams.get(f) || 0) + 1); }
   const famTop = [...fams.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const nProd = new Set(u.productos.map(it => normTxt(it?.nombre ?? it?.descripcion)).filter(Boolean)).size;
+  // Si el monto es el TOTAL repartido entre varias líneas, el resumen habla del proyecto completo y no de «Línea 1».
+  const totalSinReparto = !!u.linea && u.origen === 'TOTAL' && r.unidades.length > 1;
+  const vistos = totalSinReparto ? r.unidades.flatMap(x => x.productos) : u.productos;
+  const nProd = new Set(vistos.map(it => normTxt(it?.nombre ?? it?.descripcion)).filter(Boolean)).size;
   const partes = [
-    `${u.linea ? `${u.etiqueta}: ` : ''}${u.neto != null ? `${millones(u.neto)} neto` : 'monto no publicado'}`,
+    totalSinReparto && u.neto != null ? `${millones(u.neto)} neto en total (${r.unidades.length} líneas sin presupuesto propio)`
+      : `${u.linea ? `${u.etiqueta}: ` : ''}${u.neto != null ? `${millones(u.neto)} neto` : 'monto no publicado'}`,
     famTop ? (FAMILIA_LEGIBLE[famTop] ?? famTop.toLowerCase().replace(/_/g, ' ')) : '',
     nProd ? `${nProd} producto${nProd === 1 ? '' : 's'}` : '',
   ].filter(Boolean);

@@ -10,19 +10,22 @@ import { generarPdfGuia, leerXmlGuia } from '@/app/lib/compras-guia-pdf';
 import {
   listarComprasOcItems, listarBodegasObuma, listarSucursalesObuma, listarRegionesComunasObuma, ultimasGuiasObuma,
   crearVentaIntegracionExterna, clientesObumaCompleto, centrosDeCostoCompleto, buscarCentroCostoPorLicitacion,
-  guiasRecientesObuma, pdfYEstadoDte, referenciasGuiasObuma, folioProyectoPorLicitacion,
+  guiasRecientesObuma, pdfYEstadoDte, referenciasGuiasObuma, folioProyectoPorLicitacion, olvidarCacheGuias,
 } from '@/app/lib/obuma';
+import { controlarGuia, aplicarCantidades, idExternoGuia, guiasNuevasDesdeElBorrador, type ControlGuia, type GuiaExistente } from '@/app/lib/compras-guia-control-core';
 
 // Precio de cada línea = precio de VENTA neto del costeo/acta (compras_producto.monto_unitario, el mismo que se manda al crear el SKU),
 // NO el precio de compra de la OC (dueño, 13-nov-2026). Vínculo OC→producto del negocio: compras_sku.obuma_producto_id / código comercial.
 export interface LineaGuia {
+  clave: string;                               // identifica la línea de la OC (para cambiar su cantidad o quitarla)
+  cantidadOc?: number;                         // cantidad de la OC; `cantidad` es la que va en la guía
   productoIdObuma: string; sku: string | null; nombre: string; cantidad: number;
   precioCompraNeto: number;                    // referencia: lo que se paga al proveedor en la OC
   precioNeto: number | null;                   // precio de venta neto (costeo o escrito a mano); null = falta
   origenPrecio: 'costeo' | 'manual' | null;
   subtotalNeto: number;
 }
-export interface GuiaDespachoBorrador { folioOc: string; lineas: LineaGuia[]; totalNeto: number; faltanPrecios: number }
+export interface GuiaDespachoBorrador { folioOc: string; lineas: LineaGuia[]; quitadas: LineaGuia[]; erroresCantidad: string[]; totalNeto: number; faltanPrecios: number }
 
 /** Lo que se escribe/corrige en el borrador. Todo viene prellenado; nada se inventa. */
 export interface DatosGuia {
@@ -61,14 +64,14 @@ async function preciosVentaDelNegocio(negocioId: number): Promise<{ porId: Map<s
 
 /** Borrador de la guía: productos, SKU y cantidades de la OC de Obuma; precios de venta del costeo.
  *  `preciosManual` (por productoIdObuma) solo rellena las líneas que el costeo no trae: nunca pisa el precio del costeo. */
-export async function armarGuiaDesdeOcObuma(negocioId: number, folioOc: string, preciosManual: Record<string, unknown> = {}): Promise<GuiaDespachoBorrador> {
+export async function armarGuiaDesdeOcObuma(negocioId: number, folioOc: string, preciosManual: Record<string, unknown> = {}, cantidades: Record<string, unknown> = {}): Promise<GuiaDespachoBorrador> {
   const folio = String(folioOc || '').trim();
   if (!folio) throw new Error('Falta el folio de la orden de compra.');
   const [r, ventas] = await Promise.all([listarComprasOcItems({ folio_dcto: folio, limit: 500 }), preciosVentaDelNegocio(negocioId)]);
   // folio_dcto podría no filtrar en esta cuenta (patrón ya visto en otros endpoints): se vuelve a filtrar acá.
   const items = (r.data || []).filter(i => String(i.compra_oc_folio) === folio);
   if (!items.length) throw new Error(`Obuma no devolvió ítems para la OC ${folio}.`);
-  const lineas: LineaGuia[] = items.map(i => {
+  const deLaOc: LineaGuia[] = items.map((i, n) => {
     const cantidad = Number(i.cantidad) || 0;
     const productoIdObuma = String(i.producto_id);
     const sku = i.codigo_comercial ? String(i.codigo_comercial) : null;   // en Obuma el SKU es `codigo_comercial` (OC 4054: 6027000230)
@@ -76,14 +79,16 @@ export async function armarGuiaDesdeOcObuma(negocioId: number, folioOc: string, 
     const manual = Math.round(Number(preciosManual[productoIdObuma]));
     const precioNeto = delCosteo ?? (manual > 0 ? manual : null);
     return {
-      productoIdObuma, sku, nombre: String(i.producto_nombre || '').trim(), cantidad,
+      clave: String((i as { cod_id?: unknown }).cod_id || `${productoIdObuma}-${n}`), productoIdObuma, sku, nombre: String(i.producto_nombre || '').trim(), cantidad,
       precioCompraNeto: Math.round(Number(i.precio) || 0),
       precioNeto, origenPrecio: delCosteo != null ? 'costeo' : precioNeto != null ? 'manual' : null,
       subtotalNeto: precioNeto != null ? Math.round(cantidad * precioNeto) : 0,
     };
   });
+  const cambios = aplicarCantidades(deLaOc, cantidades);
+  const lineas = cambios.incluidas.map(l => ({ ...l, subtotalNeto: l.precioNeto != null ? Math.round(l.cantidad * l.precioNeto) : 0 }));
   return {
-    folioOc: folio, lineas,
+    folioOc: folio, lineas, quitadas: cambios.quitadas, erroresCantidad: cambios.errores,
     totalNeto: lineas.reduce((s, l) => s + l.subtotalNeto, 0),
     faltanPrecios: lineas.filter(l => l.precioNeto == null).length,
   };
@@ -138,13 +143,13 @@ export async function datosSugeridosGuia(negocioId: number): Promise<{ datos: Da
 
 /** JSON exacto que se manda a Obuma + lo que falta para poder mandarlo. */
 export async function armarDocumentoGuia(negocioId: number, g: GuiaDespachoBorrador, d: DatosGuia): Promise<{ doc: Record<string, unknown>; faltan: string[]; clienteEnObuma: boolean }> {
-  const faltan: string[] = [];
+  const faltan: string[] = [...g.erroresCantidad];
   if (g.faltanPrecios > 0) faltan.push(`${g.faltanPrecios} precio(s) de venta`);
   const req: Array<[keyof DatosGuia, string]> = [
     ['clienteRut', 'RUT del cliente'], ['clienteRazonSocial', 'razón social'], ['clienteGiro', 'giro'], ['clienteDireccion', 'dirección'],
     ['clienteEmail', 'email del cliente'], ['clienteTelefono', 'teléfono del cliente'], ['clienteContacto', 'contacto del cliente'],
-    ['bodegaCodigo', 'bodega'], ['choferRut', 'RUT del chofer'], ['choferNombre', 'nombre del chofer'], ['patente', 'patente'],
-  ];
+    ['bodegaCodigo', 'bodega'],
+  ];   // Chofer y patente son OPCIONALES (dueño, 30-nov-2026): 30 de las últimas 100 guías reales, aceptadas por el SII, van sin ninguno.
   for (const [k, nombre] of req) if (!String(d[k] ?? '').trim()) faltan.push(nombre);
   if (d.ocMpCodigo.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(d.ocMpFecha.trim())) faltan.push('fecha de la OC de Mercado Público (AAAA-MM-DD)');
 
@@ -189,9 +194,10 @@ export async function armarDocumentoGuia(negocioId: number, g: GuiaDespachoBorra
     venta_guia_tipo_traslado: d.tipoTraslado,
     venta_guia_tipo_despacho: d.tipoDespacho,
     // Chofer y patente: no están en la doc del create; son los nombres con que Obuma los guarda (ventas.list.json de una guía real, 13-nov).
-    venta_guia_rut_chofer: d.choferRut.trim(),
-    venta_guia_nombre_chofer: d.choferNombre.trim(),
-    venta_guia_patente: d.patente.trim().toUpperCase(),
+    // Solo se mandan si se escriben.
+    ...(d.choferRut.trim() ? { venta_guia_rut_chofer: d.choferRut.trim() } : {}),
+    ...(d.choferNombre.trim() ? { venta_guia_nombre_chofer: d.choferNombre.trim() } : {}),
+    ...(d.patente.trim() ? { venta_guia_patente: d.patente.trim().toUpperCase() } : {}),
     ...(d.direccionDespacho.trim() ? { venta_direccion_despacho: d.direccionDespacho.trim() } : {}),
     venta_rebajar_stock: d.rebajarStock ? 1 : 0,
     cliente_rut: d.clienteRut.trim(),
@@ -225,25 +231,116 @@ export async function armarDocumentoGuia(negocioId: number, g: GuiaDespachoBorra
   return { doc, faltan, clienteEnObuma };
 }
 
-/** Envía la guía a Obuma (documento tributario real). Con OBUMA_SIMULAR=1 solo lo deja en el log. */
-export async function crearGuiaDespachoObuma(doc: Record<string, unknown>, permitirRepetida: boolean): Promise<{ simulada: boolean; folio: string | null; pdf: string | null; detalle: string }> {
-  if (process.env.OBUMA_SIMULAR === '1') {
-    console.warn('[obuma][SIMULADO] ventasIntegracionExternas.create guía 52', JSON.stringify(doc).slice(0, 1500));
-    return { simulada: true, folio: `SIM-GUIA-${Date.now() % 100000}`, pdf: null, detalle: 'Simulación: no se envió nada a Obuma.' };
+/** Consulta AHORA en Obuma las guías del negocio y compara con la que se quiere crear. Si Obuma no responde, lanza: sin esa lista no se envía. */
+export async function revisarDuplicados(negocioId: number, guia: GuiaDespachoBorrador, tipoTraslado: number): Promise<ControlGuia & { emitidas: number }> {
+  olvidarCacheGuias();
+  const todas = await guiasPropiasDelNegocio(negocioId);
+  const vigentes = todas.filter(g => !g.anulada && g.esVenta);
+  const existentes: GuiaExistente[] = await Promise.all(vigentes.slice(0, 15).map(async g => ({
+    folio: g.folio, fecha: g.fecha, neto: g.neto, lineas: await lineasDeGuia(negocioId, g.folio),
+  })));
+  // Más de 15 no se leen en detalle: quedan sin líneas y bloquean (mejor que dar por bueno lo que no se miró).
+  for (const g of vigentes.slice(15)) existentes.push({ folio: g.folio, fecha: g.fecha, neto: g.neto, lineas: null });
+  const [rows] = await pool.query(
+    `SELECT ca.oc_total_neto, o.items_json FROM compras_asignacion ca
+       LEFT JOIN obuma_compras o ON o.licitacion_codigo = ca.licitacion_codigo AND COALESCE(o.estado, '') <> 'ANULADA'
+      WHERE ca.negocio_id = ?`, [negocioId]) as any;
+  const compradoPorCodigo: Record<string, number> = {};
+  for (const r of rows as any[]) {
+    let items: any[] = [];
+    try { items = JSON.parse(r.items_json || '[]'); } catch { /* OC sin líneas legibles */ }
+    for (const i of items) if (i.codigo_comercial) compradoPorCodigo[String(i.codigo_comercial)] = (compradoPorCodigo[String(i.codigo_comercial)] || 0) + (Number(i.cantidad) || 0);
   }
-  // Freno al doble clic / doble envío: una guía de hoy con el mismo neto ya emitida en Obuma.
-  if (!permitirRepetida) {
-    const hoy = String(doc.venta_fecha);
-    const repetida = (await ultimasGuiasObuma(20).catch(() => [])).find(x => x.fechaIngreso.startsWith(hoy) && x.neto === Number(doc.venta_neto));
-    if (repetida) throw new Error(`REPETIDA: hoy ya se emitió la guía ${repetida.folio} con el mismo neto. Revísala en Obuma antes de crear otra.`);
-  }
+  const control = controlarGuia({
+    existentes, compradoPorCodigo, ocClienteNeto: Number((rows as any[])[0]?.oc_total_neto) || null,
+    nueva: { neto: guia.totalNeto, esVenta: tipoTraslado === 1, lineas: guia.lineas.map(l => ({ codigo: l.sku, nombre: l.nombre, cantidad: l.cantidad })) },
+  });
+  return { ...control, emitidas: todas.length };
+}
+
+/** Líneas de una guía ya emitida, desde su XML (primero el guardado). null = no se pudo leer. */
+async function lineasDeGuia(negocioId: number, folio: string) {
   try {
-    const r = await crearVentaIntegracionExterna(doc);
-    return { simulada: false, ...r };
-  } catch (e: any) {
-    // mensajeSeguro oculta textos de más de 300 caracteres: se recorta para que el equipo vea la causa real (ej. «112 Error no hay CAF»).
-    console.error('[obuma][guía 52] falló:', String(e?.message || e).slice(0, 1500));
-    throw new Error(`Obuma rechazó la guía: ${String(e?.message || e).replace(/^Obuma\s+\S+:\s*/, '')}`.slice(0, 280));
+    await asegurarTablasGuias();
+    const [rows] = await pool.query('SELECT xml FROM compras_guia_obuma_xml WHERE negocio_id = ? AND folio = ? LIMIT 1', [negocioId, folio]) as any;
+    const xml: string = (rows as any[])[0]?.xml ?? await guardarXmlGuia(negocioId, folio, (await pdfYEstadoDte(52, folio)).xml);
+    return leerXmlGuia(xml).detalle.map(d => ({ codigo: d.codigo || null, nombre: d.nombre, cantidad: Number(d.cantidad) || 0 }));
+  } catch (e) {
+    console.warn(`[guia-control] no se pudo leer la guía ${folio}:`, String(e).slice(0, 160));
+    return null;
+  }
+}
+
+// Intentos de envío: si uno quedó sin confirmación (corte, demora), no se puede reintentar sin que alguien revise Obuma.
+async function asegurarTablaIntentos() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS compras_guia_obuma_intento (
+    id INT AUTO_INCREMENT PRIMARY KEY, negocio_id INT NOT NULL, external_id VARCHAR(80) NOT NULL, neto BIGINT NOT NULL,
+    estado VARCHAR(20) NOT NULL, folio VARCHAR(40) NULL, usuario_id INT NULL, creado_at DATETIME NOT NULL,
+    KEY (negocio_id, estado)) DEFAULT CHARSET=utf8mb4`);
+}
+
+export interface OpcionesEnvioGuia {
+  negocioId: number; guia: GuiaDespachoBorrador; tipoTraslado: number; usuarioId: number;
+  /** Folios de guías que la persona vio en el borrador al confirmar. */
+  guiasVistas: string[];
+  /** Marcó «revisé en Obuma que el intento anterior no creó la guía». */
+  revisadoEnObuma: boolean;
+}
+
+/** Envía la guía a Obuma (documento tributario real). Con OBUMA_SIMULAR=1 no se envía ni se anota nada.
+ *  Orden: un envío a la vez por negocio → intento anterior sin resolver → guías en Obuma AHORA → anotar intento → enviar. Nunca reintenta solo. */
+export async function crearGuiaDespachoObuma(doc: Record<string, unknown>, o: OpcionesEnvioGuia): Promise<{ simulada: boolean; folio: string | null; pdf: string | null; detalle: string }> {
+  const cx = await pool.getConnection();
+  const candado = `guia-obuma-${o.negocioId}`;
+  try {
+    const [[l]] = await cx.query('SELECT GET_LOCK(?, 0) AS ok', [candado]) as any;
+    if (Number(l?.ok) !== 1) throw new Error('BLOQUEADA: ya hay un envío de guía en curso para este negocio. Espera y revisa en Obuma.');
+
+    const simular = process.env.OBUMA_SIMULAR === '1';
+    if (!simular) {
+      await asegurarTablaIntentos();
+      const [pend] = await pool.query(`SELECT external_id FROM compras_guia_obuma_intento WHERE negocio_id = ? AND estado IN ('ENVIANDO','SIN_CONFIRMAR') LIMIT 1`, [o.negocioId]) as any;
+      if ((pend as any[]).length) {
+        if (!o.revisadoEnObuma) throw new Error('SIN_CONFIRMAR: hay un envío anterior que quedó sin respuesta. Busca en Obuma si la guía se creó antes de volver a enviar.');
+        await pool.query(`UPDATE compras_guia_obuma_intento SET estado = 'REVISADO' WHERE negocio_id = ? AND estado IN ('ENVIANDO','SIN_CONFIRMAR')`, [o.negocioId]);
+      }
+    }
+
+    let control: Awaited<ReturnType<typeof revisarDuplicados>>;
+    try { control = await revisarDuplicados(o.negocioId, o.guia, o.tipoTraslado); }
+    catch (e) { console.error('[guia-control] no se pudo consultar Obuma:', String(e).slice(0, 300)); throw new Error('BLOQUEADA: no se pudo consultar en Obuma las guías de esta licitación. Sin esa revisión no se envía.'); }
+    if (control.bloqueos.length) throw new Error(`BLOQUEADA: ${control.bloqueos.join(' ')}`);
+    const nuevas = guiasNuevasDesdeElBorrador(o.guiasVistas, control.existentes.map(g => g.folio));
+    if (nuevas.length) throw new Error(`BLOQUEADA: apareció en Obuma la guía ${nuevas.join(', ')} que no estaba en tu borrador. Actualiza el borrador y revísala.`);
+
+    const externalId = idExternoGuia(o.negocioId, o.guia.folioOc, control.emitidas);
+    // venta_external_id_validar está en la documentación de Obuma (rechaza repetidos); con guías 52 no está probado.
+    const envio = { ...doc, venta_external_id: externalId, venta_external_id_validar: 1 };
+    if (simular) {
+      console.warn('[obuma][SIMULADO] ventasIntegracionExternas.create guía 52', JSON.stringify(envio).slice(0, 1500));
+      return { simulada: true, folio: `SIM-GUIA-${Date.now() % 100000}`, pdf: null, detalle: 'Simulación: no se envió nada a Obuma.' };
+    }
+    const [ins] = await pool.query(
+      `INSERT INTO compras_guia_obuma_intento (negocio_id, external_id, neto, estado, usuario_id, creado_at) VALUES (?,?,?,'ENVIANDO',?,?)`,
+      [o.negocioId, externalId, o.guia.totalNeto, o.usuarioId, ahoraChileSQL()]) as any;
+    const anotar = (estado: string, folio: string | null = null) =>
+      pool.query('UPDATE compras_guia_obuma_intento SET estado = ?, folio = ? WHERE id = ?', [estado, folio, ins.insertId]);
+    try {
+      const r = await crearVentaIntegracionExterna(envio);
+      await anotar(r.folio ? 'CREADA' : 'SIN_CONFIRMAR', r.folio);
+      return { simulada: false, ...r };
+    } catch (e: any) {
+      const causa = String(e?.message || e);
+      // Solo si Obuma devolvió sus errores se sabe que NO la creó; un corte o una respuesta rara pueden haberla creado.
+      const rechazo = causa.startsWith('Obuma: ');
+      await anotar(rechazo ? 'RECHAZADA' : 'SIN_CONFIRMAR');
+      console.error('[obuma][guía 52] falló:', causa.slice(0, 1500));
+      // mensajeSeguro oculta textos de más de 300 caracteres: se recorta para que el equipo vea la causa real (ej. «112 Error no hay CAF»).
+      throw new Error(`${rechazo ? 'Obuma rechazó la guía' : 'SIN_CONFIRMAR: no se sabe si Obuma creó la guía, revísalo en Obuma antes de reintentar'}: ${causa.replace(/^Obuma(\s+\S+)?:\s*/, '')}`.slice(0, 280));
+    }
+  } finally {
+    await cx.query('SELECT RELEASE_LOCK(?)', [candado]).catch(() => {});
+    cx.release();
   }
 }
 

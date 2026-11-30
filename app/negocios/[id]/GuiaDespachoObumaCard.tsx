@@ -9,26 +9,27 @@ import { useToast } from '@/app/components/ui/toast';
 import { IconLoader2 as Loader2, IconTruckDelivery as Truck } from '@tabler/icons-react';
 
 interface Oc { folio: string; proveedor: string; total: number; lineas: number }
-interface Linea { productoIdObuma: string; sku: string | null; nombre: string; cantidad: number; precioCompraNeto: number; precioNeto: number | null; origenPrecio: 'costeo' | 'manual' | null; subtotalNeto: number }
-interface Guia { folioOc: string; lineas: Linea[]; totalNeto: number; faltanPrecios: number }
+interface Linea { clave: string; cantidadOc?: number; productoIdObuma: string; sku: string | null; nombre: string; cantidad: number; precioCompraNeto: number; precioNeto: number | null; origenPrecio: 'costeo' | 'manual' | null; subtotalNeto: number }
+interface Guia { folioOc: string; lineas: Linea[]; quitadas: Linea[]; totalNeto: number; faltanPrecios: number }
 interface Datos {
   clienteRut: string; clienteRazonSocial: string; clienteGiro: string; clienteDireccion: string; clienteComuna: string; clienteRegion: string;
   clienteEmail: string; clienteTelefono: string; clienteContacto: string; direccionDespacho: string; bodegaCodigo: string;
   tipoTraslado: number; tipoDespacho: number; choferRut: string; choferNombre: string; patente: string; rebajarStock: boolean; observacion: string;
   ocMpCodigo: string; ocMpFecha: string;
 }
-interface Respuesta { guia: Guia; datos: Datos; bodegas: { codigo: string; nombre: string }[]; avisos: string[]; doc: Record<string, unknown>; faltan: string[]; clienteEnObuma: boolean }
+interface Control { bloqueos: string[]; existentes: { folio: string; fecha: string; neto: number }[]; netoYaDespachado: number; netoPendiente: number | null }
+interface Respuesta { control: Control | null; guia: Guia; datos: Datos; bodegas: { codigo: string; nombre: string }[]; avisos: string[]; doc: Record<string, unknown>; faltan: string[]; clienteEnObuma: boolean }
 
 const clp = (n: number) => '$' + Math.round(n).toLocaleString('es-CL');
 const TRASLADOS: [number, string][] = [[1, 'Operación constituye venta'], [2, 'Ventas por efectuar'], [3, 'Consignaciones'], [4, 'Entrega gratuita'], [5, 'Traslado interno'], [6, 'Otros traslados no venta'], [7, 'Guía de devolución']];
 const DESPACHOS: [number, string][] = [[1, 'Por cuenta del cliente'], [2, 'Nosotros a instalaciones del cliente'], [3, 'Nosotros a otras instalaciones']];
 
-function Campo({ label, value, onChange, ancho = '' }: { label: string; value: string; onChange: (v: string) => void; ancho?: string }) {
+function Campo({ label, value, onChange, ancho = '', opcional = false }: { label: string; value: string; onChange: (v: string) => void; ancho?: string; opcional?: boolean }) {
   return (
     <label className={`block ${ancho}`}>
-      <span className="block text-[11.5px] font-semibold text-zinc-500">{label}</span>
+      <span className="block text-[11.5px] font-semibold text-zinc-500">{label}{opcional && <span className="font-normal text-zinc-400"> (opcional)</span>}</span>
       <input value={value} onChange={e => onChange(e.target.value)}
-        className={`mt-0.5 w-full text-[13px] border rounded-md px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-500 ${value.trim() ? 'border-zinc-300' : 'border-amber-300 bg-amber-50/40'}`} />
+        className={`mt-0.5 w-full text-[13px] border rounded-md px-2 py-1.5 outline-none focus:ring-1 focus:ring-teal-500 ${value.trim() || opcional ? 'border-zinc-300' : 'border-amber-300 bg-amber-50/40'}`} />
     </label>
   );
 }
@@ -111,9 +112,12 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
   const [datos, setDatos] = useState<Datos | null>(null);
   const [manual, setManual] = useState<Record<string, string>>({});
   const [sucio, setSucio] = useState(false);
+  const [cantidades, setCantidades] = useState<Record<string, string>>({});   // guía parcial: por línea; '0' = quitada
   const [confirmo, setConfirmo] = useState(false);
   const [creada, setCreada] = useState<{ folio: string | null; pdf: string | null; simulada: boolean } | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [sinConfirmar, setSinConfirmar] = useState(false);   // el envío anterior quedó sin respuesta
+  const [revisado, setRevisado] = useState(false);
   const [recargarGuias, setRecargarGuias] = useState(0);
   const url = `/api/compras/${negocioId}/guia-despacho-obuma`;
 
@@ -126,20 +130,22 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
   const preciosManual = () => Object.fromEntries(Object.entries(manual).map(([k, v]) => [k, Number(v.replace(/[^\d]/g, '')) || 0]).filter(([, v]) => (v as number) > 0));
   const set = <K extends keyof Datos>(k: K, v: Datos[K]) => { setDatos(d => (d ? { ...d, [k]: v } : d)); setSucio(true); setConfirmo(false); };
 
-  const llamar = async (enviar: boolean, permitirRepetida = false) => {
+  const llamar = async (enviar: boolean) => {
     setOcupado(true);
     try {
       const res = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ folioOc: folio, preciosManual: preciosManual(), datos: datos ?? undefined, enviar, permitirRepetida }),
+        body: JSON.stringify({ folioOc: folio, preciosManual: preciosManual(), cantidades, datos: datos ?? undefined, enviar, guiasVistas: r?.control?.existentes.map(g => g.folio) ?? [], revisadoEnObuma: revisado }),
       });
       const d = await res.json();
-      if (res.status === 409 && d.repetida) {
-        if (window.confirm(`${d.error}\n\n¿Crear otra guía de todas formas?`)) return await llamar(true, true);
-        return;
+      if (res.status === 409) {
+        // No se reintenta solo: se explica y hay que actualizar el borrador.
+        if (d.sinConfirmar) { setSinConfirmar(true); setRevisado(false); }
+        setConfirmo(false); setSucio(true);
       }
       if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo.');
       setR(d); setDatos(d.datos); setSucio(false);
+      if (!enviar) setConfirmo(false);
       if (enviar && d.envio) {
         setCreada({ folio: d.envio.folio, pdf: d.envio.pdf, simulada: d.envio.simulada });
         setConfirmo(false);
@@ -162,10 +168,20 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
 
   const guia = r?.guia;
   const precioDe = (l: Linea) => l.precioNeto ?? (Number((manual[l.productoIdObuma] || '').replace(/[^\d]/g, '')) || null);
-  const neto = guia ? guia.lineas.reduce((s, l) => s + (precioDe(l) ?? 0) * l.cantidad, 0) : 0;
+  // La tabla muestra lo que se está editando; `sucio` obliga a actualizar el borrador antes de crear.
+  const todas = guia ? [...guia.lineas, ...guia.quitadas] : [];
+  const visibles = todas.filter(l => cantidades[l.clave] !== '0');
+  const sacadas = todas.filter(l => cantidades[l.clave] === '0');
+  const cantidadDe = (l: Linea) => { const t = cantidades[l.clave]; const n = t === undefined ? l.cantidad : Number(t.replace(',', '.')); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const cambiarCantidad = (clave: string, v: string | undefined) => {
+    setCantidades(c => { const n = { ...c }; if (v === undefined) delete n[clave]; else n[clave] = v; return n; });
+    setSucio(true); setConfirmo(false);
+  };
+  const neto = visibles.reduce((s, l) => s + Math.round((precioDe(l) ?? 0) * cantidadDe(l)), 0);
   const iva = Math.round(neto * 0.19);
   const faltan = r?.faltan ?? [];
-  const puedeCrear = !!r && !sucio && faltan.length === 0 && confirmo && !ocupado && !creada;
+  const control = r?.control ?? null;
+  const puedeCrear = !!r && !sucio && faltan.length === 0 && !!control && control.bloqueos.length === 0 && (!sinConfirmar || revisado) && confirmo && !ocupado && !creada;
 
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-4 space-y-3">
@@ -173,7 +189,7 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
       <p className="text-[12.5px] text-zinc-500">Se arma con los productos y SKU de una orden de compra de Obuma de este negocio, con el <b>precio de venta</b> del costeo.</p>
       <GuiasEmitidas url={url} recargar={recargarGuias} />
       <div className="flex flex-wrap items-center gap-2">
-        <select value={folio} onChange={e => { setFolio(e.target.value); setR(null); setDatos(null); setManual({}); setCreada(null); setConfirmo(false); }}
+        <select value={folio} onChange={e => { setFolio(e.target.value); setR(null); setDatos(null); setManual({}); setCantidades({}); setCreada(null); setConfirmo(false); }}
           className="text-[13px] px-3 py-2 rounded-lg border border-zinc-300 bg-white min-w-[260px]">
           <option value="">Elige la orden de compra…</option>
           {ocs.map(o => <option key={o.folio} value={o.folio}>OC {o.folio} · {o.proveedor} · {o.lineas} líneas</option>)}
@@ -226,9 +242,9 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
                   {DESPACHOS.map(([v, t]) => <option key={v} value={v}>{v} · {t}</option>)}
                 </select>
               </label>
-              <Campo label="RUT del chofer" value={datos.choferRut} onChange={v => set('choferRut', v)} />
-              <Campo label="Nombre del chofer" value={datos.choferNombre} onChange={v => set('choferNombre', v)} />
-              <Campo label="Patente" value={datos.patente} onChange={v => set('patente', v)} />
+              <Campo opcional label="RUT del chofer" value={datos.choferRut} onChange={v => set('choferRut', v)} />
+              <Campo opcional label="Nombre del chofer" value={datos.choferNombre} onChange={v => set('choferNombre', v)} />
+              <Campo opcional label="Patente" value={datos.patente} onChange={v => set('patente', v)} />
               <Campo label="Dirección de despacho" value={datos.direccionDespacho} onChange={v => set('direccionDespacho', v)} ancho="sm:col-span-2" />
               <label className="flex items-center gap-2 text-[12.5px] text-zinc-700 pt-4">
                 <input type="checkbox" checked={datos.rebajarStock} onChange={e => set('rebajarStock', e.target.checked)} /> Rebajar stock en la bodega
@@ -255,16 +271,21 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
           <div className="overflow-x-auto rounded-lg border border-zinc-200">
             <table className="w-full text-[12.5px]">
               <thead className="bg-zinc-50 text-zinc-500 text-left"><tr>
-                <th className="px-3 py-2">SKU Obuma</th><th className="px-3 py-2">Producto</th><th className="px-3 py-2 text-right">Cant.</th>
-                <th className="px-3 py-2 text-right">Precio venta neto</th><th className="px-3 py-2 text-right">Subtotal</th>
+                <th className="px-3 py-2">SKU Obuma</th><th className="px-3 py-2">Producto</th><th className="px-3 py-2 text-right">Cantidad en esta guía</th>
+                <th className="px-3 py-2 text-right">Precio venta neto</th><th className="px-3 py-2 text-right">Subtotal</th><th className="px-3 py-2" />
               </tr></thead>
-              <tbody>{guia.lineas.map(l => {
+              <tbody>{visibles.map(l => {
                 const p = precioDe(l);
                 return (
-                  <tr key={l.productoIdObuma} className={`border-t border-zinc-100 ${l.precioNeto == null ? 'bg-amber-50/50' : ''}`}>
+                  <tr key={l.clave} className={`border-t border-zinc-100 ${l.precioNeto == null ? 'bg-amber-50/50' : ''}`}>
                     <td className="px-3 py-1.5">{l.sku || '—'}</td>
                     <td className="px-3 py-1.5">{l.nombre}<span className="block text-[11px] text-zinc-400">Compra: {clp(l.precioCompraNeto)} c/u</span></td>
-                    <td className="px-3 py-1.5 text-right">{l.cantidad}</td>
+                    <td className="px-3 py-1.5 text-right whitespace-nowrap">
+                      <input inputMode="decimal" aria-label={`Cantidad de ${l.nombre}`} value={cantidades[l.clave] ?? String(l.cantidad)}
+                        onChange={e => cambiarCantidad(l.clave, e.target.value === '0' ? '' : e.target.value)}
+                        className={`w-20 text-right tabular-nums border rounded-md px-2 py-1 outline-none focus:ring-1 focus:ring-teal-500 ${cantidadDe(l) > 0 && cantidadDe(l) <= (l.cantidadOc ?? l.cantidad) ? 'border-zinc-300' : 'border-rose-400'}`} />
+                      <span className="block text-[11px] text-zinc-400">de {l.cantidadOc ?? l.cantidad} en la OC</span>
+                    </td>
                     <td className="px-3 py-1.5 text-right">
                       {l.origenPrecio === 'costeo' ? clp(l.precioNeto!) : (
                         <input inputMode="numeric" value={manual[l.productoIdObuma] ?? ''} placeholder="No está en el costeo"
@@ -272,22 +293,52 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
                           className="w-36 text-right tabular-nums border border-amber-300 rounded-md px-2 py-1 bg-white outline-none focus:ring-1 focus:ring-teal-500" />
                       )}
                     </td>
-                    <td className="px-3 py-1.5 text-right font-semibold">{p != null ? clp(p * l.cantidad) : '—'}</td>
+                    <td className="px-3 py-1.5 text-right font-semibold">{p != null ? clp(Math.round(p * cantidadDe(l))) : '—'}</td>
+                    <td className="px-3 py-1.5 text-right">
+                      <button type="button" onClick={() => cambiarCantidad(l.clave, '0')} disabled={!!creada} className="text-[12px] font-medium text-zinc-500 hover:text-rose-600 disabled:opacity-50">Quitar</button>
+                    </td>
                   </tr>
                 );
               })}</tbody>
               <tfoot className="bg-zinc-50">
-                <tr className="border-t border-zinc-200"><td colSpan={4} className="px-3 py-1.5 text-right text-zinc-600">Neto</td><td className="px-3 py-1.5 text-right font-semibold">{clp(neto)}</td></tr>
-                <tr><td colSpan={4} className="px-3 py-1.5 text-right text-zinc-600">IVA 19 %</td><td className="px-3 py-1.5 text-right">{clp(iva)}</td></tr>
-                <tr><td colSpan={4} className="px-3 py-1.5 text-right font-semibold">Total</td><td className="px-3 py-1.5 text-right font-semibold">{clp(neto + iva)}</td></tr>
+                <tr className="border-t border-zinc-200"><td colSpan={4} className="px-3 py-1.5 text-right text-zinc-600">Neto</td><td className="px-3 py-1.5 text-right font-semibold">{clp(neto)}</td><td /></tr>
+                <tr><td colSpan={4} className="px-3 py-1.5 text-right text-zinc-600">IVA 19 %</td><td className="px-3 py-1.5 text-right">{clp(iva)}</td><td /></tr>
+                <tr><td colSpan={4} className="px-3 py-1.5 text-right font-semibold">Total</td><td className="px-3 py-1.5 text-right font-semibold">{clp(neto + iva)}</td><td /></tr>
               </tfoot>
             </table>
           </div>
+
+          {sacadas.length > 0 && (
+            <div className="text-[12px] text-zinc-500 space-y-0.5">
+              {sacadas.map(l => (
+                <p key={l.clave}>No va en la guía: {l.nombre} ·{' '}
+                  <button type="button" onClick={() => cambiarCantidad(l.clave, undefined)} className="font-semibold text-teal-700 hover:underline">Volver a agregar</button></p>
+              ))}
+            </div>
+          )}
 
           <details className="rounded-lg border border-zinc-200">
             <summary className="cursor-pointer px-3 py-2 text-[12.5px] font-semibold text-zinc-700">Ver exactamente lo que se manda a Obuma{sucio ? ' (desactualizado: actualiza el borrador)' : ''}</summary>
             <pre className="max-h-80 overflow-auto bg-zinc-50 px-3 py-2 text-[11.5px] leading-snug">{JSON.stringify(r.doc, null, 2)}</pre>
           </details>
+
+          <div className={`rounded-lg border px-3 py-2 text-[12.5px] ${!control || control.bloqueos.length ? 'border-rose-300 bg-rose-50 text-rose-800' : control.existentes.length ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-zinc-200 text-zinc-600'}`} data-testid="control-duplicados">
+            {!control ? <p>No se pudo consultar en Obuma las guías de esta licitación: sin esa revisión no se puede crear. Actualiza el borrador.</p> : (
+              <>
+                <p className="font-semibold">{control.existentes.length === 0 ? 'No encontré guías de venta de esta licitación en Obuma.' : `Esta licitación ya tiene ${control.existentes.length === 1 ? 'una guía' : `${control.existentes.length} guías`} en Obuma:`}</p>
+                {control.existentes.map(g => <p key={g.folio} className="tabular-nums">Guía {g.folio} · {g.fecha.split('-').reverse().join('-')} · {clp(g.neto)} neto</p>)}
+                {control.existentes.length > 0 && control.netoPendiente != null && <p className="tabular-nums">Despachado {clp(control.netoYaDespachado)} · falta {clp(control.netoPendiente)} neto según la OC del cliente.</p>}
+                {control.bloqueos.map(b => <p key={b} className="mt-1 font-semibold">No se puede crear: {b}</p>)}
+              </>
+            )}
+          </div>
+
+          {sinConfirmar && (
+            <label className="flex items-start gap-2 text-[12.5px] text-rose-800">
+              <input type="checkbox" className="mt-0.5" checked={revisado} onChange={e => setRevisado(e.target.checked)} />
+              <span>El envío anterior quedó sin respuesta. Revisé en Obuma y esa guía <b>no</b> se creó.</span>
+            </label>
+          )}
 
           {faltan.length > 0 && <p className="text-[12.5px] text-amber-700"><b>Falta para crearla:</b> {faltan.join(', ')}.</p>}
           {creada ? (
@@ -298,8 +349,8 @@ export function GuiaDespachoObumaCard({ negocioId }: { negocioId: number }) {
           ) : (
             <div className="space-y-2">
               <label className="flex items-start gap-2 text-[12.5px] text-zinc-700">
-                <input type="checkbox" className="mt-0.5" checked={confirmo} disabled={sucio || faltan.length > 0} onChange={e => setConfirmo(e.target.checked)} />
-                <span>{simulando ? 'Revisé el borrador (modo simulación: no se envía nada a Obuma).' : 'Revisé el borrador. Entiendo que Obuma emite una guía de despacho real y la manda al SII.'}</span>
+                <input type="checkbox" className="mt-0.5" checked={confirmo} disabled={sucio || faltan.length > 0 || !control || control.bloqueos.length > 0} onChange={e => setConfirmo(e.target.checked)} />
+                <span>{simulando ? 'Revisé el borrador (modo simulación: no se envía nada a Obuma).' : `Revisé el borrador${control?.existentes.length ? ' y las guías que ya existen: este es otro despacho y nadie lo está haciendo a mano' : ' y nadie está haciendo esta guía a mano'}. Entiendo que Obuma emite una guía de despacho real y la manda al SII.`}</span>
               </label>
               <button onClick={() => llamar(true)} disabled={!puedeCrear}
                 className="inline-flex items-center gap-2 text-[13px] font-semibold px-3.5 py-2 rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-50">

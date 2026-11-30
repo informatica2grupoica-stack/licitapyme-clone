@@ -909,7 +909,11 @@ export function PlazosV4({ informe }: { informe: any }) {
   const inicio = plz.inicio_plazo_entrega?.evento ? plz.inicio_plazo_entrega : null;
   const hayMulta = !!(atraso && atraso.existe !== false);
   const multaDia = atraso?.calculo?.pesos_dia_estimado;
-  const topeTexto = atraso?.tope?.valor ? `${atraso.tope.valor} ${atraso.tope.unidad || ''}`.trim() : atraso?.calculo?.tope_estimado != null ? `≈ ${fmt(atraso.calculo.tope_estimado)}` : null;
+  const topeBase = atraso?.tope?.valor ? `${atraso.tope.valor} ${atraso.tope.unidad || ''}`.trim() : atraso?.calculo?.tope_estimado != null ? `≈ ${fmt(atraso.calculo.tope_estimado)}` : null;
+  // El tope en % del contrato se muestra junto al otro (en días, por ejemplo), salvo que sea el mismo.
+  const pctContrato = atraso?.tope_contrato?.pct;
+  const repetido = !!pctContrato && new RegExp('(^|\\D)' + pctContrato + '\\s*(%|PORCENTAJE)', 'i').test(topeBase || '');
+  const topeTexto = pctContrato && !repetido ? [atraso?.tope?.valor ? topeBase : null, `máximo ${pctContrato} % del contrato`].filter(Boolean).join(' · ') : topeBase;
   const textoEntrega = entrega ? `${[entrega.min && `Mín. ${entrega.min}`, entrega.max && `Máx. ${entrega.max}`].filter(Boolean).join(' · ')} ${entrega.unidad || ''}`.trim() : null;
   const resumen: Array<{ rotulo: string; valor: string; tono: TonoAdm; destino: string }> = [
     { rotulo: 'Plazo previo', valor: textoTotal || 'No indicado', tono: 'gris', destino: `${uid}-previo` },
@@ -1193,7 +1197,7 @@ export function ProductosV4({ informe, codigo }: { informe: any; codigo: string 
               <ChipLinea activa={lineaSel === 'todas'} onClick={() => setLineaSel('todas')}>Todas</ChipLinea>
               {lineasNivel.map((l: any) => (
                 <ChipLinea key={l.linea} activa={lineaSel === l.linea} apagada={!l.viable} onClick={() => setLineaSel(l.linea)}>
-                  <span className="font-medium">{l.linea}</span> · {l.presupuesto_neto != null ? `${fmt(l.presupuesto_neto)} neto` : 'sin monto'} · {l.viable ? mayus((NIVEL_VISTA[l.nivel]?.label || l.nivel || '').toLowerCase()) : 'No viable'}
+                  <span className="font-medium">{l.linea}</span> · {l.presupuesto_neto != null ? `${fmt(l.presupuesto_neto)} neto` : l.presupuesto_origen === 'TOTAL' ? 'sin monto propio' : 'sin monto'} · {l.viable ? mayus((NIVEL_VISTA[l.nivel]?.label || l.nivel || '').toLowerCase()) : 'No viable'}
                 </ChipLinea>
               ))}
             </div>

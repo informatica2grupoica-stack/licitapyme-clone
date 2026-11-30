@@ -1,14 +1,15 @@
 // app/api/compras/[negocioId]/guia-despacho-obuma/route.ts
 // SOLO negocios de Inversiones Claro (la única empresa con Obuma). GET = OC del negocio que sirven de base para la guía.
-// POST {folioOc, preciosManual?, datos?, enviar?, permitirRepetida?}: arma el BORRADOR (productos de la OC de Obuma, precios de VENTA
-// del costeo, cliente de la OC de Mercado Público, bodega, transporte) y el JSON exacto que iría a Obuma. Con enviar=true lo crea de verdad
+// POST {folioOc, preciosManual?, cantidades? (por línea; 0 = quitarla, para guías parciales), datos?, enviar?}: arma el BORRADOR (productos de la OC de Obuma, precios de VENTA
+// del costeo, cliente de la OC de Mercado Público, bodega, transporte), el JSON exacto que iría a Obuma y el control contra duplicados
+// (guías que ya hay en Obuma). Con enviar=true (+ guiasVistas, revisadoEnObuma) lo crea de verdad
 // en Obuma (ventasIntegracionExternas.create.json, tipo 52 → se emite al SII), salvo OBUMA_SIMULAR=1.
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import {
-  armarGuiaDesdeOcObuma, armarDocumentoGuia, crearGuiaDespachoObuma, datosSugeridosGuia, guiasGuardadasDelNegocio, negocioEsDeClaro, pdfGuiaDelNegocio, ocsParaGuia, type DatosGuia,
+  armarGuiaDesdeOcObuma, armarDocumentoGuia, crearGuiaDespachoObuma, datosSugeridosGuia, guiasGuardadasDelNegocio, negocioEsDeClaro, pdfGuiaDelNegocio, ocsParaGuia, revisarDuplicados, type DatosGuia,
 } from '@/app/lib/compras-guia-despacho-obuma';
 
 export const runtime = 'nodejs';
@@ -78,7 +79,8 @@ export async function POST(request: NextRequest, { params }: Params) {
     if ('error' in a) return a.error;
     const body = await request.json().catch(() => ({}));
     const preciosManual = body?.preciosManual && typeof body.preciosManual === 'object' ? body.preciosManual : {};
-    const guia = await armarGuiaDesdeOcObuma(a.id, String(body?.folioOc || ''), preciosManual);
+    const cantidades = body?.cantidades && typeof body.cantidades === 'object' ? body.cantidades : {};
+    const guia = await armarGuiaDesdeOcObuma(a.id, String(body?.folioOc || ''), preciosManual, cantidades);
     const sugeridos = await datosSugeridosGuia(a.id);
     const datos = leerDatos(body?.datos) ?? sugeridos.datos;
     const { doc, faltan, clienteEnObuma } = await armarDocumentoGuia(a.id, guia, datos);
@@ -86,16 +88,22 @@ export async function POST(request: NextRequest, { params }: Params) {
     let envio = null;
     if (body?.enviar === true) {
       if (faltan.length) return NextResponse.json({ error: `Falta: ${faltan.join(', ')}.` }, { status: 400 });
-      envio = await crearGuiaDespachoObuma(doc, body?.permitirRepetida === true);
+      envio = await crearGuiaDespachoObuma(doc, {
+        negocioId: a.id, guia, tipoTraslado: datos.tipoTraslado, usuarioId: a.userId,
+        guiasVistas: Array.isArray(body?.guiasVistas) ? body.guiasVistas.map(String) : [], revisadoEnObuma: body?.revisadoEnObuma === true,
+      });
       console.warn(`[compras/guia-despacho-obuma] guía ${envio.simulada ? 'SIMULADA' : 'CREADA'} folio=${envio.folio} negocio=${a.id} oc=${guia.folioOc} usuario=${a.userId}`);
     }
-    return NextResponse.json({ success: true, guia, datos, bodegas: sugeridos.bodegas, avisos: sugeridos.avisos, doc, faltan, clienteEnObuma, envio });
+    // Lo que ya hay en Obuma, para verlo antes de confirmar (al enviar se vuelve a revisar dentro de crearGuiaDespachoObuma).
+    const control = envio ? null : await revisarDuplicados(a.id, guia, datos.tipoTraslado)
+      .catch(e => { console.warn('[compras/guia-despacho-obuma] control de duplicados:', String(e).slice(0, 200)); return null; });
+    return NextResponse.json({ success: true, control, guia, datos, bodegas: sugeridos.bodegas, avisos: sugeridos.avisos, doc, faltan, clienteEnObuma, envio });
   } catch (error: any) {
     console.error('[compras/guia-despacho-obuma][POST]', String(error));
-    const repetida = String(error?.message || '').startsWith('REPETIDA: ');
+    const m = /^(BLOQUEADA|SIN_CONFIRMAR): ([\s\S]*)$/.exec(String(error?.message || ''));
     return NextResponse.json(
-      { error: repetida ? String(error.message).slice(10) : mensajeSeguro(error, 'No se pudo armar la guía de despacho.'), repetida },
-      { status: repetida ? 409 : 500 },
+      { error: m ? m[2] : mensajeSeguro(error, 'No se pudo armar la guía de despacho.'), sinConfirmar: m?.[1] === 'SIN_CONFIRMAR' },
+      { status: m ? 409 : 500 },
     );
   }
 }

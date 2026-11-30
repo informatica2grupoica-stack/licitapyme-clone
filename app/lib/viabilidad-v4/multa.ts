@@ -10,6 +10,8 @@
 export interface MultaAtraso {
   existe?: boolean; valor?: unknown; unidad?: string; base_calculo?: string; periodo?: string;
   tope?: { valor?: unknown; unidad?: string } | null; al_superar_tope?: string; cita?: any;
+  /** Tope de todas las multas como % del contrato, leído de las bases por código. */
+  tope_contrato?: { pct: number; cita?: any } | null;
 }
 
 export interface CalculoMulta {
@@ -92,7 +94,29 @@ export function calcularMulta(
       else if ((u === 'UF' || u === 'UTM') && indicador && u === unidad) out.tope_estimado = Math.round(tv * indicador.valor);
     }
   }
+  // Si además hay un tope en % del contrato, el límite real es el menor de los dos.
+  const pct = atraso.tope_contrato?.pct;
+  if (pct && monto != null) {
+    const enPlata = Math.round(monto * pct / 100);
+    out.tope_estimado = out.tope_estimado == null ? enPlata : Math.min(out.tope_estimado, enPlata);
+  }
   return out;
+}
+
+/**
+ * Tope de TODAS las multas como porcentaje del contrato («no podrá superar el 15 % del valor total»). El modelo reporta
+ * un solo tope y, si las bases dan además uno en días, el de porcentaje se perdía (539119-105-LP26).
+ */
+export function detectarTopeMultasPorcentaje(docs: { nombre: string; texto: string }[]): { pct: number; documento: string; frase: string } | null {
+  const re = /multas?\b[^.]{0,200}?(?:(?:no\s+(?:podr[aá]n?\s+)?(?:superar|exceder|sobrepasar)(?:[^.%]{0,60}?))|(?:tope\s+m[aá]ximo[^.%]{0,140}?))(\d{1,2})\s*%[^.]{0,120}?(?:contrat|adjudicad|orden\s+de\s+compra)/i;
+  const alReves = /tope\s+m[aá]ximo[^.%]{0,80}?multas?[^.%]{0,100}?(\d{1,2})\s*%[^.]{0,120}?(?:contrat|adjudicad|orden\s+de\s+compra)/i;
+  for (const d of docs) {
+    if (!d.texto || /^COSTEO_/i.test(d.nombre)) continue;
+    const plano = d.texto.replace(/\s+/g, ' ');
+    const m = alReves.exec(plano) || re.exec(plano);
+    if (m && Number(m[1]) > 0) return { pct: Number(m[1]), documento: d.nombre, frase: m[0].trim().slice(0, 300) };
+  }
+  return null;
 }
 
 /** ¿La multa necesita UF o UTM para calcularse? (para pedir solo el indicador que corresponde). */

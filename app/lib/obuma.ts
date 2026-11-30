@@ -1360,6 +1360,8 @@ export interface ObumaGuiaEmitida {
   tipoTraslado: string;   // 1 = operación constituye venta
 }
 let cacheGuias: { en: number; datos: ObumaGuiaEmitida[] } | null = null;
+/** Antes de crear una guía se vuelve a leer Obuma: la copia de 5 min podría no traer una hecha a mano recién. */
+export function olvidarCacheGuias(): void { cacheGuias = null; cacheRefsGuias = null; }
 /** Guías 52 más recientes (Obuma las entrega de la más nueva a la más vieja). Cacheadas 5 min: el listado no filtra por centro de costo. */
 export async function guiasRecientesObuma(paginas = 3, porPagina = 100): Promise<ObumaGuiaEmitida[]> {
   if (cacheGuias && Date.now() - cacheGuias.en < 5 * 60_000) return cacheGuias.datos;
