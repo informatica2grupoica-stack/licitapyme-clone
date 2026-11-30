@@ -6,6 +6,8 @@
 import { useEffect, useState } from 'react';
 import { IconChevronDown as ChevronDown, IconEye as Eye } from '@tabler/icons-react';
 import { OrdenCompraVisor } from './OrdenCompraVisor';
+import { LineasGanadasAviso } from './LineasGanadasAviso';
+import type { DecisionGanadas } from '@/app/lib/compras-lineas-ganadas-core';
 
 interface Comp {
   ventaNeta: number; costoNetoEstimado: number; utilidadEstimada: number; margenEstimado: number | null;
@@ -14,7 +16,7 @@ interface Comp {
 interface Lineas { costeoOfertado: number; costeoGastosExtra: number; gastosRegistrados: number; importacion: number; total: number; fuente?: 'oc' | 'costeo' }
 interface Fila { productoId: number; producto: string; cantidad: number | null; ventaNeto: number | null; costeoNeto: number | null; planNeto: number | null; obumaNeto: number | null; obumaOc: string | null }
 interface PorOc { ocFolio: string; proveedor: string | null; estado: string | null; obumaNeto: number; facturadoNeto: number; facturas: number; ocPropia?: boolean }
-interface Datos { comp: Comp; lineas: Lineas; filas: Fila[]; porOc: PorOc[]; ocCliente: number }
+interface Datos { comp: Comp; lineas: Lineas; filas: Fila[]; porOc: PorOc[]; ocCliente: number; ganadas: DecisionGanadas | null }
 
 const CACHE = new Map<number, Datos>();   // al volver a la pestaña sale al instante y se refresca por detrás
 
@@ -67,6 +69,7 @@ export function ResumenCierreCard({ negocioId }: { negocioId: number }) {
   const [folio, setFolio] = useState<string | null>(null);
   const [lineasAbiertas, setLineasAbiertas] = useState(false);
   const [ocsAbiertas, setOcsAbiertas] = useState(false);
+  const [version, setVersion] = useState(0);   // sube al guardar las líneas ganadas
 
   useEffect(() => {
     let vivo = true;
@@ -76,13 +79,13 @@ export function ResumenCierreCard({ negocioId }: { negocioId: number }) {
     ]).then(([cr, rc]) => {
       if (!vivo || !cr?.success || !rc?.success) return;
       const nuevo: Datos = {
-        comp: cr.resultado.comparativo, lineas: cr.resultado.lineas,
+        comp: cr.resultado.comparativo, lineas: cr.resultado.lineas, ganadas: cr.resultado.ganadas ?? null,
         filas: rc.resumen.filas || [], porOc: rc.resumen.porOc || [], ocCliente: rc.resumen.totales?.ventaGanada ?? cr.resultado.comparativo.ventaNeta,
       };
       CACHE.set(negocioId, nuevo); setD(nuevo);
     }).catch(() => {});
     return () => { vivo = false; };
-  }, [negocioId]);
+  }, [negocioId, version]);
 
   if (!d) return <div className={`${SUPERFICIE} h-40 mb-3 animate-none bg-slate-50 dark:bg-slate-900/60`} aria-busy="true" />;
 
@@ -111,6 +114,7 @@ export function ResumenCierreCard({ negocioId }: { negocioId: number }) {
 
   return (
     <div className="@container mb-3 space-y-3" data-testid="resumen-cierre">
+      {d.ganadas && <LineasGanadasAviso negocioId={negocioId} decision={d.ganadas} onGuardado={() => setVersion(v => v + 1)} />}
       <div className="grid gap-3 @3xl:grid-cols-[1fr_1.15fr]">
         {/* Lo ganado, lo costeado y lo real */}
         <section className={`${SUPERFICIE} p-5`}>

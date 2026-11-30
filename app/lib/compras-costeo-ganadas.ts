@@ -48,13 +48,21 @@ export async function costeoGanadoDelNegocio(negocioId: number, totalCosteo: num
     const { cargarEstadoCosteo } = await import('@/app/lib/auditor-compras');
     const { obtenerAdjudicacion } = await import('@/app/lib/adjudicacion');
     const [[neg], estado] = await Promise.all([
-      pool.query(`SELECT licitacion_codigo FROM negocios WHERE id = ? LIMIT 1`, [negocioId]).then(([r]: any) => r as any[]),
+      pool.query(`SELECT n.licitacion_codigo, n.cliente_id, ca.oc_total_neto FROM negocios n LEFT JOIN compras_asignacion ca ON ca.negocio_id = n.id WHERE n.id = ? LIMIT 1`, [negocioId]).then(([r]: any) => r as any[]),
       cargarEstadoCosteo(negocioId),
     ]);
     if (!neg?.licitacion_codigo || !estado) return null;
     const acta = await obtenerAdjudicacion(neg.licitacion_codigo, { sinRed: true, clienteId: 1 });
     if (!acta || !acta.esAdjudicada) return null;
-    return costeoSoloGanadas(totalCosteo, lineasDelCosteo(estado), (acta.lineasAdjudicadas || []) as LineaActa[]);
+    // La misma decisión que «Factura y cierre»: solo se resta lo que está confirmado (montos que cuadran o respuesta de una persona).
+    const { ganadasDeNegocio, lineasManuales } = await import('@/app/lib/compras-lineas-ganadas');
+    const decision = await ganadasDeNegocio({
+      codigo: neg.licitacion_codigo, clienteId: Number(neg.cliente_id ?? 1), estado,
+      ocNeto: Number(neg.oc_total_neto) || null, manual: (await lineasManuales([negocioId])).get(negocioId) ?? null,
+    });
+    if (!decision) return null;
+    const fuera = decision.excluir.map(n => ({ correlativo: n, esNuestra: false, rutProveedor: 'descartada' }));
+    return costeoSoloGanadas(totalCosteo, lineasDelCosteo(estado), fuera);
   } catch (e) {
     console.error('[compras] costo de las líneas ganadas no calculable:', String(e).slice(0, 150));
     return null;

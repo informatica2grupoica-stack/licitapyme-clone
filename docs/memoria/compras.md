@@ -31,6 +31,13 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - Cuidado: cruzar solo por número de línea no basta. En 457, 1008, 1110 y 1382 la pantalla ya es igual a la OC y ese cruce daría $0 (acta sin líneas nuestras o numeración distinta).
 - Propuesta: venta = OC del cliente; líneas ganadas = acta cruzada con el costeo y validada contra OC/acta; si no cuadra, preguntar una vez y guardar. Costo estimado solo de lo ganado.
 
+## 2026-11-30 (5) — Líneas ganadas IMPLEMENTADO (OK del dueño; sin commit ni desplegar)
+- Regla (`compras-lineas-ganadas-core.ts`, sin IA): se descartan líneas solo si el acta las marca y los montos cuadran (0,5 %) con la OC o el acta, o si una persona respondió «¿Qué líneas ganamos?». Si no cuadra, se pregunta y no se descarta nada. Venta = OC del cliente, salvo OC parcial.
+- Aplica a «Factura y cierre», panel de resultados y «Monto costeado» del Resumen. Respuesta en `compras_lineas_ganadas` (cuelga de negocios; la tabla se crea sola al primer guardado, aún NO creada). Ruta PUT `/lineas-ganadas`.
+- Probado: 10 pruebas nuevas + 357 de compras, tsc ok. 83 negocios (solo lectura): 40 completo, 2 acta (609: $25.749.900, margen 31,1 %; 1385: $36.398.961), 2 revisar (138, 245). Cambia la venta a la OC también en 979 (+5,88M), 916, 1089, 530, 195, 308, 415, 891.
+- Visto en el local: 609 y 138. NO se pulsó «Guardar líneas ganadas» (guardar sin probar en pantalla).
+- Pendiente: 138 sin costo real muestra utilidad real = toda la venta ($0 de costo; ya pasaba antes). «En Obuma» de 609 sigue sin ver la OC de la R126.
+
 ## 2026-11-27 (11) — Fichas técnicas con varios modelos: basta con que UNO cumpla (pedido del dueño; sin commit ni desplegar)
 - Antes un solo modelo «No cumple» dejaba todo el producto en «No cumple». Ahora (`compras-fichas-estado.ts`): algún Cumple → Cumple (la fila dice cuál cumple si hay varios); si no, Falta dato; «No cumple» solo si no cumple ninguno; si queda uno sin comparar, «Sin comparar».
 - No cambia la tabla de aprobación (`compras-aprobacion-tabla.ts`), que juzga la ficha del proveedor que se compra.

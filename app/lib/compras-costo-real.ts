@@ -5,6 +5,8 @@
 import { hayCompraRegistrada, hayEntregaFirmada, hayFacturaVenta } from '@/app/lib/compras-respaldo';
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
+import { ganadasDeNegocio, lineasManuales, costeoSinLineas } from '@/app/lib/compras-lineas-ganadas';
+import type { DecisionGanadas } from '@/app/lib/compras-lineas-ganadas-core';
 import { registrarEvento } from '@/app/lib/historial';
 import { entradaComparativoDeEstado, MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
 import {
@@ -19,6 +21,8 @@ export interface ResultadoCostoReal extends CostoRealConsolidado {
   tieneCosteo: boolean;
   /** Gastos registrados en moneda distinta de CLP: quedan fuera del total (no se inventa un tipo de cambio). */
   gastosOtraMoneda: number;
+  /** Qué líneas del costeo cuentan como ganadas y de dónde sale la venta (null = no aplica). */
+  ganadas?: DecisionGanadas | null;
 }
 
 const num = (v: unknown) => (v == null ? 0 : Number(v) || 0);
@@ -81,7 +85,7 @@ export async function costoRealDeNegocios(
 
   // Las 4 lecturas son independientes: van a la vez (antes en serie, 22-oct-2026).
   const [[negRows], [costeoRows], [gastoRows], embRows, respaldoRows]: any = await Promise.all([
-    pool.query(`SELECT id, licitacion_codigo FROM negocios WHERE id IN (${ph})`, ids),
+    pool.query(`SELECT id, licitacion_codigo, cliente_id FROM negocios WHERE id IN (${ph})`, ids),
     pool.query(`SELECT negocio_id, modalidad, datos_json FROM negocio_costeo_editor WHERE negocio_id IN (${ph})`, ids),
     // `en_oc` = parte del gasto que ya tiene su OC en Obuma (migration-176); sin la columna cae a la consulta de antes.
     (pool.query(`SELECT negocio_id, moneda, SUM(monto) total, SUM(IF(oc_obuma_folio IS NULL, 0, monto)) en_oc FROM compras_gasto WHERE negocio_id IN (${ph}) GROUP BY negocio_id, moneda`, ids) as Promise<any>)
@@ -126,12 +130,30 @@ export async function costoRealDeNegocios(
   for (const r of embRows as any[]) importacionDe.set(Number(r.negocio_id), num(r.total));
   const serviciosDe = await costoServiciosPorNegocio(ids).catch(() => new Map<number, { total: number; enOc: number }>());   // sin migration-177 el resto sigue igual
 
+  // Líneas ganadas: lo que el acta (o una persona) dice que no es nuestro sale de la venta y del costo (609: sumaba 4 líneas y se ganó 1).
+  const ocDe = new Map((respaldoRows as any[]).map(r => [Number(r.negocio_id), num(r.oc_total_neto)]));
+  const clienteDe = new Map((negRows as any[]).map(r => [Number(r.id), Number(r.cliente_id ?? 1)]));
+  const manuales = await lineasManuales(ids);
+  const ganadasDe = new Map<number, DecisionGanadas>();
+  const conCosteo = ids.filter(id => costeoDe.get(id) && codigoDe.get(id));
+  for (let i = 0; i < conCosteo.length; i += 4) {   // de a 4: el pool de la base es chico
+    await Promise.all(conCosteo.slice(i, i + 4).map(async id => {
+      const d = await ganadasDeNegocio({
+        codigo: codigoDe.get(id)!, clienteId: clienteDe.get(id) ?? 1, estado: costeoDe.get(id)!,
+        ocNeto: ocDe.get(id) || null, manual: manuales.get(id) ?? null,
+      });
+      if (d) ganadasDe.set(id, d);
+    }));
+  }
+
   for (const id of ids) {
     const estado = costeoDe.get(id) ?? null;
-    const costeo = estado ? entradaComparativoDeEstado(estado) : {
+    const ganadas = ganadasDe.get(id) ?? null;
+    const costeo = estado ? entradaComparativoDeEstado(costeoSinLineas(estado, ganadas?.excluir ?? [])) : {
       ventaNeta: 0, costoNetoEstimado: 0, costoNetoReal: null, filasConCostoReal: 0, filasTotales: 0, presupuestoNeto: null,
     };
     const respaldo = respaldoDe.get(id);
+    if (ganadas?.venta != null) costeo.ventaNeta = ganadas.venta;
     if (respaldo && !(costeo.ventaNeta > 0) && respaldo.venta > 0) costeo.ventaNeta = respaldo.venta;
     if (respaldo && !(costeo.costoNetoEstimado > 0) && respaldo.costo > 0) costeo.costoNetoEstimado = respaldo.costo;
     out.set(id, {
@@ -142,7 +164,7 @@ export async function costoRealDeNegocios(
         ocCubreTodo: ocCubreTodoPorNegocio.get(id) ?? false,
       }),
       negocioId: id, licitacionCodigo: codigoDe.get(id) ?? null, tieneCosteo: !!estado,
-      gastosOtraMoneda: gastosOtra.get(id) || 0,
+      gastosOtraMoneda: gastosOtra.get(id) || 0, ganadas,
     });
   }
   return out;
