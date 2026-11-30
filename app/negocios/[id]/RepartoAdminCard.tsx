@@ -1094,7 +1094,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       {/* Pago de las OC propias de Comercial MP (MP-año-n): no están en la lista de proveedores de Obuma, así que su «Registrar pago» vive aquí
           (4152-22-LE26, 30-nov-2026: la OC MP-2026-0002 quedaba como pendiente sin dónde registrar su pago). */}
       {parte !== 'hitos' && (() => {
-        const propias = ocsObuma.filter(o => /^MP-d{4}-d+$/.test(o.folio) && !/anulad/i.test(o.estado || ''));
+        const propias = ocsObuma.filter(o => /^MP-[0-9]{4}-[0-9]+$/.test(o.folio) && !/anulad/i.test(o.estado || ''));
         if (propias.length === 0) return null;
         const nombre = ocultarProveedor?.nombre ?? 'proveedor del grupo';
         return (
@@ -1171,7 +1171,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
         // Avance administrativo (rehecho 21-oct-2026): ya no son 6 casillas a marcar a mano. Las OC,
         // los pagos y las facturas se cuentan solos desde cada orden; solo el proyecto de Obuma se vincula aquí.
         // Las OC propias de Comercial MP (MP-año-n) no son un proveedor del plan: vienen en la lista de OC con sus facturas y también cuentan aquí.
-        const foliosPropios = ocsObuma.filter(o => /^MP-d{4}-d+$/.test(o.folio) && !/anulad/i.test(o.estado || '')).map(o => o.folio);
+        const foliosPropios = ocsObuma.filter(o => /^MP-[0-9]{4}-[0-9]+$/.test(o.folio) && !/anulad/i.test(o.estado || '')).map(o => o.folio);
         const todosFolios = [...proveedoresOC.flatMap(foliosDe), ...foliosPropios];
         const totalOrdenes = proveedoresOC.length + foliosPropios.length;
         const conOc = proveedoresOC.filter(p => p.yaCreada || p.ocRealObuma).length + foliosPropios.length;

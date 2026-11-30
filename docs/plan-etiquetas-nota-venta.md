@@ -28,7 +28,8 @@ Estado: PLAN, sin código (30-nov-2026). Decidido con el dueño: las etiquetas s
 **Decisión del dueño (30-nov):** la bodega de las notas de venta es SIEMPRE «BOD. MERCADO PUBLICO» (`BOD002`, sucursal Talagante `SUC001`). Va como ajuste por empresa (bodega, canal y vendedor por defecto, en la config de la empresa-cliente), nunca escrita en el código. Se manda siempre sin rebajar stock. Como la bodega ya fija la sucursal (Talagante), la variación Talagante/Casa Matriz que se vio en notas viejas no se replica: sale de la bodega.
 
 **Decisiones del dueño (30-nov) — etiqueta y quién crea la nota:**
-- **Quién:** el usuario de **Logística** crea la nota de venta, desde una pantalla de Logística (permiso propio de logística).
+- **Quién (corregido por el dueño, 30-nov):** NO existe un perfil de Logística. La nota de venta y las etiquetas las hacen los usuarios de **Compras** y los **admin**; se usa el permiso de Compras que ya existe (el mismo del menú «Fleteros», `puedeVerCompras`), sin permiso ni perfil nuevo.
+- **Dónde:** tarjeta «Nota de venta» en la ficha del negocio, etapa «Entrega y cierre» (antes de la guía y el acta), más una pantalla «Notas de venta» bajo el menú Logística (`/logistica/notas-venta`) con todas las notas; ambas muestran las mismas notas.
 - **Formatos de papel (se elige al imprimir):** carta completa (lo normal), media carta, y uno más por definir (candidato: 10×15 cm térmica). El formato es una lista que se puede ampliar.
 - **Contenido (opciones que se marcan al imprimir):** con logo / sin logo (el logo sale de la empresa); SKU, cantidad y nombre de cada ítem; N° de nota de venta; cliente. Dirección de despacho y licitación quedan como opciones extra (sin confirmar con el dueño).
 - Una etiqueta por bulto «1/N»: con ítems largos, una etiqueta carta puede llevar muchas líneas; si no caben, sigue en la hoja siguiente.
