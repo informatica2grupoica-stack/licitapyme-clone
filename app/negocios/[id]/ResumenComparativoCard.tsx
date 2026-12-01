@@ -24,6 +24,7 @@ interface CuadreLado { obumaCantidad: number; obumaTotal: number; licitankCantid
 interface Resumen {
   cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; compensadas?: string[]; sinCuenta?: string[]; cuadra: boolean } | null;
   comparaPorProducto?: boolean;
+  lecturaObuma?: { texto: string; incompleta: boolean } | null;
   filas: Fila[];
   lineasSinPlan: { ocFolio: string; proveedor: string | null; producto: string; sku: string | null; cantidad: number | null; neto: number | null }[];
   porOc: PorOc[];
@@ -118,13 +119,20 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
         </ul>
       </div>
 
-      <div className={`rounded-2xl border px-5 py-3.5 ${coincide ? 'border-green-200 bg-green-50/60 dark:bg-green-950/30 dark:border-green-900' : 'border-amber-200 bg-amber-50/60 dark:bg-amber-950/30 dark:border-amber-900'}`}>
+      {r.lecturaObuma && (
+        <p role="alert" className="flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50/60 px-5 py-3.5 text-[13px] font-medium text-alerta dark:bg-amber-950/30 dark:border-amber-900" data-testid="aviso-lectura-obuma">
+          <Alerta size={16} className="mt-px flex-shrink-0" />{r.lecturaObuma.texto}
+        </p>
+      )}
+
+      {/* Con la lectura incompleta no se afirma que «coinciden». */}
+      {!(coincide && r.lecturaObuma?.incompleta) && <div className={`rounded-2xl border px-5 py-3.5 ${coincide ? 'border-green-200 bg-green-50/60 dark:bg-green-950/30 dark:border-green-900' : 'border-amber-200 bg-amber-50/60 dark:bg-amber-950/30 dark:border-amber-900'}`}>
         <p className={`text-[13.5px] font-semibold flex items-center gap-2 ${coincide ? 'text-exito' : 'text-alerta'}`}>
           {coincide ? <Check size={16} /> : <Alerta size={16} />}
           {coincide ? 'Costeo, cotización elegida y Obuma coinciden.' : `Hay ${r.avisos.length} cosa(s) que no coinciden — revisar`}
         </p>
         {r.avisos.length > 0 && <ul className="mt-1.5 list-disc pl-6 space-y-0.5 text-[12.5px] text-amber-900 dark:text-amber-200">{r.avisos.map((a, i) => <li key={i}>{a}</li>)}</ul>}
-      </div>
+      </div>}
 
       {r.cuadre && (
         <div className={`rounded-2xl border px-5 py-4 ${r.cuadre.cuadra ? 'border-linea bg-white shadow-tarjeta dark:bg-slate-900 dark:border-slate-800' : 'border-amber-200 bg-amber-50/60 dark:bg-amber-950/30 dark:border-amber-900'}`} data-testid="cuadre-obuma">

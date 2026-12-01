@@ -35,7 +35,11 @@ export async function obumaDeCerradas(items: { negocioId: number; licitacionCodi
   const out: Record<number, ObumaDeCerrada> = {};
   if (!items.length) return out;
   let proyectos: Awaited<ReturnType<typeof listarProyectosObuma>>['proyectos'] = [];
-  try { proyectos = (await listarProyectosObuma(false)).proyectos.filter(p => p.tieneProyectoReal); } catch (e) { console.warn('[compras-obuma-cierre] sin snapshot de proyectos:', String(e).slice(0, 150)); }
+  try {
+    const r = await listarProyectosObuma(false);
+    // Con la lectura incompleta no se muestra la ficha del proyecto con $0 en facturas.
+    if (!r.meta.incompleta) proyectos = r.proyectos.filter(p => p.tieneProyectoReal);
+  } catch (e) { console.warn('[compras-obuma-cierre] sin snapshot de proyectos:', String(e).slice(0, 150)); }
   const [oc] = await pool.query(
     `SELECT licitacion_codigo, folio, DATE_FORMAT(fecha_ingreso, '%Y-%m-%d') AS fecha, estado, proveedor_razon_social, total, facturas_json
        FROM obuma_compras WHERE licitacion_codigo IN (?) ORDER BY fecha_ingreso DESC`, [items.map(i => i.licitacionCodigo)]) as any;

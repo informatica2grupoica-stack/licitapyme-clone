@@ -12,6 +12,7 @@
 //  · Cada proyecto lista TODAS sus OC y todos sus documentos de gasto (facturas, boletas, gastos propios, notas de crédito).
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { textoAvisoLectura } from '@/app/lib/compras-copia-obuma-core';
 import dayjs from 'dayjs';
 import { AppLayout } from '@/app/components/AppLayout';
 import { useSession } from '@/app/lib/session-context';
@@ -59,6 +60,7 @@ interface ProyectoObuma {
 interface MetaProyectos {
   totalReportadoPorObuma: number | null; totalConFicha: number; completo: boolean; fuentesConError: string[];
   generadoAt?: string; leidoDeObuma?: { oc: number; documentos: number; proyectos: number };
+  fallaUltimaLectura?: { fuentes: string[]; at: string }; incompleta?: boolean;
 }
 
 // «Sin ficha» = centros de costo de Obuma que no son un proyecto (administración, gasto general): acumulan miles de OC y
@@ -140,7 +142,9 @@ export default function ProyectosObumaPage() {
       if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo cargar');
       setProyectos(data.proyectos || []);
       setMeta(data.meta || null);
-      if (forzar) toast.success('Datos de Obuma actualizados', 'Se volvió a leer todo desde Obuma.');
+      const aviso = data.meta ? textoAvisoLectura(data.meta) : null;
+      if (forzar && aviso) toast.error('No se pudo actualizar desde Obuma', aviso);
+      else if (forzar) toast.success('Datos de Obuma actualizados', 'Se volvió a leer todo desde Obuma.');
     } catch (e) {
       toast.error('No se pudieron cargar los proyectos de Obuma', e instanceof Error ? e.message : String(e));
     } finally {
@@ -158,7 +162,7 @@ export default function ProyectosObumaPage() {
     setExportando(true);
     try {
       const res = await fetch('/api/compras/proyectos-obuma/exportar');
-      if (!res.ok) throw new Error('No se pudo generar el Excel');
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'No se pudo generar el Excel');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -268,7 +272,11 @@ export default function ProyectosObumaPage() {
         ) : (
           <>
             {meta && (
-              meta.completo ? (
+              textoAvisoLectura(meta) ? (
+                <Banner variante="warning" className="mb-4" accion={{ label: 'Actualizar', onClick: () => cargar(true), cargando: actualizando }}>
+                  {textoAvisoLectura(meta)}
+                </Banner>
+              ) : meta.completo ? (
                 <Banner variante="success" className="mb-4">
                   {meta.totalReportadoPorObuma != null
                     ? <>Están los {meta.totalConFicha} de {meta.totalReportadoPorObuma} proyectos que Obuma dice tener</>

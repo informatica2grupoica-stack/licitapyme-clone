@@ -189,7 +189,7 @@ proyecto sin calzar sin una causa anotada.
 | 2.4 | Botón «Actualizar este negocio» y actualización al abrir una ficha con datos de más de 10 min, con una sola en curso a la vez |
 | 2.5 | Cada pantalla dice «Actualizado hace X min»; en ámbar si pasa de 60 min o si falló la última |
 | 2.6 | Corte preventivo: si a un método le queda poco cupo, se frena lo automático y se avisa; se reserva cupo para botones y emisión de OC |
-| 2.7 | Una lectura incompleta o fallida **no reemplaza** la copia buena (hoy el snapshot solo se protege si viene sin proyectos) |
+| 2.7 | Una lectura incompleta o fallida **no reemplaza** la copia buena **ADELANTADO y programado el 2026-12-01** (`compras-copia-obuma-core.ts`; sin commit ni desplegar) |
 | 2.8 | Documentos borrados en Obuma: detectarlos en la lectura completa y marcarlos, sin borrar historia |
 
 **Cupo (estimación, por confirmar en la etapa 0):** límite de 1.500 consultas al día por método.

@@ -39,8 +39,8 @@ export async function GET(request: NextRequest, { params }: Params) {
     try {
       const { listarProyectosObuma } = await import('@/app/lib/compras-proyectos-obuma');
       const { asociarNotasAOc } = await import('@/app/lib/compras-notas-factura');
-      const { proyectos } = await listarProyectosObuma();
-      const documentos = proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === id))?.documentos ?? [];
+      const { proyectos, meta } = await listarProyectosObuma();
+      const documentos = meta.incompleta ? [] : proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === id))?.documentos ?? [];
       const { facturasSueltasDeProveedores } = await import('@/app/lib/obuma-facturas-sueltas');
       const sueltas = await facturasSueltasDeProveedores(resumen.ocsObuma.map((o: any) => ({
         proveedor: o.proveedor, rut: o.rut ?? null, facturasFolios: resumen.facturas.detalle.filter((f: any) => f.ocFolio === o.folio).map((f: any) => String(f.folio)),

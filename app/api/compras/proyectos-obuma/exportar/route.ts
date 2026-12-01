@@ -68,7 +68,9 @@ export async function GET(request: NextRequest) {
   if (!(await puedeVer(userId))) return NextResponse.json({ error: 'Sin acceso.' }, { status: 403 });
 
   try {
-    const { proyectos } = await listarProyectosObuma(false);
+    const { proyectos, meta } = await listarProyectosObuma(false);
+    // Un Excel con cifras en cero se confunde con uno bueno: mejor no entregarlo.
+    if (meta.incompleta) return NextResponse.json({ error: 'No se pudo leer Obuma completo y no hay una copia anterior: pulsa «Actualizar» y vuelve a exportar.' }, { status: 503 });
     const fechasAdj = await fechasAdjudicacion(
       Array.from(new Set(proyectos.flatMap(p => p.negociosCoincidentes.map(n => n.licitacionCodigo)))));
 

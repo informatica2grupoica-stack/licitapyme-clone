@@ -9,6 +9,7 @@ import { resumenGastosCompra } from '@/app/lib/compras-oc-obuma';
 import { emparejarPlanConObuma } from '@/app/lib/compras-sku-obuma';
 import { netoDeCompra, esOcDeGarantia } from '@/app/lib/obuma-compras';
 import { listarProyectosObuma } from '@/app/lib/compras-proyectos-obuma';
+import { textoAvisoLectura } from '@/app/lib/compras-copia-obuma-core';
 import { facturasSueltasDeProveedores } from '@/app/lib/obuma-facturas-sueltas';
 import { asociarNotasAOc, type NotaDeOc } from '@/app/lib/compras-notas-factura';
 import { parejasAnuladas } from '@/app/lib/compras-gasto-proyecto-core';
@@ -82,6 +83,8 @@ export interface ResumenComparativo {
   avisos: string[];
   /** false = la mayoría de los productos no tiene costeo propio (kit): la comparación con el costeo es solo por el total. */
   comparaPorProducto: boolean;
+  /** La última lectura de Obuma falló. incompleta = no hay copia anterior completa: no se cuadra. */
+  lecturaObuma: { texto: string; incompleta: boolean } | null;
 }
 
 const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
@@ -198,8 +201,8 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
 
   // Notas de crédito/débito del proyecto de Obuma: una factura anulada o corregida no puede seguir contando entera como «facturado».
   try {
-    const { proyectos } = await listarProyectosObuma();
-    const documentos = proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === negocioId))?.documentos ?? [];
+    const { proyectos, meta } = await listarProyectosObuma();
+    const documentos = meta.incompleta ? [] : proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === negocioId))?.documentos ?? [];
     const notasPorOc = asociarNotasAOc(documentos, porOc.map(o => ({
       folio: o.ocFolio, proveedor: o.proveedor, ocPropia: o.ocPropia,
       facturasNeto: gastos.facturas.detalle.filter(f => f.ocFolio === o.ocFolio).map(f => r0(f.neto ?? (f.total || 0) / 1.19)),
@@ -273,9 +276,13 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
 
   // ── Cuadre con el proyecto de Obuma ──
   let cuadre: CuadreObuma | null = null;
+  let lecturaObuma: ResumenComparativo['lecturaObuma'] = null;
   try {
-    const { proyectos } = await listarProyectosObuma();
-    const proy = proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === negocioId));
+    const { proyectos, meta } = await listarProyectosObuma();
+    const texto = textoAvisoLectura(meta);
+    if (texto) lecturaObuma = { texto: meta.incompleta ? `No se puede cuadrar. ${texto}` : texto, incompleta: !!meta.incompleta };
+    // Con datos incompletos no se cuadra: saldrían diferencias falsas y hasta un «Cuadra».
+    const proy = meta.incompleta ? undefined : proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === negocioId));
     if (proy) {
       const vigentes = emp.ocs;                                   // sin anuladas
       const licOcTotal = Math.round(vigentes.reduce((s, o) => s + (o.total ?? 0), 0));
@@ -365,5 +372,5 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
     }
   } catch { /* Obuma/snapshot no disponible: el comparativo sigue sin el cuadre */ }
 
-  return { cuadre, filas, lineasSinPlan, porOc, gastosExtra, totales, avisos, comparaPorProducto };
+  return { cuadre, filas, lineasSinPlan, porOc, gastosExtra, totales, avisos, comparaPorProducto, lecturaObuma };
 }

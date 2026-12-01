@@ -88,8 +88,8 @@ export async function auditoriaCompra(negocioId: number): Promise<AuditoriaCompr
   }
   let documentos: DocumentoDelProyecto[] = [];
   try {
-    const { proyectos } = await listarProyectosObuma();
-    documentos = proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === negocioId))?.documentos ?? [];
+    const { proyectos, meta } = await listarProyectosObuma();
+    if (!meta.incompleta) documentos = proyectos.find(p => p.negociosCoincidentes.some(n => n.negocioId === negocioId))?.documentos ?? [];
   } catch { /* sin snapshot de Obuma: se audita sin las facturas sueltas */ }
   const foliosEnlazados = new Set(gastos.facturas.detalle.map(f => `${f.folio}`));
   const netoDoc = (d: DocumentoDelProyecto) => r0(d.neto ?? d.total / 1.19);
@@ -290,7 +290,7 @@ export async function auditoriaCompra(negocioId: number): Promise<AuditoriaCompr
     puente: { venta: t.ventaGanada, costeo: t.costeo, cotizado: t.plan, oc: t.obumaOc, facturado: t.facturado, gastosExtra: t.gastosExtra, margenNeto: t.margenRealNeto, margenPct: t.margenRealPct },
     puentePorTipo: [...porTipo.values()].filter(x => Math.abs(x.monto) >= 1),
     facturasSueltas: lineasSueltas as AuditoriaCompra['facturasSueltas'],
-    avisos: res.avisos,
+    avisos: res.lecturaObuma ? [res.lecturaObuma.texto, ...res.avisos] : res.avisos,
     cuadre: res.cuadre,
   };
 }

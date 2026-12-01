@@ -15,6 +15,7 @@ import {
 import { mencionaCodigo } from '@/app/lib/ordenes-compra';
 import { estadoCompraEfectivo } from '@/app/lib/compras-estado-core';
 import { motivoNoSuma, signoCompra, gastoDeCompra, type MotivoNoSuma } from '@/app/lib/compras-gasto-proyecto-core';
+import { lectorConCopia, fuentesFallidas, type MetaLectura } from '@/app/lib/compras-copia-obuma-core';
 
 export interface NegocioCoincidente {
   negocioId: number; licitacionCodigo: string; licitacionNombre: string | null;
@@ -95,6 +96,8 @@ export interface MetaProyectosObuma {
   fuentesConError: string[];             // qué fuentes fallaron esta corrida (la función sigue funcionando igual, con menos datos)
   generadoAt?: string;                   // cuándo se armó el snapshot guardado en BD (ISO)
   version?: number;                      // formato del snapshot: si es menor que VERSION_SNAPSHOT se recalcula al leerlo
+  fallaUltimaLectura?: MetaLectura['fallaUltimaLectura'];
+  incompleta?: boolean;                  // ver compras-copia-obuma-core.ts
   /** Cuántas OC, documentos de compra y proyectos leyó Obuma en esta corrida: sirve para comprobar que no falta nada. */
   leidoDeObuma?: { oc: number; documentos: number; proyectos: number };
 }
@@ -153,6 +156,12 @@ async function calcularProyectosObuma(forzar = false): Promise<{ proyectos: Proy
     ).then(([r]) => r as { id: number; licitacion_codigo: string; licitacion_nombre: string | null }[])
       .catch(e => { console.warn('[compras-proyectos-obuma] negocios (BD) falló:', String(e).slice(0, 150)); fuentesConError.push('negocios (BD)'); return []; }),
   ]);
+
+  // Obuma a veces responde sin error y sin filas: para estas fuentes eso también es una lectura fallida.
+  for (const [nombre, filas] of [['centros de costo', centros], ['órdenes de compra', ocs], ['facturas/compras', facturas],
+    ['proyectos (ext-proyectos)', proyectosExt], ['proveedores', proveedores]] as const) {
+    if (!filas.length && !fuentesConError.includes(nombre)) fuentesConError.push(nombre);
+  }
 
   const negociosPorClave = new Map<string, typeof negociosRows>();
   for (const n of negociosRows) {
@@ -343,7 +352,9 @@ async function calcularProyectosObuma(forzar = false): Promise<{ proyectos: Proy
     leidoDeObuma: { oc: ocs.length, documentos: facturas.length, proyectos: proyectosExt.length },
   };
 
-  cacheProyectos = { en: Date.now(), datos: resultado, meta };
+  // Una lectura fallida no se guarda ni en memoria: el siguiente intento vuelve a preguntarle a Obuma.
+  if (fuentesFallidas(meta).length) meta.completo = false;
+  else cacheProyectos = { en: Date.now(), datos: resultado, meta };
   return { proyectos: resultado, meta };
 }
 
@@ -353,7 +364,6 @@ async function calcularProyectosObuma(forzar = false): Promise<{ proyectos: Proy
 // segundo plano si el snapshot es viejo, o a mano con `forzar`. (Pedido del usuario, 23-sep-2026.)
 const SNAPSHOT_VIEJO_MS = 30 * 60_000;
 let tablaSnapshotLista = false;
-let refrescando: Promise<unknown> | null = null;
 
 async function asegurarTablaSnapshot() {
   if (tablaSnapshotLista) return;
@@ -366,37 +376,33 @@ async function asegurarTablaSnapshot() {
   tablaSnapshotLista = true;
 }
 
-async function recalcularYGuardar(forzar: boolean) {
-  const r = await calcularProyectosObuma(forzar);
-  // Si Obuma falló del todo (sin proyectos con ficha), no pisar un snapshot bueno con uno vacío.
-  if (r.proyectos.length === 0) return r;
-  const generadoAt = new Date();
-  r.meta.generadoAt = generadoAt.toISOString();
-  await pool.query(
-    `REPLACE INTO obuma_proyectos_snapshot (id, datos, meta, generado_at) VALUES (1, ?, ?, ?)`,
-    [JSON.stringify(r.proyectos), JSON.stringify(r.meta), generadoAt],
-  );
-  return r;
+async function leerCopia() {
+  const [rows] = await pool.query(`SELECT datos, meta, generado_at FROM obuma_proyectos_snapshot WHERE id = 1`) as any[];
+  if (!rows[0]) return null;
+  try {
+    const meta = JSON.parse(rows[0].meta) as MetaProyectosObuma;
+    // Un snapshot de una versión anterior no trae los campos nuevos (OC vigentes, netos…): se recalcula en vez de mostrarlo incompleto.
+    if (meta.version !== VERSION_SNAPSHOT) return null;
+    return { proyectos: JSON.parse(rows[0].datos) as ProyectoObuma[], meta, generadoAt: new Date(rows[0].generado_at) };
+  } catch { return null; /* ilegible: se recalcula */ }
 }
+
+// Una lectura fallida nunca reemplaza una copia buena (compras-copia-obuma-core.ts).
+const listarConCopia = lectorConCopia<ProyectoObuma, MetaProyectosObuma>({
+  calcular: calcularProyectosObuma,
+  leer: leerCopia,
+  guardar: async (r, generadoAt) => {
+    await pool.query(
+      `REPLACE INTO obuma_proyectos_snapshot (id, datos, meta, generado_at) VALUES (1, ?, ?, ?)`,
+      [JSON.stringify(r.proyectos), JSON.stringify(r.meta), generadoAt],
+    );
+  },
+  viejaMs: SNAPSHOT_VIEJO_MS,
+});
 
 export async function listarProyectosObuma(forzar = false): Promise<{ proyectos: ProyectoObuma[]; meta: MetaProyectosObuma }> {
   await asegurarTablaSnapshot();
-  if (!forzar) {
-    const [rows] = await pool.query(`SELECT datos, meta, generado_at FROM obuma_proyectos_snapshot WHERE id = 1`) as any[];
-    // Un snapshot de una versión anterior no trae los campos nuevos (OC vigentes, netos…): se recalcula en vez de mostrarlo incompleto.
-    let versionGuardada: number | undefined;
-    try { versionGuardada = rows[0] ? JSON.parse(rows[0].meta).version : undefined; } catch { /* meta ilegible: se recalcula */ }
-    if (rows[0] && versionGuardada === VERSION_SNAPSHOT) {
-      const edad = Date.now() - new Date(rows[0].generado_at).getTime();
-      if (edad > SNAPSHOT_VIEJO_MS && !refrescando) {
-        refrescando = recalcularYGuardar(true)
-          .catch(e => console.warn('[compras-proyectos-obuma] refresco en segundo plano falló:', String(e).slice(0, 150)))
-          .finally(() => { refrescando = null; });
-      }
-      return { proyectos: JSON.parse(rows[0].datos), meta: JSON.parse(rows[0].meta) };
-    }
-  }
-  return recalcularYGuardar(forzar);
+  return listarConCopia(forzar);
 }
 
 /** Agrega a cada negocio coincidente el estado actual de su compra (Abierta, En proceso, Entregada, Cerrada, Pagada, Cancelada,
