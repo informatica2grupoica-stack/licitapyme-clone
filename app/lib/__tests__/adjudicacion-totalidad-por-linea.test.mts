@@ -128,3 +128,26 @@ test('1 línea en la API + «adjudicar por línea» genérico sin número → si
   const evs = marcarEvidenciasQueCuentan([ev('ADJUDICA_POR_LINEA', 'Se adjudicará por línea')]);
   assert.equal(decidirAdjudicacion(evs, 1).resultado, 'GLOBAL');
 });
+
+test('1434-38-LE26: «la totalidad de los bienes de un listado» es completar cada listado → POR_LINEAS', () => {
+  const COMPLETAR = 'Se considerarán válidas las ofertas que contemplen la totalidad de los bienes de un listado. Si la oferta no contiene la totalidad de los productos indicados en cada uno de los anexos señalados en las bases técnicas, este listado no será evaluado y se declarará inadmisible.';
+  const SEPARADO = 'Los proveedores podrán postular a los listados de adjudicación en conjunto o por cada listado por separado, ya que su evaluación será independiente.';
+  for (const mod of [{ marcarEvidenciasQueCuentan, decidirAdjudicacion }, cv]) {
+    const evs = mod.marcarEvidenciasQueCuentan([ev('ADJUDICA_POR_LINEA', SEPARADO), ev('COTIZAR_TOTALIDAD', COMPLETAR)]);
+    assert.equal(evs[0].cuenta, true);
+    assert.equal(evs[1].completar_cada_linea, true);
+    assert.equal(mod.decidirAdjudicacion(evs, 4).resultado, 'POR_LINEAS');
+    assert.equal(mod.marcarEvidenciasQueCuentan([ev('ADJUDICA_POR_LINEA', 'La adjudicación se realizará por listado')])[0].cuenta, true);
+  }
+});
+
+test('una lista única o «todos los listados» sigue obligando a ofertar todo', () => {
+  for (const f of [
+    'Se debe ofertar la totalidad de los productos del listado adjunto, no se aceptan ofertas parciales.',
+    'El oferente deberá cotizar todos los productos indicados en el listado',
+    'Se debe ofertar la totalidad de los listados; las ofertas por listado separado... no se aceptarán ofertas parciales',
+  ]) {
+    assert.equal(totalidadDentroDeLinea(f), false, f);
+    assert.equal(cv.totalidadDentroDeLinea(f), false, f);
+  }
+});

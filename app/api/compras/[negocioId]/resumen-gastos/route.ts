@@ -48,6 +48,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       const porOc = asociarNotasAOc(documentos, resumen.ocsObuma.map((o: any) => ({
         folio: o.folio, proveedor: o.proveedor,
         facturasNeto: resumen.facturas.detalle.filter((f: any) => f.ocFolio === o.folio).map((f: any) => Math.round(f.neto ?? (f.total || 0) / 1.19)),
+        facturasFolios: resumen.facturas.detalle.filter((f: any) => f.ocFolio === o.folio).map((f: any) => String(f.folio)),
       })), sueltas);
       const notas = [...porOc.entries()].flatMap(([ocFolio, ns]) => ns.map(n => ({ ocFolio, ...n })));
       resumen.facturas.notas = notas;

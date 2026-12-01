@@ -14,6 +14,7 @@ import {
 } from '@/app/lib/obuma';
 import { mencionaCodigo } from '@/app/lib/ordenes-compra';
 import { estadoCompraEfectivo } from '@/app/lib/compras-estado-core';
+import { motivoNoSuma, signoCompra, gastoDeCompra, type MotivoNoSuma } from '@/app/lib/compras-gasto-proyecto-core';
 
 export interface NegocioCoincidente {
   negocioId: number; licitacionCodigo: string; licitacionNombre: string | null;
@@ -40,7 +41,9 @@ export interface DocumentoDelProyecto {
   folio: string; tipo: string;              // tipo SII: 33 factura · 61 nota de crédito · 0 = gasto propio sin documento
   proveedorNombre: string | null;           // null = gasto propio (horas extras, retiros…)
   total: number;                            // CON IVA; las notas de crédito vienen en NEGATIVO
-  neto?: number;                            // neto + exento según Obuma (NC en negativo). Opcional: snapshots antiguos no lo traen
+  neto?: number;                            // lo que Obuma suma al gasto (compras-gasto-proyecto-core.ts), NC en negativo. Opcional: snapshots antiguos no lo traen
+  anulada?: boolean;                        // anulada en Obuma: cuenta igual, su nota de crédito la compensa
+  noSuma?: MotivoNoSuma;                    // solo en `documentosSinSumar`
   observacion: string | null; fecha: string | null;
 }
 
@@ -76,7 +79,9 @@ export interface ProyectoObuma {
   ocVigentes?: ResumenOcProyecto;     // OC que NO están anuladas (lo que de verdad se compró o se comprometió)
   ocPendientes?: ResumenOcProyecto;   // parte de las vigentes en estado EMITIDA/SOLICITADA: comprometido, todavía sin factura
   ocAnuladas?: { cantidad: number; total: number }; // ANULADA en Obuma: no son gasto
-  documentosNeto?: number;            // gasto contabilizado (facturas, boletas, gastos propios; NC resta), neto + exento
+  documentosNeto?: number;            // gasto contabilizado como lo suma Obuma (sin insumos ni horas): ver compras-gasto-proyecto-core.ts
+  /** Documentos del centro de costo SIN cuenta contable: Obuma no los suma al proyecto (se muestran para corregirlos allá). */
+  documentosSinSumar?: DocumentoDelProyecto[];
   documentosTruncados?: boolean;      // el detalle de `documentos` se corta en TOPE_OC_DETALLE (cantidad y totales cuentan todos)
   /** OC VIGENTES de Obuma que mencionan el código de este proyecto pero están en el centro de costo de OTRO proyecto (o sin centro):
    *  Obuma no las cuenta aquí. No se suman; se muestran para que el equipo las corrija en Obuma (caso #201 / OC 4026, 20-nov-2026). */
@@ -95,7 +100,7 @@ export interface MetaProyectosObuma {
 }
 
 /** Sube cuando se agregan campos al snapshot: un snapshot guardado con otra versión no se muestra, se recalcula. */
-const VERSION_SNAPSHOT = 4;
+const VERSION_SNAPSHOT = 5;
 
 /** Código de licitación dentro de la referencia o el nombre de un Proyecto («ID2446-240-LE26», «1095439-8-LP26», «2827-72-R126»…). */
 const CODIGO_LICITACION_RE = /(\d{3,7}-\d{1,4}-(?:L[A-Z0-9]|R1|CO|SE|AG)\d{2})/i;
@@ -185,22 +190,25 @@ async function calcularProyectosObuma(forzar = false): Promise<{ proyectos: Proy
     const ids = new Set(grupo.map(c => c.id));
     const ocsDelGrupo = ids.size ? ocs.filter(oc => ids.has(String(oc.compra_oc_centro_costo))) : [];
     const totalGastado = ocsDelGrupo.reduce((s, oc) => s + (Number(oc.compra_oc_total) || 0), 0);
-    // Las compras ANULADAS no cuentan y una NOTA DE CRÉDITO (tipo 61) RESTA: antes se sumaba como una factura más
-    // (caso 759-21-LE26: la NC de Impulzo inflaba el «facturado» en el doble de su monto).
-    const facturasDelGrupo = (ids.size ? facturas.filter(f => ids.has(String(f.compra_centro_costo))) : []).filter(f => String(f.compra_anulada) !== '1');
-    const signo = (f: { compra_tipo_dcto: string }) => String(f.compra_tipo_dcto) === '61' ? -1 : 1;
-    const totalFacturado = facturasDelGrupo.reduce((s, f) => s + signo(f) * (Number(f.compra_total) || 0), 0);
-    // Neto = neto + exento tal como lo informa Obuma (la ficha del Proyecto —presupuesto, costo, precio— también es neta).
-    const netoDoc = (f: Record<string, unknown>) => (Number(f.compra_neto) || 0) + (Number(f.compra_total_exento) || 0);
-    const documentosNeto = facturasDelGrupo.reduce((s, f) => s + signo(f) * netoDoc(f), 0);
-    const documentos: DocumentoDelProyecto[] = facturasDelGrupo.slice(0, TOPE_OC_DETALLE).map(f => ({
+    // Suma como Obuma: la NOTA DE CRÉDITO resta (759-21-LE26) y las ANULADAS SÍ cuentan: botarlas y restar igual su nota
+    // restaba dos veces (PR-210, factura 81227 de PTM).
+    const delCentro = ids.size ? facturas.filter(f => ids.has(String(f.compra_centro_costo))) : [];
+    const facturasDelGrupo = delCentro.filter(f => !motivoNoSuma(f));
+    const totalFacturado = facturasDelGrupo.reduce((s, f) => s + signoCompra(f) * (Number(f.compra_total) || 0), 0);
+    const documentosNeto = facturasDelGrupo.reduce((s, f) => s + signoCompra(f) * gastoDeCompra(f), 0);
+    const aDocumento = (f: (typeof facturas)[number]): DocumentoDelProyecto => ({
       folio: String(f.compra_folio || ''), tipo: String(f.compra_tipo_dcto || '0'),
       proveedorNombre: String(f.rel_proveedor_id) !== '0' ? (proveedorPorIdMap.get(String(f.rel_proveedor_id))?.nombre ?? null) : null,
-      total: signo(f) * (Number(f.compra_total) || 0),
-      neto: signo(f) * netoDoc(f),
+      total: signoCompra(f) * (Number(f.compra_total) || 0),
+      neto: signoCompra(f) * gastoDeCompra(f),
       observacion: String(f.compra_observacion || '').replace(/\s+/g, ' ').trim() || null,
       fecha: String(f.compra_fechaingreso || '').slice(0, 10) || null,
-    }));
+      ...(String(f.compra_anulada) === '1' ? { anulada: true } : {}),
+    });
+    const documentos: DocumentoDelProyecto[] = facturasDelGrupo.slice(0, TOPE_OC_DETALLE).map(aDocumento);
+    // Las guías no son gasto; lo que se avisa es lo que quedó sin cuenta contable.
+    const documentosSinSumar: DocumentoDelProyecto[] = delCentro.filter(f => motivoNoSuma(f) === 'SIN_CUENTA').slice(0, TOPE_OC_DETALLE)
+      .map(f => ({ ...aDocumento(f), noSuma: 'SIN_CUENTA' }));
 
     const vistos = new Set<number>();
     const negociosCoincidentes: NegocioCoincidente[] = [];
@@ -279,6 +287,7 @@ async function calcularProyectosObuma(forzar = false): Promise<{ proyectos: Proy
       ocVigentes: resumirOc(ocVigentes), ocPendientes: resumirOc(ocPendientes),
       ocAnuladas: { cantidad: ocAnuladas.length, total: ocAnuladas.reduce((s, o) => s + (Number(o.compra_oc_total) || 0), 0) },
       documentosNeto, documentosTruncados: facturasDelGrupo.length > documentos.length, ocEnOtroCentro,
+      ...(documentosSinSumar.length ? { documentosSinSumar } : {}),
     };
   }
 

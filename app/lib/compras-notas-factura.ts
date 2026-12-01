@@ -5,6 +5,7 @@
 // Regla: la nota va a la OC de su proveedor si ese proveedor tiene UNA sola OC con factura en el negocio, o a la OC cuya factura tenga
 // el mismo monto (una nota puede venir a nombre de otra razón social: Roco Import / «Lockers Store»). Solo OC con factura enlazada.
 import type { DocumentoDelProyecto } from '@/app/lib/compras-proyectos-obuma';
+import { parejasAnuladas } from './compras-gasto-proyecto-core';
 
 export interface NotaDeOc { tipo: '61' | '56'; folio: string; fecha: string | null; /** Neto con signo: la nota de crédito viene negativa. */ neto: number; /** Total CON IVA, también con signo. */ total: number; proveedor: string | null }
 
@@ -16,12 +17,16 @@ export const netoDeDocumento = (d: DocumentoDelProyecto) => Math.round(d.neto ??
 /** @param ocs OC del negocio con sus facturas ya enlazadas (neto de cada una). Devuelve, por folio de OC, las notas que le tocan. */
 export function asociarNotasAOc(
   documentos: DocumentoDelProyecto[],
-  ocs: { folio: string; proveedor: string | null; facturasNeto: number[]; ocPropia?: boolean }[],
+  ocs: { folio: string; proveedor: string | null; facturasNeto: number[]; /** Folios de esas facturas. */ facturasFolios?: string[]; ocPropia?: boolean }[],
   /** Facturas de Obuma sin OC en este negocio: una nota de crédito de igual neto y proveedor anula ESA y no le resta nada a ninguna OC. */
   facturasSueltas: { proveedor: string | null; neto: number }[] = [],
 ): Map<string, NotaDeOc[]> {
   const salida = new Map<string, NotaDeOc[]>();
-  const notas = documentos.filter(d => d.proveedorNombre && (d.tipo === '61' || d.tipo === '56'));
+  // La nota que anula una factura del proyecto que NINGUNA OC tiene enlazada ya quedó compensada con ella: no se le resta a nadie
+  // (PR-210: la 9068 anula la 81227; la OC tiene la 81251).
+  const enlazadas = new Set(ocs.flatMap(o => o.facturasFolios ?? []));
+  const compensadas = parejasAnuladas(documentos.filter(d => !(d.anulada && enlazadas.has(d.folio))));
+  const notas = documentos.filter(d => d.proveedorNombre && (d.tipo === '61' || d.tipo === '56') && !compensadas.has(d));
   if (!notas.length) return salida;
   const conFactura = ocs.filter(o => !o.ocPropia && o.facturasNeto.length > 0);
   const ocsDelProveedor = new Map<string, number>();

@@ -11,6 +11,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { parsearMontoCL } from '@/app/lib/numeros';
+import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';
 import { irAFase } from '@/app/compras/[negocioId]/comprasNavegacion';
 import { fetchJsonReintento } from '@/app/lib/fetch-reintento';
@@ -417,7 +418,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     const pagos = pagosOc.filter(x => x.ocFolio === folio);
     const pagado = pagos.reduce((s, x) => s + x.monto, 0);
     setPagoAbierto(folio);
-    setPagoTipo(pagos.some(x => x.tipo === 'ANTICIPO') ? 'SALDO' : 'PAGO_TOTAL');
+    setPagoTipo(pagos.length ? 'SALDO' : 'PAGO_TOTAL');
     setPagoMonto(oc?.total ? String(Math.max(0, Math.round(oc.total - pagado))) : '');
     setPagoFecha(new Date().toLocaleDateString('sv-SE')); // AAAA-MM-DD en hora local
     setPagoNota(''); setPagoArchivos([]);
@@ -811,7 +812,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                         const oc = ocsObuma.find(o => o.folio === folio);
                         const pagos = pagosOc.filter(x => x.ocFolio === folio);
                         const pagado = pagos.reduce((s, x) => s + x.monto, 0);
-                        const pagada = pagos.some(x => x.tipo !== 'ANTICIPO');
+                        const pago = estadoPagoOc(pagos, oc);
+                        const pagada = pago.estado === 'PAGADA';
                         // Todas sus facturas tienen nota de crédito en Obuma: no hay nada que pagar hasta que llegue una factura vigente.
                         const anulada = !!oc?.facturas.length && oc.facturas.every(f => f.anulada);
                         return (
@@ -844,7 +846,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                 <dt className="text-[11px] text-slate-500">Pago</dt>
                                 <dd className="mt-0.5 flex items-center gap-2 flex-wrap">
                                   {anulada && !pagos.length ? conPunto('#94a3b8', 'No se paga')
-                                    : pagada ? conPunto('#059669', 'Pagada') : pagos.length ? conPunto('#d97706', 'Con anticipo') : conPunto('#94a3b8', 'Sin pagar')}
+                                    : pagada ? conPunto('#059669', 'Pagada') : pago.estado === 'PARTE' ? conPunto('#d97706', `Pagada en parte: faltan ${fmtCLP(pago.falta)}`) : pagos.length ? conPunto('#d97706', 'Con anticipo') : conPunto('#94a3b8', 'Sin pagar')}
                                   {anulada && !pagos.length
                                     ? <span className="text-xs text-slate-500">La factura tiene nota de crédito en Obuma; se paga cuando llegue una vigente.</span>
                                     : <span className="text-xs text-slate-500"><b className="tabular-nums text-slate-800">{fmtCLP(pagado)}</b>{oc?.total != null && <> de {fmtCLP(oc.total)} con IVA</>}</span>}
@@ -1102,8 +1104,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
             {propias.map(oc => {
               const folio = oc.folio;
               const pagos = pagosOc.filter(x => x.ocFolio === folio);
-              const pagado = pagos.reduce((sum, x) => sum + x.monto, 0);
-              const pagada = pagos.some(x => x.tipo !== 'ANTICIPO');
+              const pago = estadoPagoOc(pagos, oc);
+              const pagado = pago.pagado;
+              const pagada = pago.estado === 'PAGADA';
               return (
                 <div key={folio} className="px-3 py-2.5">
                   <dl className="grid grid-cols-2 sm:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)_9rem] gap-x-4 gap-y-2">
@@ -1128,7 +1131,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                     <div>
                       <dt className="text-[11px] text-slate-500">Pago</dt>
                       <dd className="mt-0.5 flex items-center gap-2 flex-wrap">
-                        {pagada ? conPunto('#059669', 'Pagada') : pagos.length ? conPunto('#d97706', 'Con anticipo') : conPunto('#94a3b8', 'Sin pagar')}
+                        {pagada ? conPunto('#059669', 'Pagada') : pago.estado === 'PARTE' ? conPunto('#d97706', `Pagada en parte: faltan ${fmtCLP(pago.falta)}`) : pagos.length ? conPunto('#d97706', 'Con anticipo') : conPunto('#94a3b8', 'Sin pagar')}
                         <span className="text-xs text-slate-500"><b className="tabular-nums text-slate-800">{fmtCLP(pagado)}</b>{oc.total != null && <> de {fmtCLP(oc.total)} con IVA</>}</span>
                       </dd>
                     </div>
@@ -1175,7 +1178,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
         const todosFolios = [...proveedoresOC.flatMap(foliosDe), ...foliosPropios];
         const totalOrdenes = proveedoresOC.length + foliosPropios.length;
         const conOc = proveedoresOC.filter(p => p.yaCreada || p.ocRealObuma).length + foliosPropios.length;
-        const pagadas = todosFolios.filter(f => pagosOc.some(x => x.ocFolio === f && x.tipo !== 'ANTICIPO')).length;
+        const pagadas = todosFolios.filter(f => estadoPagoOc(pagosOc.filter(x => x.ocFolio === f), ocsObuma.find(o => o.folio === f)).estado === 'PAGADA').length;
         const facturadas = todosFolios.filter(f => { const o = ocsObuma.find(x => x.folio === f); return !!o && (o.facturas.some(x => !x.anulada) || (!o.facturas.length && /factur/i.test(o.estado || ''))); }).length;
         const totalPagado = pagosOc.reduce((s, x) => s + x.monto, 0);
         const proyNoAplica = respaldos.find(r => r.hito === 'carpetaProyectoCreada')?.estado === 'NO_APLICA';

@@ -1,0 +1,47 @@
+// app/lib/compras-gasto-proyecto-core.ts
+// QUÉ SUMA OBUMA COMO GASTO DE UN PROYECTO (su resumen «Facturas + Gastos»), a partir de compras.list.
+// Regla medida el 1-dic-2026 contra la ficha y la web de Obuma (159 de 177 proyectos al peso, todos los no
+// cerrados; docs/plan-obuma-a-la-par.md). Obuma suma además insumos y horas, que esa lista no trae.
+// Sin imports: la usan el servidor y las pruebas.
+
+/** Gasto sin documento (0), boletas (35, 39) y boleta exenta (38): Obuma los cuenta por el TOTAL. */
+const TIPOS_POR_TOTAL = new Set(['0', '35', '38', '39']);
+const TIPO_GUIA = '52';
+
+export type MotivoNoSuma = 'SIN_CUENTA' | 'GUIA';
+
+interface CompraCruda {
+  compra_tipo_dcto?: unknown; compra_neto?: unknown; compra_total_exento?: unknown; compra_total?: unknown; compra_concepto_gasto?: unknown;
+}
+
+const n = (v: unknown) => Number(v) || 0;
+
+/** null = Obuma lo suma. Las ANULADAS sí suman: su nota de crédito (que resta) las compensa. */
+export function motivoNoSuma(c: CompraCruda): MotivoNoSuma | null {
+  if (String(c.compra_tipo_dcto) === TIPO_GUIA) return 'GUIA';
+  // Sin cuenta contable Obuma no lo lleva al proyecto (ahí caen también las declaraciones de importación). Si el campo no viniera, no se excluye.
+  if (String(c.compra_concepto_gasto) === '0') return 'SIN_CUENTA';
+  return null;
+}
+
+/** La nota de crédito (61) resta. */
+export const signoCompra = (c: CompraCruda): 1 | -1 => (String(c.compra_tipo_dcto) === '61' ? -1 : 1);
+
+/** Lo que este documento aporta al gasto del proyecto, sin signo. */
+export function gastoDeCompra(c: CompraCruda): number {
+  return TIPOS_POR_TOTAL.has(String(c.compra_tipo_dcto)) ? n(c.compra_total) : n(c.compra_neto) + n(c.compra_total_exento);
+}
+
+interface DocConAnulacion { tipo: string; total: number; proveedorNombre: string | null; anulada?: boolean }
+
+/** Facturas anuladas con SU nota de crédito en la misma lista (mismo proveedor y monto, una a una): juntas suman cero.
+ *  `total` viene con signo (la nota de crédito en negativo). Devuelve los documentos de las parejas. */
+export function parejasAnuladas<T extends DocConAnulacion>(documentos: T[]): Set<T> {
+  const salida = new Set<T>();
+  for (const f of documentos) {
+    if (!f.anulada || f.tipo === '61') continue;
+    const nc = documentos.find(d => d.tipo === '61' && !salida.has(d) && d.proveedorNombre === f.proveedorNombre && Math.abs(d.total + f.total) <= 2);
+    if (nc) { salida.add(f); salida.add(nc); }
+  }
+  return salida;
+}

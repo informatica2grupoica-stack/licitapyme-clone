@@ -2,6 +2,18 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-01 (4) — «Listado de adjudicación» es una línea (sin commit ni desplegar)
+Cierra el pendiente (b) de abajo. «La totalidad de los bienes de un listado» contaba como COTIZAR_TOTALIDAD y la regla 2
+volvía GLOBAL la 1434-38-LE26. En `viabilidad-v4/adjudicacion.ts` y `cv/v4/` (idénticas): «cada / de un / un mismo / por /
+su respectivo listado» = completar cada línea; «totalidad / todos los listados» sigue global; «del listado» no se tocó
+(suele ser la lista única). `NOMBRA_UNIDAD` reconoce «por listado», «cada listado», «listados».
+**Verificado:** 76 tests de adjudicación/v4, tsc; re-decisión de 511 informes guardados (solo lectura, sin los datos de la
+API de líneas salvo regla 1): por este arreglo solo cambia 1434-38 (GLOBAL r2 → POR_LINEAS r3). El informe guardado sigue
+GLOBAL hasta re-analizar con el código nuevo o confirmarlo en el visor.
+**Re-analizada el 01-dic** desde el PC (DeepSeek V4 Pro, reutilizando los 4 grupos del checkpoint de la corrida anterior;
+2 llamadas nuevas, < US$0,01, 44 s): POR_LINEAS regla 3, modalidad por_linea, sigue EXCLUIDO por presupuesto, costeo del
+negocio 1895 rearmado por línea. No se re-ejecutó la fase previa (las 64 líneas basura de abajo no se revisaron).
+
 ## 2026-12-01 (3) — Prueba de viabilidad completa con DeepSeek V4 Pro (1434-38-LE26, pedido del dueño)
 Corrida desde el PC (BD real), solo por variables de entorno, sin cambiar código: `IA_TEXT_PROVIDER=deepseek`,
 `DEEPSEEK_TEXT_MODEL=deepseek-v4-pro`, `IA_SIN_RESPALDO=1` (razonamiento apagado, como en la config). Quedó asignada a

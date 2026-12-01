@@ -3006,7 +3006,7 @@ async function contarHitosAdminPendientes(negocioId: number): Promise<number | n
     if (!apr || !String(apr.estado).startsWith('APROBADA')) return null;
     const carpetaPendiente = !r?.carpeta_proyecto_creada_at && !Number(noAplica?.n) ? 1 : 0;
     const comoGasto = new Set((gastosOc as any[]).map(g => String(g.oc_obuma_folio)));
-    return carpetaPendiente + ocs.filter((o: any) => !comoGasto.has(String(o.folio)) && !ocPagada(pagos, o.folio) && !ocSoloFacturasAnuladas(o)).length;
+    return carpetaPendiente + ocs.filter((o: any) => !comoGasto.has(String(o.folio)) && !ocPagada(pagos, o) &&!ocSoloFacturasAnuladas(o)).length;
   } catch { return null; }
 }
 

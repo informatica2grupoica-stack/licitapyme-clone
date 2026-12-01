@@ -17,12 +17,13 @@ interface Fila {
   ventaUnit: number | null; ventaNeto: number | null; costeoUnit: number | null; costeoNeto: number | null;
   planProveedor: string | null; planUnit: number | null; planNeto: number | null;
   obumaProveedor: string | null; obumaOc: string | null; obumaEstado: string | null; obumaSku: string | null;
-  obumaUnit: number | null; obumaNeto: number | null; otroProveedor: boolean; ocPropia?: boolean;
+  obumaUnit: number | null; obumaNeto: number | null; obumaCantidad?: number | null; otroProveedor: boolean; ocPropia?: boolean;
 }
 interface PorOc { ocFolio: string; proveedor: string | null; estado: string | null; planNeto: number | null; obumaNeto: number; facturadoNeto: number; facturas: number; ocPropia?: boolean; respaldoInternoNeto?: number; internoNeto?: number; internoFacturadoNeto?: number; internoFacturaFolio?: string | null; cubiertaPorInterna?: { ocFolio: string; facturaFolio: string | null }; din?: string[] }
 interface CuadreLado { obumaCantidad: number; obumaTotal: number; licitankCantidad: number; licitankTotal: number; diferencias: { concepto: string; monto: number; gastoPropio?: { descripcion: string; categoria: string } }[]; sinExplicar: number }
 interface Resumen {
-  cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; cuadra: boolean } | null;
+  cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; compensadas?: string[]; sinCuenta?: string[]; cuadra: boolean } | null;
+  comparaPorProducto?: boolean;
   filas: Fila[];
   lineasSinPlan: { ocFolio: string; proveedor: string | null; producto: string; sku: string | null; cantidad: number | null; neto: number | null }[];
   porOc: PorOc[];
@@ -168,7 +169,13 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
           {r.cuadre.soloEnOc.length > 0 && (
             <ul className="mt-2 list-disc pl-5 text-[12px] text-amber-900 space-y-0.5 dark:text-amber-200">{r.cuadre.soloEnOc.map((t, i) => <li key={i}>{t}</li>)}</ul>
           )}
-          <p className="mt-2 text-[12px] text-tinta-3">{r.cuadre.cuadra ? 'Todo lo que Obuma tiene en este proyecto está en Licitank o está explicado arriba.' : 'Hay diferencias sin explicar: sincroniza con Obuma y, si siguen, avisa al administrador.'} Lo que Licitank deja fuera es porque Obuma lo tiene mal (OC anulada, factura duplicada o enlazada a la OC equivocada): se corrige en Obuma y aquí se actualiza solo.</p>
+          {!!r.cuadre.compensadas?.length && (
+            <ul className="mt-2 space-y-0.5 text-[12px] text-tinta-2 dark:text-slate-400">{r.cuadre.compensadas.map((t, i) => <li key={i}>{t}</li>)}</ul>
+          )}
+          {!!r.cuadre.sinCuenta?.length && (
+            <p className="mt-2 text-[12px] font-medium text-alerta">Sin cuenta contable en Obuma (no suman al proyecto): {r.cuadre.sinCuenta.map(f => `N° ${f}`).join(', ')}. Asígnales la cuenta en Obuma.</p>
+          )}
+          <p className="mt-2 text-[12px] text-tinta-3">{r.cuadre.cuadra ? 'Todo lo que Obuma tiene en este proyecto está en Licitank o está explicado arriba.' : 'Hay diferencias sin explicar: sincroniza con Obuma y, si siguen, avisa al administrador.'}</p>
         </div>
       )}
 
@@ -241,11 +248,12 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
                         {fmt(f.obumaNeto)}
                         <span className={SUB}>{f.obumaProveedor} · {f.ocPropia ? 'OC propia ' : 'OC '}{f.obumaOc}{f.obumaEstado ? ` · ${estadoLegible(f.obumaEstado)}` : ''} · {fmt(f.obumaUnit)} c/u</span>
                         {f.obumaSku && <span className="block text-[11px] font-medium text-tinta-2 dark:text-slate-400">SKU {f.obumaSku}</span>}
-                        {f.otroProveedor && <span className="block text-[11px] font-medium text-alerta">Proveedor distinto a la cotización elegida</span>}
+                        {f.obumaCantidad != null && f.obumaCantidad !== Number(f.cantidad) && <span className="block text-[11px] font-medium text-alerta">La OC dice {f.obumaCantidad} u. y aquí el producto es {f.cantidad} u.: confirma cuántas se compraron</span>}
+                        {f.otroProveedor &&<span className="block text-[11px] font-medium text-alerta">Proveedor distinto a la cotización elegida</span>}
                       </>
                     ) : <span className="text-alerta font-medium">sin OC</span>}
                   </td>
-                  <td className="px-3 py-2 text-right tabular-nums"><Dif a={f.obumaNeto} b={f.costeoNeto} /></td>
+                  <td className="px-3 py-2 text-right tabular-nums">{r.comparaPorProducto === false ? <span className="text-tinta-3">ver total</span> : <Dif a={f.obumaNeto} b={f.costeoNeto} />}</td>
                 </tr>
               ))}
             </tbody>
@@ -256,11 +264,14 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
                 <td className="px-3 py-2 text-right tabular-nums">{fmt(t.costeo)}</td>
                 <td className="px-3 py-2 tabular-nums">{fmt(t.plan)}</td>
                 <td className="px-3 py-2 tabular-nums">{fmt(r.filas.reduce((s, f) => s + (f.obumaNeto ?? 0), 0))}</td>
-                <td className="px-3 py-2 text-right"><Dif a={r.filas.reduce((s, f) => s + (f.obumaNeto ?? 0), 0)} b={t.costeo} /></td>
+                <td className="px-3 py-2 text-right"><Dif a={r.comparaPorProducto === false ? t.obumaOc + t.gastosExtra : r.filas.reduce((s, f) => s + (f.obumaNeto ?? 0), 0)} b={t.costeo} /></td>
               </tr>
             </tfoot>
           </table>
         </div>
+        {r.comparaPorProducto === false && (
+          <p className="mt-2 text-[12px] text-tinta-2 dark:text-slate-400">La mayoría de estos productos no tiene costeo propio (por ejemplo, las piezas de un set): la comparación con el costeo se hace solo por el total, con las órdenes de compra y los gastos extra.</p>
+        )}
         {r.lineasSinPlan.length > 0 && (
           <p className="mt-2 text-[12px] text-tinta-3">
             Además, en Obuma hay líneas que no son un producto de la cotización elegida: {r.lineasSinPlan.map(l => `${l.producto.slice(0, 40)} (OC ${l.ocFolio}, ${fmt(l.neto)})`).join(' · ')}.

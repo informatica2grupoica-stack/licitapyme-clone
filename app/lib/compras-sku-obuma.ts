@@ -6,6 +6,7 @@
 // nada en Obuma ni duplicar.
 //
 // Cómo se empareja una línea de OC con un producto del plan:
+//   0) mismo SKU de Obuma, aunque cambien la cantidad o el precio (compras-cruce-sku-core.ts);
 //   1) mismo proveedor (por RUT), misma cantidad y precio unitario parecido (±6 %: el plan puede
 //      traer el precio sin ajustes que el proveedor sí aplicó);
 //   2) lo que sobre, contra las líneas sobrantes de CUALQUIER otro proveedor: misma cantidad y
@@ -17,6 +18,7 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { comprasObumaDeLicitacion, type CompraObumaFila, type ItemCompraObuma } from '@/app/lib/obuma-compras';
 import { rutNormalizado } from '@/app/lib/ordenes-compra';
+import { lineaPorSku, skusCompartidos } from '@/app/lib/compras-cruce-sku-core';
 import { proveedoresParaOrdenCompra, type ProveedorOrdenCompra, type ItemOrdenCompra } from '@/app/lib/compras-oc-obuma';
 
 const TOLERANCIA_EXACTA = 0.06;
@@ -65,13 +67,35 @@ export async function emparejarPlanConObuma(negocioId: number): Promise<Empareja
     return mejor;
   };
 
-  for (const grupo of grupos) {
+  const lineasDelProveedor = (grupo: ProveedorOrdenCompra): number[] => {
     const rut = rutNormalizado(grupo.proveedorRut);
     const obumaId = grupo.proveedorObumaId ? String(grupo.proveedorObumaId) : null;
-    const delProveedor = (rut || obumaId)
+    return (rut || obumaId)
       ? lineas.map((x, i) => (((!!rut && rutNormalizado(x.oc.proveedorRut) === rut) || (!!obumaId && x.oc.proveedorObumaId === obumaId)) ? i : -1)).filter(i => i >= 0)
       : [];
+  };
+
+  // Primero por SKU (aunque la OC traiga otra cantidad o precio); así esas líneas no se las lleva otro producto por parecido.
+  const porSku = new Set<ItemOrdenCompra>();
+  const compartidos = skusCompartidos(grupos.flatMap(g => g.items));
+  for (const grupo of grupos) {
+    const mias = new Set(lineasDelProveedor(grupo));
+    const conSku = lineas.map((x, i) => ({
+      productoId: x.linea.productoId, codigoComercial: x.linea.codigoComercial, cantidad: cantidadDe(x.linea),
+      subtotal: x.linea.cantidadNegocio != null ? null : x.linea.subtotal, precio: x.linea.precio, mismoProveedor: mias.has(i),
+    }));
     for (const item of grupo.items) {
+      const i = lineaPorSku(item, conSku, usada, compartidos);
+      if (i < 0) continue;
+      usada.add(i); porSku.add(item);
+      pares.push({ item, grupo, oc: lineas[i].oc, linea: lineas[i].linea, exacto: mias.has(i) });
+    }
+  }
+
+  for (const grupo of grupos) {
+    const delProveedor = lineasDelProveedor(grupo);
+    for (const item of grupo.items) {
+      if (porSku.has(item)) continue;
       const i = mejorLinea(item, delProveedor, TOLERANCIA_EXACTA);
       if (i < 0) { pendientes.push({ item, grupo }); continue; }
       usada.add(i);

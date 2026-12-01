@@ -11,6 +11,7 @@ import { netoDeCompra, esOcDeGarantia } from '@/app/lib/obuma-compras';
 import { listarProyectosObuma } from '@/app/lib/compras-proyectos-obuma';
 import { facturasSueltasDeProveedores } from '@/app/lib/obuma-facturas-sueltas';
 import { asociarNotasAOc, type NotaDeOc } from '@/app/lib/compras-notas-factura';
+import { parejasAnuladas } from '@/app/lib/compras-gasto-proyecto-core';
 import { listarGastos } from '@/app/lib/compras-gastos';
 import { listarOcPropias } from '@/app/lib/compras-oc-propia';
 import pool from '@/app/lib/db';
@@ -22,6 +23,8 @@ export interface FilaComparativa {
   planProveedor: string | null; planUnit: number | null; planNeto: number | null;
   obumaProveedor: string | null; obumaOc: string | null; obumaEstado: string | null; obumaSku: string | null;
   obumaUnit: number | null; obumaNeto: number | null;
+  /** Unidades que dice la línea de la OC (puede no ser la cantidad del producto: Obuma 4 u., Licitank 1). */
+  obumaCantidad?: number | null;
   /** La OC de Obuma es de un proveedor distinto al del plan de compra. */
   otroProveedor: boolean;
   /** Lo comprado viene de una OC propia (Comercial MP, emitida en Licitank, no pasa por Obuma). */
@@ -59,6 +62,10 @@ export interface CuadreObuma {
   oc: CuadreLado; facturas: CuadreLado;
   /** Facturas que Licitank no suma y que en Obuma NO están contabilizadas en el proyecto (solo mal enlazadas en una OC). */
   soloEnOc: string[];
+  /** Facturas anuladas que se compensan con su nota de crédito (informativo). */
+  compensadas: string[];
+  /** Folios del proyecto sin cuenta contable: Obuma no los suma. */
+  sinCuenta: string[];
   cuadra: boolean;
 }
 
@@ -73,6 +80,8 @@ export interface ResumenComparativo {
   gastosExtra: { id: number; categoria: string; descripcion: string; monto: number; moneda: string; fecha: string | null; origen: 'licitank' | 'obuma'; /** Folio de la OC de Obuma que ya contiene este gasto: se muestra pero NO suma al costo (ya está en las OC). */ enOc?: string }[];
   totales: { venta: number; /** Lo que paga el cliente: su OC de Mercado Público (neto) o, si no hay, la suma del costeo. */ ventaGanada: number; costeo: number; plan: number; obumaOc: number; facturado: number; gastosExtra: number; margenRealNeto: number; margenRealPct: number | null };
   avisos: string[];
+  /** false = la mayoría de los productos no tiene costeo propio (kit): la comparación con el costeo es solo por el total. */
+  comparaPorProducto: boolean;
 }
 
 const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
@@ -135,7 +144,8 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       planProveedor: plan?.grupo ?? null, planUnit: plan?.unit ?? null, planNeto: plan ? r0(plan.neto) : null,
       obumaProveedor: par?.oc.proveedorRazonSocial ?? null, obumaOc: par ? (par.oc.folio || par.oc.compraOcId) : null,
       obumaEstado: par?.oc.estado ?? null, obumaSku: par?.linea.codigoComercial ?? null,
-      obumaUnit, obumaNeto: par?.linea.cantidadNegocio != null && obumaUnit != null ? r0(par.linea.cantidadNegocio * obumaUnit)
+      obumaCantidad: par ? (par.linea.cantidadNegocio ?? par.linea.cantidad ?? null) : null,
+      obumaUnit,obumaNeto: par?.linea.cantidadNegocio != null && obumaUnit != null ? r0(par.linea.cantidadNegocio * obumaUnit)
         : par?.linea.subtotal != null ? r0(par.linea.subtotal) : (obumaUnit != null ? r0(cant * obumaUnit) : null),
       // Mismo nombre = mismo proveedor aunque Obuma lo tenga creado dos veces (NINGBO «SinRut» y 55.555.555-5 en 4152-22-LE26).
       otroProveedor: !!par && !par.exacto && mismoNombre(par.oc.proveedorRazonSocial, plan?.grupo) === false,
@@ -193,7 +203,8 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
     const notasPorOc = asociarNotasAOc(documentos, porOc.map(o => ({
       folio: o.ocFolio, proveedor: o.proveedor, ocPropia: o.ocPropia,
       facturasNeto: gastos.facturas.detalle.filter(f => f.ocFolio === o.ocFolio).map(f => r0(f.neto ?? (f.total || 0) / 1.19)),
-    })), await facturasSueltasDeProveedores(emp.ocs.map(oc => ({ proveedor: oc.proveedorRazonSocial, rut: oc.proveedorRut, facturasFolios: oc.facturas.map(f => f.folioDte) }))));
+      facturasFolios: gastos.facturas.detalle.filter(f => f.ocFolio === o.ocFolio).map(f => `${f.folio}`),
+    })),await facturasSueltasDeProveedores(emp.ocs.map(oc => ({ proveedor: oc.proveedorRazonSocial, rut: oc.proveedorRut, facturasFolios: oc.facturas.map(f => f.folioDte) }))));
     for (const o of porOc) {
       const notas = notasPorOc.get(o.ocFolio);
       if (!notas?.length) continue;
@@ -249,8 +260,11 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
   if (gastos.facturas.descartadas.length) avisos.push(`${gastos.facturas.descartadas.length} factura(s) no se suman por estar mal enlazadas o duplicadas en Obuma (ver el recuadro de arriba).`);
   // Si solo algunos productos tienen costeo, se compara solo lo comprado de esos (el costeo no incluye fletes ni extras de otras líneas).
   const todosConCosteo = filas.length > 0 && filas.every(f => f.costeoNeto != null);
-  const compradoComparable = todosConCosteo ? costoReal : sum(filas.filter(f => f.costeoNeto != null).map(f => f.obumaNeto));
-  if (costeoTot > 0 && compradoComparable > costeoTot) avisos.push(`Lo comprado (${clp(compradoComparable)}${todosConCosteo ? ' entre OC de Obuma y gastos extra' : ' de los productos costeados'}) supera lo costeado (${clp(costeoTot)}).`);
+  // Cuando la mayoría de los productos no tiene costeo propio (kit: el costeo va en la línea del set y las piezas se compran sueltas),
+  // comparar producto por producto da ahorros falsos (3789-30-LE26: «−88 %» en la Unidad Podológica): se compara solo el total.
+  const comparaPorProducto = filas.filter(f => f.costeoNeto == null).length <= filas.filter(f => f.costeoNeto != null).length;
+  const compradoComparable = todosConCosteo || !comparaPorProducto ? costoReal : sum(filas.filter(f => f.costeoNeto != null).map(f => f.obumaNeto));
+  if (costeoTot > 0 && compradoComparable > costeoTot) avisos.push(`Lo comprado (${clp(compradoComparable)}${todosConCosteo || !comparaPorProducto ? ' entre OC de Obuma y gastos extra' : ' de los productos costeados'}) supera lo costeado (${clp(costeoTot)}).`);
   const garantiasManuales = gastosExtra.filter(g => g.origen === 'licitank' && /garant[ií]a|boleta|p[oó]liza/i.test(`${g.categoria} ${g.descripcion}`));
   if (garantiasManuales.length && ocGarantia.length) avisos.push('La garantía aparece dos veces: una OC en Obuma y un gasto cargado a mano. Deja solo una para no contarla doble.');
   if (gastosExtra.some(g => /flete|transporte|despacho/i.test(`${g.categoria} ${g.descripcion}`)) && lineasSinPlan.some(l => /transporte|flete|despacho/i.test(l.producto)))
@@ -307,13 +321,22 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       const descartada = new Map(gastos.facturas.descartadas.map(f => [`${f.folio}`, f]));
       const facDif: DiferenciaCuadre[] = [];
       const foliosObuma = new Set<string>();
+      // Factura anulada que Licitank no tiene + su nota de crédito: juntas suman cero, no son diferencia.
+      const parejas = parejasAnuladas(proy.documentos.filter(d => !(d.anulada && enLicitank.has(d.folio))));
+      const compensadas = [...parejas].filter(d => d.tipo !== '61').map(d => `La factura ${d.folio} ${d.proveedorNombre || ''} está anulada y la compensa su nota de crédito: juntas suman $0.`);
+      const sinCuenta = new Set((proy.documentosSinSumar ?? []).map(d => d.folio));
+      // Cada gasto ya anotado en «Gastos extra» tapa UN gasto propio de Obuma del mismo monto: no se vuelve a ofrecer registrarlo.
+      const anotados = gastosRows.filter(g => g.moneda === 'CLP').map(g => ({ monto: g.monto, usado: false }));
       for (const d of proy.documentos) {
         foliosObuma.add(d.folio);
+        if (parejas.has(d)) continue;
         const monto = Math.round(d.total);
         const quien = d.proveedorNombre || '';
         if (d.tipo === '61') { facDif.push({ concepto: `Nota de crédito ${d.folio} ${quien} — resta en Obuma`, monto }); continue; }
         if (!d.proveedorNombre && (d.folio === '' || d.folio === '0')) {
           const obs = d.observacion || 'gasto propio';
+          const ya = anotados.find(g => !g.usado && Math.abs(g.monto - monto) <= 1);
+          if (ya) { ya.usado = true; facDif.push({ concepto: `Gasto propio en Obuma: ${obs} — ya está en Gastos extra`, monto }); continue; }
           facDif.push({ concepto: `Gasto propio en Obuma: ${obs}`, monto, gastoPropio: { descripcion: obs, categoria: /horas?\s*extra/i.test(obs) ? 'Horas extras' : /retiro|entrega|flete|transporte/i.test(obs) ? 'Flete / transporte' : '' } });
           continue;
         }
@@ -325,7 +348,10 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       if (!proy.documentosTruncados) {
         for (const fa of facObuma) {
           if (foliosObuma.has(`${fa.folio}`)) continue;
-          facDif.push({ concepto: `Factura ${fa.folio} ${fa.proveedor || ''}${fa.ocFolio ? ` (de la OC ${fa.ocFolio})` : ''} — Licitank la tiene enlazada a la OC, pero en Obuma NO está contabilizada en el centro de costo de este proyecto`, monto: -Math.round(fa.total || 0) });
+          const motivo = sinCuenta.has(`${fa.folio}`)
+            ? 'en Obuma no tiene cuenta contable, por eso no suma al proyecto: asígnale la cuenta en Obuma'
+            : 'Licitank la tiene enlazada a la OC, pero en Obuma NO está contabilizada en el centro de costo de este proyecto';
+          facDif.push({ concepto: `Factura ${fa.folio} ${fa.proveedor || ''}${fa.ocFolio ? ` (de la OC ${fa.ocFolio})` : ''} — ${motivo}`, monto: -Math.round(fa.total || 0) });
         }
       }
       const soloEnOc = gastos.facturas.descartadas.filter(f => !foliosObuma.has(`${f.folio}`)).map(f => `Factura ${f.folio} ${f.proveedor || ''} (${clp(f.total ?? 0)}): en Obuma NO está contabilizada en este proyecto; solo aparece enlazada a una OC por error. ${f.motivo}`);
@@ -334,10 +360,10 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
         proyectoFolio: proy.folio, proyectoNombre: proy.nombre,
         oc: { obumaCantidad: proy.cantidadOc, obumaTotal: Math.round(proy.totalGastado), licitankCantidad: vigentes.length, licitankTotal: licOcTotal, diferencias: ocDif, sinExplicar: ocSin },
         facturas: { obumaCantidad: proy.cantidadFacturas, obumaTotal: Math.round(proy.totalFacturado), licitankCantidad: facObuma.length, licitankTotal: licFacTotal, diferencias: facDif, sinExplicar: facSin },
-        soloEnOc, cuadra: Math.abs(ocSin) <= 2 && Math.abs(facSin) <= 2,
+        soloEnOc, compensadas, sinCuenta: [...sinCuenta], cuadra: Math.abs(ocSin) <= 2 && Math.abs(facSin) <= 2,
       };
     }
   } catch { /* Obuma/snapshot no disponible: el comparativo sigue sin el cuadre */ }
 
-  return { cuadre, filas, lineasSinPlan, porOc, gastosExtra, totales, avisos };
+  return { cuadre, filas, lineasSinPlan, porOc, gastosExtra, totales, avisos, comparaPorProducto };
 }

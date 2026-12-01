@@ -17,6 +17,9 @@ export interface ElementoLayout {
 }
 export interface LayoutDoc { v: 1; elementos: ElementoLayout[] }
 export const HOJA_MM = { w: 210, h: 297 };
+/** Las plantillas escritas en el código (acta, certificado) salen en CARTA (216 × 279 mm) con márgenes de 14 mm arriba y abajo y 12 mm
+ *  a los lados (dueño, 1-dic-2026: una hoja, sin pasarse a la segunda). Quedan 192 mm de ancho y este alto; se deja 1 mm de holgura. */
+export const ALTO_UTIL_CARTA_MM = 250;
 /** Variables que se llenan solas (o por persona); cualquier otra {{palabra}} escrita en un texto se vuelve un campo del formulario. */
 export const VARIABLES_FIJAS: { k: string; n: string }[] = [
   { k: 'empresa', n: 'Empresa' }, { k: 'rut_empresa', n: 'RUT de la empresa' }, { k: 'licitacion_codigo', n: 'Código de la licitación' },
@@ -119,7 +122,7 @@ export function armarHtml(p: Plantilla, valores: Record<string, string>, ctx: Co
   });
   return `<!doctype html><html><head><meta charset="utf-8"><style>
   body{font-family:'Segoe UI',Arial,Helvetica,sans-serif;color:#2b2b2b;font-size:14.5px;line-height:1.75;margin:0}
-  .hoja{page-break-after:always;box-sizing:border-box;height:268mm;padding:0} .hoja:last-child{page-break-after:auto}
+  .hoja{page-break-after:always;box-sizing:border-box;height:${ALTO_UTIL_CARTA_MM}mm;padding:0} .hoja:last-child{page-break-after:auto}
   .marco{height:100%;box-sizing:border-box;border:1.5px solid #3a3a3a;outline:0.5px solid #b8b8b8;outline-offset:-7px;padding:34px 46px 26px;display:flex;flex-direction:column}
   .cab{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #3a3a3a;padding-bottom:14px}
   .emp img{height:52px;display:block;margin:0 0 6px auto} .logo img{height:74px;display:block} .nom{font-size:22px;font-weight:700;letter-spacing:.5px;color:#2b2b2b} .emp{text-align:right;font-size:11.5px;line-height:1.45;color:#555} .emp b{font-size:13px;color:#2b2b2b}

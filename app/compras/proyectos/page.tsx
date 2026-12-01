@@ -36,7 +36,7 @@ interface OcDelProyecto {
 }
 interface DocumentoDelProyecto {
   folio: string; tipo: string; proveedorNombre: string | null; total: number; neto?: number;
-  observacion: string | null; fecha: string | null;
+  observacion: string | null; fecha: string | null; anulada?: boolean;
 }
 interface ResumenOc { cantidad: number; neto: number; total: number }
 interface ItemOc { nombre: string; cantidad: number; precioUnitario: number; subtotal: number }
@@ -53,7 +53,7 @@ interface ProyectoObuma {
   ocs: OcDelProyecto[]; ocsTruncadas: boolean; ordenFecha: string | null;
   documentos: DocumentoDelProyecto[];
   ocVigentes?: ResumenOc; ocPendientes?: ResumenOc; ocAnuladas?: { cantidad: number; total: number };
-  documentosNeto?: number; documentosTruncados?: boolean;
+  documentosNeto?: number; documentosTruncados?: boolean; documentosSinSumar?: DocumentoDelProyecto[];
   ocEnOtroCentro?: { codigo: string; cantidad: number; neto: number; ocs: (OcDelProyecto & { centroNombre: string | null })[] };
 }
 interface MetaProyectos {
@@ -399,7 +399,9 @@ function TarjetaProyecto({ p }: { p: ProyectoObuma }) {
       {p.tieneProyectoReal && (
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5 border-t border-linea/80 pt-3 @3xl:grid-cols-4 dark:border-slate-800">
           <Dato rotulo="Presupuesto (ficha)">{fmtCLP(p.presupuesto)}</Dato>
-          <Dato rotulo="Costo estimado (ficha)">{fmtCLP(p.costo)}</Dato>
+          <Dato rotulo="Costo (ficha Obuma)">
+            {fmtCLP(p.costo)}<span className="block text-xs font-normal text-tinta-2 dark:text-slate-400">se actualiza al abrir la ficha allá</span>
+          </Dato>
           <Dato rotulo="Facturado al cliente (ficha)">{fmtCLP(p.facturadoMonto)}</Dato>
           <Dato rotulo="Inicio">{p.fechaInicio ? fmtFecha(p.fechaInicio) || '—' : '—'}</Dato>
         </dl>
@@ -419,6 +421,13 @@ function TarjetaProyecto({ p }: { p: ProyectoObuma }) {
           {anul?.cantidad ? fmtCLP(anul.total) : '—'}<span className="block text-xs font-normal text-tinta-2 dark:text-slate-400">{anul?.cantidad ? `${anul.cantidad} OC, con IVA` : 'ninguna'}</span>
         </Dato>
       </dl>
+
+      {!!p.documentosSinSumar?.length && (
+        <p className={`mt-3 border-t border-linea/80 pt-3 text-xs dark:border-slate-800 ${activo ? 'font-medium text-alerta' : 'text-tinta-2 dark:text-slate-400'}`}>
+          {p.documentosSinSumar.length === 1 ? 'Hay 1 documento' : `Hay ${p.documentosSinSumar.length} documentos`} sin cuenta contable, por {fmtCLP(p.documentosSinSumar.reduce((s, d) => s + (d.neto ?? d.total), 0))}: Obuma no lo suma al gasto del proyecto
+          ({p.documentosSinSumar.slice(0, 5).map(d => `N° ${d.folio}`).join(', ')}{p.documentosSinSumar.length > 5 ? '…' : ''}). Asígnale la cuenta en Obuma.
+        </p>
+      )}
 
       {/* Avisos de datos de Obuma: lo que el equipo debería corregir allá (esta pantalla solo lee) */}
       {(p.ocEnOtroCentro || (p.tieneProyectoReal && p.centros.length === 0)) && (
@@ -603,7 +612,7 @@ function FilaDocumento({ d }: { d: DocumentoDelProyecto }) {
     <li className="flex items-start justify-between gap-3 px-2 py-2">
       <span className="min-w-0">
         <span className="block truncate text-[13px] font-medium text-tinta dark:text-slate-100">
-          {tipo}{d.folio && d.folio !== '0' ? ` N° ${d.folio}` : ''}
+          {tipo}{d.folio && d.folio !== '0' ? ` N° ${d.folio}` : ''}{d.anulada ? ' · anulada (la compensa su nota)' : ''}
         </span>
         <span className="block truncate text-xs text-tinta-2 dark:text-slate-400" title={quien}>
           {[quien, fmtFecha(d.fecha)].filter(Boolean).join(' · ')}

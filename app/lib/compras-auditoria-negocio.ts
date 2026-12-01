@@ -7,6 +7,7 @@ import pool from '@/app/lib/db';
 import { resumenComparativoCompra, type ResumenComparativo } from '@/app/lib/compras-resumen-comparativo';
 import { resumenGastosCompra } from '@/app/lib/compras-oc-obuma';
 import { listarProyectosObuma, type DocumentoDelProyecto } from '@/app/lib/compras-proyectos-obuma';
+import { parejasAnuladas } from '@/app/lib/compras-gasto-proyecto-core';
 
 export type EtapaAuditoria = 'costeo-cotizado' | 'cotizado-oc' | 'oc-factura';
 export interface Hallazgo {
@@ -93,8 +94,10 @@ export async function auditoriaCompra(negocioId: number): Promise<AuditoriaCompr
   const foliosEnlazados = new Set(gastos.facturas.detalle.map(f => `${f.folio}`));
   const netoDoc = (d: DocumentoDelProyecto) => r0(d.neto ?? d.total / 1.19);
   // Las notas de crédito y de débito nunca cuelgan de una OC en Licitank, y su folio puede repetirse con el de una factura de otro proveedor: no se comparan por folio.
-  const sueltas = documentos.filter(d => d.proveedorNombre && (d.tipo === '61' || d.tipo === '56' || !foliosEnlazados.has(d.folio)));
-  const notasCredito = documentos.filter(d => d.tipo === '61');
+  // Una factura anulada que ninguna OC tiene y su nota de crédito suman cero: no son documentos sueltos que revisar.
+  const compensadas = parejasAnuladas(documentos.filter(d => !(d.anulada && foliosEnlazados.has(d.folio))));
+  const sueltas = documentos.filter(d => !compensadas.has(d) && d.proveedorNombre && (d.tipo === '61' || d.tipo === '56' || !foliosEnlazados.has(d.folio)));
+  const notasCredito = documentos.filter(d => d.tipo === '61' && !compensadas.has(d));
   const sueltaUsada = new Set<string>();
 
   // ── Grupos por proveedor ──
@@ -134,6 +137,10 @@ export async function auditoriaCompra(negocioId: number): Promise<AuditoriaCompr
       gPlan.hallazgos.push({ etapa: 'costeo-cotizado', donde: `${f.producto} · ${gPlan.proveedor}`, monto: -f.costeoNeto, texto: `«${f.producto}» está costeado (${clp(f.costeoNeto)}) pero no tiene cotización elegida.`, accion: 'Elegir cotización o marcar el producto como no comprado.' });
     }
 
+    // La OC dice otra cantidad que el producto (puede costar lo mismo en total): hay que confirmar cuántas se compraron.
+    const otraCantidad = f.obumaCantidad != null && f.obumaCantidad !== Number(f.cantidad);
+    if (otraCantidad) gPlan.hallazgos.push({ etapa: 'cotizado-oc', donde: `${f.producto} · ${gPlan.proveedor} · OC ${f.obumaOc}`, monto: 0, texto: `«${f.producto}»: la OC ${f.obumaOc} es por ${f.obumaCantidad} u. a ${clp(f.obumaUnit ?? 0)} c/u y en Licitank el producto es ${f.cantidad} u.`, accion: 'Confirmar cuántas unidades se compraron y corregir donde esté mal.' });
+
     // cotizado → OC (a nivel producto; el total del proveedor sale de sus OC)
     if (f.planNeto != null && f.obumaOc == null) {
       suma(gPlan, -f.planNeto);
@@ -153,6 +160,8 @@ export async function auditoriaCompra(negocioId: number): Promise<AuditoriaCompr
           const dUnit = (f.obumaUnit ?? 0) - (f.planUnit ?? 0);
           gPlan.hallazgos.push({ etapa: 'cotizado-oc', donde: `${f.producto} · ${gPlan.proveedor} · OC ${f.obumaOc}`, monto: d, texto: Math.abs(d) <= 2 * Math.max(1, f.cantidad)
             ? `«${f.producto}»: ${clp(Math.abs(d))} de diferencia entre la cotización y la OC ${f.obumaOc} por redondeo del precio unitario.`
+            : otraCantidad
+            ? `«${f.producto}»: la OC ${f.obumaOc} suma ${clp(f.obumaNeto)} y lo cotizado ${clp(f.planNeto)}.`
             : Math.abs(dUnit) >= 0.5
             ? `«${f.producto}»: la OC ${f.obumaOc} cobra ${clp(f.obumaUnit ?? 0)} c/u y la cotización elegida decía ${clp(f.planUnit ?? 0)} c/u (${pct(f.obumaUnit ?? 0, f.planUnit ?? 0)}).`
             : `«${f.producto}»: la OC ${f.obumaOc} es por un monto distinto al cotizado con el mismo precio unitario: cambió la cantidad pedida.`, accion: 'Revisar la OC contra la cotización.' });

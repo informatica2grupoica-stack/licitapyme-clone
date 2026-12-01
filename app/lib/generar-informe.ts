@@ -30,15 +30,16 @@ async function resolverChromium(): Promise<{ executablePath: string; args: strin
 }
 
 /** Renderiza un HTML autocontenido a PDF A4 (buffer). */
-export async function generarInformePdf(html: string, opciones: { sinMargen?: boolean } = {}): Promise<Buffer> {
+export async function generarInformePdf(html: string, opciones: { sinMargen?: boolean; cartaUnaHoja?: boolean } = {}): Promise<Buffer> {
   const { executablePath, args } = await resolverChromium();
   const browser = await puppeteerCore.launch({ args, executablePath, headless: true });
   try {
     const page = await browser.newPage();
     // HTML autocontenido (CSS inline, sin recursos externos) → 'load' basta.
     await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
+    if (opciones.cartaUnaHoja) await page.evaluate(ajustarCadaHoja);
     const pdf = await page.pdf({
-      format: 'A4', printBackground: true,
+      format: opciones.cartaUnaHoja ? 'letter' : 'A4', printBackground: true,
       margin: opciones.sinMargen ? { top: '0', bottom: '0', left: '0', right: '0' } : { top: '14mm', bottom: '14mm', left: '12mm', right: '12mm' },
     });
     return Buffer.from(pdf);

@@ -74,8 +74,10 @@ export function esTipoEvidencia(x: unknown): x is TipoEvidencia {
 // propio, salía GLOBAL). Solo con el verbo de ofertar: «la ficha técnica de cada producto» no lo es (1013353-36-LP26).
 // «La familia completa» / «los equipos que conforman la familia» es lo mismo: la familia es la línea
 // (1057898-103-LP26: «Puede postular por una o más líneas de familias»).
-const TOTALIDAD_EN_LINEA = /\b(cada|su respectiva|una misma|la misma|dentro de la|de la|del|en una|por)\s+(l[ií]nea|lote|[ií]tem)(?![a-záéíóúñ])|l[ií]neas? ofertadas?|l[ií]nea (que|a la que)\b|\b(ofert|valoriz|cotiz)[a-záéíóúñ]*\s+(y\s+[a-záéíóúñ]+\s+)?cada\s+(bien|producto|art[ií]culo)(?![a-záéíóúñ])|\bla familia\b/i;
-const TOTALIDAD_DE_TODO = /(totalidad|todas) (de )?las l[ií]neas|adjudicaci[oó]n ser[aá] global|por el todo|un (solo|[uú]nico) (oferente|proveedor)|oferta global/i;
+// Los «listados de adjudicación» son líneas (1434-38-LE26, 01-dic-2026: «la totalidad de los bienes de un listado»).
+// «Del listado» NO entra: suele ser la lista única de la licitación, y ahí sí es ofertar todo.
+const TOTALIDAD_EN_LINEA = /\b(cada|su respectiva|una misma|la misma|dentro de la|de la|del|en una|por)\s+(l[ií]nea|lote|[ií]tem)(?![a-záéíóúñ])|l[ií]neas? ofertadas?|l[ií]nea (que|a la que)\b|\b(ofert|valoriz|cotiz)[a-záéíóúñ]*\s+(y\s+[a-záéíóúñ]+\s+)?cada\s+(bien|producto|art[ií]culo)(?![a-záéíóúñ])|\bla familia\b|\b(cada|de un|un mismo|por|su respectivo) listado\b/i;
+const TOTALIDAD_DE_TODO = /(totalidad|todas) (de )?las l[ií]neas|(totalidad|todos) (de )?los listados|adjudicaci[oó]n ser[aá] global|por el todo|un (solo|[uú]nico) (oferente|proveedor)|oferta global/i;
 const PERMITE_SEPARAR = /por separado|o bien/i;
 export function totalidadDentroDeLinea(frase: string): boolean {
   if (!TOTALIDAD_EN_LINEA.test(frase)) return false;
@@ -112,7 +114,7 @@ export function hablaDeAdjudicarParte(frase: string): boolean {
 // «se adjudica por línea». De 234 frases guardadas que cuentan, solo 4 no nombran línea/ítem/lote/rubro/grupo/
 // familia/categoría/partida/opción ni «más de un proveedor»: esa tabla y «se adjudicará a la que ofrezca…»
 // (2403-77-LE26). Las frases de los detectores ya salen de patrones curados: no pasan por este filtro.
-const NOMBRA_UNIDAD = /l[ií]neas?\b|[ií]tems?\b|\blotes?\b|rubro|\bgrupos?\b|familia|categor[ií]a|partida|opci[oó]n(es)?\s*(n[°º.]?\s*)?\d|m[uú]ltiple|separad|independiente|m[aá]s de un[oa]?\s+(oferente|proveedor|proponente)|distintos\s+(oferentes|proveedores)|por\s+(cada\s+)?(bien|producto|equipo)/i;
+const NOMBRA_UNIDAD = /l[ií]neas?\b|\blistados\b|(cada|por) listado\b|[ií]tems?\b|\blotes?\b|rubro|\bgrupos?\b|familia|categor[ií]a|partida|opci[oó]n(es)?\s*(n[°º.]?\s*)?\d|m[uú]ltiple|separad|independiente|m[aá]s de un[oa]?\s+(oferente|proveedor|proponente)|distintos\s+(oferentes|proveedores)|por\s+(cada\s+)?(bien|producto|equipo)/i;
 export function nombraUnidadDeAdjudicacion(frase: string): boolean {
   return NOMBRA_UNIDAD.test(frase);
 }

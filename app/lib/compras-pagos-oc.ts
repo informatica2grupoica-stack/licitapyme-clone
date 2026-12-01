@@ -5,6 +5,7 @@
 // tipo (anticipo / pago total / saldo), monto, fecha y comprobante obligatorio. La factura de cada OC
 // no se registra a mano: llega sola desde Obuma (obuma_compras.facturas_json).
 import pool from '@/app/lib/db';
+import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { comprasObumaDeLicitacion, esOcDeGarantia } from '@/app/lib/obuma-compras';
@@ -83,9 +84,9 @@ export async function ocsConFacturas(negocioId: number): Promise<OcConFacturas[]
     }), ...propias];
 }
 
-/** Una OC está pagada cuando tiene un pago total o el saldo registrado (un anticipo solo es pago parcial). */
-export function ocPagada(pagos: PagoOc[], folio: string): boolean {
-  return pagos.some(p => p.ocFolio === folio && (p.tipo === 'PAGO_TOTAL' || p.tipo === 'SALDO'));
+/** Una OC está pagada cuando tiene un pago total o el saldo registrado Y la plata alcanza (compras-pagos-oc-core.ts). */
+export function ocPagada(pagos: PagoOc[], oc: OcConFacturas): boolean {
+  return estadoPagoOc(pagos.filter(p => p.ocFolio === oc.folio), oc).estado === 'PAGADA';
 }
 
 const ETIQUETA: Record<TipoPagoOc, string> = { ANTICIPO: 'Anticipo', PAGO_TOTAL: 'Pago total', SALDO: 'Saldo' };

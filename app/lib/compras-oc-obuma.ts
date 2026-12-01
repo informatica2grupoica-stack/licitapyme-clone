@@ -293,9 +293,12 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       const items = (calzan.length ? conOc(oc) : g.items).filter(it => !asignados.has(it.productoId)).map(it => ({ ...it }));
       for (const it of items) asignados.add(it.productoId);
       // Estado real en Obuma de la OC nuestra (SOLICITADA, FACTURADA…), para no mostrarla siempre como "emitida".
-      const estado = todasObuma.find(c => c.compraOcId === oc.obumaCompraOcId)?.estado ?? null;
+      const real = todasObuma.find(c => c.compraOcId === oc.obumaCompraOcId);
+      const estado = real?.estado ?? null;
+      // El monto es el de la OC como está HOY en Obuma, no el que se guardó al emitirla (OC 4068: se emitió por $1.406.000 y es $1.770.801).
+      const totalHoy = real?.totalOriginal ?? real?.total;
       return { ...g, items, subtotal: items.reduce((s, it) => s + it.subtotal, 0),
-        yaCreada: { obumaCompraOcId: oc.obumaCompraOcId, folio: oc.folio, total: oc.total, fechaOc: oc.fechaOc, estado, creadoPor: oc.creadoPor ?? null } };
+        yaCreada: { obumaCompraOcId: oc.obumaCompraOcId, folio: oc.folio, total: totalHoy != null && totalHoy > 0 ? Math.round(totalHoy) : oc.total,fechaOc: oc.fechaOc, estado, creadoPor: oc.creadoPor ?? null } };
     });
     const faltan = g.items.filter(it => !asignados.has(it.productoId));
     // Lo que falta solo abre otra orden si queda algo por comprar. Un producto rechazado, o ya comprado por otra vía (fletes agregados
