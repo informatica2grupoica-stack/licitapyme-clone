@@ -8,7 +8,7 @@ import { MenuAcciones } from '@/app/components/ui/MenuAcciones';
 import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import { lineasDesdeTabla, lineasSinAsignar, productoQueCubreLaLinea, factoresPrecioDeCotizacion, lineasAlternativas, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 import { adicionalesDesdeIA } from '@/app/lib/compras-adicionales-ia';
-import { fletePorSumar } from '@/app/lib/compras-precio-vs-costeo';
+import { fletePorSumar, fleteDeLaCotizacion, netoDelDocumento, CONCEPTO_DESPACHO } from '@/app/lib/compras-precio-vs-costeo';
 import { precioNetoClp } from '@/app/lib/compras-pareo-global-core';
 import { mismaCapacidad } from '@/app/lib/compras-cotizacion-emparejar';
 import { fichaPorValidar } from '@/app/lib/compras-cotizacion-specs-core';
@@ -304,10 +304,13 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
           const subtotal = cubiertos.length === 1 && c.precioTotalClp != null && Math.abs(suma - c.precioTotalClp) < 1 ? c.precioTotalClp : suma;
           const flete = subtotal > 0 ? fletePorSumar(c) : 0;
           const total = subtotal + flete;
-          const fleteDelDocumento = c.fleteMonto != null && c.fleteMonto > 0 ? c.fleteMonto : 0;
+          const fleteDelDocumento = fleteDeLaCotizacion(c, id => num(productos.find(p => p.id === id)?.cantidad));
           // Lo que DICE el documento (suma de sus líneas, tal cual) frente a lo que se compara (precio por unidad × lo que pide la licitación).
           const explicadas = explicarLineas(c, productos);
-          const totalDoc = explicadas.length ? explicadas.reduce((a, x) => a + (x.linea.total ?? 0), 0) + fleteDelDocumento : null;
+          // Si el flete se suma desde la cabecera, la línea de flete del documento no se cuenta además.
+          const totalDoc = explicadas.length
+            ? netoDelDocumento(explicadas.filter(x => !(x.esFlete && fleteDelDocumento > 0)).reduce((a, x) => a + (x.linea.total ?? 0), 0) * (factoresPrecioDeCotizacion(c).slice(-1)[0] ?? 1), c.descuentoPct, fleteDelDocumento).neto
+            : null;
           const lineaDeProducto = (id: number) => explicadas.find(x => x.productoId === id && x.tipo !== 'adicional')?.linea;
           const pendientes = lineasPendientes(c, productos).filter(l => !ignoradas.has(`${c.id}|${l.descripcion}`));
           const vencida = c.vigenciaAt != null && c.vigenciaAt < h;
@@ -337,7 +340,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                   {pendientes.length > 0 && <span className="ml-2 text-amber-700 font-medium" title="El documento trae líneas que no están en ningún producto">⚠ {pendientes.length} sin asignar</span>}
                 </div>
                 <div className="text-right text-[13px] font-semibold text-zinc-900 tabular-nums whitespace-nowrap">{totalDoc != null && totalDoc > 0 && Math.abs(totalDoc - total) >= 1
-                  ? <><div title="Suma de las líneas del documento, tal como las cotizó el proveedor">{clp(totalDoc)}</div><div className="text-[10.5px] font-normal text-zinc-400" title="Precio por unidad de cada producto × la cantidad que pide la licitación">licitación {clp(total)}</div></>
+                  ? <><div title="Neto del documento: sus líneas, menos el descuento general, más el flete (sin IVA)">{clp(totalDoc)}</div><div className="text-[10.5px] font-normal text-zinc-400" title="Precio por unidad de cada producto × la cantidad que pide la licitación">licitación {clp(total)}</div></>
                   : total > 0 ? clp(total) : <span className="text-zinc-300">—</span>}</div>
                 <div title={vencida ? 'Vencida' : undefined} className={`hidden @3xl:block text-[12px] tabular-nums whitespace-nowrap ${vencida ? 'font-semibold text-rose-600' : 'text-zinc-600'}`}>{c.vigenciaAt ? fmtFecha(c.vigenciaAt) : <span className="text-zinc-300">—</span>}</div>
                 <div className="hidden @3xl:flex justify-center text-[12px]">{avisos > 0 ? <span className="inline-flex items-center gap-0.5 font-semibold text-rose-600" title={`${avisos} aviso${avisos === 1 ? '' : 's'}`}><Alerta size={13} />{avisos}</span> : <span className="text-emerald-500" title="Sin avisos"><Check size={14} /></span>}</div>
@@ -509,7 +512,11 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                           const sumaDe = (f: (x: LineaExplicada) => boolean) => expl.filter(f).reduce((a, x) => a + (x.linea.total ?? 0), 0) * fNeto;
                           const sumaNeta = sumaDe(x => x.tipo !== 'sin' && !x.esFlete);
                           const sumaSin = sumaDe(x => x.tipo === 'sin');
-                          const dif = totalFila - sumaNeta;
+                          // Para comparar con la fila hay que llevar las líneas a su neto: sin el descuento general y con el flete repartido, la
+                          // «diferencia» culpaba a las cantidades (CALVAC: era el 3 % y el despacho).
+                          const fleteEnFila = c.items.reduce((s, i) => s + (i.adicionales as AdicionalFila[]).filter(a => a.concepto === CONCEPTO_DESPACHO).reduce((t, a) => t + a.cantidad * a.precioUnitario, 0) * num(productos.find(q => q.id === i.productoId)?.cantidad), 0);
+                          const { descuento, neto } = netoDelDocumento(sumaNeta, c.descuentoPct, fleteEnFila);
+                          const dif = totalFila - neto;
                           return (
                             <div className="mt-2 border-t border-zinc-200 pt-1.5 text-[11.5px]" data-testid={`cotizacion-total-explicado-${c.id}`}>
                               <p className="font-semibold text-zinc-700">Cómo se arma el total de la fila: precio por unidad × cantidad que pide la licitación</p>
@@ -523,7 +530,10 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                               </ul>
                               <p className="mt-1 grid grid-cols-[1fr_auto] gap-x-3 font-semibold text-zinc-800"><span>Total de la fila</span><span className="tabular-nums">{clp(totalFila)}</span></p>
                               <p className="grid grid-cols-[1fr_auto] gap-x-3 text-zinc-500"><span>Suma de las líneas que quedaron en algún producto (cantidades que cotizó el proveedor){fNeto !== 1 ? ' · en pesos y sin IVA' : ''}</span><span className="tabular-nums">{clp(sumaNeta)}</span></p>
-                              {sumaSin > 0 && <p className="grid grid-cols-[1fr_auto] gap-x-3 text-zinc-400"><span>Líneas sin asignar (no cuentan en la fila; revísalas arriba)</span><span className="tabular-nums">{clp(sumaSin)}</span></p>}
+                              {descuento > 0 && <p className="grid grid-cols-[1fr_auto] gap-x-3 text-zinc-500"><span>Descuento general {String(c.descuentoPct).replace('.', ',')} %</span><span className="tabular-nums">−{clp(descuento)}</span></p>}
+                              {fleteEnFila > 0 && <p className="grid grid-cols-[1fr_auto] gap-x-3 text-zinc-500"><span>Flete repartido en los productos</span><span className="tabular-nums">+{clp(fleteEnFila)}</span></p>}
+                              {(descuento > 0 || fleteEnFila > 0) && <p className="grid grid-cols-[1fr_auto] gap-x-3 font-semibold text-zinc-700"><span>Neto de esas líneas</span><span className="tabular-nums">{clp(neto)}</span></p>}
+                              {sumaSin > 0 &&<p className="grid grid-cols-[1fr_auto] gap-x-3 text-zinc-400"><span>Líneas sin asignar (no cuentan en la fila; revísalas arriba)</span><span className="tabular-nums">{clp(sumaSin)}</span></p>}
                               {Math.abs(dif) >= Math.max(2, totalFila * 0.002) && <p className="mt-0.5 text-amber-700">Diferencia {dif > 0 ? '+' : '−'}{clp(Math.abs(dif))}: el proveedor cotizó cantidades distintas a las que pide la licitación (marcadas con ⚠ arriba) o hay precios por metro/kilo convertidos a rollo/caja. Se compara con lo que pide la licitación.</p>}
                             </div>
                           );

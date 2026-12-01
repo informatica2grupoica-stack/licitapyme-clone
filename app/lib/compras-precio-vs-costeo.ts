@@ -72,6 +72,19 @@ export const CONCEPTO_DESPACHO = 'Despacho del proveedor';
 export const fletePorSumar = (c: { fleteMonto?: number | null; items: Array<{ adicionales?: unknown[] | null }> }): number =>
   c.fleteMonto != null && c.fleteMonto > 0 && !c.items.some(i => i.adicionales?.some(a => (a as { concepto?: string }).concepto === CONCEPTO_DESPACHO)) ? c.fleteMonto : 0;
 
+/** El flete que cobra la cotización: el de la cabecera o, si quedó a mano (cabecera vacía), el repartido en sus productos × lo que se pide. */
+export function fleteDeLaCotizacion(c: { fleteMonto?: number | null; items: Array<{ productoId: number; adicionales?: unknown[] | null }> }, cantidadDe: (productoId: number) => number): number {
+  if (c.fleteMonto != null && c.fleteMonto > 0) return c.fleteMonto;
+  return aCentavos(c.items.reduce((s, i) => s + totalAdicionales(((i.adicionales ?? []) as AdicionalCotizacion[]).filter(a => a.concepto === CONCEPTO_DESPACHO)) * cantidadDe(i.productoId), 0));
+}
+
+/** NETO DEL DOCUMENTO: sus líneas (ya en CLP sin IVA) − el descuento general + el flete. El descuento no toca el flete.
+ *  (759-30-LE26: CALVAC mostraba $3.244.980 y no $3.148.081; IMAHE $6.606.952, sin su 8 %.) */
+export function netoDelDocumento(sumaLineas: number, descuentoPct: number | null | undefined, flete: number): { descuento: number; neto: number } {
+  const descuento = descuentoPct != null && descuentoPct > 0 && descuentoPct < 100 ? Math.round(sumaLineas * descuentoPct / 100) : 0;
+  return { descuento, neto: Math.round(sumaLineas - descuento + flete) };
+}
+
 /** Precio efectivo por unidad del producto. Sin precio base no hay precio efectivo (no se inventa uno solo con los adicionales).
  *  DESCUENTO SOBRE EL TOTAL (cómo lo hace la cotización y la factura, 16-nov-2026): si se pasa `descuentoPct`, el producto y sus piezas
  *  vienen a PRECIO DE LISTA y el descuento se aplica UNA vez a la suma, redondeando a centavos solo el resultado. Descontar pieza por pieza
