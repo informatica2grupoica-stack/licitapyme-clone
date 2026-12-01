@@ -12,6 +12,7 @@ import { fletePorSumar, fleteDeLaCotizacion, netoDelDocumento, CONCEPTO_DESPACHO
 import { precioNetoClp } from '@/app/lib/compras-pareo-global-core';
 import { mismaCapacidad } from '@/app/lib/compras-cotizacion-emparejar';
 import { fichaPorValidar } from '@/app/lib/compras-cotizacion-specs-core';
+import type { SetGuardado } from '@/app/lib/compras-sets-core';
 import { useToast } from '@/app/components/ui/toast';
 import { IconEye as Eye, IconListCheck as ListChecks, IconWand as Sparkles, IconPencil as Pencil, IconTrash as Trash, IconLoader2 as Loader2, IconAlertTriangle as Alerta, IconChevronRight as Flecha, IconCheck as Check, IconFileText as Doc } from '@tabler/icons-react';
 
@@ -27,7 +28,7 @@ export interface CotizacionFilaUI {
   /** Notas de la lectura (incluye «IVA sin confirmar: …» cuando el documento no dice si sus precios llevan IVA). */
   notas?: string | null;
   tipoCambioUsado?: number | null;
-  items: Array<{ productoId: number; precioUnitario: number | null; precioBase?: number | null; adicionales: unknown[] }>;
+  items: Array<{ productoId: number; precioUnitario: number | null; precioBase?: number | null; adicionales: unknown[]; set?: SetGuardado | null }>;
 }
 
 interface AdicionalFila { concepto: string; cantidad: number; precioUnitario: number }
@@ -68,8 +69,11 @@ export function lineasPendientes(c: Pick<CotizacionFilaUI, 'moneda' | 'descripci
 }
 
 function productosDeItems(c: Pick<CotizacionFilaUI, 'items'>, productos: Array<{ id: number; descripcion: string }>) {
-  return c.items.map(i => ({ id: i.productoId, descripcion: String(productos.find(p => p.id === i.productoId)?.descripcion ?? ''), precioBase: i.precioBase ?? null }));
+  // Con el set armado el precio guardado es por pieza y la línea del documento es por set: se busca la línea con el precio del set.
+  return c.items.map(i => ({ id: i.productoId, descripcion: String(productos.find(p => p.id === i.productoId)?.descripcion ?? ''), precioBase: setArmado(i)?.precioSet ?? i.precioBase ?? null }));
 }
+
+const setArmado = (i: CotizacionFilaUI['items'][number] | undefined): SetGuardado | null => (i?.set && i.set.modo !== 'no' ? i.set : null);
 
 export interface LineaExplicada { linea: LineaCotizacion; destino: string | null; tipo: 'producto' | 'adicional' | 'doble' | 'sin'; nota: string | null; pedido?: number | null; cotizado?: number | null; productoId?: number | null; /** el flete que se suma aparte (no va en ningún producto) */ esFlete?: boolean }
 
@@ -92,8 +96,12 @@ export function explicarLineas(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcion
       // El precio del producto YA incluye esta línea y además hay un adicional con su mismo precio: se está contando dos veces.
       const dup = cob.como !== 'nombre' && adics.some(x => l.precioUnitario != null && Math.abs(Number(x.a.precioUnitario) - l.precioUnitario) <= 1);
       const pedido = Number(productos.find(p => p.id === cob.productoId)?.cantidad);
-      const cotizado = l.cantidad != null ? (cob.factor ? l.cantidad / cob.factor : l.cantidad) : null;
-      return { linea: l, destino, tipo: dup ? 'doble' as const : 'producto' as const, nota: dup ? 'ya está dentro del precio del producto y además va sumada como adicional: se cuenta DOS veces, quita ese adicional' : cob.nota, pedido: Number.isFinite(pedido) && pedido > 0 ? pedido : null, cotizado, productoId: cob.productoId };
+      const set = cob.como === 'precio' ? setArmado(c.items.find(i => i.productoId === cob.productoId)) : null;
+      const cotizado = l.cantidad == null ? null : set ? l.cantidad * set.unidadesPorSet : cob.factor ? l.cantidad / cob.factor : l.cantidad;
+      const notaSet = set ? `set de ${set.unidadesPorSet}${cotizado != null ? `: ${l.cantidad} sets = ${cotizado} piezas` : ''}` : null;
+      // Un set se compra entero: que sobren piezas de uno para llegar a lo pedido no es una diferencia.
+      const sobraDeUnSet = !!set && cotizado != null && cotizado >= pedido && cotizado - pedido < set.unidadesPorSet;
+      return { linea: l, destino, tipo: dup ? 'doble' as const : 'producto' as const, nota: dup ? 'ya está dentro del precio del producto y además va sumada como adicional: se cuenta DOS veces, quita ese adicional' : notaSet ?? cob.nota, pedido: Number.isFinite(pedido) && pedido > 0 && !sobraDeUnSet ? pedido : null, cotizado, productoId: cob.productoId };
     }
     const ad = adics.find(x => lineasSinAsignar([l], [String(x.a.concepto)]).length === 0);
     if (ad) return { linea: l, destino: prods.find(p => p.id === ad.productoId)?.descripcion ?? null, tipo: 'adicional' as const, nota: 'va sumada como adicional de ese producto', productoId: ad.productoId };
