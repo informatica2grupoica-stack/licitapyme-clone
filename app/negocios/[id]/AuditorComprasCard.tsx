@@ -15,6 +15,7 @@ import { parsearMontoCL } from '@/app/lib/numeros';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';
 import { AuditoriaCotizacionPanel, type AuditoriaUI } from './AuditoriaCotizacionPanel';
 import { ComparadorPrecios } from './ComparadorPrecios';
+import { SetsPorArmar } from './SetsPorArmar';
 import { MatrizPrecios, cotizacionesReemplazadas, ESTILO_VEREDICTO, ETIQUETA_ALERTA, type SeleccionCelda } from './MatrizPrecios';
 import { compararPrecioConCosteo, vaIncluidoEnOtro } from '@/app/lib/compras-precio-vs-costeo';
 import { CotizacionesMasivas } from './CotizacionesMasivas';
@@ -43,7 +44,7 @@ interface Cotizacion {
   precioUnitarioBruto: number | null; descuentoPct: number | null; descuentoSobreTotal?: boolean; vigenciaAt?: string | null;
   moneda: string; tipoCambioUsado: number | null; precioUnitarioClp: number | null;
   plazoEntregaTexto: string | null; incluyeFlete: boolean | null; fleteMonto: number | null; despachoModalidad?: string | null; fleteCondicion?: string | null; homologadaAt: string | null; archivoUrl: string | null;
-  items: Array<{ productoId: number; precioUnitario: number | null; precioBase: number | null; adicionales: Array<{ id: number; concepto: string; cantidad: number; precioUnitario: number }>; cumple: Cumple; detalleDesviacion: string | null }>;
+  items: Array<{ productoId: number; precioUnitario: number | null; precioBase: number | null; adicionales: Array<{ id: number; concepto: string; cantidad: number; precioUnitario: number }>; cumple: Cumple; detalleDesviacion: string | null; set?: { unidadesPorSet: number; precioSet: number; modo: 'pieza' | 'sobrante' | 'no' } | null }>;
 }
 interface Producto { id: number; descripcion: string; subestado: string; cantidad?: number | null; esServicio?: boolean; unidad?: string | null
   /** Cantidad a comprar cambiada desde Compara precios (migration-179): la del costeo y la observación. */
@@ -1377,6 +1378,8 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
       )}
 
       <FletesCompra negocioId={negocioId} puedeOperar={puedeOperar} productos={productos} cotizaciones={cotizaciones} onCambio={async () => { await cargar(); recargarCompartido(); }} />
+
+      {puedeOperar && <SetsPorArmar negocioId={negocioId} productos={productos} cotizaciones={cotizaciones} onCambio={async () => { await cargar(); recargarCompartido(); }} />}
 
       {vistaMatriz ? (
         <div className="space-y-2">

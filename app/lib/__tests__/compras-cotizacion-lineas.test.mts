@@ -256,11 +256,11 @@ test('Q05 Excel: con celdas separadas por « | » cada precio aparece en el docu
   assert.ok(!numeroApareceEnTexto(23100, '2,Set plumón 2 plazas,100,23.100,2.310.000'));
 });
 
-test('Q12: precio por pack de 10 → 300 unidades a $5.900 (el total no cambia)', () => {
+test('Q12: precio por pack de 10 NO se convierte solo (regla del dueño 1-dic-2026: se pregunta)', () => {
   const texto = 'MP-10 | Frazada polar (pack x 10 unidades) | 30 packs | $59.000 / pack | $1.770.000';
   const r = normalizarLineas([{ descripcion: 'Frazada polar (pack x 10 unidades)', cantidad: 30, unidad: 'PACKS', precioUnitario: 59000, total: 1770000 }], texto, null);
-  assert.equal(r.lineas[0].cantidad, 300);
-  assert.equal(r.lineas[0].precioUnitario, 5900);
+  assert.equal(r.lineas[0].cantidad, 30);
+  assert.equal(r.lineas[0].precioUnitario, 59000);
   assert.equal(r.lineas[0].total, 1770000);
 });
 

@@ -3,6 +3,13 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-01 (3) — Cotizaciones por SET contra productos por UNIDAD + lecturas de descuento/IVA (759-30-LE26; tsc y 2217 tests OK; migration-215 APLICADA en producción el 1-dic con OK del dueño (tabla vacía); SIN commit, desplegar ni ver en pantalla)
+- **Regla del dueño:** un set NUNCA se arma solo; se PREGUNTA y se dan opciones (con sobrante · por pieza · no es set), y hay armado a mano y «Deshacer». Se quitó la conversión automática de «pack de N unidades».
+- Código: `compras-sets-core.ts` (puro), `compras-sets.ts`, ruta `cotizaciones/[id]/set`, `SetsPorArmar.tsx` (en Compara precios), `docs/migration-215-cotizacion-set.sql`. La respuesta caduca sola si cambia el precio (nunca divide dos veces). La OC no se toca: la pantalla dice cuántos sets pedir.
+- Lectura (solo cotizaciones NUEVAS): si el documento imprime suma + 19 % + total, los precios son netos aunque diga «valores incluyen IVA» (VENTUS); el descuento «Descuento 1 | 96.899» (CALVAC) ya se toma; «descuento ⏎ 230 LTS» ya no es un monto.
+- Datos del 891 SIN corregir: informe en `scripts/scratch/_v759/` (fuera de git): #365 ÷1,19 de más, #510 plato base con precio de tazas, #509 sin 3 %, #511 y #372 en producto equivocado, vigencias mal en 4 Ventus (`vigenciaDelTexto` no usa «Caducidad del presupuesto»: pendiente).
+- Multiempresa: sirve para cualquier cliente; la tabla cuelga de `negocios`. Aislamiento: 1 falla ajena y previa (`compras_nota_venta_linea` sin clasificar).
+
 ## 2026-12-01 — Productos de líneas que el acta ni nombra (negocio 296, 1191688-50-LE26; sin commit ni desplegar)
 - Regla del dueño: por línea se muestran solo las ganadas; global, todo.
 - Causa: el acta de MP solo lista lo adjudicado (296: solo la línea 1); la lista de productos lo tomaba como «global», aunque la venta ya descartaba la 2.

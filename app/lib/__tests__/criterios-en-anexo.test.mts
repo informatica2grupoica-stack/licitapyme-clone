@@ -199,3 +199,24 @@ test('extraerSeccionCriteriosEvaluacion: con tope de 6.500 caracteres si no encu
   assert.ok(seccion);
   assert.ok(seccion!.length <= 6500);
 });
+
+// Texto REAL (recortado) del Anexo 4 de 1548962-3-LE26: números solos en la columna «PTJ MAX», partida en dos páginas.
+const ANEXO_4_PTJ_MAX = `
+<table border="1"><tr><td colspan="4">A.- TABLA GENERAL</td></tr><tr><td>N°</td><td>ITEM</td><td>CRITERIO DE EVALUACIÓN Y FORMULA</td><td>PTJ MAX</td></tr><tr><td>1</td><td>FORMALIDAD DE LA OFERTA</td><td>Xi=a+b</td><td>10</td></tr><tr><td>2</td><td>REQUISITOS ADMINISTRATIVOS</td><td>será declarada inadmisible.</td><td>N/A</td></tr><tr><td>4</td><td>COMPORTAMIENTO BASE</td><td>Xi=100(a-4,9)</td><td>10</td></tr><tr><td>5</td><td>COMPORTAMIENTO CONTRACTUAL ANTERIOR</td><td>Xi=100(a-4,9)</td><td>10</td></tr><tr><td>6</td><td>PLAZO DE</td><td></td><td>10</td></tr></table>
+[[PÁGINA 25]]
+<table border="1"><tr><td></td><td>ENTREGA PRODUCTOS</td><td>X=Menor Y entre oferentes</td><td></td></tr><tr><td>7</td><td>EQUILIBRIO DE GÉNERO</td><td>entre 45% y 50% = 10 pts; menor de 30% = 0 pts</td><td>10</td></tr><tr><td>8</td><td>GARANTÍA DE LOS PRODUCTOS</td><td>meses ofertados</td><td>10</td></tr><tr><td>9</td><td>PROPUESTA ECONÓMICA</td><td>Menor Yi entre oferentes</td><td>40</td></tr><tr><td></td><td>PUNTAJE FINAL</td><td>PFi=∑Xi</td><td>100</td></tr></table>
+`;
+
+test('tabla con columna «PTJ MAX» y total 100: está presente y no se borran los criterios', () => {
+  assert.equal(hayTablaDeCriterios(ANEXO_4_PTJ_MAX), true);
+  assert.equal(criteriosNoConfiables(analizarRemisionACriterios(BASES_QUE_REMITEN + ANEXO_4_PTJ_MAX)), false);
+});
+
+test('columna de puntaje incompleta o sin total 100 no cuenta como tabla', () => {
+  // Falta la segunda página: no hay fila de total.
+  assert.equal(hayTablaDeCriterios(ANEXO_4_PTJ_MAX.split('[[PÁGINA 25]]')[0]), false);
+  // Las filas no suman el total declarado.
+  assert.equal(hayTablaDeCriterios(ANEXO_4_PTJ_MAX.replace('<td>40</td>', '<td>20</td>')), false);
+  // Una tabla de cantidades con total 100 y sin encabezado de puntaje máximo.
+  assert.equal(hayTablaDeCriterios('<table><tr><td>ITEM</td><td>CANT</td></tr><tr><td>Sillas</td><td>40</td></tr><tr><td>Mesas</td><td>30</td></tr><tr><td>Lockers</td><td>30</td></tr><tr><td>TOTAL</td><td>100</td></tr></table>'), false);
+});

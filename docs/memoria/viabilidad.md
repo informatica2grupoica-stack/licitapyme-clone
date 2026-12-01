@@ -2,6 +2,40 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-01 (7) — Detector de tabla con columna «PTJ MAX» corregido (sin commit ni desplegar)
+`criterios-en-anexo.ts`: `hayTablaConColumnaDePuntaje` (HTML del OCR): encabezado «PTJ/PTOS/PUNTAJE/PUNTOS MAX», fila
+«PUNTAJE/PORCENTAJE FINAL|TOTAL … 100» y ≥3 filas cuya última celda sume exactamente 100. No reconoce tablas en texto
+plano. **Verificado:** 49 tests, tsc; en 1.378 licitaciones con esas palabras, sin regresiones; gana tabla en 3 y solo
+1548962-3 deja de borrar criterios; 2981-214 y -230 siguen igual.
+**PENDIENTE:** el informe guardado de 1548962-3 sigue sin criterios: no hay checkpoint local, hay que re-analizar
+(pagado); esperando OK del dueño sobre el modelo.
+
+## 2026-12-01 (6) — Causa de los criterios perdidos en 1548962-3 (diagnóstico, sin cambios de código)
+Corrige el pendiente (a) de abajo: los modelos NO fallaron. Pro, GLM-4.7 y FlashX sacaron los 7 criterios con puntaje
+(suman 100) y quedaron en `criterios_evaluacion._descartado_por_anexo_ausente`. Los borra el código: las bases remiten
+al «Anexo 4» y `hayTablaDeCriterios` (`criterios-en-anexo.ts`) solo reconoce pesos como «N%», «N pts/puntos» junto al
+nombre o fórmulas «x0,NN». Esta tabla (estilo PDI) trae una columna «PTJ MAX» con números solos, total «PUNTAJE FINAL
+100» y fórmulas «…entre oferentes … 40» → `tablaPresente=false` (reproducido con el texto real) → se vacía la lista y el
+aviso dice, falsamente, que el anexo no está.
+Medido: 3 informes guardados con criterios descartados: 1548962-3 (vigente; 9 filas con 9 citas verificadas, 2 N/A),
+2981-214 (el caso que originó la regla) y 2981-230 (0 citas verificadas ambos; no revisadas sus bases).
+**PENDIENTE (decide el dueño):** reconocer la tabla con columna de puntaje máximo y total 100, sin dejar de descartar
+2981-214; actualizar el informe de 1548962-3.
+
+## 2026-12-01 (5) — Comparativa DeepSeek V4 Pro vs GLM-4.7 vs GLM-4.7-FlashX (pedido del dueño)
+4 vigentes (1434-38, 1548962-3, 2427-115, 1250360-1), sin guardar informe (`analizarViabilidadIAV3`), razonamiento
+apagado, sin checkpoint ni escalado. Una sola corrida por caso: no basta para medir calidad.
+Totales / promedio por licitación, costo SIN descontar caché con tarifa oficial: Pro 524 s / 131 s, US$0,79 / 0,20 (fuera
+de punta) · GLM-4.7 322 s / 80 s, US$0,69 / 0,17 · FlashX 2.024 s / 506 s, US$0,10 / 0,026.
+Presupuesto, resultado de adjudicación y nivel iguales en los tres. Errores vistos: Pro sumó criterios 103 en 1434-38
+(repitió el sustentable); GLM-4.7 puso 2 «mesa de centro» donde Anexo 7 y tabla de precios dicen 1 (FlashX también);
+FlashX leyó los pesos como puntos en 1250360-1 (suman 10), y en 2 de 4 respondió en parte DeepSeek Flash.
+**PENDIENTES (del sistema):** (a) 1548962-3: los TRES modelos y el informe guardado salen sin criterios («las bases no
+traen la tabla») aunque el ANEXO 4 está en el texto extraído de la Resolución 240 (≈ carácter 94.000); causa sin
+investigar. (b) `IA_SIN_RESPALDO=1` no se respeta en la viabilidad: el bloque `soloGlm` de `gemini.ts` vuelve a agregar
+DeepSeek y Gemini. Recomendación dada al dueño (sin decidir): para el veredicto GLM-4.7 antes que FlashX; entre
+GLM-4.7 y Pro no hay diferencia de calidad demostrada.
+
 ## 2026-12-01 (4) — «Listado de adjudicación» es una línea (sin commit ni desplegar)
 Cierra el pendiente (b) de abajo. «La totalidad de los bienes de un listado» contaba como COTIZAR_TOTALIDAD y la regla 2
 volvía GLOBAL la 1434-38-LE26. En `viabilidad-v4/adjudicacion.ts` y `cv/v4/` (idénticas): «cada / de un / un mismo / por /

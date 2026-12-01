@@ -120,7 +120,16 @@ export type AjusteTotal = 'descuento' | 'flete' | 'descuento+flete' | null;
  *    descuento incluido); si falta uno, se usa el unitario leído solo si aparece en el documento;
  *  · se comprueba que la suma de líneas cuadre con el neto/subtotal del documento.
  */
-export function normalizarLineas(entrada: unknown, textoDoc: string, netoDocumento: number | null, extra?: { descuentoPct?: number | null; fleteMonto?: number | null }): LineasNormalizadas {
+/**
+ * Las líneas son NETAS cuando el documento imprime su suma, el 19 % de esa suma y el total con IVA. Manda sobre cualquier frase del pie
+ * (VENTUS, 759-30-LE26: «Precios: Valores incluyen IVA» bajo «Subtotal 2.952.157 · IVA 560.910 · Total 3.513.067»; se dividía otra vez por 1,19).
+ */
+export function netoProbadoPorTotales(suma: number, textoDoc: string): boolean {
+  const impreso = (v: number) => [-1, 0, 1].some(d => numeroApareceEnTexto(Math.round(v) + d, textoDoc));
+  return suma > 0 && impreso(suma) && impreso(suma * 0.19) && impreso(suma * 1.19);
+}
+
+export function normalizarLineas(entrada: unknown, textoDoc: string, netoDocumento: number | null, extra?: { descuentoPct?: number | null; fleteMonto?: number | null; descuentoMonto?: number | null }): LineasNormalizadas {
   const avisos: string[] = [];
   const bruto = Array.isArray(entrada) ? entrada : [];
   const lineas: LineaCotizacion[] = [];
@@ -153,16 +162,7 @@ export function normalizarLineas(entrada: unknown, textoDoc: string, netoDocumen
       total = Math.round(unit * (1 - d / 100) * cantidad);
       if (d) unit = Math.round(unit * (1 - d / 100) * 100) / 100;
     }
-    // Precio por pack/caja de N unidades (QA 13-nov, Q12: «Frazada polar (pack x 10 unidades)», 30 packs × $59.000): se pasa a
-    // unidades sueltas (300 u × $5.900) para que se compare con lo licitado; el total no cambia.
-    const pack = descripcion.match(/\b(?:pack|paquete|caja|display|bolsa|set)\s*(?:de|x|×)\s*(\d{1,4})\s*(?:u\b|un\b|und|unid|unidades|piezas|pzas)/i);
-    const porPack = pack ? Number(pack[1]) : 0;
-    if (porPack > 1 && unit != null && cantidad) {
-      avisos.push(`«${descripcion.slice(0, 40)}»: precio por pack de ${porPack}; se pasó a ${cantidad * porPack} unidades a $${Math.round((unit / porPack) * 100) / 100} c/u.`);
-      cantidad = cantidad * porPack;
-      unit = Math.round((unit / porPack) * 100) / 100;
-      unidad = 'UND';
-    }
+    // Precio por set/pack/caja: NO se convierte solo (regla del dueño, 1-dic-2026): se pregunta en la pantalla («¿Armar el set?», compras-sets-core.ts).
     lineas.push({ descripcion, cantidad, unidad, precioUnitario: unit, descuentoPct: desc && desc > 0 && desc < 100 ? desc : null, total });
   }
   const conTotal = lineas.filter(l => l.total != null);
@@ -170,9 +170,13 @@ export function normalizarLineas(entrada: unknown, textoDoc: string, netoDocumen
   let cuadra: boolean | null = null;
   let base: 'neto' | 'bruto' | null = null;
   let ajuste: AjusteTotal = null;
-  if (suma != null && netoDocumento != null && netoDocumento > 0 && conTotal.length === lineas.length) {
+  if (suma != null && conTotal.length === lineas.length && netoProbadoPorTotales(suma, textoDoc)) {
+    cuadra = true; base = 'neto';
+  } else if (suma != null && netoDocumento != null && netoDocumento > 0 && conTotal.length === lineas.length) {
     // El neto impreso puede traer, además de las líneas, un descuento global y/o un flete: se prueban esas combinaciones (la simple primero).
-    const d = extra?.descuentoPct != null && extra.descuentoPct > 0 && extra.descuentoPct < 100 ? extra.descuentoPct : null;
+    // El descuento puede venir solo como monto («Descuento 1  96.899», CALVAC): se pasa a % para probarlo contra el neto.
+    const m = extra?.descuentoMonto != null && extra.descuentoMonto > 0 && extra.descuentoMonto < suma ? Math.round((extra.descuentoMonto / suma) * 10000) / 100 : null;
+    const d = extra?.descuentoPct != null && extra.descuentoPct > 0 && extra.descuentoPct < 100 ? extra.descuentoPct : m;
     const f = extra?.fleteMonto != null && extra.fleteMonto > 0 ? extra.fleteMonto : null;
     const candidatos: Array<{ v: number; ajuste: AjusteTotal }> = [{ v: suma, ajuste: null }];
     if (d != null) candidatos.push({ v: suma * (1 - d / 100), ajuste: 'descuento' });
@@ -212,7 +216,10 @@ export function descuentoPctDelTexto(texto: string): number | null {
 
 /** Descuento como MONTO ("Descuento: -$920.448", "Descuento (7%): | -$920.448"). No toma el porcentaje ni un "0". */
 export function descuentoMontoDelTexto(texto: string): number | null {
-  const m = String(texto || '').match(/(?:descuento|dscto|dcto)\.?(?:\s*\([^)]*\))?\s*[:|]?\s*\|?\s*-?\s*\$?\s*(\d[\d.,]{2,})(?![\d.,]*\s*%)/i);
+  // «Descuento 1 | 96.899», «Desc. 1  528.556»: el 1 es el número de la casilla, no el monto.
+  const limpio = String(texto || '').replace(/\b(?:descuento|dscto|dcto|desc)\b\.?[ \t]*[1-5](?=[ \t]*\|?[ \t]*\$?[ \t]*\d[\d.,]{2,})/gi, 'descuento ');
+  // El monto va en el mismo renglón: «después de 15% de descuento ⏎ 230 LTS» (VENTUS) daba un descuento de $230.
+  const m = limpio.match(/(?:descuento|dscto|dcto)\.?(?:[ \t]*\([^)]*\))?[ \t]*[:|]?[ \t]*\|?[ \t]*-?[ \t]*\$?[ \t]*(\d[\d.,]{2,})(?![\d.,]*\s*(?:%|lts?\b|litros\b))/i);
   const n = m ? numeroDeTexto(m[1]) : null;
   return n != null && n > 0 ? n : null;
 }

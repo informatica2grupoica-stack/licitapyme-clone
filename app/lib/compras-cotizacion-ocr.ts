@@ -352,7 +352,8 @@ export async function extraerDatosCotizacionDeDocumento(
 
     // LÍNEAS: lo que la IA leyó se comprueba contra el documento (los números tienen que aparecer) y contra su aritmética.
     const totalNetoDoc = numeroDeTexto(parsed.totalNetoDocumento);
-    const norm = normalizarLineas(parsed.lineas, texto, totalNetoDoc, { descuentoPct, fleteMonto });
+    const descuentoMonto = numeroDeTexto(parsed.descuentoMonto) ?? descuentoMontoDelTexto(texto);
+    const norm = normalizarLineas(parsed.lineas, texto, totalNetoDoc, { descuentoPct, fleteMonto, descuentoMonto });
     let ivaIncl = ivaIncluidoDelTexto(texto);
     if (norm.base === 'bruto') ivaIncl = true;       // las líneas suman el total CON IVA: los precios ya incluyen IVA
     else if (norm.base === 'neto') ivaIncl = false;  // las líneas suman el NETO del documento: son netos aunque el pie diga "IVA incluido" (1110)
@@ -365,7 +366,6 @@ export async function extraerDatosCotizacionDeDocumento(
       if (primera?.precioUnitario != null) unitFinal = primera.precioUnitario;
       if (norm.suma != null) totalFinal = norm.suma;
       // Salvo que el documento PRUEBE que el descuento global va después de las líneas (VENTUS EC-1214): ahí es real y se conserva.
-      const descuentoMonto = numeroDeTexto(parsed.descuentoMonto) ?? descuentoMontoDelTexto(texto);
       const dg = descuentoGlobalPorAplicar(norm, descuentoPct, descuentoMonto, totalNetoDoc, texto);
       descuentoFinal = dg.pct;
       if (dg.aviso) norm.avisos.push(dg.aviso);

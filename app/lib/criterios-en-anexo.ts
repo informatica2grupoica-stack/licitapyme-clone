@@ -96,7 +96,34 @@ function sumaRondaCien(valores: number[]): boolean {
   return Math.abs(suma - 100) <= 5;
 }
 
+// Tercera forma (1548962-3-LE26, 01-dic-2026, PDI): columna «PTJ MAX» con números SOLOS y una fila «PUNTAJE FINAL | 100».
+// Ni «%», ni «puntos», ni «x 0,40»: el detector no la veía y borraba 7 criterios bien leídos diciendo que el anexo
+// faltaba. Estricta a propósito: encabezado de puntaje máximo, fila de total 100 y ≥3 filas cuya ÚLTIMA celda sume
+// exactamente 100 (la primera columna es el N° de fila y no cuenta; la tabla puede venir partida entre dos páginas).
+const RE_ENCABEZADO_PUNTAJE_MAX = /<td[^>]*>\s*(?:PTJE?|PTOS?|PUNTAJE|PUNTOS)\.?\s*M[AÁ]X(?:IMO)?S?\.?\s*<\/td>/gi;
+const RE_ROTULO_TOTAL = /(?:PUNTAJE|PORCENTAJE)\s+(?:FINAL|TOTAL)|\bTOTAL\b/i;
+const LARGO_MAX_TABLA = 8_000;
+
+function hayTablaConColumnaDePuntaje(texto: string): boolean {
+  for (const encabezado of texto.matchAll(RE_ENCABEZADO_PUNTAJE_MAX)) {
+    const desde = (encabezado.index ?? 0) + encabezado[0].length;
+    const puntajes: number[] = [];
+    for (const fila of texto.slice(desde, desde + LARGO_MAX_TABLA).matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)) {
+      const celdas = [...fila[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map(c => c[1].trim());
+      if (celdas.length < 2) continue;
+      const ultima = /^\d{1,3}$/.test(celdas[celdas.length - 1]) ? Number(celdas[celdas.length - 1]) : null;
+      if (ultima === 100 && celdas.some(c => RE_ROTULO_TOTAL.test(c))) {
+        if (puntajes.length >= MIN_CRITERIOS_PARA_TABLA && puntajes.reduce((a, b) => a + b, 0) === 100) return true;
+        break;
+      }
+      if (ultima) puntajes.push(ultima);
+    }
+  }
+  return false;
+}
+
 export function hayTablaDeCriterios(texto: string): boolean {
+  if (hayTablaConColumnaDePuntaje(texto)) return true;
   const porNombre = [...texto.matchAll(RE_LINEA_CRITERIO_PCT)].map(m => Number(m[1])).filter(n => n > 0 && n <= 100);
   if (porNombre.length >= MIN_CRITERIOS_PARA_TABLA && sumaRondaCien(porNombre)) return true;
   // Las fórmulas "*0.60)" son ponderaciones escritas como factor: 0.60 → 60%.
