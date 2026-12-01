@@ -32,6 +32,21 @@ export function gastoDeCompra(c: CompraCruda): number {
   return TIPOS_POR_TOTAL.has(String(c.compra_tipo_dcto)) ? n(c.compra_total) : n(c.compra_neto) + n(c.compra_total_exento);
 }
 
+interface CompraConImpuestos extends CompraCruda { compra_iva?: unknown; compra_impuestos_adicionales?: unknown; compra_impuestos_adicionales_concredito?: unknown }
+
+/** Impuesto adicional (p. ej. el específico de los combustibles) que el proyecto NO suma. Obuma usa dos campos y no siempre igual
+ *  (el «con crédito» viene dentro del otro, solo o aparte), así que solo vale el monto con el que calza el total de la factura.
+ *  null = no se puede comprobar. En los tipos que van por el total ya está sumado: 0. */
+export function impuestoDeCompra(c: CompraConImpuestos): { impuesto: number | null; conCredito: number } {
+  if (TIPOS_POR_TOTAL.has(String(c.compra_tipo_dcto))) return { impuesto: 0, conCredito: 0 };
+  if (c.compra_impuestos_adicionales === undefined && c.compra_impuestos_adicionales_concredito === undefined) return { impuesto: null, conCredito: 0 };
+  const adicional = n(c.compra_impuestos_adicionales), credito = n(c.compra_impuestos_adicionales_concredito);
+  if (!adicional && !credito) return { impuesto: 0, conCredito: 0 };
+  const resto = n(c.compra_total) - n(c.compra_neto) - n(c.compra_total_exento) - n(c.compra_iva);
+  const calza = [adicional, credito, adicional + credito].find(x => x > 0 && Math.abs(resto - x) <= 3);
+  return calza == null ? { impuesto: null, conCredito: 0 } : { impuesto: calza, conCredito: Math.min(credito, calza) };
+}
+
 interface DocConAnulacion { tipo: string; total: number; proveedorNombre: string | null; anulada?: boolean }
 
 /** Facturas anuladas con SU nota de crédito en la misma lista (mismo proveedor y monto, una a una): juntas suman cero.

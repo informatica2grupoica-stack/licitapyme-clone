@@ -13,6 +13,7 @@ import { textoAvisoLectura } from '@/app/lib/compras-copia-obuma-core';
 import { facturasSueltasDeProveedores } from '@/app/lib/obuma-facturas-sueltas';
 import { asociarNotasAOc, type NotaDeOc } from '@/app/lib/compras-notas-factura';
 import { parejasAnuladas } from '@/app/lib/compras-gasto-proyecto-core';
+import { desglosarCosto, type DesgloseCosto } from '@/app/lib/compras-desglose-costo-core';
 import { listarGastos } from '@/app/lib/compras-gastos';
 import { listarOcPropias } from '@/app/lib/compras-oc-propia';
 import pool from '@/app/lib/db';
@@ -68,6 +69,8 @@ export interface CuadreObuma {
   /** Folios del proyecto sin cuenta contable: Obuma no los suma. */
   sinCuenta: string[];
   cuadra: boolean;
+  /** Por qué el costo de Licitank no es igual al de los documentos del proyecto (neto). */
+  costo: DesgloseCosto;
 }
 
 export interface ResumenComparativo {
@@ -363,7 +366,22 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       }
       const soloEnOc = gastos.facturas.descartadas.filter(f => !foliosObuma.has(`${f.folio}`)).map(f => `Factura ${f.folio} ${f.proveedor || ''} (${clp(f.total ?? 0)}): en Obuma NO está contabilizada en este proyecto; solo aparece enlazada a una OC por error. ${f.motivo}`);
       const facSin = Math.round(proy.totalFacturado - facDif.reduce((s, d) => s + d.monto, 0) - licFacTotal);
+      const excluido = new Map(emp.ocs.map(o => [String(o.folio || o.compraOcId), o.excluidoNeto]));
+      const costo = desglosarCosto({
+        obuma: proy.documentosNeto ?? 0, licitank: costoReal,
+        documentos: proy.documentos, documentosTruncados: proy.documentosTruncados,
+        ocs: porOc.map(o => ({
+          folio: o.ocFolio, proveedor: o.proveedor, neto: o.obumaNeto, propia: o.ocPropia,
+          excluidoNeto: o.ocPropia ? 0 : excluido.get(o.ocFolio),
+          facturas: gastos.facturas.detalle.filter(f => f.ocFolio === o.ocFolio).map(f => ({ folio: `${f.folio}`, total: f.total })),
+          notas: o.notas ?? [],
+        })),
+        // Los mismos gastos extra que suman al costo (los que ya van dentro de una OC o están en otra moneda no).
+        gastos: gastosExtra.filter(g => g.moneda === 'CLP' && !g.enOc).map(g => ({ descripcion: g.descripcion, monto: g.monto, garantia: g.origen === 'obuma' })),
+        foliosSinCuenta: [...sinCuenta],
+      });
       cuadre = {
+        costo,
         proyectoFolio: proy.folio, proyectoNombre: proy.nombre,
         oc: { obumaCantidad: proy.cantidadOc, obumaTotal: Math.round(proy.totalGastado), licitankCantidad: vigentes.length, licitankTotal: licOcTotal, diferencias: ocDif, sinExplicar: ocSin },
         facturas: { obumaCantidad: proy.cantidadFacturas, obumaTotal: Math.round(proy.totalFacturado), licitankCantidad: facObuma.length, licitankTotal: licFacTotal, diferencias: facDif, sinExplicar: facSin },

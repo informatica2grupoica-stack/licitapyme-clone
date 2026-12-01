@@ -14,7 +14,7 @@ import {
 } from '@/app/lib/obuma';
 import { mencionaCodigo } from '@/app/lib/ordenes-compra';
 import { estadoCompraEfectivo } from '@/app/lib/compras-estado-core';
-import { motivoNoSuma, signoCompra, gastoDeCompra, type MotivoNoSuma } from '@/app/lib/compras-gasto-proyecto-core';
+import { motivoNoSuma, signoCompra, gastoDeCompra, impuestoDeCompra, type MotivoNoSuma } from '@/app/lib/compras-gasto-proyecto-core';
 import { lectorConCopia, fuentesFallidas, type MetaLectura } from '@/app/lib/compras-copia-obuma-core';
 
 export interface NegocioCoincidente {
@@ -46,6 +46,9 @@ export interface DocumentoDelProyecto {
   anulada?: boolean;                        // anulada en Obuma: cuenta igual, su nota de crédito la compensa
   noSuma?: MotivoNoSuma;                    // solo en `documentosSinSumar`
   observacion: string | null; fecha: string | null;
+  /** Impuesto adicional comprobado (con signo): el proyecto no lo suma. null = no calza con el total. Sin el campo = copia anterior;
+   *  no se sube VERSION_SNAPSHOT a propósito: la copia vieja sigue sirviendo de respaldo si falla la lectura siguiente. */
+  impuesto?: number | null; impuestoConCredito?: number;
 }
 
 /** Cifras de OC de un proyecto, para COMPARAR con Obuma sin mezclar cosas. Cantidad y montos de un mismo conjunto de OC. */
@@ -213,6 +216,10 @@ async function calcularProyectosObuma(forzar = false): Promise<{ proyectos: Proy
       observacion: String(f.compra_observacion || '').replace(/\s+/g, ' ').trim() || null,
       fecha: String(f.compra_fechaingreso || '').slice(0, 10) || null,
       ...(String(f.compra_anulada) === '1' ? { anulada: true } : {}),
+      ...(() => {
+        const i = impuestoDeCompra(f);
+        return { impuesto: i.impuesto == null ? null : i.impuesto && signoCompra(f) * i.impuesto, ...(i.conCredito ? { impuestoConCredito: signoCompra(f) * i.conCredito } : {}) };
+      })(),
     });
     const documentos: DocumentoDelProyecto[] = facturasDelGrupo.slice(0, TOPE_OC_DETALLE).map(aDocumento);
     // Las guías no son gasto; lo que se avisa es lo que quedó sin cuenta contable.

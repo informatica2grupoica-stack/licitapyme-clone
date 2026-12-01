@@ -5,6 +5,8 @@
 // Diseño: skill licitank-ui (bloques rounded-2xl, rótulos en minúscula, estado con punto, teal como marca).
 import { useCallback, useEffect, useState } from 'react';
 import { CompararOcModal, colorEstadoOc } from './CompararOcModal';
+import { DesgloseCostoObuma } from './DesgloseCostoObuma';
+import type { DesgloseCosto } from '@/app/lib/compras-desglose-costo-core';
 import { GastoExtraModal } from './GastoExtraModal';
 import { useToast } from '@/app/components/ui/toast';
 import { Boton } from '@/app/components/ui/kit/Boton';
@@ -22,7 +24,7 @@ interface Fila {
 interface PorOc { ocFolio: string; proveedor: string | null; estado: string | null; planNeto: number | null; obumaNeto: number; facturadoNeto: number; facturas: number; ocPropia?: boolean; respaldoInternoNeto?: number; internoNeto?: number; internoFacturadoNeto?: number; internoFacturaFolio?: string | null; cubiertaPorInterna?: { ocFolio: string; facturaFolio: string | null }; din?: string[] }
 interface CuadreLado { obumaCantidad: number; obumaTotal: number; licitankCantidad: number; licitankTotal: number; diferencias: { concepto: string; monto: number; gastoPropio?: { descripcion: string; categoria: string } }[]; sinExplicar: number }
 interface Resumen {
-  cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; compensadas?: string[]; sinCuenta?: string[]; cuadra: boolean } | null;
+  cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; compensadas?: string[]; sinCuenta?: string[]; cuadra: boolean; costo?: DesgloseCosto } | null;
   comparaPorProducto?: boolean;
   lecturaObuma?: { texto: string; incompleta: boolean } | null;
   filas: Fila[];
@@ -186,6 +188,8 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
           <p className="mt-2 text-[12px] text-tinta-3">{r.cuadre.cuadra ? 'Todo lo que Obuma tiene en este proyecto está en Licitank o está explicado arriba.' : 'Hay diferencias sin explicar: sincroniza con Obuma y, si siguen, avisa al administrador.'}</p>
         </div>
       )}
+
+      {r.cuadre?.costo && <DesgloseCostoObuma d={r.cuadre.costo} />}
 
       <div>
         <div className="grid grid-cols-2 @xl:grid-cols-3 @5xl:grid-cols-6 gap-3">
