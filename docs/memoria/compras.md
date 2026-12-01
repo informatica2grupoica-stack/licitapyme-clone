@@ -3,8 +3,39 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## RELEVO «OBUMA A LA PAR» (3789-30-LE26 / PR-210) — para seguir este tema desde otra sesión o cuenta, empieza aquí (1-dic-2026; manda sobre las notas de Obuma de más abajo)
+**Hecho, en GitHub (`67a63100`) y VISTO en licitank.cl, solo mirando:** etapa 1 (cifras correctas).
+- Proyectos: PR-210 «Costo (ficha Obuma)» $11.906.847 = gasto contabilizado, 22 documentos (datos de las 12:48).
+- 1089 Comparativo: «Cuadra»; explica la 81227 anulada; sin productos «sin OC»; Mesa auxiliar y Biombo avisan 4 u. contra 1; margen 51,6 %.
+- «Pagada en parte» visible: negocio 708 OC 4026 faltan $17.316.473 (factura 493072 por $34.632.946); 1089 OC 4069 faltan $214.000 ($595.000 de $809.000); negocio 308 faltan $1.606.500 (en pantalla se confirmó el monto; que es la OC 4033 sale del cálculo previo).
+- No revisado en pantalla: aviso de documentos sin cuenta contable, pestañas Resumen y Auditoría, exportación y el caso de SKU compartido (708).
+
+**Pendiente de compras:** confirmar los 3 pagos y si fueron 4 biombos y 4 mesas; en 1089 registrar en Gastos extra «COLACIÓN DON JOSE» $6.200 y «BOLSAS PARA 30 KIT» $4.000; precios de venta del costeo (suma $23.332.426 contra $24.618.458 de la OC del cliente; 12 productos sin precio de venta).
+
+**Pendiente de programar:** etapas 2 (datos al día), 3 (semáforo), 4 (historial) y 5 (control diario) de `docs/plan-obuma-a-la-par.md`. Antes: las 5 decisiones del dueño (sección 7 del plan) y medir el cupo de Obuma de un día completo.
+
+**Cuidado:** no abrir «Insumos/Gastos» de un proyecto en Obuma sin avisar (recalcula y guarda la ficha). El PC usa la base REAL. La lectura guardada de la etapa 0 está en `scripts/scratch/e0-obuma/` (fuera de git, solo en este PC).
+
+## RELEVO COTIZACIONES 759-30-LE26 (negocio 891) — empieza aquí (1-dic-2026; manda sobre las notas «sin commit/desplegar» de abajo)
+**Hecho y desplegado** (último `a3504d60`, migration-215 aplicada): «¿Armar el set?» (pregunta, nunca solo); lectura de netos VENTUS y descuento numerado CALVAC; «Editar precio y agregados»; «Es su precio» en el aviso sin asignar; flete sin conteo doble y «Quitar» completo; columna «Total» = neto con descuento y flete; capacidad en litros (frena y sugiere); respuesta cruda de la IA en `historial_eventos`. Visto en licitank.cl: aviso con sugerido, editor (sin guardar) y Total.
+
+**Sin probar en producción:** guardar desde el editor, «Es su precio», «Quitar» del flete, y el registro `respuesta_ia` (0 lecturas desde el despliegue). Banco `--ia` no corrido.
+
+**Datos del 891 por corregir** (verificado en la base al cierre; no tocar sin OK del dueño):
+- #372 Maigas: congelador 522 L en «Refrigerador 1000 litros» ($386.546, sale como mejor oferta); va en Conservadora horizontal.
+- #511 Ventus: VC-1000L en «Visi-cooler 290 lt» (15 unidades). #518: VC-1000L en «Conservadora horizontal».
+- #519: VC-1000L sin asignar (sugerido Refrigerador 1000; falta que el dueño confirme que cumple las bases). #512/#513/#514/#518/#519 son versiones de lo mismo: decidir cuál queda.
+- IMAHE #510: tazas 7 sets y se necesitan 14; crepera cotiza 2 y piden 1.
+- #499 (refrigerador VR2PS-1000V) ya no está: confirmar que se borró a propósito.
+- Ya corregidos por el dueño: plato base $1.828,20 y Calvac $3.148.080,60. En pantalla la licitación aparecía sin proyecto de Obuma (sin él no hay OC).
+
+**Pantalla/código pendiente (ninguno pedido aún):** «Precios por set» muestra el precio sin descuento; con 0 sobrante el botón dice «Armar con sobrante»; «Emparejar a mano» no sabe de sets, dice «hoy no tiene oferta» teniéndola y marca «Ya la usa MENAJE» por precio parecido; «Editar datos» dice «Incluido en el precio» sin mostrar el monto del flete; vigencia ignora «Caducidad del presupuesto»; la OC no sale en sets; aislamiento: `compras_nota_venta_linea` sin clasificar (ajeno).
+
+**Cómo trabaja el dueño aquí:** pide ver las cosas en su Chrome (Claude in Chrome, licitank.cl/compras/891), solo mirando y sin guardar sin permiso; él hace commit y despliegue; el PC lee la base REAL. Informe por cotización: `scripts/scratch/_v759/Revision-cotizaciones-759-30-LE26.md` (fuera de git, solo en este PC; es de la mañana y ya quedó atrás en parte).
+
 ## 2026-12-01 (5) — Edición libre de precios y asignar desde la cotización (tsc y 2219 tests OK; editor visto con datos de ejemplo; SIN guardar contra la base, sin commit ni desplegar)
 - ARREGLADA la columna «Total» (SIN commit ni desplegar): `netoDelDocumento` = líneas en CLP sin IVA − descuento general + flete (de cabecera o repartido a mano); la explicación muestra descuento, flete y neto antes de la «diferencia». tsc y 2224 tests OK; con datos reales del 891 el cálculo da el `precio_total` guardado en las 14 que lo tienen, y Calvac $3.148.081. Pantalla sin ver.
+- DESPLEGADO (a3504d60) y visto en licitank.cl: Total de las 15 correcto (Calvac $3.148.081, #510 $6.078.396) y la explicación muestra descuento y neto.
 - DESPLEGADO (a59d47e0) y visto en licitank.cl sin guardar nada: aviso sin asignar con sugerido, editor, y flete de Calvac sin conteo doble en «licitación». Pendiente: la columna «Total» muestra la suma de líneas + flete SIN el descuento de cabecera (Calvac $3.244.980 y no $3.148.081; IMAHE #510 $6.606.952 y no $6.078.396) y el texto de la diferencia culpa a las cantidades. «Es su precio», guardar en el editor, «Quitar» y el registro respuesta_ia: sin probar en producción.
 - **Regla del dueño:** el asistente de compra edita como quiera lo de cada oferta (agregar, cambiar, quitar) para calzar con la cotización; asignar debe ser fácil desde la misma cotización.
 - `EditorPrecioOferta.tsx` («Editar precio y agregados» en cada oferta): precio base + líneas con nombre, cantidad y precio (negativo = descuento). Cambiar el flete ahí o con «Quitar» deja el flete A MANO (`flete_monto` NULL) para que no se reparta encima; arreglado el conteo doble (`fletePorSumar`) y «Quitar» del flete saca también el extra (resuelve la falla de la entrada 4).

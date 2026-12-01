@@ -1,6 +1,6 @@
 # Plan: LICITANK a la par con Obuma
 
-Fecha: 2026-12-01. Estado: **etapa 0 hecha (solo lectura); el resto sin aprobar y sin código.** Caso de origen: 3789-30-LE26
+Fecha: 2026-12-01. Estado: **etapas 0 y 1 hechas; las etapas 2 a 5 sin aprobar y sin código.** Caso de origen: 3789-30-LE26
 (negocio 1089, proyecto Obuma 210).
 
 ## 1. Qué se quiere
@@ -138,7 +138,11 @@ en sus proyectos. En no cerrados: #164 y #186. Es una alerta nueva para el semá
 Datos y scripts (solo en este PC, fuera de git): `scripts/scratch/e0-obuma/`; tabla por proyecto
 en `e0-tabla-proyectos.csv`.
 
-### Etapa 1 — Cifras correctas (mediano) · PROGRAMADA el 2026-12-01; sin commit, sin desplegar, pantallas sin ver
+### Etapa 1 — Cifras correctas (mediano) · HECHA el 2026-12-01: en GitHub (`67a63100`) y vista en licitank.cl
+
+Visto solo mirando: Proyectos (PR-210), Comparativo del 1089 y «Pagada en parte» en 308, 708 y 1089.
+Lo que quedó sin revisar y lo pendiente de compras está en `docs/memoria/compras.md`, relevo
+«Obuma a la par».
 
 Hechos 1.1 a 1.8. Comprobado con datos reales, con las escrituras bloqueadas:
 
@@ -152,10 +156,6 @@ Hechos 1.1 a 1.8. Comprobado con datos reales, con las escrituras bloqueadas:
   $1.606.500), 708 OC 4026 (faltan $17.316.473, la mitad exacta) y 1089 OC 4069 ($214.000). Falta
   que compras confirme cada una. Tolerancia: $100.
 - 2.211 pruebas y `tsc` sin errores.
-
-**No abrir la app local contra la base de producción con estos cambios antes de desplegar:** el
-snapshot pasa a versión 5 y, mientras producción siga en la 4, cada visita lo recalcularía
-completo (gasta cupo de Obuma).
 
 | N° | Cambio | Dónde |
 |---|---|---|
