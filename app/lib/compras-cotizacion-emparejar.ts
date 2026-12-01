@@ -128,6 +128,7 @@ export function atributosDe(textoOriginal: string): Atributos {
   const original = String(textoOriginal ?? '');
   for (const x of original.matchAll(/(?<![\p{L}\p{N}])([A-Za-z]{1,6})[- ]?(\d{2,5})([A-Za-z]{0,3})(?![\p{L}\p{N}])/gu)) {
     const letras = x[1], numero = x[2], cola = x[3];
+    if (/^\s*(?:lts?|litros?)\b/i.test(original.slice(x.index + x[0].length))) continue;   // «VISI-COOLER 290 lt» es capacidad, no el modelo COOLER290
     const pegado = x[0].length === letras.length + numero.length + cola.length;
     if (!pegado && !(/^[A-Z]{2,6}$/.test(letras))) continue;      // «de 100», «Kaiman 150»: no
     const cod = `${letras}${numero}${cola}`.toUpperCase();
@@ -150,8 +151,29 @@ function rangosSeCruzan(a: Rango[], b: Rango[], clase: ClaseMedida): boolean {
   return false;
 }
 
+// ─── Capacidad en litros ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// 759-30-LE26: la línea «VISI-COOLER … VC-1000L» terminó en el visi-cooler de 290 L, en el refrigerador de 1000 L o sin asignar según la
+// subida, porque el código no leía la capacidad. Va aparte de las clases de medida: los litros también son unidad de venta.
+/** Capacidades que dice un texto: «1000 LITROS», «290 lt», «100LT» o dentro del código de modelo («VC-1000L»). Un caudal («10 lt/min») no. */
+export function capacidadesLitros(texto: string): number[] {
+  const t = sinTildes(texto);
+  const out = new Set<number>();
+  for (const x of t.matchAll(new RegExp(String.raw`(?<![\d.,])${N}\s*(?:lts?|litros?)(?![a-z])(?!\s*(?:\/|por\s|x\s*min))`, 'g'))) out.add(num(x[1]));
+  for (const x of t.matchAll(/(?<![a-z0-9])[a-z]{1,4}-?(\d{2,4})l(?![a-z0-9\/])/g)) out.add(Number(x[1]));
+  return [...out].filter(n => n > 0);
+}
+/** Cuántas veces se aleja la capacidad más parecida (1 = igual). null = alguno de los dos no la dice. */
+function distanciaCapacidad(descProducto: string, descLinea: string): { veces: number; pedida: number[]; cotizada: number[] } | null {
+  const pedida = capacidadesLitros(descProducto), cotizada = capacidadesLitros(descLinea);
+  if (!pedida.length || !cotizada.length) return null;
+  return { veces: Math.min(...pedida.flatMap(a => cotizada.map(b => Math.max(a, b) / Math.min(a, b)))), pedida, cotizada };
+}
+/** Hasta 5 % es la misma; hasta 1,5 veces se avisa (238 L netos de un 290 brutos); más que eso es otro producto y no se asigna solo. */
+const MISMA_CAPACIDAD = 1.05, OTRA_CAPACIDAD = 1.5;
+export const mismaCapacidad = (descProducto: string, descLinea: string): boolean => (distanciaCapacidad(descProducto, descLinea)?.veces ?? Infinity) <= MISMA_CAPACIDAD;
+
 /** `grave` = te ofrecen MENOS de lo pedido (otro producto: no se asigna). `superior` = te ofrecen MÁS (posible equivalente: se asigna y se avisa). */
-export interface ConflictoMedible { clase: ClaseMedida | 'modelo'; grave: boolean; superior?: boolean; texto: string }
+export interface ConflictoMedible { clase: ClaseMedida | 'modelo' | 'litros'; grave: boolean; superior?: boolean; texto: string }
 /** Clases donde «más» es un equivalente razonable de «menos» (capacidad, tamaño o presión nominal PN): la tensión no se ordena así. */
 const CLASES_ORDENADAS = new Set<ClaseMedida>(['mm', 'pulg', 'dn', 'pn', 'w', 'hp', 'kva', 'ah', 'btu']);
 const fmtR = (r: Rango[]) => [...new Set(r.map(x => x.lo === x.hi ? String(x.lo) : `${x.lo}-${x.hi}`))].join('/');
@@ -170,6 +192,10 @@ export function conflictosMedibles(descProducto: string, descLinea: string): Con
     // se asigna y se avisa. Si es MENOR (tubería de 63 mm por la de 75 mm, 15 HP por 30 HP) sí lo es.
     const superior = CLASES_ORDENADAS.has(clase) && Math.min(...rl.map(x => x.lo)) >= Math.max(...rp.map(x => x.hi)) - 1e-9;
     out.push({ clase, grave: CLASES_GRAVES.has(clase) && !superior, superior, texto: `${NOMBRE_CLASE[clase]} ${fmtR(rp)} pedido, la cotización dice ${NOMBRE_CLASE[clase]} ${fmtR(rl)}${superior ? ' (más de lo pedido)' : ''}` });
+  }
+  const cap = distanciaCapacidad(descProducto, descLinea);
+  if (cap && cap.veces > MISMA_CAPACIDAD) {
+    out.push({ clase: 'litros', grave: cap.veces > OTRA_CAPACIDAD, texto: `capacidad ${cap.pedida.join('/')} L pedida, la cotización dice ${cap.cotizada.join('/')} L` });
   }
   if (p.modelos.size && l.modelos.size) {
     const comparte = [...p.modelos].some(a => [...l.modelos].some(b => a === b || a.startsWith(b) || b.startsWith(a)));
@@ -198,6 +224,8 @@ export function puntajeLineaProducto(linea: LineaCotizacion, producto: ProductoP
   if (modeloComun) s += 0.6;
   const comunes = medidasEnComun(producto.descripcion, linea.descripcion);
   s += Math.min(comunes, 3) * 0.06;
+  // La misma capacidad pesa aunque el proveedor nombre distinto («visi-cooler 1000L» ↔ «refrigerador 1000 litros»).
+  if (mismaCapacidad(producto.descripcion, linea.descripcion)) s += 0.3;
   if (linea.cantidad != null && producto.cantidad != null && Number(linea.cantidad) === Number(producto.cantidad) && Number(linea.cantidad) > 1) s += 0.08;
   // Un proveedor SÍ puede ofrecer un equivalente de otra marca o modelo: eso solo resta un poco. Una medida física distinta (63 mm ≠ 75 mm) resta mucho.
   const conflictos = conflictosMedibles(producto.descripcion, linea.descripcion);

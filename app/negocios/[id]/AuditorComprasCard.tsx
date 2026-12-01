@@ -1428,7 +1428,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
             if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo guardar el precio.');
             toast.success('Precio guardado', 'El total del producto ya lo incluye.');
             await cargar(); recargarCompartido();
-          } catch (e: any) { toast.error('No se pudo guardar el precio', e.message); }
+          } catch (e: any) { toast.error('No se pudo guardar el precio', e.message); return false; }
         } : undefined}
         onAgregarLinea={puedeOperar ? async (cotizacionId, l, productoId) => {
           const c = cotizaciones.find(x => x.id === cotizacionId); if (!c) return;

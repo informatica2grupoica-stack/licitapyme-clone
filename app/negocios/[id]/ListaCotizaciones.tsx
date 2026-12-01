@@ -8,6 +8,9 @@ import { MenuAcciones } from '@/app/components/ui/MenuAcciones';
 import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import { lineasDesdeTabla, lineasSinAsignar, productoQueCubreLaLinea, factoresPrecioDeCotizacion, lineasAlternativas, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 import { adicionalesDesdeIA } from '@/app/lib/compras-adicionales-ia';
+import { fletePorSumar } from '@/app/lib/compras-precio-vs-costeo';
+import { precioNetoClp } from '@/app/lib/compras-pareo-global-core';
+import { mismaCapacidad } from '@/app/lib/compras-cotizacion-emparejar';
 import { fichaPorValidar } from '@/app/lib/compras-cotizacion-specs-core';
 import { useToast } from '@/app/components/ui/toast';
 import { IconEye as Eye, IconListCheck as ListChecks, IconWand as Sparkles, IconPencil as Pencil, IconTrash as Trash, IconLoader2 as Loader2, IconAlertTriangle as Alerta, IconChevronRight as Flecha, IconCheck as Check, IconFileText as Doc } from '@tabler/icons-react';
@@ -196,6 +199,26 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
       toast.error('No se pudo agregar la línea', e.message);
     } finally { setAgregando(null); }
   };
+  const comoPareo = (c: CotizacionFilaUI) => ({
+    id: c.id, proveedor_nombre: c.proveedorNombre, moneda: c.moneda, tipo_cambio_usado: c.tipoCambioUsado ?? null, notas: c.notas ?? null,
+    descuento_pct: c.descuentoPct, precio_total: null, flete_monto: null, descripcion_libre: null,
+  });
+  /** «Es su precio»: la línea ES ese producto (mismo guardado que «Emparejar a mano», sin salir de la cotización). */
+  const esSuPrecio = async (c: CotizacionFilaUI, l: LineaCotizacion, productoId: number, precio: number, reemplaza: boolean) => {
+    if (negocioId == null || !productoId) return;
+    if (reemplaza && !window.confirm('Ese producto ya tiene un precio en esta cotización. ¿Reemplazarlo por el de esta línea?')) return;
+    setAgregando(`${c.id}|${l.descripcion}`);
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/emparejar`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cotizacionId: c.id, productoId, precio, linea: l.descripcion, cumple: 'CUMPLE', aviso: null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo asignar');
+      toast.success('Línea asignada', 'Quedó como el precio de ese producto, con tu nombre.');
+      await onCambio?.();
+    } catch (e: any) { toast.error('No se pudo asignar la línea', e.message); } finally { setAgregando(null); }
+  };
   /** Quita UN extra (adicional) de un producto en esa cotización: el PUT reemplaza la lista, se manda la que queda. */
   const quitarExtra = async (c: CotizacionFilaUI, productoId: number, indice: number) => {
     if (negocioId == null) return;
@@ -279,11 +302,12 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
           // El unitario lleva centavos (52.597 − 7 % = 48.915,21; × 250 = …802,5): si la cotización cubre un solo producto y su total impreso difiere
           // en menos de un peso, se muestra el impreso (el proveedor redondea el descuento, no el unitario).
           const subtotal = cubiertos.length === 1 && c.precioTotalClp != null && Math.abs(suma - c.precioTotalClp) < 1 ? c.precioTotalClp : suma;
-          const flete = subtotal > 0 && c.fleteMonto != null && c.fleteMonto > 0 ? c.fleteMonto : 0;
+          const flete = subtotal > 0 ? fletePorSumar(c) : 0;
           const total = subtotal + flete;
+          const fleteDelDocumento = c.fleteMonto != null && c.fleteMonto > 0 ? c.fleteMonto : 0;
           // Lo que DICE el documento (suma de sus líneas, tal cual) frente a lo que se compara (precio por unidad × lo que pide la licitación).
           const explicadas = explicarLineas(c, productos);
-          const totalDoc = explicadas.length ? explicadas.reduce((a, x) => a + (x.linea.total ?? 0), 0) + flete : null;
+          const totalDoc = explicadas.length ? explicadas.reduce((a, x) => a + (x.linea.total ?? 0), 0) + fleteDelDocumento : null;
           const lineaDeProducto = (id: number) => explicadas.find(x => x.productoId === id && x.tipo !== 'adicional')?.linea;
           const pendientes = lineasPendientes(c, productos).filter(l => !ignoradas.has(`${c.id}|${l.descripcion}`));
           const vencida = c.vigenciaAt != null && c.vigenciaAt < h;
@@ -511,29 +535,38 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                   {pendientes.length > 0 && (
                     <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2" data-testid={`cotizacion-lineas-sin-asignar-${c.id}`}>
                       <p className="text-[12px] font-semibold text-amber-900">⚠ El documento trae {pendientes.length === 1 ? 'una línea' : `${pendientes.length} líneas`} que no está{pendientes.length === 1 ? '' : 'n'} en ningún producto ni adicional</p>
-                      <p className="text-[11px] text-amber-800">No coinciden con los productos de esta cotización ni por nombre ni por precio, y no se suman al precio. Si es un accesorio o servicio de un producto (instalación, repuesto), agrégala a ese producto; si ya está dentro de otro precio, pulsa «No agregar».</p>
+                      <p className="text-[11px] text-amber-800">Elige el producto. «Es su precio»: la línea es ese producto. «Sumar como agregado»: es un accesorio o servicio que se suma al precio que ya tiene. Si ya está dentro de otro precio, pulsa «No agregar».</p>
                       <ul className="mt-1.5 space-y-1.5">
                         {pendientes.map(l => {
                           const clave = `${c.id}|${l.descripcion}`;
-                          const elegido = destino[clave] ?? cubiertos[0]?.id;
-                          const puedeAgregar = puedeOperar && negocioId != null && onCambio != null && cubiertos.length > 0 && l.precioUnitario != null && l.cantidad != null;
+                          // Sin producto preseleccionado: antes venía el primero y «Agregar» sumaba un visi-cooler al precio de la vitrina.
+                          const elegido = destino[clave] ?? 0;
+                          const yaCubre = cubiertos.some(p => p.id === elegido);
+                          const neto = precioNetoClp(l.precioUnitario, comoPareo(c));
+                          const puedeAsignar = puedeOperar && negocioId != null && onCambio != null && neto != null;
                           return (
                             <li key={clave} className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-white border border-amber-200 rounded-md px-2 py-1">
                               <span className="font-semibold text-zinc-800" title={l.descripcion}>{corto(l.descripcion, 40)}</span>
                               <span className="text-zinc-500 tabular-nums">{l.cantidad != null && l.precioUnitario != null ? `${l.cantidad.toLocaleString('es-CL')}${l.unidad ? ' ' + l.unidad : ''} × ${clp(l.precioUnitario)} = ` : ''}<b className="text-zinc-900">{l.total != null ? clp(l.total) : '—'}</b></span>
-                              {puedeAgregar && (
-                                <span className="ml-auto flex items-center gap-1.5">
-                                  {cubiertos.length > 1 && (
-                                    <select value={elegido} onChange={e => setDestino(d => ({ ...d, [clave]: Number(e.target.value) }))} aria-label="Producto al que se suma"
-                                      className="max-w-[170px] text-[11.5px] border border-zinc-300 rounded-md px-1 py-0.5 bg-white">
-                                      {cubiertos.map(p => <option key={p.id} value={p.id}>{corto(p.descripcion, 28)}</option>)}
-                                    </select>
-                                  )}
-                                  <button type="button" onClick={() => agregar(c, l, elegido)} disabled={agregando != null}
-                                    title={`Sumar esta línea al precio de «${cubiertos.find(p => p.id === elegido)?.descripcion ?? ''}»`}
-                                    className="text-[11.5px] font-semibold text-teal-700 border border-teal-200 hover:bg-teal-50 disabled:opacity-50 rounded-md px-2 py-0.5">
-                                    {agregando === clave ? 'Agregando…' : cubiertos.length > 1 ? 'Agregar' : `Agregar a «${corto(cubiertos[0].descripcion, 22)}»`}
+                              {puedeAsignar && (
+                                <span className="ml-auto flex flex-wrap items-center gap-1.5">
+                                  <select value={elegido || ''} onChange={e => setDestino(d => ({ ...d, [clave]: Number(e.target.value) }))} aria-label={`Producto para ${l.descripcion}`}
+                                    className="max-w-[240px] text-[11.5px] border border-zinc-300 rounded-md px-1 py-0.5 bg-white">
+                                    <option value="">Elige el producto…</option>
+                                    {/* Primero los de la misma capacidad que la línea: se sugieren, no se eligen solos. */}
+                                    {[...productos].sort((a, b) => Number(mismaCapacidad(b.descripcion, l.descripcion)) - Number(mismaCapacidad(a.descripcion, l.descripcion))).map(p => (
+                                      <option key={p.id} value={p.id}>{corto(p.descripcion, 40)}{mismaCapacidad(p.descripcion, l.descripcion) ? ' (sugerido: misma capacidad)' : ''}{cubiertos.some(x => x.id === p.id) ? ' (ya tiene precio aquí)' : ''}</option>
+                                    ))}
+                                  </select>
+                                  <button type="button" onClick={() => esSuPrecio(c, l, elegido, neto!, yaCubre)} disabled={agregando != null || !elegido}
+                                    title={`Usar ${clp(neto!)} neto por unidad como precio de ese producto`}
+                                    className="text-[11.5px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-md px-2.5 py-1">
+                                    {agregando === clave ? 'Guardando…' : `Es su precio (${clp(neto!)} c/u)`}
                                   </button>
+                                  {yaCubre && l.cantidad != null && (
+                                    <button type="button" onClick={() => agregar(c, l, elegido)} disabled={agregando != null}
+                                      className="text-[11.5px] font-semibold text-teal-700 border border-teal-200 hover:bg-teal-50 disabled:opacity-50 rounded-md px-2 py-0.5">Sumar como agregado</button>
+                                  )}
                                   <button type="button" onClick={() => setIgnoradas(s => new Set(s).add(clave))} className="text-[11.5px] text-zinc-500 hover:text-zinc-800 px-1">No agregar</button>
                                 </span>
                               )}
@@ -541,7 +574,6 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                           );
                         })}
                       </ul>
-                      {cubiertos.length === 0 && <p className="mt-1 text-[11px] text-amber-800">Primero asigna la cotización a un producto («Productos») para poder sumar estas líneas.</p>}
                     </div>
                   )}
                 </div>

@@ -9,7 +9,7 @@ import { IconStar as Star, IconCheck as Check, IconChevronDown as ChevronDown, I
 import { MenuAcciones } from '@/app/components/ui/MenuAcciones';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { LinksProducto } from './LinksProducto';
-import { compararPrecioConCosteo, totalAdicionales, descuentoDelPrecio, vaIncluidoEnOtro, DIFERENCIA_SOSPECHOSA_PCT, type AdicionalCotizacion } from '@/app/lib/compras-precio-vs-costeo';
+import { compararPrecioConCosteo, totalAdicionales, descuentoDelPrecio, vaIncluidoEnOtro, fletePorSumar, DIFERENCIA_SOSPECHOSA_PCT, type AdicionalCotizacion } from '@/app/lib/compras-precio-vs-costeo';
 import { esLinkDeProducto } from '@/app/lib/costeo-comparativo';
 import { margenCosteoVsCotizaciones, GASTO_ENTREGA_PCT } from '@/app/lib/compras-margen-vs-costeo';
 import { MargenCosteoVsCotizaciones } from './MargenCosteoVsCotizaciones';
@@ -17,6 +17,7 @@ import { ESTILO_VEREDICTO, ESTILO_TECNICO, cotizacionesReemplazadas } from './Ma
 import type { MatrizProps } from './MatrizPrecios';
 import { lineasPendientes } from './ListaCotizaciones';
 import { EmparejarAMano, type AsignacionMano, type CotizacionDeLista } from './EmparejarAMano';
+import { EditorPrecioOferta } from './EditorPrecioOferta';
 import { lineasDesdeTabla, factoresPrecioDeCotizacion, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 
 const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
@@ -101,7 +102,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
   /** Guarda «esta línea de esta cotización es el precio de este producto» (panel «Emparejar a mano»). Sin esta función no sale el botón. */
   onEmparejar?: (a: AsignacionMano) => Promise<void>;
   /** Guarda la lista completa de componentes/adicionales de un producto en una cotización (editar un precio en el cuadro «Qué trae el kit»). */
-  onEditarAdicionales?: (cotizacionId: number, productoId: number, adicionales: AdicionalCotizacion[], precioBase?: number) => Promise<void>;
+  onEditarAdicionales?: (cotizacionId: number, productoId: number, adicionales: AdicionalCotizacion[], precioBase?: number) => Promise<boolean | void>;
   onVerMatriz?: () => void; costeoCompras?: Record<number, { costo: number | null; link: string }>;
   /** Cambia la cantidad a comprar de un producto con observación, sin tocar el costeo (migration-179). */
   onCambiarCantidad?: (productoId: number, cantidad: number, motivo: string) => Promise<void>;
@@ -114,6 +115,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
   // unitario o el TOTAL de la línea (el que imprime la cotización: $25.906,50 por 5 alicates → $5.181,30 c/u). Con decimales.
   const [editPrecio, setEditPrecio] = useState<{ clave: string; valor: string } | null>(null);
   const [guardandoPrecio, setGuardandoPrecio] = useState<string | null>(null);
+  const [editorDe, setEditorDe] = useState<{ cotizacionId: number; productoId: number } | null>(null);   // «Editar precio y agregados»
   const cancelarPrecio = useRef(false);   // Escape: el blur que sigue no guarda
   const guardarPrecio = async (cotizacionId: number, productoId: number, ads: AdicionalCotizacion[], i: number) => {
     if (cancelarPrecio.current) { cancelarPrecio.current = false; return; }
@@ -156,7 +158,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
     const cubiertos = productos.filter(p => c.items.some(i => i.productoId === p.id)).length;
     const subtotal = productos.reduce((s, p) => { const it = c.items.find(i => i.productoId === p.id); return s + (it?.precioUnitario != null ? it.precioUnitario * num(p.cantidad) : 0); }, 0);
     // El flete que el proveedor cobra aparte se suma al total (antes quedaba fuera y el total parecía solo los productos).
-    const flete = subtotal > 0 && c.fleteMonto != null && c.fleteMonto > 0 ? c.fleteMonto : 0;
+    const flete = subtotal > 0 ? fletePorSumar(c) : 0;
     const nAvisos = productos.reduce((s, p) => s + (alertas?.[`${c.id}:${p.id}`]?.length ?? 0), 0);
     return { c, cubiertos, faltan: productos.length - cubiertos, subtotal, flete, total: subtotal + flete, nAvisos };
   }), [cotizaciones, productos, alertas]);
@@ -254,6 +256,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
       { label: 'Ver detalle del precio', onClick: () => onSeleccionar({ cotizacionId: c.id, productoId: p.id }) },
       ...(acciones ? [{ label: 'Cambiar producto', onClick: () => acciones.onAsignar(c.id) }] : []),
       ...(onEditarAdicionales && !bloqueada ? [
+        { label: 'Editar precio y agregados', onClick: () => setEditorDe({ cotizacionId: c.id, productoId: p.id }) },
         { label: hayDecimales ? 'Redondear precios hacia arriba' : 'Redondear (no hay decimales)', onClick: () => redondear('arriba'), disabled: !hayDecimales },
         ...(hayDecimales ? [{ label: 'Redondear precios hacia abajo', onClick: () => redondear('abajo') }] : []),
       ] : []),
@@ -303,6 +306,12 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
           </div>
           <MenuAcciones etiqueta={`Acciones de la oferta de ${c.proveedorNombre}`} acciones={acc} />
         </div>
+        {onEditarAdicionales && !bloqueada && (
+          <button type="button" onClick={() => setEditorDe({ cotizacionId: c.id, productoId: p.id })} data-testid={`editar-precio-${c.id}-${p.id}`}
+            className={`mt-1.5 text-xs font-medium text-marca hover:text-marca-fuerte underline underline-offset-2 ${onElegirCelda ? 'ml-8' : ''}`}>
+            Editar precio y agregados
+          </button>
+        )}
         {al.length > 0 && <div className="mt-1.5 pl-8 flex flex-wrap gap-x-4">{al.map(x => <span key={x} className="text-xs font-medium text-rose-700 dark:text-rose-400"><Estado color="#dc2626">{x}</Estado></span>)}</div>}
         {ads.length > 0 && (
           <div className={`mt-2.5 border-t border-linea dark:border-slate-800 pt-2 ${onElegirCelda ? 'pl-8' : ''}`} data-testid={`desglose-${c.id}-${p.id}`}>
@@ -658,6 +667,19 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
           </div>
         </details>
       )}
+      {editorDe && onEditarAdicionales && (() => {
+        const p = productos.find(x => x.id === editorDe.productoId);
+        const c = cotizaciones.find(x => x.id === editorDe.cotizacionId);
+        const item = c?.items.find(i => i.productoId === editorDe.productoId);
+        if (!p || !c || !item) return null;
+        const ads = item.adicionales as AdicionalCotizacion[];
+        return (
+          <EditorPrecioOferta titulo="Editar precio y agregados" subtitulo={`${p.descripcion} · ${c.proveedorNombre} · cotización #${c.id}`}
+            cantidad={num(p.cantidad)} unidad={p.unidad || 'un.'} base={item.precioBase ?? item.precioUnitario ?? 0} adicionales={ads}
+            descuentoPct={c.descuentoSobreTotal && c.descuentoPct ? c.descuentoPct : null}
+            onGuardar={(lista, precioBase) => onEditarAdicionales(c.id, p.id, lista, precioBase)} onCerrar={() => setEditorDe(null)} />
+        );
+      })()}
       {emparejando != null && onEmparejar && (() => {
         const p = productos.find(x => x.id === emparejando);
         return p ? (

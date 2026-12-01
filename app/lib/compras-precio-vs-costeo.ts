@@ -67,6 +67,11 @@ export const vaIncluidoEnOtro = (it: { precioBase?: number | null; precioUnitari
 /** El despacho que la cotización cobra aparte (lo reparte `cargarFleteAProductos`) no lleva el descuento de los productos. */
 export const CONCEPTO_DESPACHO = 'Despacho del proveedor';
 
+/** Flete de la cotización que hay que SUMAR aparte al total: 0 si ya va repartido en el precio de los productos (si no, se contaba dos veces:
+ *  CALVAC «Productos $3.148.081 + flete $15.000»). */
+export const fletePorSumar = (c: { fleteMonto?: number | null; items: Array<{ adicionales?: unknown[] | null }> }): number =>
+  c.fleteMonto != null && c.fleteMonto > 0 && !c.items.some(i => i.adicionales?.some(a => (a as { concepto?: string }).concepto === CONCEPTO_DESPACHO)) ? c.fleteMonto : 0;
+
 /** Precio efectivo por unidad del producto. Sin precio base no hay precio efectivo (no se inventa uno solo con los adicionales).
  *  DESCUENTO SOBRE EL TOTAL (cómo lo hace la cotización y la factura, 16-nov-2026): si se pasa `descuentoPct`, el producto y sus piezas
  *  vienen a PRECIO DE LISTA y el descuento se aplica UNA vez a la suma, redondeando a centavos solo el resultado. Descontar pieza por pieza

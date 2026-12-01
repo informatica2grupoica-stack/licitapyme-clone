@@ -22,7 +22,7 @@ const E = await import('../../app/lib/compras-cotizacion-emparejar');
 const { resolverCotizacion } = await import('../../app/lib/compras-cotizacion-resolver');
 const { SYS_HOMOLOGACION } = await import('../../app/lib/compras-auditor');
 
-let bancos = fs.readdirSync(dirDatos).filter(f => f.endsWith('.json')).map(f => JSON.parse(fs.readFileSync(path.join(dirDatos, f), 'utf8')));
+let bancos = fs.readdirSync(dirDatos).filter(f => /^cot-\d+\.json$/.test(f)).map(f => JSON.parse(fs.readFileSync(path.join(dirDatos, f), 'utf8')));
 const fNeg = arg('negocio')?.split(',').map(Number), fCot = arg('cot')?.split(',').map(Number);
 if (fNeg) bancos = bancos.filter(b => fNeg.includes(b.negocio_id));
 if (fCot) bancos = bancos.filter(b => fCot.includes(b.id));

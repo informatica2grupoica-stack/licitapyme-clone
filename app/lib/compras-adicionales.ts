@@ -9,7 +9,7 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { invalidarAprobacionesCompras } from '@/app/lib/compras';
-import { precioEfectivo, aCentavos, CONCEPTO_DESPACHO, type AdicionalCotizacion } from '@/app/lib/compras-precio-vs-costeo';
+import { precioEfectivo, totalAdicionales, aCentavos, CONCEPTO_DESPACHO, type AdicionalCotizacion } from '@/app/lib/compras-precio-vs-costeo';
 
 export interface AdicionalFila extends AdicionalCotizacion { id: number }
 export interface AdicionalEntrada { concepto: string; cantidad: number; precioUnitario: number }
@@ -77,14 +77,19 @@ export async function guardarAdicionales(
     const cantidad = Number(a?.cantidad); const precio = Number(a?.precioUnitario);
     if (!concepto) throw new Error('Cada adicional necesita un nombre (por ejemplo «Quemador a gas»).');
     if (!Number.isFinite(cantidad) || cantidad <= 0 || cantidad > 10_000) throw new Error(`«${concepto}»: la cantidad debe ser mayor que 0.`);
-    if (!Number.isFinite(precio) || precio < 0) throw new Error(`«${concepto}»: el precio neto no es válido.`);
+    // Un precio negativo resta (un descuento escrito a mano para calzar con la cotización); el total no puede quedar bajo cero.
+    if (!Number.isFinite(precio)) throw new Error(`«${concepto}»: el precio neto no es válido.`);
     limpios.push({ concepto, cantidad, precioUnitario: aCentavos(precio) });   // lo escrito a mano se respeta con decimales; el redondeo hacia arriba es de la lectura automática
   }
   if (limpios.length > MAX_ADICIONALES) throw new Error(`Máximo ${MAX_ADICIONALES} adicionales por producto.`);
 
   const antes = item.precio_unitario != null ? Number(item.precio_unitario) : null;
+  if (datos.precioBase != null && (!Number.isFinite(datos.precioBase) || datos.precioBase < 0)) throw new Error('El precio base no es válido.');
+  const baseNueva = datos.precioBase ?? Number(item.precio_base ?? item.precio_unitario);
+  const total = precioEfectivo(baseNueva, limpios, await descuentoSobreTotal(cotizacionId));
+  if (total != null && total < 0) throw new Error('El precio no puede quedar bajo cero.');
+  const despachoAntes = totalAdicionales(((await adicionalesDeCotizaciones([cotizacionId])).get(`${cotizacionId}:${productoId}`) || []).filter(a => a.concepto === CONCEPTO_DESPACHO));
   if (datos.precioBase != null) {
-    if (!Number.isFinite(datos.precioBase) || datos.precioBase < 0) throw new Error('El precio base no es válido.');
     await pool.query(`UPDATE compras_cotizacion_item SET precio_base = ? WHERE cotizacion_id = ? AND producto_id = ?`, [aCentavos(datos.precioBase), cotizacionId, productoId]);
   }
   await pool.query(`DELETE FROM compras_cotizacion_adicional WHERE cotizacion_id = ? AND producto_id = ?`, [cotizacionId, productoId]);
@@ -95,6 +100,7 @@ export async function guardarAdicionales(
       [negocioId, cotizacionId, productoId, a.concepto, a.cantidad, a.precioUnitario, actor.id, actor.nombre, ahora]);
   }
   const efectivo = await recalcularPrecioItem(cotizacionId, productoId);
+  if (Math.abs(totalAdicionales(limpios.filter(a => a.concepto === CONCEPTO_DESPACHO)) - despachoAntes) >= 0.005) await fleteQuedaAMano(cotizacionId, actor);
 
   // Todo cambio de precio posterior a una aprobación la invalida (spec §10.5).
   if (efectivo !== antes) await invalidarAprobacionesCompras(negocioId, 'Cambió el precio de una cotización (adicionales).').catch(() => {});
@@ -114,6 +120,16 @@ export async function guardarAdicionales(
 // subtotal de cada uno (en una cotización de un solo producto va entero a ese producto). La cotización queda «incluye flete» para que
 // el motor de escenarios no lo vuelva a sumar como viaje aparte. Es idempotente: se rehace cada vez desde flete_monto.
 export { CONCEPTO_DESPACHO };
+
+/** Una persona cambió o quitó el flete de un producto: desde ahí manda lo que dejó a mano. Se borra el monto de cabecera (si quedara,
+ *  `cargarFleteAProductos` lo volvería a repartir encima y la lista lo contaría otra vez) y los repartos de los demás productos pasan a
+ *  ser de la persona, para que releer la cotización no los borre. */
+async function fleteQuedaAMano(cotizacionId: number, actor: { id: number; nombre: string | null }): Promise<void> {
+  await pool.query(`UPDATE compras_cotizacion SET flete_monto = NULL, incluye_flete = 1 WHERE id = ?`, [cotizacionId]);
+  await pool.query(`UPDATE compras_cotizacion SET flete_condicion = NULL WHERE id = ?`, [cotizacionId]).catch(() => {});   // sin la migration-141 no existe
+  await pool.query(`UPDATE compras_cotizacion_adicional SET creado_por = ?, creado_por_nombre = ? WHERE cotizacion_id = ? AND concepto = ? AND creado_por IS NULL`,
+    [actor.id, actor.nombre, cotizacionId, CONCEPTO_DESPACHO]);
+}
 
 export async function cargarFleteAProductos(cotizacionId: number): Promise<{ repartido: number; productos: number }> {
   const [cRows] = await pool.query(`SELECT negocio_id, flete_monto FROM compras_cotizacion WHERE id = ?`, [cotizacionId]) as any;

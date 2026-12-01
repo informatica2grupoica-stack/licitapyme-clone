@@ -37,7 +37,7 @@ import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { parsearDiasDeTexto } from '@/app/lib/numeros';
 import { auditarCotizacionEnSegundoPlano, rutValido } from '@/app/lib/compras-auditoria-cotizacion';
 import { netoDesdeBruto, precioONull, conDescuento } from '@/app/lib/compras-cotizacion-lectura';
-import { vaIncluidoEnOtro } from '@/app/lib/compras-precio-vs-costeo';
+import { vaIncluidoEnOtro, CONCEPTO_DESPACHO } from '@/app/lib/compras-precio-vs-costeo';
 import { adicionalesDesdeIA, cotizacionEsPorUnidad, baseDeCotizacionPorUnidad, faltantesDesdeIA, incluidosDesdeIA, citaVerificada } from '@/app/lib/compras-adicionales-ia';
 import { recomendarCombinaciones, type EtiquetaRecomendada } from '@/app/lib/compras-recomendaciones';
 import { esSubestadoFuera } from '@/app/lib/compras-no-adjudicadas';
@@ -904,7 +904,9 @@ export async function homologarCotizacionIA(cotizacionId: number): Promise<{ ite
   await registrarEvento({
     tipo: 'COMPRAS_AGENTE_HOMOLOGO', licitacionCodigo: await licitacionDeNegocio(cotiz.negocio_id),
     mensaje: `El agente de auditoría de compra homologó sola la cotización de "${cotiz.proveedor_nombre}" — ${escritos} producto(s) mapeado(s) (spec §19.1).`,
-    metadata: { negocio_id: cotiz.negocio_id, cotizacion_id: cotizacionId, items: escritos },
+    // Respuesta cruda de la IA y lo que frenó el código: para saber, ante un pareo malo, quién se equivocó.
+    metadata: { negocio_id: cotiz.negocio_id, cotizacion_id: cotizacionId, items: escritos,
+      respuesta_ia: R.respuestaIA, quedaron: R.finales.map(f => f.producto.id), frenos: { otra_medida: porMedida, precio_de_otra_linea: cruzados } },
   });
   // La homologación solo decide A QUÉ producto corresponde; que sea de verdad el producto y cumpla
   // lo exigido lo dictamina el auditor, con evidencia (compras-auditoria-cotizacion.ts).
@@ -1521,6 +1523,9 @@ export async function quitarFleteDeCotizacion(negocioId: number, cotizacionId: n
   if (!c) throw new Error('Cotización no encontrada.');
   await pool.query(`UPDATE compras_cotizacion SET flete_monto = NULL, incluye_flete = NULL WHERE id = ?`, [cotizacionId]);
   await pool.query(`UPDATE compras_cotizacion SET flete_condicion = NULL WHERE id = ?`, [cotizacionId]).catch(() => {});   // sin la migration-141 no existe la columna
+  // El flete también va repartido en el precio de los productos: sin esto, «Quitar» dejaba la plata sumada.
+  await pool.query(`DELETE FROM compras_cotizacion_adicional WHERE cotizacion_id = ? AND concepto = ?`, [cotizacionId, CONCEPTO_DESPACHO]);
+  await recalcularPreciosDeCotizacion(cotizacionId);
   await invalidarAprobacionesCompras(negocioId, 'Se quitó el flete de una cotización: cambia el costo.');
   await registrarEvento({
     tipo: 'COMPRAS_COTIZACION_FLETE_QUITADO', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,

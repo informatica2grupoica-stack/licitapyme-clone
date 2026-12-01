@@ -41,6 +41,7 @@ export function precioEnDocumento(v: unknown, texto: string): boolean {
 export interface FinalAsignado { it: any; producto: ProductoResolver; esIncluido: boolean; precioClp: number | null; adic: Array<{ concepto: string; cantidad: number; precioUnitario: number }>; conv: ReturnType<typeof precioPorUnidadDeProducto> }
 export interface ResultadoResolver {
   lineasDelDoc: LineaCotizacion[];
+  respuestaIA: Array<{ codigo: string; productoId: number | null; precio: unknown; cumple: unknown }>;
   items: any[]; faltantes: any[]; puntosCriticos: string | null;
   /** Después de todos los frenos, con el precio ya en CLP neto y los adicionales listos para guardar. */
   finales: FinalAsignado[];
@@ -116,6 +117,11 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     if (!previo || (previo.precioUnitarioAsignado == null && it?.precioUnitarioAsignado != null)) porProducto.set(c, it);
   }
   const items: any[] = [...porProducto.values(), ...sinCodigo];
+  // Lo que respondió la IA ANTES de cualquier freno o corrección: sin esto no se puede saber si un pareo malo fue de la IA o del código.
+  const respuestaIA = items.slice(0, 200).map(it => ({
+    codigo: String(it?.producto ?? ''), productoId: productos[codigo(it?.producto) - 1]?.id ?? null,
+    precio: it?.precioUnitarioAsignado ?? null, cumple: it?.cumple ?? null,
+  }));
   const faltantes = resultados.flatMap(r => r.faltantes);
   const puntosCriticos = [...new Set(resultados.flatMap(r => r.puntos))].join(' ').slice(0, 1200) || null;
 
@@ -213,7 +219,8 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     if (r.it.incluidoEn != null) return true;
     const precioDoc = precioDocDe(r);
     const linea = lineaDeLaAsignacion(r.producto.descripcion, lineasDelDoc, precioDoc);
-    const graves = linea ? conflictosMedibles(r.producto.descripcion, linea.descripcion).filter(m => m.grave) : [];
+    // Con conversión rollo/caja/litro, los litros de la línea son la unidad de venta, no la capacidad del producto.
+    const graves = linea ? conflictosMedibles(r.producto.descripcion, linea.descripcion).filter(m => m.grave && !(r.conv && m.clase === 'litros')) : [];
     if (!linea || !graves.length) return true;
     // Mismo código de modelo en la línea y en el producto (SS642/14 ↔ SS642-14): es ese producto aunque la medida difiera (la licitación pedía 30 HP y
     // el proveedor cotiza 15 HP). Se asigna y el freno de abajo lo deja en «inferior» con el aviso, para que una persona lo resuelva.
@@ -234,7 +241,7 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     const precioDoc = r.conv ? r.conv.precioLinea : (Number.isFinite(Number(r.it.precioUnitarioAsignado)) ? Number(r.it.precioUnitarioAsignado) : null);
     const linea = lineaDeLaAsignacion(r.producto.descripcion, lineasDelDoc, precioDoc) ?? lineaDelProducto(r.producto.descripcion, lineasDelDoc);
     const dif = linea ? desajustesProductoLinea(r.producto.descripcion, linea.descripcion) : [];
-    const medibles = linea ? conflictosMedibles(r.producto.descripcion, linea.descripcion) : [];
+    const medibles = linea ? conflictosMedibles(r.producto.descripcion, linea.descripcion).filter(m => !(r.conv && m.clase === 'litros')) : [];
     if (!dif.length && !medibles.length) continue;
     const txt = `no es exactamente lo pedido: ${[...dif, ...medibles.map(m => m.texto)].join('; ')}`;
     // Una medida física distinta (tamaño, potencia, tensión) no se arregla negociando: es otro producto. Presión (PN) y modelo se avisan, son negociables.
@@ -355,5 +362,5 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     }
   }
 
-  return { lineasDelDoc, items, faltantes, puntosCriticos, finales, resueltos, cruzados, porMedida, desajustes, incluidos, hayConPrecio, tandas: tandas.length, productosPorTanda };
+  return { lineasDelDoc, respuestaIA, items, faltantes, puntosCriticos, finales, resueltos, cruzados, porMedida, desajustes, incluidos, hayConPrecio, tandas: tandas.length, productosPorTanda };
 }
