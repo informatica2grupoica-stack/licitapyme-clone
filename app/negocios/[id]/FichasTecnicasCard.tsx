@@ -199,7 +199,12 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   };
   const comparar = async (p: ProductoFichasDTO, silencioso = false) => {
     setComparando(s => new Set(s).add(p.productoId));
-    try { await post({ accion: 'comparar', productoCompraId: p.productoId }); if (!silencioso) toast.success('Comparación lista', p.descripcion); setAbiertas(s => new Set(s).add(p.productoId)); }
+    try {
+      const d = await post({ accion: 'comparar', productoCompraId: p.productoId });
+      if (d.resultado?.aviso) toast.info(`«${p.descripcion}»: comparó el respaldo`, d.resultado.aviso);
+      else if (!silencioso) toast.success('Comparación lista', p.descripcion);
+      setAbiertas(s => new Set(s).add(p.productoId));
+    }
     catch (e: any) { toast.error(`No se pudo comparar «${p.descripcion}»`, e.message); }
     finally { setComparando(s => { const n = new Set(s); n.delete(p.productoId); return n; }); }
     if (!silencioso) await cargar();
@@ -1047,6 +1052,13 @@ export function OpcionFila({ o, cotizados, puedeOperar, onProveedor, onQuitar, o
           : <button type="button" onClick={() => setConfirmando(true)} className="text-[11.5px] font-semibold text-zinc-400 hover:text-rose-700">Quitar</button>)}
       </div>
       {!sinFicha && t.error && <p className="px-3 pb-2 text-[12px] text-rose-700">{t.error}</p>}
+      {!sinFicha && (t.falloUltimo || t.atrasada || t.avisoRespaldo) && (
+        <div className="px-3 pb-2 space-y-1 text-[12px]" data-testid={`avisos-comparacion-${o.opcionId}`}>
+          {t.falloUltimo && <p className="text-rose-700">El intento del {hora(t.falloUltimo.at.replace(' ', 'T'))} falló ({t.falloUltimo.motivo}). Abajo sigue la comparación anterior.</p>}
+          {t.atrasada && <p className="text-amber-800">Resultado atrasado: se agregó una ficha después de esta comparación. Usa «Comparar de nuevo».</p>}
+          {t.avisoRespaldo && <p className="text-amber-800">{t.avisoRespaldo} Revisa los requisitos excluyentes contra la ficha.</p>}
+        </div>
+      )}
       {!sinFicha && t.resumen && (
         <div className="px-3 pb-2 space-y-2">
           <p className="text-[12px] text-zinc-600">

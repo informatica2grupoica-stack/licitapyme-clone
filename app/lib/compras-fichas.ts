@@ -19,7 +19,7 @@ const filaCmp = (filaId: string) => `${ESPACIO}${filaId}`;
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { cargarEstadoCosteo, lineasAuditables, type Actor } from '@/app/lib/auditor-opciones';
-import { verificarLineaV3, ultimasCorridasV3, confirmacionesTecnicas, ultimasSegundasPasadasV3, estadoTecnicoV3 } from '@/app/lib/auditor-comparador-v3';
+import { verificarLineaV3, ultimasCorridasV3, ultimasCorridasBuenasV3, confirmacionesTecnicas, ultimasSegundasPasadasV3, estadoTecnicoV3 } from '@/app/lib/auditor-comparador-v3';
 import { leerYGuardarDocumento, extraccionPorId, extraccionesPorIds } from '@/app/lib/auditor-lector';
 import { normalizarExtraccion, emparejarProductos, coincidenciaIdentidad, puntuar, type ProductoNormalizado } from '@/app/lib/auditor-opciones-core';
 import { sugerirLineas } from '@/app/lib/auditor-sugerir-linea';
@@ -30,6 +30,7 @@ import { listarCotizaciones, type CotizacionFila } from '@/app/lib/compras-audit
 import { listarProductosCompra, type ProductoCompra } from '@/app/lib/compras';
 import type { LineaCosteo } from '@/app/lib/auditor-compras-core';
 import { productoTraeEspecificaciones, destinoDeProducto } from '@/app/lib/compras-cotizacion-specs-core';
+import { motivoLegible } from '@/app/lib/comparador-respaldo-core';
 
 const norm = (s: string | null | undefined) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
 
@@ -378,7 +379,7 @@ export async function compararProducto(params: { negocioId: number; licitacionCo
   // Una sola llamada compara a TODAS las opciones de Compras de la línea entre sí contra los mismos requisitos de las bases.
   return verificarLineaV3({
     negocioId, licitacionCodigo, filaId: filaCmp(fila), lineaReal: lineaRealDe(prod, lineas), nombreLinea: linea ? (linea.detalle.split(' - ')[0] || linea.detalle) : corto(String(prod.descripcion)),
-    cantidad: linea?.cantidad ?? prod.cantidad, unidad: linea?.unidad ?? prod.unidad ?? 'un', actor, soloProducto: corto(String(prod.descripcion)),
+    cantidad: linea?.cantidad ?? prod.cantidad, unidad: linea?.unidad ?? prod.unidad ?? 'un', actor, soloProducto: corto(String(prod.descripcion)), conRespaldo: true,
   });
 }
 
@@ -399,6 +400,12 @@ export interface OpcionFichaDTO {
   fichas: Array<{ nombre: string; url: string | null }>;
   tecnico: {
     estado: string; corridoAt: string | null; error: string | null; requisitosTotal: number; sinFicha: boolean;
+    /** Comparó un respaldo: quién y por qué falló la IA principal. */
+    avisoRespaldo: string | null;
+    /** El último intento falló y lo que se muestra es la comparación anterior. */
+    falloUltimo: { motivo: string; at: string } | null;
+    /** Se agregó una ficha después de la comparación que se muestra. */
+    atrasada: boolean;
     resumen: { total: number; cumple: number; noCumple: number; sinVeredicto: number } | null;
     preguntas: Array<{ n: number; texto: string }>; filas: FilaRequisito[]; notas: string[];
   };
@@ -431,7 +438,7 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
     listarProductosCompra(negocioId), cargarEstadoCosteo(negocioId), listarCotizaciones(negocioId),
     // Solo lo de Compras (espacio `cmp:`): opciones, sus fichas y sus resultados. Nada del Auditor.
     pool.query(`SELECT id, fila_id, marca, modelo, proveedor_razon_social, proveedor_rut FROM auditor_opcion WHERE negocio_id = ? AND fila_id LIKE 'cmp:%' AND estado <> 'descartada' ORDER BY id`, [negocioId]) as any,
-    pool.query(`SELECT opcion_id, documento_nombre, documento_url FROM auditor_respaldo WHERE negocio_id = ? AND tipo = 'ficha_tecnica' AND vigente = 1 ORDER BY id`, [negocioId]) as any,
+    pool.query(`SELECT opcion_id, documento_nombre, documento_url, cargado_at FROM auditor_respaldo WHERE negocio_id = ? AND tipo = 'ficha_tecnica' AND vigente = 1 ORDER BY id`, [negocioId]) as any,
   ]);
   const lineas = lineasAuditables(estado);
   const vigentes = productos.filter(p => !['RENUNCIADO', 'NO_ADJUDICADA'].includes(p.subestado));
@@ -454,6 +461,9 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
   for (const lr of new Set(vigentes.map(p => lineaRealDe(p, lineas)).filter((x): x is number => x != null))) {
     reqPorLinea.set(lr, (await requisitosDeLinea(negocioId, licitacionCodigo, lr).catch(() => null))?.requisitos ?? []);
   }
+  const buenas = await ultimasCorridasBuenasV3(negocioId, (opsRows as any[]).map(o => Number(o.id)).filter(id => corridas.get(id)?.error));
+  const aTexto = (x: unknown) => x instanceof Date ? ahoraChileSQL(x) : String(x ?? '');
+
   const salida: ProductoFichasDTO[] = vigentes.map(p => {
     const fila = filaDeProducto(p, lineas);
     const lineaReal = lineaRealDe(p, lineas);
@@ -462,8 +472,12 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
     const reqProducto = requisitosDelProducto(reqLinea, corto(p.descripcion));
     const textosProducto = new Set(reqProducto.map(r => norm(r.texto)));
     const opciones: OpcionFichaDTO[] = (opsRows as any[]).filter(o => fila && o.fila_id === filaCmp(fila)).map(o => {
-      const t = estadoTecnicoV3(corridas.get(o.id), conf.get(o.id), segundas.get(o.id)?.celdas);
+      const ultima = corridas.get(o.id), anterior = buenas.get(o.id);
+      const vista = anterior ?? ultima;
+      const t = estadoTecnicoV3(vista, conf.get(o.id), segundas.get(o.id)?.celdas);
       const r = t.resultado;
+      const falloUltimo = ultima?.error && anterior ? { motivo: motivoLegible(ultima.error), at: ultima.corridoAt } : null;
+      const atrasada = !!r && !!vista && (respRows as any[]).some(x => x.opcion_id === o.id && aTexto(x.cargado_at) > vista.corridoAt);
       // Un «Falta dato» o un «No cumple» que una persona complementó pasa a Cumple / No cumple (con su nombre y fecha). Solo se aplica
       // mientras la IA siga en ese mismo estado: si una ficha nueva ya trae el dato, manda lo que dice la ficha.
       // «No cumple» se puede complementar (1120: el proveedor confirma por correo un modelo/medida distinto al del folleto).
@@ -484,6 +498,7 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
         fichas: (respRows as any[]).filter(x => x.opcion_id === o.id).map(x => ({ nombre: x.documento_nombre || 'ficha', url: x.documento_url })),
         tecnico: {
           estado: estadoEfectivo, corridoAt: t.corridoAt, error: t.error, requisitosTotal: r?.resumen.total ?? 0, sinFicha: !!r?.sinFicha,
+          avisoRespaldo: r ? (vista?.guardada?.avisoRespaldo ?? null) : null, falloUltimo, atrasada,
           resumen,
           preguntas: (r?.preguntas || []).filter(q => !cerradas.has(q.n)).map(q => ({ n: q.n, texto: q.texto })),
           notas: r?.notas || [],

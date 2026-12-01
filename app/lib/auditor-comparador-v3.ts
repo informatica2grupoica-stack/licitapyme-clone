@@ -7,6 +7,7 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { crearChatIA as crearChatIABase, MODELO_KIMI } from '@/app/lib/gemini';
+import { compararConRespaldo, type MotorRespaldo } from '@/app/lib/comparador-respaldo-core';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'comparador');
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -48,9 +49,36 @@ async function llamarJSON(system: string, user: string): Promise<any> {
   return parseJsonIA(String(completion.choices?.[0]?.message?.content ?? '')) || {};
 }
 
+/** Orden pedido por el dueño (1-dic-2026): Kimi, si falla GLM y si no DeepSeek. Solo entran los que tienen clave configurada. */
+function motoresConRespaldo(): MotorRespaldo[] {
+  const deepseek = process.env.DEEPSEEK_TEXT_MODEL || 'deepseek-v4-flash';
+  const todos: Array<MotorRespaldo & { clave?: string }> = [
+    { clave: process.env.KIMI_API_KEY, nombre: 'Kimi', modelo: MODELO_KIMI, topeMs: 180_000, proveedorPreferido: 'kimi' },
+    { clave: process.env.ZAI_API_KEY, nombre: 'GLM-5.2', modelo: 'glm-5.2', topeMs: 70_000, modeloPreferido: 'glm-5.2' },
+    { clave: process.env.DEEPSEEK_API_KEY, nombre: 'DeepSeek', modelo: deepseek, topeMs: 70_000, proveedorPreferido: 'deepseek' },
+  ];
+  return todos.filter(m => !!m.clave);
+}
+
+const traeCuadro = (s: SalidaV3): boolean => Array.isArray(s?.lineas) && !!s.lineas[0]?.productos?.length;
+const SIN_CUADRO = 'El modelo no devolvió el cuadro de la línea (respuesta vacía o ilegible).';
+
+/** Una llamada por motor, cada una sin la cadena automática: así se sabe con certeza quién respondió. */
+function llamarComparadorConRespaldo(system: string, user: string) {
+  return compararConRespaldo<SalidaV3>(motoresConRespaldo(), async (m, topeMs) => {
+    const completion: any = await crearChatIA({
+      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      temperature: 0.1, stream: false, max_tokens: MOTOR_KIMI_ESTRICTO.maxTokens, response_format: { type: 'json_object' },
+    }, { timeoutMs: topeMs, modeloPreferido: m.modeloPreferido, proveedorPreferido: m.proveedorPreferido, sinRespaldo: true });
+    const salida: SalidaV3 = parseJsonIA(String(completion.choices?.[0]?.message?.content ?? '')) || {};
+    if (!traeCuadro(salida)) throw new Error(SIN_CUADRO);
+    return salida;
+  });
+}
+
 const docOrigen = (d: DocumentoOpcion): string => d.tipo;
 
-export interface ResumenCorridaV3 { opciones: Array<{ opcionId: number; estado: 'CUMPLE' | 'NO_CUMPLE' | 'FALTA_DATO'; sinFicha: boolean }>; preguntas: number }
+export interface ResumenCorridaV3 { opciones: Array<{ opcionId: number; estado: 'CUMPLE' | 'NO_CUMPLE' | 'FALTA_DATO'; sinFicha: boolean }>; preguntas: number; aviso?: string | null }
 
 /** Compara TODAS las opciones vivas de una línea contra sus requisitos, con una sola llamada. */
 export async function verificarLineaV3(params: {
@@ -59,8 +87,10 @@ export async function verificarLineaV3(params: {
   soloOpcionIds?: number[];
   /** Compras: la línea agrupa varios productos; se juzga solo contra los requisitos de ESTE producto. El Auditor no lo pasa y sigue igual. */
   soloProducto?: string;
+  /** Compras: si Kimi falla comparan GLM o DeepSeek, avisando por qué. El Auditor no lo pasa: sigue solo con Kimi y muestra el error. */
+  conRespaldo?: boolean;
 }): Promise<ResumenCorridaV3> {
-  const { negocioId, licitacionCodigo, filaId, lineaReal, nombreLinea, cantidad, unidad, actor, soloOpcionIds, soloProducto } = params;
+  const { negocioId, licitacionCodigo, filaId, lineaReal, nombreLinea, cantidad, unidad, actor, soloOpcionIds, soloProducto, conRespaldo } = params;
   const [ors] = await pool.query(
     `SELECT * FROM auditor_opcion WHERE negocio_id = ? AND fila_id = ? AND via = 'completa' AND estado IN (?) ORDER BY id`, [negocioId, filaId, ESTADOS_QUE_SE_COMPARAN]) as any;
   const opciones = (ors as any[]).filter(o => !soloOpcionIds?.length || soloOpcionIds.includes(o.id));
@@ -95,16 +125,21 @@ ${requisitos.map(r => `${r.n}. ${ctx.requisitos.find(x => x.n === r.n)?.producto
 OPCIONES Y SUS DOCUMENTOS:
 ${bloqueOpciones}`;
 
+  let motor = MODELO_KIMI, aviso: string | null = null;
   const guardar = (opcionId: number, datos: unknown, estado: string | null, error: string | null) => pool.query(
     `INSERT INTO auditor_verificacion_tecnica (negocio_id, opcion_id, pasada, resultado_json, estado_tecnico, motor, version_prompt, error, creado_por, creado_at)
-     VALUES (?, ?, 'L1', ?, ?, ?, 'v3.0', ?, ?, ?)`, [negocioId, opcionId, JSON.stringify(datos), estado, MODELO_KIMI, error, actor.id, ahoraChileSQL()]);
+     VALUES (?, ?, 'L1', ?, ?, ?, 'v3.0', ?, ?, ?)`, [negocioId, opcionId, JSON.stringify(datos), estado, motor, error, actor.id, ahoraChileSQL()]);
 
   let salida: SalidaV3;
   try {
     const t0 = Date.now();
-    salida = await llamarJSON(sistemaComparadorV3(), user);
-    console.log(`[comparador-v3] línea ${filaId}: ${conDocs.length} opción(es), ${user.length} car. enviados, ${Math.round((Date.now() - t0) / 1000)} s`);
-    if (!Array.isArray(salida?.lineas) || !salida.lineas[0]?.productos?.length) throw new Error('El modelo no devolvió el cuadro de la línea (respuesta vacía o ilegible).');
+    if (conRespaldo) {
+      const r = await llamarComparadorConRespaldo(sistemaComparadorV3(), user);
+      salida = r.valor; motor = r.motor.modelo; aviso = r.aviso;
+      if (aviso) console.warn(`[comparador-v3] línea ${filaId}: ${aviso}`);
+    } else salida = await llamarJSON(sistemaComparadorV3(), user);
+    console.log(`[comparador-v3] línea ${filaId}: ${conDocs.length} opción(es), ${user.length} car. enviados, ${Math.round((Date.now() - t0) / 1000)} s, ${motor}`);
+    if (!traeCuadro(salida)) throw new Error(SIN_CUADRO);
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 480);
     for (const { o } of conDocs) await guardar(o.id, {}, null, msg);
@@ -115,10 +150,10 @@ ${bloqueOpciones}`;
     opcionId: o.id, marca: o.marca, modelo: o.modelo, proveedor: o.proveedor_razon_social, proveedorRut: o.proveedor_rut, docs: docs.map(d => ({ texto: d.texto, tipo: docOrigen(d) })),
   }));
   const corridas = parsearSalidaV3(salida, requisitos, paraCodigo);
-  const resumen: ResumenCorridaV3 = { opciones: [], preguntas: 0 };
+  const resumen: ResumenCorridaV3 = { opciones: [], preguntas: 0, aviso };
   for (const { o } of conDocs) {
     const c = corridas.get(o.id)!;
-    const guardada: GuardadaV3 = { version: 'v3.0', requisitos, opcion: c, motor: MODELO_KIMI };
+    const guardada: GuardadaV3 = { version: 'v3.0', requisitos, opcion: c, motor, ...(aviso ? { avisoRespaldo: aviso } : {}) };
     const estado = estadoDeProducto(c.celdas, new Map());
     await guardar(o.id, guardada, estado, null);
     resumen.opciones.push({ opcionId: o.id, estado, sinFicha: c.sinFicha });
@@ -140,6 +175,22 @@ export async function ultimasCorridasV3(negocioId: number): Promise<Map<number, 
     let g: GuardadaV3 | null = null;
     try { const j = JSON.parse(r.resultado_json); g = j?.version === 'v3.0' ? j : null; } catch { /* fila con error */ }
     out.set(r.opcion_id, { guardada: g, corridoAt: r.creado_at instanceof Date ? ahoraChileSQL(r.creado_at) : String(r.creado_at), error: r.error || (g ? null : 'sin resultado') });
+  }
+  return out;
+}
+
+/** La última comparación que SÍ salió de cada opción pedida: un intento fallido posterior no debe tapar lo que ya se sabía. */
+export async function ultimasCorridasBuenasV3(negocioId: number, opcionIds: number[]): Promise<Map<number, CorridaGuardadaV3>> {
+  const out = new Map<number, CorridaGuardadaV3>();
+  if (!opcionIds.length) return out;
+  const [rows] = await pool.query(
+    `SELECT opcion_id, resultado_json, creado_at FROM auditor_verificacion_tecnica WHERE id IN (SELECT m FROM (SELECT MAX(id) AS m FROM auditor_verificacion_tecnica
+        WHERE negocio_id = ? AND opcion_id IN (?) AND pasada = 'L1' AND version_prompt = 'v3.0' AND error IS NULL GROUP BY opcion_id) x)`, [negocioId, opcionIds]) as any;
+  for (const r of rows as any[]) {
+    try {
+      const g = JSON.parse(r.resultado_json);
+      if (g?.version === 'v3.0') out.set(r.opcion_id, { guardada: g, corridoAt: r.creado_at instanceof Date ? ahoraChileSQL(r.creado_at) : String(r.creado_at), error: null });
+    } catch { /* fila ilegible: se ignora */ }
   }
   return out;
 }
