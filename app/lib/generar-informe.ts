@@ -29,12 +29,34 @@ async function resolverChromium(): Promise<{ executablePath: string; args: strin
   return { executablePath: await chromium.executablePath(), args: chromium.args };
 }
 
-/** Renderiza un HTML autocontenido a PDF A4 (buffer). */
+/** Corre dentro del navegador que imprime: deja cada «.hoja» en UNA sola hoja. Primero saca filas en blanco de las tablas (nunca una
+ *  con datos) y, si aún no cabe, achica el documento entero. Las hojas diseñadas en el editor («.lay») tienen posiciones fijas. */
+function ajustarCadaHoja() {
+  for (const hoja of Array.from(document.querySelectorAll<HTMLElement>('.hoja:not(.lay)'))) {
+    const doc = hoja.firstElementChild as HTMLElement | null;
+    if (!doc) continue;
+    const alto = hoja.clientHeight;
+    doc.style.height = 'auto';   // para medir lo que de verdad ocupa
+    const vacias = Array.from(doc.querySelectorAll('.tabla tbody tr')).filter(tr => !tr.textContent?.trim());
+    while (doc.scrollHeight > alto && vacias.length) vacias.pop()!.remove();
+    if (doc.getBoundingClientRect().height <= alto) { doc.style.height = '100%'; continue; }
+    // Al achicar, bordes y cortes de línea se redondean distinto: se vuelve a medir (alto en el papel) hasta que quepa.
+    let escala = 1;
+    for (let i = 0; i < 12 && doc.getBoundingClientRect().height > alto; i++) {
+      escala = Math.floor(escala * (alto / doc.getBoundingClientRect().height) * 995) / 1000;
+      doc.style.setProperty('zoom', String(escala));
+    }
+  }
+}
+
+/** Renderiza un HTML autocontenido a PDF (buffer): A4, o carta ajustando cada «.hoja» a una sola hoja (`cartaUnaHoja`). */
 export async function generarInformePdf(html: string, opciones: { sinMargen?: boolean; cartaUnaHoja?: boolean } = {}): Promise<Buffer> {
   const { executablePath, args } = await resolverChromium();
   const browser = await puppeteerCore.launch({ args, executablePath, headless: true });
   try {
     const page = await browser.newPage();
+    // Para medir hay que pintar con el ancho que tendrá en el papel (192 mm = 726 px); con el de pantalla el texto se corta distinto.
+    if (opciones.cartaUnaHoja) await page.setViewport({ width: 726, height: 945 });
     // HTML autocontenido (CSS inline, sin recursos externos) → 'load' basta.
     await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
     if (opciones.cartaUnaHoja) await page.evaluate(ajustarCadaHoja);

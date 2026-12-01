@@ -175,7 +175,7 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
           {historial.map(h => (
             <div key={h.id} className="group flex flex-col rounded-xl border border-zinc-200 bg-white overflow-hidden hover:border-teal-300 hover:shadow-sm transition">
               <button type="button" onClick={() => setVisor({ url: urlPdf(h.id), titulo: h.titulo })} title="Ver el documento"
-                className="relative block w-full bg-zinc-100 overflow-hidden" style={{ aspectRatio: '210 / 270' }}>
+                className="relative block w-full bg-zinc-100 overflow-hidden" style={{ aspectRatio: '216 / 279' }}>
                 {/* Primera página del PDF, reducida: se carga a medida que aparece en pantalla. */}
                 <iframe src={`${urlPdf(h.id)}#toolbar=0&navpanes=0&scrollbar=0&view=FitH`} title={h.titulo} tabIndex={-1} loading="lazy"
                   className="absolute top-0 left-0 border-0 pointer-events-none" style={{ width: '320%', height: '300%', transform: 'scale(0.3125, 0.3333)', transformOrigin: 'top left' }} />
@@ -310,15 +310,18 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
 function VistaPrevia({ plantilla, valores, ctx, personas }: { plantilla: Plantilla; valores: Record<string, string>; ctx: Contexto; personas: Persona[] }) {
   const caja = useRef<HTMLDivElement>(null);
   const [escala, setEscala] = useState(0.5);
+  // Medidas en px: carta con sus márgenes (así sale el PDF); las plantillas del editor son A4 sin margen.
+  const hoja = plantilla.layout ? { w: 794, h: 1123, x: 0, y: 0 } : { w: 816, h: 1056, x: 45, y: 53 };
   useEffect(() => {
     const el = caja.current; if (!el) return;
-    const medir = () => setEscala(el.clientWidth / 794);
+    const medir = () => setEscala(el.clientWidth / hoja.w);
     medir(); const ro = new ResizeObserver(medir); ro.observe(el); return () => ro.disconnect();
-  }, []);
+  }, [hoja.w]);
   const html = armarHtml(plantilla as any, valores, ctx as any, [personas[0] || { nombre: '', rut: '' }], true);
   return (
-    <div ref={caja} className="w-full rounded-lg border border-zinc-200 bg-white shadow-sm overflow-hidden" style={{ height: 1013 * escala }}>
-      <iframe srcDoc={html} title="Vista previa" tabIndex={-1} sandbox="" className="border-0 pointer-events-none bg-white" style={{ width: 794, height: 1013, transform: `scale(${escala})`, transformOrigin: 'top left' }} />
+    <div ref={caja} className="relative w-full rounded-lg border border-zinc-200 bg-white shadow-sm overflow-hidden" style={{ height: hoja.h * escala }}>
+      <iframe srcDoc={html} title="Vista previa" tabIndex={-1} sandbox="" className="absolute border-0 pointer-events-none bg-white"
+        style={{ left: hoja.x * escala, top: hoja.y * escala, width: hoja.w - 2 * hoja.x, height: hoja.h - 2 * hoja.y, transform: `scale(${escala})`, transformOrigin: 'top left' }} />
     </div>
   );
 }

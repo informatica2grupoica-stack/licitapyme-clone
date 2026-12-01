@@ -252,7 +252,7 @@ export async function pdfDeDocumento(negocioId: number, docId: number): Promise<
     const sel = datos.valores[campo.clave] ?? campo.valorPorDefecto ?? '';
     if (/^b\d+$/.test(sel) && logos[sel]) { const uri = await imagenComoUri(logos[sel]); if (uri) logos[sel] = uri; else delete logos[sel]; }
   }
-  const pdf = await generarInformePdf(armarHtml(p, datos.valores, { ...contexto, logos }, datos.personas), { sinMargen: !!p.layout });
+  const pdf = await generarInformePdf(armarHtml(p, datos.valores, { ...contexto, logos }, datos.personas), p.layout ? { sinMargen: true } : { cartaUnaHoja: true });
   const res = { pdf, nombre: `${p.clave}-${contexto.licitacionCodigo || negocioId}.pdf` };
   cachePdf.set(clave, res); if (cachePdf.size > 40) cachePdf.delete(cachePdf.keys().next().value as string);
   return res;
