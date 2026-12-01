@@ -65,8 +65,25 @@ export function decidirNoAdjudicadas(
   productos: ProductoParaDecidir[],
   lineasActa: LineaActaParaDecidir[],
   actaAdjudicada: boolean,
+  /** La decisión que ya usa la venta (compras-lineas-ganadas), solo si el costeo es por línea. */
+  venta?: { modo: string; ganadas: number[]; excluir: number[] } | null,
 ): DecisionNoAdjudicadas {
   if (!actaAdjudicada) return vacia('El acta de MP todavía no confirma la adjudicación.');
+
+  // El acta de MP solo lista lo adjudicado: una línea desierta o a la que no se postuló NO aparece (1191688-50-LE26, negocio 296:
+  // el acta traía solo la línea 1 y se tomaba como «global»). Si la venta ya descartó líneas (montos que cuadran o respuesta de
+  // una persona), los productos siguen esa misma decisión. Sin ningún producto en lo ganado no hay prueba de que la numeración calce.
+  const enLinea = (p: ProductoParaDecidir, lineas: number[]) => p.correlativo != null && lineas.includes(Number(p.correlativo));
+  if (venta && (venta.modo === 'acta' || venta.modo === 'manual') && venta.excluir.length && productos.some(p => enLinea(p, venta.ganadas))) {
+    const d = vacia(null);
+    for (const p of productos) {
+      if (enLinea(p, venta.ganadas)) { if (p.subestado === 'NO_ADJUDICADA') d.restaurar.push(p.id); continue; }
+      if (!enLinea(p, venta.excluir) || esSubestadoFuera(p.subestado)) continue;
+      if (ESTADOS_SIN_COMPRA.includes(p.subestado)) d.marcar.push(p.id);
+      else d.conflictos.push({ productoId: p.id, correlativo: Number(p.correlativo), subestado: p.subestado });
+    }
+    return d;
+  }
 
   const lineas = lineasActa.filter(l => Number.isFinite(Number(l?.correlativo)));
   // Adjudicación global: sin desglose por línea (0) o con una sola → no es el caso de este módulo.

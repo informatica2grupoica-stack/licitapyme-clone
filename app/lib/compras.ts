@@ -2840,9 +2840,9 @@ export async function aplicarAdjudicacionPorLinea(negocioId: number): Promise<Re
   const lineas = acta.lineasAdjudicadas || [];
   const productos = await productosP;
   // Misma detección que la venta (compras-lineas-ganadas): el acta pasa a la numeración del costeo antes de marcar productos.
-  const lineasCosteo = await actaSegunCosteo(negocioId, codigo, lineas).catch(e => { console.error('[compras] líneas ganadas del costeo:', String(e).slice(0, 150)); return lineas; });
+  const { lineas: lineasCosteo, venta } = await actaSegunCosteo(negocioId, codigo, lineas).catch(e => { console.error('[compras] líneas ganadas del costeo:', String(e).slice(0, 150)); return { lineas, venta: null }; });
   // Las partes que se compran aparte repiten la línea de su producto: se deciden con él (si no, su correlativo repetido impedía cruzar).
-  const d = decidirNoAdjudicadas(productos.filter(p => p.productoPadreId == null && !p.esServicio).map(p => ({ id: p.id, correlativo: p.correlativo, subestado: p.subestado })), lineasCosteo, acta.esAdjudicada);
+  const d = decidirNoAdjudicadas(productos.filter(p => p.productoPadreId == null && !p.esServicio).map(p => ({ id: p.id, correlativo: p.correlativo, subestado: p.subestado })), lineasCosteo, acta.esAdjudicada, venta);
   const partesDe = (ids: number[]) => productos.filter(p => p.productoPadreId != null && ids.includes(p.productoPadreId)).map(p => p.id);
   d.marcar.push(...partesDe(d.marcar).filter(id => ['PENDIENTE', 'COTIZANDO'].includes(productos.find(p => p.id === id)!.subestado)));
   d.restaurar.push(...partesDe(d.restaurar).filter(id => productos.find(p => p.id === id)!.subestado === 'NO_ADJUDICADA'));
@@ -2892,11 +2892,11 @@ export async function aplicarAdjudicacionPorLinea(negocioId: number): Promise<Re
   return { ...d, perdidas, ganadas, precioActa };
 }
 
-async function actaSegunCosteo<T extends LineaDeActa>(negocioId: number, codigo: string, acta: T[]): Promise<T[]> {
+async function actaSegunCosteo<T extends LineaDeActa>(negocioId: number, codigo: string, acta: T[]) {
   const { cargarEstadoCosteo } = await import('@/app/lib/auditor-compras');
   const { ganadasDeNegocio, lineasManuales } = await import('@/app/lib/compras-lineas-ganadas');
   const estado = await cargarEstadoCosteo(negocioId);
-  if (!estado) return acta;
+  if (!estado) return { lineas: acta, venta: null };
   const [[fila], manuales] = await Promise.all([
     pool.query(`SELECT n.cliente_id, ca.oc_total_neto FROM negocios n LEFT JOIN compras_asignacion ca ON ca.negocio_id = n.id WHERE n.id = ? LIMIT 1`, [negocioId]).then(([r]: any) => r as any[]),
     lineasManuales([negocioId]),
@@ -2905,7 +2905,11 @@ async function actaSegunCosteo<T extends LineaDeActa>(negocioId: number, codigo:
     codigo, clienteId: Number(fila?.cliente_id ?? 1), estado, ocNeto: Number(fila?.oc_total_neto) || null,
     manual: manuales.get(negocioId) ?? null, siempreActa: true,
   });
-  return decision ? actaEnNumeracionDelCosteo(acta, decision) : acta;
+  return {
+    lineas: decision ? actaEnNumeracionDelCosteo(acta, decision) : acta,
+    // Con adjudicación global se muestra todo: solo un costeo por línea puede descartar productos por la decisión de la venta.
+    venta: estado.modalidad === 'por_linea' ? decision : null,
+  };
 }
 
 // ── Contadores por pestaña (UI, sep-2026) ───────────────────────────────────────────────────────

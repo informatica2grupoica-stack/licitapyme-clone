@@ -2,6 +2,38 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-01 (3) — Prueba de viabilidad completa con DeepSeek V4 Pro (1434-38-LE26, pedido del dueño)
+Corrida desde el PC (BD real), solo por variables de entorno, sin cambiar código: `IA_TEXT_PROVIDER=deepseek`,
+`DEEPSEEK_TEXT_MODEL=deepseek-v4-pro`, `IA_SIN_RESPALDO=1` (razonamiento apagado, como en la config). Quedó asignada a
+Alexis (negocio 1895), con informe guardado, modelo `ia+v4+deepseek-v4-pro`. Descarga 9 archivos 11,7 s · lectura 5,1 s
+(PDF 33 págs con texto; Word/Excel completos) · viabilidad 168,6 s · 8 llamadas, 283.444 in / 27.160 out, todas completas.
+GLM-OCR aparte sobre el PDF: 68 s, 33/33 págs, ~US$0,0041. Resultado EXCLUIDO por presupuesto (neto $7.534.321 < $10M;
+comprobado en las bases). 12 productos, cuadran por cantidad con los Excel.
+**Problemas vistos, PENDIENTES:** (a) `tarifaModelo` tiene deepseek-v4-pro a 0,435/0,87; la oficial hoy es 0,66/1,98
+fuera de punta y el doble en punta (01-04 y 06-10 UTC, lun-vie): ~US$0,24 reales contra ~0,15 registrados;
+(b) adjudicación salió GLOBAL pero las bases (II.3) dicen listados que se postulan y evalúan por separado (lo obligatorio
+es completar cada listado); (c) la fase previa del pipeline guardó 64 «líneas» que son texto del formulario Excel, avisó
+que no había bases (sí están) y tomó $3.998.400 (solo listado A) como presupuesto; (d) el texto de los Excel es 93 %
+comas/espacios (~27.000 caracteres por ~1.400 útiles); (e) ~15 s perdidos esperando mindicador.cl.
+
+## 2026-12-01 (2) — Prefiltro pasa a DeepSeek, respaldo GLM barato (sin commit ni desplegar)
+**Decisión del dueño** (ya cargó saldo en DeepSeek; reemplaza «el prefiltro va con Kimi» del 28-oct): prefiltro con DeepSeek
+y, de último respaldo, el GLM de menor costo. Hecho: `crearChatIA` acepta `respaldoUnico`; proveedor `zai_barato`
+(`glm-4.7-flashx` fijo); 60 s por llamada; la ruta del cron procesa máximo 15 por lote (cierra el PENDIENTE de abajo). El
+corte «sin saldo» de Z.AI ya no se salta un principal que no sea de Z.AI.
+**Verificado:** tsc, 12 tests; 16 casos inventados sin guardar: DeepSeek 16/16 en 7,7 s; forzando el respaldo, flashx
+16/16 en 100 s, con una llamada que pasó los 60 s (el reintento respondió). No probado con licitaciones reales ni en el VPS.
+Si DeepSeek está caído y flashx muy lento, una llamada todavía podría rozar los 300 s.
+
+## 2026-12-01 — Prefiltro falla con «error de red» (diagnóstico)
+Visto en los logs del VPS: la tanda de 15 con `kimi-k2.6` razonando se pasa de los 180 s (la que respondió tardó 176 s);
+los respaldos DeepSeek y Gemini dan 402 (sin saldo) y GLM no entra en la cadena cuando el activo es Kimi
+(`cfgTextoRespaldos`). El scheduler corta a los 300 s (límite por defecto de `fetch` en Node) → «fetch failed», y como corta
+el loop, solo avanza una pasada por corrida. El servidor sigue trabajando y guarda lo que alcanza a decidir.
+El commit 14b79191 (17-nov) cambió el modelo por defecto de `kimi` de K3 a K2.6 (`KIMI_MODELO` no está en el VPS); los
+comentarios de `prefiltro.ts` siguen diciendo K3. **PENDIENTE (decide el dueño):** modelo del prefiltro, agregar respaldo GLM
+y tandas que terminen antes de 300 s. No se contó el atraso de licitaciones sin decidir.
+
 ## 2026-11-30 (noche, 3) — Corregido «sin presupuesto» (sin commit ni desplegar)
 **Regla del dueño:** una nota de pedido interna NO es el presupuesto de la licitación; a lo más se menciona.
 Reemplaza el PENDIENTE de la entrada de abajo. En los dos flujos (ICA y `cv/`): `limpiarSinPresupuesto` deja bruto/neto vacíos y quita

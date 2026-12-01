@@ -13,6 +13,9 @@ export function lineasDesdeProductos(productos: ProductoBase[]): LineaNota[] {
     .map(p => ({ productoId: p.id, sku: (p.sku || '').trim(), nombre: p.nombre.trim(), cantidad: Number(p.cantidad), precioNeto: Math.round(Number(p.precioNeto) || 0) }));
 }
 
+/** Precio unitario con hasta 2 decimales, como Obuma: sin ellos a veces no se puede cuadrar justo el monto ganado. */
+export const precioUnitario = (n: number) => Math.round(n * 100) / 100;
+
 /** Neto, IVA y total. Cada línea se redondea a peso entero, igual que Obuma. */
 export function totalesNota(lineas: Pick<LineaNota, 'cantidad' | 'precioNeto'>[]): { neto: number; iva: number; total: number } {
   const neto = lineas.reduce((s, l) => s + Math.round(l.cantidad * l.precioNeto), 0);
@@ -58,7 +61,7 @@ export function combinarProductos(deNotas: LineaOrigen[], deCompras: { sku: stri
     if (!sku) continue;
     const p = m.get(sku);
     if (p) p.anotado = milesimas(p.anotado + l.cantidad);
-    else m.set(sku, { sku, nombre: l.nombre.trim(), precio: Math.round(l.precio), origen: 'nota', anotado: l.cantidad, comprado: 0 });
+    else m.set(sku, { sku, nombre: l.nombre.trim(), precio: precioUnitario(l.precio), origen: 'nota', anotado: l.cantidad, comprado: 0 });
   }
   for (const c of deCompras) {
     const sku = c.sku.trim();
@@ -81,7 +84,7 @@ export function leerLineas(crudo: unknown): LineaNota[] {
     const nombre = String(o.nombre ?? '').trim().slice(0, 500);
     if (!nombre || !Number.isFinite(cantidad) || cantidad <= 0 || !Number.isFinite(precio) || precio < 0) continue;
     const pid = Number(o.productoId);
-    out.push({ productoId: Number.isInteger(pid) && pid > 0 ? pid : null, sku: String(o.sku ?? '').trim().slice(0, 80), nombre, cantidad: Math.round(cantidad * 1000) / 1000, precioNeto: Math.round(precio) });
+    out.push({ productoId: Number.isInteger(pid) && pid > 0 ? pid : null, sku: String(o.sku ?? '').trim().slice(0, 80), nombre, cantidad: Math.round(cantidad * 1000) / 1000, precioNeto: precioUnitario(precio) });
   }
   return out;
 }

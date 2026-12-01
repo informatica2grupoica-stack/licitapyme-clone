@@ -12,8 +12,8 @@
 // → Excluir SOLO cuando la metadata lo deja inequívoco. Ante CUALQUIER duda o
 //   fallo técnico → PASA. Nunca se descarta por un error de parseo/timeout.
 //
-// Modelo: Kimi (28-oct-2026, pedido del dueño; antes corría con el proveedor de texto por
-// defecto, glm-4.7-flashx). Si Kimi falla cae a la cadena GLM normal. Se procesa en LOTE (varias
+// Modelo: DeepSeek y, como único respaldo, el GLM más barato (01-dic-2026, pedido del dueño: Kimi
+// se pasaba de los 180 s por tanda y el cron se cortaba). Se procesa en LOTE (varias
 // licitaciones por llamada) para abaratar tokens. Una sola decisión por código,
 // persistida y compartida entre usuarios (tabla prefiltro_licitacion).
 
@@ -21,7 +21,8 @@ import pool from '@/app/lib/db';
 import { crearChatIA as crearChatIABase, iaTextoConfigurada, MODELO_TEXTO } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('prefiltro', crearChatIABase);
-const MOTOR_PREFILTRO = 'kimi'; // K3 en 'low'. K2.6 se descartó el 06-nov-2026 (se saltó datos en el Lector) y aquí ahorraba ~US$2/mes: un descarte malo cuesta más
+const MOTOR_PREFILTRO = 'deepseek';
+const RESPALDO_PREFILTRO = 'zai_barato'; // glm-4.7-flashx
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { leerCache } from '@/app/lib/licitaciones-cache';
 
@@ -51,7 +52,7 @@ export interface PrefiltroResult {
   // Marca interna (NO se persiste): la IA no devolvió decisión real para este código
   // (lote truncado/fallido) → cayó a PASA por defecto. No se guarda para que se REINTENTE.
   _fallback?: boolean;
-  // Modelo que respondió de verdad (Kimi o, si cayó, el respaldo GLM) → columna `modelo`.
+  // Modelo que respondió de verdad (DeepSeek o, si cayó, el respaldo GLM) → columna `modelo`.
   _modelo?: string;
 }
 
@@ -171,7 +172,7 @@ export async function cargarMetadata(codigos: string[]): Promise<MetaLic[]> {
 }
 
 // ─── Prompt v2.0 ─────────────────────────────────────────────────────────────────
-// Pasada 2: juicio por naturaleza del objeto (Kimi).
+// Pasada 2: juicio por naturaleza del objeto (IA).
 // Las palabras negativas DURAS ya fueron procesadas en Pasada 1 (código), no llegan aquí.
 const SYSTEM_PROMPT = `Eres el FILTRO DE PRIMERA LÍNEA (Fase 0, Pasada 2) de una empresa chilena que vende productos/equipamiento (ferretería, materiales, mobiliario urbano, maquinaria de aseo, equipamiento municipal) en licitaciones públicas de Mercado Público.
 
@@ -355,8 +356,7 @@ export async function prefiltrarLote(metas: MetaLic[]): Promise<PrefiltroResult[
 
       // Hasta 2 intentos: JSON truncado/vacío o error de red no deben caer directo a PASA.
       // max_tokens amplio (el JSON de 15 ítems con motivo+evidencia truncaba a 4000).
-      // Kimi razona siempre y ese razonamiento sale del mismo max_tokens: esfuerzo 'low' (clasificar
-      // con metadata corta no necesita más) y tope amplio para que el JSON no quede truncado.
+      // Corte corto por llamada: la ruta completa tiene que responder antes de los 300 s que espera el scheduler.
       let arr: any[] = [];
       let modeloLote = MODELO;
       for (let intento = 0; intento < 2 && arr.length === 0; intento++) {
@@ -369,8 +369,7 @@ export async function prefiltrarLote(metas: MetaLic[]): Promise<PrefiltroResult[
             temperature: 0.1,
             max_tokens: 16_000,
             response_format: { type: 'json_object' },
-            _esfuerzoKimi: 'low',
-          }, { timeoutMs: 180_000, proveedorPreferido: MOTOR_PREFILTRO });
+          }, { timeoutMs: 60_000, proveedorPreferido: MOTOR_PREFILTRO, respaldoUnico: RESPALDO_PREFILTRO });
           modeloLote = completion.model || modeloLote;
           const raw = completion.choices[0]?.message?.content || '';
           const parsed: any = parseJsonIA(raw) ?? {};

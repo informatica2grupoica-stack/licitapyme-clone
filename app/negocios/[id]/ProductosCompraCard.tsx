@@ -309,7 +309,7 @@ export function ProductosCompraCard({ negocioId, puedeOperar, esJefeDeVentas }: 
                         </td>}
                     <td className="px-3 py-2">
                       {p.subestado === 'NO_ADJUDICADA' ? (
-                        <span title="No se compra ni cuenta para la entrega; se muestra solo como referencia." className="text-[11.5px] text-zinc-500">No adjudicada · la ganó {l?.proveedor || 'otro proveedor'}{l?.montoUnitario != null && ` (${fmtCLP(l.montoUnitario)})`}</span>
+                        <span title="No se compra ni cuenta para la entrega; se muestra solo como referencia." className="text-[11.5px] text-zinc-500">No adjudicada{l && ` · la ganó ${l.proveedor || 'otro proveedor'}`}{l?.montoUnitario != null && ` (${fmtCLP(l.montoUnitario)})`}</span>
                       ) : p.subestado === 'RENUNCIADO' ? (
                         <span className="text-[11.5px] font-semibold text-zinc-500">Renunciado</span>
                       ) : puedeOperar ? (

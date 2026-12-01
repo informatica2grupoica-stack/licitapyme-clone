@@ -3,6 +3,50 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-01 — Productos de líneas que el acta ni nombra (negocio 296, 1191688-50-LE26; sin commit ni desplegar)
+- Regla del dueño: por línea se muestran solo las ganadas; global, todo.
+- Causa: el acta de MP solo lista lo adjudicado (296: solo la línea 1); la lista de productos lo tomaba como «global», aunque la venta ya descartaba la 2.
+- Arreglo: `decidirNoAdjudicadas` sigue la decisión de la venta (modo acta o manual), solo con costeo `por_linea` y con algún producto en lo ganado. Lo ya comprado no se toca (conflicto). El rótulo ya no dice «la ganó otro proveedor» si el acta no lo dice.
+- Simulación solo lectura en 50 negocios con acta y costeo: solo cambia 296 (8 productos de la línea 2). 39 pruebas y tsc OK. Pantalla SIN ver (abrirla desde el PC escribe en producción).
+- Ojo: 994 (611669-17-LE26, `suma_alzada`) tiene la línea 2 descartada en la venta y sigue mostrando todos sus productos (por ser global).
+
+## 2026-12-01 (auditoría) — 3789-30-LE26 / PR-210: por qué no cuadra con Obuma (solo lectura; sin cambios de código ni de datos)
+- **CORREGIDO tras ver la web de Obuma (mismo día, el dueño puso la clave): Obuma está bien, el error es de Licitank.** Insumos/Gastos de PR-210: facturas $11.806.647 + gastos $90.000 = $11.896.647 (= «Costo» de la ficha). Licitank muestra $9.252.197; faltan $2.644.450 exactos.
+- **Raíz:** `compras-proyectos-obuma.ts` bota las compras con `compra_anulada=1` pero deja restar su NC: la 81227 de PTM (anulada=1, notacredito=1, mismo centro 24345) se descarta y la NC 9068 resta igual → −$2.630.080. En el espejo hay 157 compras anuladas, todas con notacredito=1, 155 con centro de costo (no se contó cuántos proyectos afecta). NO mover nada en Obuma.
+- **Error Licitank 1:** gastos propios se muestran con `compra_neto` (total ÷ 1,19: $75.630) y Obuma los cuenta por el total ($90.000) → −$14.370. Además la ficha «Costo» de Obuma se rotula «Costo estimado» y es el gasto total real. El impuesto específico ($13.257) tampoco lo suma Obuma en el proyecto: NO es descuadre.
+- **Error 2:** `emparejarPlanConObuma` cruza por cantidad + precio y no por SKU: Biombo y Mesa (Obuma 4 u., Licitank 1) y Accesorios (OC $679.832 vs plan $500.000) salen «sin OC». Falta saber si de verdad son 4 u.
+- **Error 3:** OC 4069 sale pagada con $595.000 de $809.000 (faltan $214.000, factura 1205; en el espejo de Obuma del 25-nov la 1205 figura pagada, falta registrarlo en Licitank o confirmarlo); tarjeta de OC 4068 muestra monto antiguo $1.406.000 (es $1.770.801).
+- **Error 4:** el cuadre pide «Registrar en Gastos extra» dos gastos propios ya registrados ($90.000) y lista la NC sin su factura anulada y aun así dice «Cuadra».
+- Pendiente: OK del dueño para corregir 1–4.
+
+## 2026-12-01 — Guías de Obuma que caen solas a su licitación + actas y certificados editables (OK del dueño; tsc ok, 410 pruebas; sin ver en pantalla, sin commit ni desplegar)
+- **Reemplaza la regla del 30-nov («solo con botón»)**: `/api/cron/guias-obuma` (`compras-guias-auto.ts`), lunes a sábado cada hora 08:20–20:20. El botón sigue. NO enlaza a la entrega ni cierra tareas.
+- La que no calza con ninguno o calza con varios va a `/logistica/guias-sin-licitacion` (ventas vigentes de 90 días): Asignar o «No es de ninguna». En «Entrega y cierre», «No es de esta» (también la saca del control de guías repetidas de ese negocio). Correcciones en `compras_guia_obuma_ajuste`; bandeja en `compras_guia_obuma_bandeja` (las tablas se crean solas).
+- Nunca borra de lo guardado porque una vez no se reconoció; solo salen las que una persona quitó o movió. PDF/XML solo de lo nuevo (tope 60 por pasada). `proyectosParaCruce` (5 min en memoria): sin eso era una consulta de proyectos por negocio.
+- Pasada SIMULADA con datos reales (escrituras bloqueadas): 83 negocios, 36 con guías, 0 errores, 29 s, 6 llamadas; en bandeja solo la 1908 (calza con 312 y 308). Guardado y correcciones: 9 casos con base y Obuma ficticios.
+- Actas/certificados: lápiz en la tarjeta → mismo formulario con lo escrito → guarda sobre el mismo documento (PUT). Sin probar en pantalla (la sesión local pide login).
+- Mismo día (dueño): botón fijo «Traer guías desde Obuma» en la tarjeta «Guía de despacho en Obuma» (Gestionar documentos), con la hora de la última traída; los botones de traer saltan la copia de 5 min, para que salga una guía recién hecha (sin ver en pantalla).
+- **Al desplegar:** `deploy.sh` construye todos los servicios (incluido el scheduler); las primeras pasadas cargan lo atrasado por partes.
+- Multiempresa: solo cliente 1 (la cuenta de Obuma es la de `.env`); tablas nuevas con `cliente_id`; para otra empresa falta cuenta de Obuma por cliente. Pendiente previo: `compras_nota_venta_linea` hace fallar `chequear-aislamiento`.
+- Antecedente (propuesta):
+- Medido (solo lectura): de las 100 guías más recientes (1827–1926), 4 anuladas, 11 en $0 y 85 con venta; 68 calzan con UNA licitación con Compras (centro de costo, referencia 801, observación o centro de sus OC), 0 ambiguas, 17 sin calce, todas de agosto o antes. No se verificó calce por calce.
+- Las 1923–1926 solo traen referencia 802: calzan por el centro de costo de sus OC de compra.
+- Propuesta: tarea propia del scheduler cada hora en horario laboral (listado 52 + referencias), PDF/XML solo de las nuevas (no usar el espejo diario `obuma_registro`); bandeja «Guías sin licitación» para asignar a mano y botón «no es de esta»; enlazar a la entrega sigue manual. Actas: lápiz en la tarjeta que reabre el formulario y guarda sobre el mismo documento (limpiar `cachePdf`).
+
+## 2026-11-30 (noche, 13) — REGLA: la nota de venta se ve con el PDF ORIGINAL de Obuma; el logo propio va SOLO en las etiquetas (dueño; tsc ok, 19 pruebas; SIN ver en pantalla: se cerró la sesión local; sin commit ni desplegar)
+- **La API SÍ lo entrega** (corrige entradas anteriores): `ventasConsultaDte.listPdfXml2.json?id_dcto=<id de la nota>` → `result.result_dte[0].dte_pdf` (y `dte_pdf_url`). Probado con la 990: PDF-1.7 de ~48 KB.
+- `pdfOriginalNotaVentaObuma` (obuma.ts) lo baja en el servidor (solo hosts obuma.cl, caché 15 min, «Actualizar» borra; tope 1.500/día). Las miniaturas (`?documento=1`) usan ese archivo, sin respaldo propio.
+- **Se eliminó la copia de LICITANK** (`compras-nota-venta-pdf.ts`, ruta `nota-venta?pdf=` y miniatura del borrador). Además estaba MAL: en la 990 ponía a Comercial MP como emisor; el original dice emisor Inversiones Claro y cliente Comercial MP. La copia ya estaba en el commit 42ca25de (lo desplegado con él la sigue mostrando).
+- Un borrador de LICITANK no tiene documento hasta crearse en Obuma (Fase 3); entonces se verá con el original.
+- **Ojo seguridad (lado Obuma):** esos enlaces abren sin sesión ni token, y la ruta de `dte_pdf_url` es adivinable (empresa/tipo/folio). No mandar el enlace al navegador; avisar a Obuma.
+- **Pendiente de decidir:** en notas entre empresas del grupo (990), las etiquetas proponen remitente = empresa del negocio (Comercial MP) y destinatario = cliente de la nota (Comercial MP).
+
+## 2026-11-30 (noche, 12) — REGLA: las notas de venta de una licitación suman JUSTO lo ganado (dueño; tsc ok, 19 pruebas; sin commit ni desplegar)
+- Una o varias entregas: la suma de todas las notas debe llegar exacto a lo ganado; una parcial puede quedar por debajo y la última completa. Lo ganado = OC nuestras sin canceladas (`saldoDeNota`).
+- **Bloqueo:** el PUT del borrador rechaza (422) si su neto supera lo que falta, sin tolerancia. Probado en el 315: $11.335.013 = 422; $11.335.012 pasa el control (con un id inexistente, sin escribir). El contador dice «Faltaría para lo ganado» / «Cuadra justo» / «Te pasas por».
+- Precios unitarios con 2 decimales como Obuma (antes se redondeaban; no dejaba cuadrar).
+- **Para la Fase 3:** repetir este control al enviar a Obuma. No controla notas hechas a mano en Obuma. Sin probar: guardar decimales de verdad. Multiempresa: sin Obuma no se aplica.
+
 ## 2026-11-30 (noche, 11) — Armado de la nota eligiendo productos (OK del dueño; tsc ok, 19 pruebas; visto en el local en el 315 sin guardar; sin commit ni desplegar; NO envía a Obuma)
 - En el borrador (empresas con Obuma): `AgregarProductosNota.tsx` con tres fuentes (notas anteriores con su precio; compras del proyecto sin nota con precio de lista; búsqueda en catálogo), contador OC nuestra (sin canceladas) − notas vigentes − esta nota, precio neto EDITABLE y «Quitar las N líneas sin SKU ni precio». Mismo SKU = suma cantidad. No calcula cantidades pendientes solo.
 - Borrador nuevo con Obuma: vacío si ya hay notas; si no, solo productos con SKU y precio. Sin Obuma, igual que antes. Rutas: `nota-venta?fuentes=1` y `?buscar=` (`compras-nota-fuentes.ts`, solo lectura; `catalogoVentaObuma` en `obuma.ts`).

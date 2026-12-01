@@ -1,17 +1,16 @@
 // app/api/compras/[negocioId]/nota-venta/route.ts
 // Notas de venta del negocio (Logística). Compras y admin: el mismo permiso de Compras de siempre, sin perfil nuevo.
-// Esta fase NO toca Obuma. GET = notas del negocio (?pdf=<id> = PDF de esa nota);POST = crear borrador con los productos del negocio;
+// Esta fase NO toca Obuma. GET = notas del negocio; POST = crear borrador con los productos del negocio;
 // PUT {notaId, datos, lineas} = guardar el borrador; DELETE ?notaId= = eliminar un borrador.
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarCompras, puedeVerCompras } from '@/app/api/compras/[negocioId]/route';
-import { crearBorrador, eliminarBorrador, emisorDeNegocio, guardarBorrador, notasDelNegocio, obtenerNota } from '@/app/lib/compras-nota-venta';
-import { generarPdfNotaVenta } from '@/app/lib/compras-nota-venta-pdf';
+import { crearBorrador, eliminarBorrador, guardarBorrador, notasDelNegocio } from '@/app/lib/compras-nota-venta';
 import { negocioEsDeClaro } from '@/app/lib/compras-guia-despacho-obuma';
-import { buscarEnCatalogo, fuentesDeNota, notasVigentesDeObuma } from '@/app/lib/compras-nota-fuentes';
-import { leerLineas } from '@/app/lib/compras-nota-venta-core';
+import { buscarEnCatalogo, fuentesDeNota, notasVigentesDeObuma, saldoDeNota } from '@/app/lib/compras-nota-fuentes';
+import { leerLineas, totalesNota } from '@/app/lib/compras-nota-venta-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,21 +37,6 @@ export async function GET(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId, false);
     if ('error' in a) return a.error;
-    const pdfDe = parseInt(request.nextUrl.searchParams.get('pdf') || '');
-    if (Number.isFinite(pdfDe)) {
-      const n = await obtenerNota(a.id, pdfDe);   // anti-IDOR: solo una nota de este negocio
-      if (!n) return NextResponse.json({ error: 'No encontré esa nota de venta.' }, { status: 404 });
-      const { emisor, logo } = await emisorDeNegocio(a.id);
-      const pdf = await generarPdfNotaVenta({
-        titulo: n.obumaFolio ? `Nota de venta N° ${n.obumaFolio}` : n.estado === 'BORRADOR' ? 'Nota de venta · borrador' : 'Nota de venta',
-        aviso: n.estado === 'BORRADOR' ? 'Borrador guardado en LICITANK: no se ha enviado a Obuma. No es un documento tributario.' : 'Copia de consulta de LICITANK. No es un documento tributario.',
-        fecha: '', licitacion: null, cliente: { rut: n.clienteRut, razonSocial: n.clienteRazonSocial, direccion: n.clienteDireccion },
-        direccionDespacho: n.direccionDespacho, observacion: n.observacion,
-        lineas: n.lineas.map(l => ({ sku: l.sku, nombre: l.nombre, cantidad: l.cantidad, precio: l.precioNeto, subtotal: Math.round(l.cantidad * l.precioNeto) })),
-        neto: n.neto, iva: n.iva, total: n.total,
-      }, emisor, await logo());
-      return new NextResponse(Buffer.from(pdf), { headers: { 'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store', 'Content-Disposition': `inline; filename="nota-de-venta-${n.id}.pdf"` } });
-    }
     // Productos para agregar a la nota: solo en empresas con Obuma.
     const buscar = request.nextUrl.searchParams.get('buscar');
     if (buscar != null || request.nextUrl.searchParams.get('fuentes') === '1') {
@@ -88,10 +72,20 @@ async function __PUT(request: NextRequest, { params }: Params) {
     if (!Number.isFinite(notaId)) return NextResponse.json({ error: 'Falta la nota.' }, { status: 400 });
     const d = b?.datos ?? {};
     const bultos = Math.round(Number(d.bultos));
+    const lineas = leerLineas(b?.lineas);
+    // Las notas de la licitación (parciales o una sola) deben sumar justo lo ganado: nunca más.
+    if (await negocioEsDeClaro(a.id)) {
+      const saldo = await saldoDeNota(a.id);
+      const { neto } = totalesNota(lineas);
+      if (saldo && neto > Math.max(0, saldo.falta)) {
+        const clp = (n: number) => '$' + Math.round(n).toLocaleString('es-CL');
+        return NextResponse.json({ error: `Esta nota (${clp(neto)} neto) se pasa de lo ganado: falta anotar ${clp(Math.max(0, saldo.falta))} y sobran ${clp(neto - Math.max(0, saldo.falta))}.` }, { status: 422 });
+      }
+    }
     const nota = await guardarBorrador(a.id, notaId, {
       clienteRut: texto(d.clienteRut, 20), clienteRazonSocial: texto(d.clienteRazonSocial, 300), clienteDireccion: texto(d.clienteDireccion, 300),
       direccionDespacho: texto(d.direccionDespacho, 300), observacion: texto(d.observacion, 500), bultos: Number.isFinite(bultos) ? bultos : 1,
-    }, leerLineas(b?.lineas));
+    }, lineas);
     return NextResponse.json({ success: true, nota });
   } catch (error) {
     console.error('[compras/nota-venta][PUT]', String(error));

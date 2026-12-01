@@ -1,6 +1,16 @@
 # Plan: Nota de venta + etiquetas de despacho (Logística)
 
-## RETOMAR AQUÍ (30-nov-2026, noche)
+## RETOMAR AQUÍ (guardado al cerrar el 30-nov-2026; ESTO manda sobre las líneas antiguas de más abajo)
+**Estado:** el commit `ddcb1bb2` trae el selector de bultos y parte del armado de la nota. **Sin commit:** la regla «no pasarse de lo ganado», precios con decimales, el PDF ORIGINAL de Obuma en las miniaturas y el borrado de la copia propia (ver `git status`). tsc ok, 19 pruebas. No se comprobó qué está desplegado.
+**Reglas del dueño** (`docs/memoria/compras.md`, 30-nov «noche, 10» a «13»): la nota de venta se crea en Obuma desde LICITANK y se ve con el original de Obuma; el logo propio va solo en las etiquetas; las notas de una licitación suman justo lo ganado; las etiquetas son un paso aparte.
+**Mañana, en orden:**
+1. El dueño inicia sesión en localhost → comprobar que la miniatura de la nota 990 (negocio 1191, sin confirmar que sea ese) abre el PDF original.
+2. Probar «Guardar cambios» de un borrador con decimales y «Guardar armado» de bultos (escriben en la base real: pedir OK).
+3. Decidir: etiquetas en notas entre empresas del grupo (en la 990 saldrían remitente y destinatario Comercial MP).
+4. Fase 3: preparar el envío a Obuma sin enviar (repetir el control de lo ganado); la primera nota real solo con OK del dueño. Datos de Obuma abajo.
+**Pendientes menores:** 4 borradores vacíos en el 315 (ids 1, 2, 4, 5; no borrar sin OK); sin probar descarga de etiquetas, térmica en pantalla con el selector, modo oscuro y 800 px del selector y del armado; avisar a Obuma de los enlaces de PDF que abren sin sesión.
+
+### Antecedente (30-nov, noche; ya superado en parte)
 **Actualización:** la revisión en pantalla del 315 YA SE HIZO (ver `docs/memoria/compras.md`, 30-nov «noche, 3»): funciona; los 3 detalles visuales ya se corrigieron («noche, 4»); queda probar la descarga, media carta y varios bultos, y las decisiones del dueño de abajo.
 **Dónde quedó:** Fases 0, 1 y 2 hechas EN CÓDIGO, sin commit, sin desplegar y SIN VER EN PANTALLA (pide login del dueño). Falta la Fase 3 (enviar a Obuma) y verlo en el navegador.
 **Lo primero:** abrir `/compras/315` (licitación 1422051-16-LP26, 5 notas de Obuma: 977-981) en el navegador con la sesión del dueño → etapa «Entrega y cierre» → pestaña «Nota de venta». Revisar a 1366 y ~800 px, claro y oscuro: tarjeta «Notas de venta en Obuma · etiquetas» (lista, ventana de etiquetas, vista previa, descarga) y la tarjeta «Nota de venta» (borrador propio; en el 315 saldría con productos sin SKU ni precio: es lo esperado). NO pulsar «Crear nota de venta» en producción (escribe en la base real); mirar, no operar.

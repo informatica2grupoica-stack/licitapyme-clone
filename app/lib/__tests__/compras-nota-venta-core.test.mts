@@ -50,6 +50,6 @@ test('leerLineas: descarta basura y cantidad 0, no confía en tipos', () => {
     { nombre: '', cantidad: 1, precioNeto: 5 },
     null, 'x', { nombre: 'Neg', cantidad: 1, precioNeto: -1 },
   ]);
-  assert.deepEqual(l, [{ productoId: 7, sku: 'S1', nombre: 'Ok', cantidad: 2, precioNeto: 101 }]);
+  assert.deepEqual(l, [{ productoId: 7, sku: 'S1', nombre: 'Ok', cantidad: 2, precioNeto: 100.6 }]);
   assert.deepEqual(leerLineas('no'), []);
 });

@@ -185,20 +185,54 @@ export async function plantillasDelNegocio(negocioId: number): Promise<{ habilit
   };
 }
 
+/** Valida lo escrito para una plantilla y arma el título del documento (lo usan crear y editar). */
+function prepararDocumento(p: Plantilla, personas: PersonaDoc[]) {
+  const limpias = personas.map(x => ({ nombre: String(x.nombre || '').trim(), rut: String(x.rut || '').trim() })).filter(x => x.nombre);
+  if (p.porPersona && limpias.length === 0) throw new Error('Agrega al menos una persona con su nombre.');
+  const titulo = p.porPersona ? `${p.nombre} (${limpias.length} ${limpias.length === 1 ? 'persona' : 'personas'})` : p.nombre;
+  return { limpias, titulo };
+}
+
 export async function generarDocumento(negocioId: number, plantillaId: number, valores: Record<string, string>, personas: PersonaDoc[], user: { id: number | null; nombre: string | null }): Promise<number> {
   const { habilitado, plantillas, contexto } = await plantillasDelNegocio(negocioId);
   const p = plantillas.find(x => x.id === plantillaId);
   if (!habilitado || !p || !contexto) throw new Error('Esa plantilla no está disponible para este negocio.');
-  const limpias = personas.map(x => ({ nombre: String(x.nombre || '').trim(), rut: String(x.rut || '').trim() })).filter(x => x.nombre);
-  if (p.porPersona && limpias.length === 0) throw new Error('Agrega al menos una persona con su nombre.');
-  const titulo = p.porPersona ? `${p.nombre} (${limpias.length} ${limpias.length === 1 ? 'persona' : 'personas'})` : p.nombre;
+  const { limpias, titulo } = prepararDocumento(p, personas);
   const [res] = await pool.query(
     `INSERT INTO compras_doc_generado (negocio_id, plantilla_id, titulo, datos_json, creado_por, creado_por_nombre, created_at) VALUES (?,?,?,?,?,?,?)`,
     [negocioId, p.id, titulo, JSON.stringify({ valores, personas: limpias }), user.id, user.nombre, ahoraChileSQL()]) as any;
   return res.insertId as number;
 }
 
-// Los documentos generados no cambian: el PDF se guarda en memoria (hasta 40) porque cada miniatura de la pantalla lo pide y armarlo abre un navegador.
+/** La plantilla con la que se hizo un documento: también sirve la que ya se quitó de la lista. */
+async function plantillaDelDocumento(plantillas: Plantilla[], plantillaId: number): Promise<Plantilla | undefined> {
+  const activa = plantillas.find(x => x.id === plantillaId);
+  if (activa) return activa;
+  const [rows] = await pool.query('SELECT * FROM compras_doc_plantilla WHERE id = ? LIMIT 1', [plantillaId]) as any;
+  return (rows as any[])[0] ? filaAPlantilla((rows as any[])[0]) : undefined;
+}
+
+/** Lo que se escribió en un documento ya generado, para volver a abrirlo en el formulario. */
+export async function datosDeDocumento(negocioId: number, docId: number): Promise<{ plantilla: Plantilla; valores: Record<string, string>; personas: PersonaDoc[] }> {
+  await asegurarTablas();
+  const [rows] = await pool.query('SELECT plantilla_id, datos_json FROM compras_doc_generado WHERE id = ? AND negocio_id = ? LIMIT 1', [docId, negocioId]) as any;
+  const r = (rows as any[])[0]; if (!r) throw new Error('Ese documento no es de este negocio.');
+  const plantilla = await plantillaDelDocumento((await plantillasDelNegocio(negocioId)).plantillas, r.plantilla_id);
+  if (!plantilla) throw new Error('La plantilla de este documento ya no está disponible.');
+  const datos = JSON.parse(r.datos_json) as { valores?: Record<string, string>; personas?: PersonaDoc[] };
+  return { plantilla, valores: datos.valores || {}, personas: datos.personas || [] };
+}
+
+/** Corrige un documento ya generado: queda el mismo documento (no se crea una copia) y su PDF se rehace. */
+export async function editarDocumento(negocioId: number, docId: number, valores: Record<string, string>, personas: PersonaDoc[]): Promise<void> {
+  const { plantilla } = await datosDeDocumento(negocioId, docId);
+  const { limpias, titulo } = prepararDocumento(plantilla, personas);
+  await pool.query('UPDATE compras_doc_generado SET titulo = ?, datos_json = ? WHERE id = ? AND negocio_id = ?',
+    [titulo, JSON.stringify({ valores, personas: limpias }), docId, negocioId]);
+  cachePdf.delete(negocioId + ':' + docId);
+}
+
+// El PDF se guarda en memoria (hasta 40; editar o borrar lo suelta) porque cada miniatura de la pantalla lo pide y armarlo abre un navegador.
 const cachePdf = new Map<string, { pdf: Buffer; nombre: string }>();
 export async function pdfDeDocumento(negocioId: number, docId: number): Promise<{ pdf: Buffer; nombre: string }> {
   const clave = negocioId + ":" + docId;
@@ -208,8 +242,7 @@ export async function pdfDeDocumento(negocioId: number, docId: number): Promise<
   const r = (rows as any[])[0]; if (!r) throw new Error('Ese documento no es de este negocio.');
   const { plantillas, contexto } = await plantillasDelNegocio(negocioId);
   // Una plantilla que se quitó de la lista sigue sirviendo para regenerar los documentos que ya hizo.
-  let p = plantillas.find(x => x.id === r.plantilla_id);
-  if (!p) { const [pr] = await pool.query('SELECT * FROM compras_doc_plantilla WHERE id = ? LIMIT 1', [r.plantilla_id]) as any; if ((pr as any[])[0]) p = filaAPlantilla((pr as any[])[0]); }
+  const p = await plantillaDelDocumento(plantillas, r.plantilla_id);
   if (!p || !contexto) throw new Error('La plantilla de este documento ya no está disponible.');
   const datos = JSON.parse(r.datos_json) as { valores: Record<string, string>; personas: PersonaDoc[] };
   // El navegador que imprime no sale a internet: los logos del banco que usa este documento se incrustan.

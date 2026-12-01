@@ -373,11 +373,90 @@ export async function proyectoDelNegocio(negocioId: number): Promise<{ folio: st
 export async function guiasDelNegocio(negocioId: number): Promise<GuiaDelNegocio[]> {
   const propias = (await guiasPropiasDelNegocio(negocioId)).slice(0, 15);
   // 2 consultas por guía (cupo diario de 1.500 por endpoint): se limita a las 15 más recientes.
-  return Promise.all(propias.map(async g => ({
-    folio: g.folio, fecha: g.fecha, neto: g.neto, total: g.total, anulada: g.anulada, facturada: g.facturada,
-    centroNombre: g.centroNombre, delProyecto: g.delProyecto, esVenta: g.esVenta,
-    ...(await pdfYEstadoDte(52, g.folio).catch(() => ({ pdf: null, xml: null, pdfPideSesion: false, entregadoSii: false, aceptadoSii: false, enviadoReceptor: false, aceptadoReceptor: false }))),
-  })));
+  return Promise.all(propias.map(async g => ({ ...datosDeListado(g), ...(await detalleDte(g.folio)) })));
+}
+
+type GuiaPropia = Awaited<ReturnType<typeof guiasPropiasDelNegocio>>[number];
+const datosDeListado = (g: GuiaPropia) => ({
+  folio: g.folio, fecha: g.fecha, neto: g.neto, total: g.total, anulada: g.anulada, facturada: g.facturada,
+  centroNombre: g.centroNombre, delProyecto: g.delProyecto, esVenta: g.esVenta,
+});
+const detalleDte = (folio: string) => pdfYEstadoDte(52, folio)
+  .catch(() => ({ pdf: null, xml: null, pdfPideSesion: false, entregadoSii: false, aceptadoSii: false, enviadoReceptor: false, aceptadoReceptor: false }));
+
+/** Suma a la lista guardada del negocio lo nuevo o cambiado (la usan la revisión automática y la asignación a mano).
+ *  PDF y estado SII se piden solo para guías nuevas, sin XML, que cambiaron de anulada, o de la última semana que el SII aún no acepta.
+ *  Nunca saca una guía guardada porque esta vez no se reconoció (Obuma puede responder a medias); solo salen las que una persona
+ *  quitó o movió a otro negocio. `cupo` limita las guías consultadas en una pasada; si no alcanza, no se escribe nada. */
+export async function sumarGuiasAlNegocio(negocioId: number, propias: GuiaPropia[], cupo: { quedan: number }): Promise<{ nuevas: string[]; pendiente: boolean }> {
+  await asegurarTablasGuias();
+  const [rows] = await pool.query('SELECT datos_json FROM compras_guia_obuma_lista WHERE negocio_id = ? LIMIT 1', [negocioId]) as any;
+  const guardado: Omit<GuiasGuardadas, 'consultadoAt'> | null = (rows as any[])[0] ? JSON.parse((rows as any[])[0].datos_json) : null;
+  const ajustes = await leerAjustesGuias();
+  const antes = new Map((guardado?.guias ?? []).map(g => [g.folio, g]));
+  const haceUnaSemana = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const lista = propias.slice(0, 15).map(g => {
+    const previa = antes.get(g.folio);
+    const sirve = !!previa?.xml && previa.anulada === g.anulada && (previa.anulada || previa.aceptadoSii || g.fecha < haceUnaSemana);
+    return { g, previa, sirve };
+  });
+  const porConsultar = lista.filter(x => !x.sirve).length;
+  if (porConsultar > cupo.quedan) return { nuevas: [], pendiente: true };
+  cupo.quedan -= porConsultar;
+  const frescas: GuiaDelNegocio[] = [];
+  for (const { g, previa, sirve } of lista) {   // en serie: no se atropella a Obuma
+    if (sirve) { frescas.push({ ...previa!, ...datosDeListado(g) }); continue; }
+    const detalle = await detalleDte(g.folio);
+    // Si esta consulta falló y ya había XML, se conserva lo guardado.
+    frescas.push(previa?.xml && !detalle.xml ? { ...previa, ...datosDeListado(g) } : { ...datosDeListado(g), ...detalle });
+  }
+  const traidas = new Set(frescas.map(g => g.folio));
+  const conservadas = (guardado?.guias ?? []).filter(g => !traidas.has(g.folio) && !fueSacada(ajustes, g.folio, negocioId));
+  const guias = [...frescas, ...conservadas].sort((a, b) => Number(b.folio) - Number(a.folio)).slice(0, 15);
+  if (!guias.length || JSON.stringify(guias) === JSON.stringify(guardado?.guias)) return { nuevas: [], pendiente: false };
+  for (const g of guias) if (g.xml && (!antes.get(g.folio)?.xml || antes.get(g.folio)!.anulada !== g.anulada)) {
+    await guardarXmlGuia(negocioId, g.folio, g.xml).catch(e => console.warn('[guias-obuma] XML no guardado:', String(e).slice(0, 160)));
+  }
+  const proyecto = guardado?.proyecto ?? await proyectoDelNegocio(negocioId);
+  await pool.query('REPLACE INTO compras_guia_obuma_lista (negocio_id, datos_json, consultado_at) VALUES (?,?,?)', [negocioId, JSON.stringify({ guias, proyecto }), ahoraChileSQL()]);
+  return { nuevas: guias.filter(g => !antes.has(g.folio)).map(g => g.folio), pendiente: false };
+}
+
+// ── Correcciones a mano (dueño, 1-dic-2026): «No es de esta» y asignar desde «Guías sin licitación». Mandan sobre el reconocimiento.
+/** negocioId 0 con EXCLUIDA = la guía no corresponde a ninguna licitación (sale de la bandeja). */
+export interface AjusteGuia { folio: string; negocioId: number; tipo: 'ASIGNADA' | 'EXCLUIDA' }
+const fueSacada = (a: AjusteGuia[], folio: string, negocioId: number) => {
+  const asignada = a.find(x => x.folio === folio && x.tipo === 'ASIGNADA');
+  return asignada ? asignada.negocioId !== negocioId : a.some(x => x.folio === folio && x.negocioId === negocioId && x.tipo === 'EXCLUIDA');
+};
+/** La cuenta de Obuma es la de Grupo ICA (cliente 1); la tabla lleva cliente_id para cuando otra empresa tenga la suya. */
+export const CLIENTE_CON_OBUMA = 1;
+
+export async function leerAjustesGuias(): Promise<AjusteGuia[]> {
+  try {
+    const [rows] = await pool.query('SELECT folio, negocio_id, tipo FROM compras_guia_obuma_ajuste WHERE cliente_id = ?', [CLIENTE_CON_OBUMA]) as any;
+    return (rows as any[]).map(r => ({ folio: String(r.folio), negocioId: Number(r.negocio_id), tipo: r.tipo }));
+  } catch (e: any) {
+    if (e?.code === 'ER_NO_SUCH_TABLE') return [];   // nadie ha corregido nada todavía
+    throw e;
+  }
+}
+
+/** Anota la corrección. ASIGNADA deja la guía solo en ese negocio; EXCLUIDA la saca de él (y de su lista guardada). */
+export async function ajustarGuia(folio: string, negocioId: number, tipo: AjusteGuia['tipo'], usuarioId: number): Promise<void> {
+  await asegurarTablasGuias();
+  if (tipo === 'ASIGNADA') await pool.query(`DELETE FROM compras_guia_obuma_ajuste WHERE cliente_id = ? AND folio = ? AND tipo = 'ASIGNADA'`, [CLIENTE_CON_OBUMA, folio]);
+  await pool.query('REPLACE INTO compras_guia_obuma_ajuste (cliente_id, folio, negocio_id, tipo, usuario_id, creado_at) VALUES (?,?,?,?,?,?)',
+    [CLIENTE_CON_OBUMA, folio, negocioId, tipo, usuarioId, ahoraChileSQL()]);
+  // Se saca de las listas guardadas donde ya no corresponde.
+  const ajustes = await leerAjustesGuias();
+  const [rows] = await pool.query(`SELECT negocio_id, datos_json FROM compras_guia_obuma_lista WHERE datos_json LIKE ?`, [`%"folio":${JSON.stringify(folio)}%`]) as any;
+  for (const r of rows as any[]) {
+    if (!fueSacada(ajustes, folio, r.negocio_id)) continue;
+    const datos = JSON.parse(r.datos_json);
+    datos.guias = datos.guias.filter((g: GuiaDelNegocio) => g.folio !== folio);
+    await pool.query('UPDATE compras_guia_obuma_lista SET datos_json = ? WHERE negocio_id = ?', [JSON.stringify(datos), r.negocio_id]);
+  }
 }
 
 /** PDF propio (copia de consulta) de una guía del negocio, desde su XML público. Solo guías que se reconocen como de este negocio. */
@@ -404,6 +483,9 @@ async function asegurarTablasGuias() {
     negocio_id INT NOT NULL PRIMARY KEY, datos_json LONGTEXT NOT NULL, consultado_at DATETIME NOT NULL) DEFAULT CHARSET=utf8mb4`);
   await pool.query(`CREATE TABLE IF NOT EXISTS compras_guia_obuma_xml (
     negocio_id INT NOT NULL, folio VARCHAR(40) NOT NULL, xml MEDIUMTEXT NOT NULL, PRIMARY KEY (negocio_id, folio)) DEFAULT CHARSET=utf8mb4`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS compras_guia_obuma_ajuste (
+    cliente_id INT NOT NULL, folio VARCHAR(40) NOT NULL, negocio_id INT NOT NULL, tipo VARCHAR(10) NOT NULL, usuario_id INT NULL,
+    creado_at DATETIME NOT NULL, PRIMARY KEY (cliente_id, folio, negocio_id)) DEFAULT CHARSET=utf8mb4`);
   tablasGuiasListas = true;
 }
 
@@ -433,6 +515,7 @@ export async function guiasGuardadasDelNegocio(negocioId: number, actualizar = f
     return r ? conFechaEmision(negocioId, { ...JSON.parse(r.datos_json), consultadoAt: r.consultado }) : null;
   }
   // Si Obuma falla, esto lanza y NO se guarda nada: una lista incompleta quedaría pegada.
+  olvidarCacheGuias();   // quien aprieta el botón suele venir de hacer la guía en Obuma: sin la copia de 5 min
   const guias = await guiasDelNegocio(negocioId);
   const datos = { guias, proyecto: await proyectoDelNegocio(negocioId) };
   await Promise.all(guias.filter(g => g.xml).map(g => guardarXmlGuia(negocioId, g.folio, g.xml)
@@ -451,7 +534,7 @@ async function conFechaEmision(negocioId: number, g: GuiasGuardadas): Promise<Gu
 }
 
 /** Guías 52 recientes que se reconocen como de este negocio (sin consultar PDF ni estado). */
-async function guiasPropiasDelNegocio(negocioId: number) {
+export async function guiasPropiasDelNegocio(negocioId: number) {
   const codigo = await licitacionDelNegocio(negocioId);
   if (!codigo) return [];
   const { ordenesDeLicitacion } = await import('@/app/lib/ordenes-compra');   // dinámico: evita ciclos de importación
@@ -480,7 +563,9 @@ async function guiasPropiasDelNegocio(negocioId: number) {
   const idPorOc = cc ? null : await centroDeSusOc(codigo);
   const ccPorOc = idPorOc ? centros.find(x => x.id === idPorOc) : undefined;
   const marcasProyecto = new Set([...marcasCc, ...[ccPorOc?.codigo, ccPorOc?.id, ccPorOc?.nombre].filter((x): x is string => !!x && x !== '0')]);
-  return guias.filter(esDelNegocio).map(g => {
+  const ajustes = await leerAjustesGuias();
+  const asignadaAqui = new Set(ajustes.filter(a => a.tipo === 'ASIGNADA' && a.negocioId === negocioId).map(a => a.folio));
+  return guias.filter(g => asignadaAqui.has(g.folio) || (esDelNegocio(g) && !fueSacada(ajustes, g.folio, negocioId))).map(g => {
     const marca = g.centroCosto.trim();
     const c = marca && marca !== '0' ? centros.find(x => [x.id, x.codigo, x.nombre].includes(marca)) : undefined;
     return {
@@ -488,7 +573,7 @@ async function guiasPropiasDelNegocio(negocioId: number) {
       esVenta: g.neto > 0 && ['', '0', '1'].includes(g.tipoTraslado),
     };
   // Fuera del centro del proyecto y sin ser venta = no es de esta licitación aunque traiga su referencia (1918, de Mañihuales).
-  }).filter(g => g.delProyecto || g.esVenta);
+  }).filter(g => g.delProyecto || g.esVenta || asignadaAqui.has(g.folio));
 }
 
 // La cuenta de Obuma de Grupo ICA es la de Inversiones Claro; sus guías se ofrecen en los negocios de Inversiones Claro y, desde el 30-nov-2026 (dueño), también de Comercial MP: ya se emiten ahí (negocio 256, guía 1923).

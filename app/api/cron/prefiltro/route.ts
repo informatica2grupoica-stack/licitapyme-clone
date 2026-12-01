@@ -5,13 +5,13 @@
 // un lote acotado, dentro del presupuesto de tiempo. Resumible: lo que no alcance queda para
 // la próxima corrida. NO descarga documentos (eso exige IP chilena → notebook).
 //
-// Corre en Vercel sin problema (el prefiltro usa Kimi, no necesita IP chilena). Usa el
+// Corre en Vercel sin problema (el prefiltro usa DeepSeek, no necesita IP chilena). Usa el
 // caché de metadata que ya dejó el intake (prefiltro.ts lee leerCache internamente).
 //
 // Protección: x-vercel-cron:1  ·  Authorization: Bearer <CRON_SECRET>  ·  ?secret=  ·  x-cron-secret.
 //
 // GET  → cuántas quedan por prefiltrar.
-// POST → procesa el siguiente lote. Body/query: { lote?: number }  (default 45)
+// POST → procesa el siguiente lote. Body/query: { lote?: number }  (máximo 15)
 
 import { igualSecreto } from '@/app/lib/cron-secret';
 import { NextRequest, NextResponse } from 'next/server';
@@ -22,7 +22,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const LOTE_DEFAULT   = 45;      // códigos por corrida (Kimi en tandas de 15 → ~3 llamadas)
+const LOTE_MAXIMO    = 15;      // una tanda de IA por lote: aun con el respaldo lento la ruta responde antes de los 300 s del scheduler
 const PRESUPUESTO_MS = 52_000;  // margen bajo maxDuration=60
 
 function autorizado(req: NextRequest): boolean {
@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
   if (!autorizado(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
 
   const body = await req.json().catch(() => ({}));
-  const lote = Math.min(Number(body.lote ?? req.nextUrl.searchParams.get('lote')) || LOTE_DEFAULT, 90);
+  const lote = Math.min(Number(body.lote ?? req.nextUrl.searchParams.get('lote')) || LOTE_MAXIMO, LOTE_MAXIMO);
 
   const t0 = Date.now();
   const stats = { procesadas: 0, pasa: 0, revision: 0, excluido: 0, fallback: 0, errores: 0, tandas: 0 };

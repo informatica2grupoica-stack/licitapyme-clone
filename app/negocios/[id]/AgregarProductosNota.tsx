@@ -76,12 +76,13 @@ export function AgregarProductosNota({ url, enNota, netoNota, onAgregar }: {
 
       {saldo && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4" aria-live="polite">
-          {([['Orden de compra (neto)', saldo.totalOc, ''], ['Ya en notas de Obuma', saldo.enNotas, ''], ['Esta nota', netoNota, ''],
-            [queda < 0 ? 'Te pasas por' : 'Quedaría sin anotar', Math.abs(queda), queda < 0 ? 'text-urgente' : queda === 0 ? 'text-exito' : 'text-alerta']] as const).map(([rotulo, valor, tono]) => (
+          {([['Ganado (orden de compra, neto)', saldo.totalOc, ''], ['Ya en notas de Obuma', saldo.enNotas, ''], ['Esta nota', netoNota, ''],
+            [queda < 0 ? 'Te pasas por' : queda === 0 ? 'Cuadra justo, falta' : 'Faltaría para lo ganado', Math.abs(queda), queda < 0 ? 'text-urgente' : queda === 0 ? 'text-exito' : 'text-alerta']] as const).map(([rotulo, valor, tono]) => (
             <div key={rotulo}><dt className={`text-[11px] ${SUAVE}`}>{rotulo}</dt><dd className={`font-semibold tabular-nums ${tono || 'text-tinta dark:text-slate-100'}`}>{clp(valor)}</dd></div>
           ))}
         </dl>
       )}
+      {saldo && <p className={`text-xs ${queda < 0 ? 'text-urgente' : SUAVE}`}>{queda < 0 ? 'No se puede guardar: esta nota se pasa de lo ganado.' : 'Todas las notas de la licitación deben sumar justo lo ganado. Una entrega parcial puede quedar por debajo; la última lo completa.'}</p>}
       {fuentes?.avisos?.map(a => <p key={a} className="text-xs text-alerta">{a}</p>)}
       {error && <p className="text-xs text-urgente">{error}</p>}
 

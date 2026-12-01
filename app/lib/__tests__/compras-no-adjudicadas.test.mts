@@ -115,3 +115,16 @@ test('sin aviso: adjudicación global con varios productos bajo una línea (caso
   assert.equal(decidirNoAdjudicadas([prod(1, 1), prod(2, 2), prod(3, 3), prod(4, 4)], [nuestra(1), nuestra(2), ajena(3), nuestra(4)], true).revisarAMano, null);
   assert.equal(decidirNoAdjudicadas([prod(1, 1), prod(2, 2)], [nuestra(1), nuestra(2)], false).revisarAMano, null);
 });
+
+test('caso real 296: el acta solo trae la línea ganada y la venta descartó la 2 → sus productos salen', () => {
+  const venta = { modo: 'acta', ganadas: [1], excluir: [2] };
+  const d = decidirNoAdjudicadas([prod(1, 1, 'COTIZANDO'), prod(2, 2), prod(3, 2, 'COMPRADO')], [nuestra(1)], true, venta);
+  assert.deepEqual(d.marcar, [2]);
+  assert.deepEqual(d.conflictos.map(c => c.productoId), [3]);
+});
+
+test('decisión de la venta: restaura lo ganado, y sin descartes o sin productos ganados no toca nada', () => {
+  assert.deepEqual(decidirNoAdjudicadas([prod(1, 1, 'NO_ADJUDICADA')], [nuestra(1)], true, { modo: 'manual', ganadas: [1], excluir: [2] }).restaurar, [1]);
+  assert.deepEqual(decidirNoAdjudicadas([prod(1, 1), prod(2, 2)], [nuestra(1)], true, { modo: 'completo', ganadas: [1, 2], excluir: [] }).marcar, []);
+  assert.deepEqual(decidirNoAdjudicadas([prod(2, 2)], [nuestra(1)], true, { modo: 'acta', ganadas: [1], excluir: [2] }).marcar, []);
+});

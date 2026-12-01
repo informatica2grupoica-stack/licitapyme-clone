@@ -24,6 +24,21 @@ export async function notasVigentesDeObuma(negocioId: number) {
     .sort((a, b) => b.fecha.localeCompare(a.fecha) || Number(b.folio) - Number(a.folio));
 }
 
+/**
+ * Regla del dueño: las notas de venta de una licitación (una o varias entregas) deben sumar JUSTO lo ganado.
+ * Lo ganado = órdenes de compra NUESTRAS de la licitación, sin las canceladas (estado 9 en Mercado Público). null = no hay OC con la que comparar.
+ */
+export async function saldoDeNota(negocioId: number): Promise<SaldoOc | null> {
+  const { codigo } = await contexto(negocioId);
+  if (!codigo) return null;
+  const { ordenesDeLicitacion } = await import('@/app/lib/ordenes-compra');   // dinámico: evita ciclos de importación
+  const ocs = (await ordenesDeLicitacion(codigo, null, await clienteDeNegocio(negocioId))).filter(o => o.esNuestra && o.codigoEstado !== 9 && o.totalNeto);
+  const totalOc = Math.round(ocs.reduce((s, o) => s + (o.totalNeto ?? 0), 0));
+  if (!(totalOc > 0)) return null;
+  const enNotas = (await notasVigentesDeObuma(negocioId)).reduce((s, n) => s + n.neto, 0);
+  return { totalOc, enNotas, falta: totalOc - enNotas, ordenes: ocs.map(o => o.codigo) };
+}
+
 export async function fuentesDeNota(negocioId: number): Promise<FuentesNota> {
   const { codigo, centroCostoId } = await contexto(negocioId);
   if (!codigo || !centroCostoId) return { productos: [], saldo: null, avisos: ['No encontré el centro de costo de esta licitación en Obuma: busca los productos en el catálogo.'] };
@@ -46,17 +61,10 @@ export async function fuentesDeNota(negocioId: number): Promise<FuentesNota> {
   try { precios = new Map((await catalogoVentaObuma()).map(p => [p.sku, p.precio])); }
   catch { avisos.push('No pude leer el catálogo de Obuma: los productos de compras salen sin precio.'); }
 
-  // Saldo contra las órdenes de compra NUESTRAS de la licitación (sin las canceladas: estado 9 en Mercado Público).
-  const { ordenesDeLicitacion } = await import('@/app/lib/ordenes-compra');   // dinámico: evita ciclos de importación
-  const ocs = (await ordenesDeLicitacion(codigo, null, await clienteDeNegocio(negocioId)).catch(() => [])).filter(o => o.esNuestra && o.codigoEstado !== 9 && o.totalNeto);
-  const totalOc = Math.round(ocs.reduce((s, o) => s + (o.totalNeto ?? 0), 0));
-  const enNotas = notas.reduce((s, n) => s + n.neto, 0);
+  const saldo = await saldoDeNota(negocioId).catch(() => null);
+  if (!saldo) avisos.push('No encontré la orden de compra de esta licitación: no puedo comparar con lo ganado.');
 
-  return {
-    productos: combinarProductos(deNotas, deCompras, sku => precios.get(sku) ?? 0),
-    saldo: totalOc > 0 ? { totalOc, enNotas, falta: totalOc - enNotas, ordenes: ocs.map(o => o.codigo) } : null,
-    avisos,
-  };
+  return { productos: combinarProductos(deNotas, deCompras, sku => precios.get(sku) ?? 0), saldo, avisos };
 }
 
 const plano = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();

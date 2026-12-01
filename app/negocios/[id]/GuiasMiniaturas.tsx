@@ -7,6 +7,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 import { MiniaturaDoc } from './MiniaturaDoc';
 import { Boton } from '@/app/components/ui/kit/Boton';
+import { useConfirm } from '@/app/components/ui/confirm';
+import { useToast } from '@/app/components/ui/toast';
 
 interface Guia { folio: string; fecha: string; neto: number; anulada: boolean; xml: string | null; pdf: string | null; centroNombre: string | null; delProyecto: boolean; esVenta: boolean }
 interface Datos { guias: Guia[]; proyecto: { folio: string | null; centro: string | null }; consultadoAt: string }
@@ -19,7 +21,7 @@ const clp = (n: number) => '$' + Math.round(n).toLocaleString('es-CL');
 const fechaCorta = (f: string) => f.split('-').reverse().join('-');
 
 // El PDF es la copia de consulta armada desde el XML (sin timbre del SII): se pide solo cuando la tarjeta se ve.
-function MiniaturaGuia({ url, guia, enEntrega }: { url: string; guia: Guia; enEntrega: boolean }) {
+function MiniaturaGuia({ url, guia, enEntrega, onSacar }: { url: string; guia: Guia; enEntrega: boolean; onSacar?: () => void }) {
   const clave = `${url}:${guia.folio}`;
   const [src, setSrc] = useState<string | null>(BLOBS.get(clave) ?? null);
   const [visible, setVisible] = useState(false);
@@ -48,6 +50,7 @@ function MiniaturaGuia({ url, guia, enEntrega }: { url: string; guia: Guia; enEn
       </p>
       {!guia.esVenta && <p className="text-[10.5px] font-semibold leading-snug text-zinc-500">No se enlaza: $0 o traslado que no es venta</p>}
       {enEntrega && <p className="text-[10.5px] font-semibold text-teal-800">En la entrega</p>}
+      {onSacar && <button onClick={onSacar} className="text-[10.5px] leading-snug text-tinta-2 underline hover:text-rose-700 dark:text-slate-400">No es de esta</button>}
     </div>
   );
 }
@@ -79,6 +82,23 @@ export function GuiasMiniaturas({ negocioId, actuales, puedeOperar, guardando, o
     finally { setActualizando(false); }
   }, [url, negocioId]);
   useEffect(() => { cargar(false); }, [cargar]);
+
+  const confirmar = useConfirm();
+  const toast = useToast();
+  const sacar = async (folio: string, enEntrega: boolean) => {
+    const ok = await confirmar({
+      titulo: `¿La guía ${folio} no es de esta licitación?`,
+      mensaje: `Sale de este negocio y queda en «Guías sin licitación». En Obuma no cambia nada. Deja de contar en el control de guías repetidas de este negocio.${enEntrega ? ' Su número sigue anotado en la entrega: corrígelo ahí.' : ''}`,
+      confirmarLabel: 'Sacar de aquí', peligro: true,
+    });
+    if (!ok) return;
+    try {
+      const r = await fetch(`${url}?folio=${encodeURIComponent(folio)}`, { method: 'DELETE' });
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo sacar.');
+      await cargar(false);
+    } catch (e) { toast.error('No se pudo sacar la guía', e instanceof Error ? e.message : ''); }
+  };
 
   if (noAplica) return null;
   // Lo ya anotado (a mano o leído del escaneo) se conserva: solo se agregan los folios vigentes de Obuma que falten.
@@ -121,7 +141,7 @@ export function GuiasMiniaturas({ negocioId, actuales, puedeOperar, guardando, o
       )}
       {error && <p className="text-[12px] text-zinc-500">No se pudieron consultar las guías en Obuma. <button onClick={() => cargar(!!datos || sinExtraer)} className="font-semibold text-teal-700 hover:underline">Reintentar</button></p>}
       {datos && guias.length === 0 && <p className="text-[12px] text-zinc-500">No se encontraron guías de esta licitación entre las más recientes de Obuma. Puedes subir la guía firmada más abajo.</p>}
-      {guias.length > 0 && <div className="flex gap-3 overflow-x-auto pb-1">{guias.map(g => <MiniaturaGuia key={g.folio} url={url} guia={g} enEntrega={anotados.includes(g.folio)} />)}</div>}
+      {guias.length > 0 && <div className="flex gap-3 overflow-x-auto pb-1">{guias.map(g => <MiniaturaGuia key={g.folio} url={url} guia={g} enEntrega={anotados.includes(g.folio)} onSacar={puedeOperar ? () => sacar(g.folio, anotados.includes(g.folio)) : undefined} />)}</div>}
     </div>
   );
 }

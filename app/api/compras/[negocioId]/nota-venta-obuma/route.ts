@@ -2,7 +2,7 @@
 // Notas de venta que el equipo ya hizo en Obuma para este negocio (se reconocen por el centro de costo de la licitación) y sus etiquetas de despacho.
 // En Obuma es SOLO LECTURA. Solo negocios de empresas con Obuma (Inversiones Claro y Comercial MP).
 // GET                        → lista de notas del negocio.
-// GET ?notaId=…&documento=1  → PDF de consulta de la nota (para verla en miniatura).
+// GET ?notaId=…&documento=1  → PDF ORIGINAL de Obuma (para verlo en miniatura).
 // GET ?notaId=…&armado=1     → ítems de la nota, destinatario propuesto y bultos guardados.
 // POST {notaId, armado, opciones, descargar} → PDF de etiquetas con ese armado. No guarda nada.
 // PUT  {notaId, armado}      → guarda el armado en LICITANK (puede estar incompleto).
@@ -13,12 +13,11 @@ import pool from '@/app/lib/db';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarCompras, puedeVerCompras } from '@/app/api/compras/[negocioId]/route';
 import { negocioEsDeClaro } from '@/app/lib/compras-guia-despacho-obuma';
-import { buscarCentroCostoPorLicitacion, listarNotasVentaObuma, notaVentaObumaPorId } from '@/app/lib/obuma';
+import { buscarCentroCostoPorLicitacion, listarNotasVentaObuma, notaVentaObumaPorId, pdfOriginalNotaVentaObuma } from '@/app/lib/obuma';
 import { armadoCalza, leerArmado, leerOpcionesEtiqueta, revisarArmado } from '@/app/lib/compras-etiqueta-core';
 import { generarPdfEtiquetas } from '@/app/lib/compras-etiqueta-pdf';
 import { destinatarioSugerido, guardarArmado, leerArmadoGuardado } from '@/app/lib/compras-nota-armado';
 import { emisorDeNegocio } from '@/app/lib/compras-nota-venta';
-import { generarPdfNotaVenta } from '@/app/lib/compras-nota-venta-pdf';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -80,6 +79,8 @@ export async function GET(request: NextRequest, { params }: Params) {
     const n = await notaDelNegocio(a.id, notaId);
     if ('error' in n) return n.error;
 
+    if (sp.get('documento') === '1') return pdfRespuesta(await pdfOriginalNotaVentaObuma(n.fila.id), `nota-de-venta-${n.nota.folio}`);
+
     if (sp.get('armado') === '1') {
       const [guardado, sugerido] = await Promise.all([leerArmadoGuardado(a.id, notaId), destinatarioSugerido(a.id, n.codigo, n.nota)]);
       const calza = !guardado || armadoCalza(n.lineas, guardado.armado.bultos);
@@ -90,14 +91,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       });
     }
 
-    if (sp.get('documento') !== '1') return NextResponse.json({ error: 'Falta indicar qué ver de la nota.' }, { status: 400 });
-    const { emisor, logo } = await emisorDeNegocio(a.id);
-    return pdfRespuesta(await generarPdfNotaVenta({
-      titulo: `Nota de venta N° ${n.nota.folio}`, aviso: 'Copia de consulta armada en LICITANK con los datos de Obuma. No es un documento tributario.',
-      // La fecha sale de la lista (aaaa-mm-dd); el detalle de Obuma la trae en otro formato.
-      fecha: n.fila.fecha.split('-').reverse().join('-'), licitacion: n.codigo, cliente: n.nota.cliente, direccionDespacho: n.nota.cliente.direccion,
-      observacion: n.nota.observacion, lineas: n.nota.lineas, neto: n.nota.neto, iva: n.nota.total - n.nota.neto, total: n.nota.total,
-    }, emisor, await logo()), `nota-de-venta-${n.nota.folio}`);
+    return NextResponse.json({ error: 'Falta indicar qué ver de la nota.' }, { status: 400 });
   } catch (error) {
     console.error('[compras/nota-venta-obuma][GET]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudieron cargar las notas de venta de Obuma.') }, { status: 500 });

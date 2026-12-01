@@ -9,7 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import {
-  armarGuiaDesdeOcObuma, armarDocumentoGuia, crearGuiaDespachoObuma, datosSugeridosGuia, guiasGuardadasDelNegocio, negocioEsDeClaro, pdfGuiaDelNegocio, ocsParaGuia, revisarDuplicados, type DatosGuia,
+  armarGuiaDesdeOcObuma, armarDocumentoGuia, crearGuiaDespachoObuma, datosSugeridosGuia, guiasGuardadasDelNegocio, negocioEsDeClaro, pdfGuiaDelNegocio, ocsParaGuia, revisarDuplicados, ajustarGuia, type DatosGuia,
 } from '@/app/lib/compras-guia-despacho-obuma';
 
 export const runtime = 'nodejs';
@@ -52,6 +52,23 @@ export async function GET(request: NextRequest, { params }: Params) {
   } catch (error) {
     console.error('[compras/guia-despacho-obuma][GET]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudieron cargar las órdenes de compra.') }, { status: 500 });
+  }
+}
+
+/** «No es de esta»: DELETE ?folio= saca la guía de este negocio (no toca nada en Obuma); pasa a «Guías sin licitación». */
+export async function DELETE(request: NextRequest, { params }: Params) {
+  try {
+    const a = await acceso(request, (await params).negocioId);
+    if ('error' in a) return a.error;
+    const folio = String(request.nextUrl.searchParams.get('folio') || '').trim();
+    if (!/^\d{1,20}$/.test(folio)) return NextResponse.json({ error: 'Falta el folio de la guía.' }, { status: 400 });
+    if (!(await guiasGuardadasDelNegocio(a.id))?.guias.some(g => g.folio === folio)) return NextResponse.json({ error: 'Esa guía no está en este negocio.' }, { status: 404 });
+    await ajustarGuia(folio, a.id, 'EXCLUIDA', a.userId);
+    console.warn(`[compras/guia-despacho-obuma] guía ${folio} sacada del negocio=${a.id} por usuario=${a.userId}`);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('[compras/guia-despacho-obuma][DELETE]', String(error));
+    return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo sacar la guía.') }, { status: 500 });
   }
 }
 

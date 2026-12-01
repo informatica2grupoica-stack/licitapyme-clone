@@ -722,6 +722,17 @@ export async function centrosDeCostoCompleto(forzar = false): Promise<ObumaCentr
   return datos;
 }
 
+/** Proyectos para cruzar por código de licitación, 5 min en memoria: la revisión automática de guías recorre ~100 negocios
+ *  seguidos y sin esto pediría la lista completa una vez por cada uno (límite de 1.500 llamadas al día). Un fallo no se guarda. */
+let cacheProyectosCruce: { en: number; datos: Promise<ObumaProyectoExt[]> } | null = null;
+export function proyectosParaCruce(): Promise<ObumaProyectoExt[]> {
+  if (cacheProyectosCruce && Date.now() - cacheProyectosCruce.en < CACHE_CENTROS_COSTO_MS) return cacheProyectosCruce.datos;
+  const datos = proyectosExtCompleto().then(r => r.datos);
+  cacheProyectosCruce = { en: Date.now(), datos };
+  datos.catch(() => { cacheProyectosCruce = null; });
+  return datos;
+}
+
 export async function buscarCentroCostoPorLicitacion(licitacionCodigo: string): Promise<{ id: string; nombre: string; relProyectoId: string | null } | null> {
   const todos = await centrosDeCostoCompleto();
   let activos = todos.filter(c => c.activo && c.nombre.includes(licitacionCodigo));
@@ -731,8 +742,8 @@ export async function buscarCentroCostoPorLicitacion(licitacionCodigo: string): 
     // Proyecto). El vínculo real es Proyecto (Referencia) → `rel_proyecto_id` de sus centros de costo.
     const esc = licitacionCodigo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`(?<![0-9-])${esc}(?![0-9A-Za-z-])`, 'i');
-    const { datos } = await proyectosExtCompleto().catch(() => ({ datos: [] as ObumaProyectoExt[] }));
-    const ids = new Set(datos.filter(p => re.test(p.proyecto_referencia || '') || re.test(p.proyecto_nombre || '')).map(p => p.proyecto_id));
+    const datos = await proyectosParaCruce().catch(() => [] as ObumaProyectoExt[]);
+    const ids =new Set(datos.filter(p => re.test(p.proyecto_referencia || '') || re.test(p.proyecto_nombre || '')).map(p => p.proyecto_id));
     activos = todos.filter(c => c.activo && c.relProyectoId && ids.has(c.relProyectoId));
   }
   if (activos.length === 0) return null;
@@ -747,7 +758,7 @@ export async function buscarCentroCostoPorLicitacion(licitacionCodigo: string): 
  *  Primero por el proyecto del centro de costo (`rel_proyecto_id`); si no hay, por el código en la Referencia/nombre del proyecto.
  *  `null` si el proyecto todavía no existe en Obuma. */
 export async function folioProyectoPorLicitacion(licitacionCodigo: string, relProyectoId?: string | null): Promise<string | null> {
-  const { datos } = await proyectosExtCompleto().catch(() => ({ datos: [] as ObumaProyectoExt[] }));
+  const datos = await proyectosParaCruce().catch(() => [] as ObumaProyectoExt[]);
   let p = relProyectoId ? datos.find(x => x.proyecto_id === relProyectoId) : undefined;
   if (!p) {
     const esc = licitacionCodigo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -1478,7 +1489,7 @@ let cacheNotasVenta: { en: number; datos: ObumaNotaVentaFila[] } | null = null;
 /** Todas las notas de venta de Obuma (más nuevas primero), cacheadas 5 min: el listado no filtra por centro de costo. Una llamada por cada 1.000 notas. */
 export async function listarNotasVentaObuma(forzar = false): Promise<ObumaNotaVentaFila[]> {
   if (!forzar && cacheNotasVenta && Date.now() - cacheNotasVenta.en < 5 * 60_000) return cacheNotasVenta.datos;
-  if (forzar) detallesNotaVenta.clear();
+  if (forzar) { detallesNotaVenta.clear(); pdfsNotaVenta.clear(); }
   const datos: ObumaNotaVentaFila[] = [];
   for (let page = 1; page <= 6; page++) {
     const r = await llamar<ObumaListado<any>>(BASE_V1, '/ventas.list.json', { tipo_dcto: 4, limit: 1000, page });
@@ -1501,6 +1512,34 @@ export interface ObumaNotaVentaDetalle {
   lineas: { sku: string; nombre: string; cantidad: number; precio: number; subtotal: number }[];
   referencias: { tipo: string; folio: string; razon: string }[];
 }
+// PDF ORIGINAL de una nota de venta, el mismo de «Ver PDF» en Obuma (probado con la 990). La operación entrega enlaces que se abren sin
+// sesión, así que el archivo se baja aquí y nunca se manda el enlace al navegador. Se recuerda 15 minutos por el tope diario («Actualizar» lo borra).
+const pdfsNotaVenta = new Map<string, { en: number; pedido: Promise<Uint8Array> }>();
+export function pdfOriginalNotaVentaObuma(id: string): Promise<Uint8Array> {
+  const previo = pdfsNotaVenta.get(id);
+  if (previo && Date.now() - previo.en < 15 * 60_000) return previo.pedido;
+  const pedido = bajarPdfNotaVenta(id);
+  if (pdfsNotaVenta.size > 60) pdfsNotaVenta.clear();
+  pdfsNotaVenta.set(id, { en: Date.now(), pedido });
+  pedido.catch(() => { pdfsNotaVenta.delete(id); });
+  return pedido;
+}
+async function bajarPdfNotaVenta(id: string): Promise<Uint8Array> {
+  if (!/^\d{1,12}$/.test(id)) throw new Error('Nota de venta inválida.');
+  const r = await llamar<{ result?: { result_dte?: { dte_tipo?: string; dte_id_obuma?: string; dte_pdf?: string; dte_pdf_url?: string }[] } }>(BASE_V1, '/ventasConsultaDte.listPdfXml2.json', { id_dcto: id });
+  const d = r.result?.result_dte?.find(x => String(x.dte_id_obuma) === id && String(x.dte_tipo) === '4');
+  for (const enlace of [d?.dte_pdf, d?.dte_pdf_url]) {
+    if (!enlace) continue;
+    const u = new URL(enlace);
+    if (u.protocol !== 'https:' || !/(^|\.)obuma\.cl$/.test(u.hostname)) continue;   // solo servidores de Obuma
+    const res = await fetch(u, { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) continue;
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > 4 && bytes.length < 15_000_000 && String.fromCharCode(...bytes.subarray(0, 4)) === '%PDF') return bytes;
+  }
+  throw new Error('Obuma no entregó el PDF de esta nota.');
+}
+
 // Cada miniatura pide el detalle de su nota y Obuma tiene tope diario por método: se recuerda 5 minutos («Actualizar» lo borra).
 const detallesNotaVenta = new Map<string, { en: number; pedido: Promise<ObumaNotaVentaDetalle | null> }>();
 /** Una nota con sus líneas (ventas.listOne). null si Obuma no la devuelve o no es una nota de venta. */

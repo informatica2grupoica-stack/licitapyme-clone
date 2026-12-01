@@ -9,7 +9,6 @@ import { useConfirm } from '@/app/components/ui/confirm';
 import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Vacio } from '@/app/components/ui/kit/Estructura';
-import { MiniaturaDoc } from './MiniaturaDoc';
 import { AgregarProductosNota } from './AgregarProductosNota';
 import { IconLoader2 as Loader2, IconFileInvoice as IconoNota, IconX as Quitar } from '@tabler/icons-react';
 import { totalesNota } from '@/app/lib/compras-nota-venta-core';
@@ -120,11 +119,9 @@ export function NotaVentaCard({ negocioId, puedeOperar }: { negocioId: number; p
       {notas && notas.length > 0 && (
         <ul className="divide-y divide-linea dark:divide-slate-800">
           {notas.map(n => (
-            <li key={n.id} className="flex items-center gap-4 py-2">
-              {/* actualizadaAt en la dirección: al guardar cambios la miniatura se vuelve a pedir. */}
-              <MiniaturaDoc src={`${url}?pdf=${n.id}&v=${encodeURIComponent(n.actualizadaAt)}`} ancho={96} titulo={n.obumaFolio ? `Nota ${n.obumaFolio}` : PUNTO[n.estado].texto}
-                onAbrir={() => window.open(`${url}?pdf=${n.id}`, '_blank', 'noopener')} />
-              <button type="button" onClick={() => setEdit(n)} className="flex min-w-0 flex-1 items-center justify-between gap-3 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04] rounded-lg px-2 -mx-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
+            <li key={n.id}>
+              {/* Sin vista de documento: el de la nota de venta es el de Obuma y un borrador aún no existe allá. */}
+              <button type="button" onClick={() => setEdit(n)} className="flex w-full items-center justify-between gap-3 py-2.5 text-left hover:bg-slate-50 dark:hover:bg-white/[0.04] rounded-lg px-2 -mx-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-tinta dark:text-slate-100 truncate">{n.clienteRazonSocial || 'Cliente sin completar'}</span>
                   <span className={`block text-xs ${SUAVE}`}>{n.lineas.length} línea(s) · {n.bultos} bulto(s){n.obumaFolio ? ` · folio ${n.obumaFolio}` : ''}</span>
@@ -181,7 +178,7 @@ export function NotaVentaCard({ negocioId, puedeOperar }: { negocioId: number; p
                           {editable ? <input type="number" min={0} step="any" value={l.cantidad} onChange={e => cambiarLinea(i, { cantidad: Number(e.target.value) })} className={`${ENTRADA} h-8 w-20 text-right tabular-nums border-linea dark:border-slate-700`} aria-label={`Cantidad de ${l.nombre}`} /> : <span className="tabular-nums">{l.cantidad}</span>}
                         </td>
                         <td className="pr-2 text-right tabular-nums">
-                          {editable ? <input type="number" min={0} step={1} value={l.precioNeto || ''} placeholder="falta" onChange={e => cambiarLinea(i, { precioNeto: Math.max(0, Math.round(Number(e.target.value)) || 0) })} className={`${ENTRADA} !h-8 !w-28 text-right tabular-nums ${l.precioNeto > 0 ? 'border-linea dark:border-slate-700' : 'border-amber-400'}`} aria-label={`Precio neto de ${l.nombre}`} />
+                          {editable ? <input type="number" min={0} step="0.01" value={l.precioNeto || ''} placeholder="falta" onChange={e => cambiarLinea(i, { precioNeto: Math.max(0, Number(e.target.value) || 0) })} className={`${ENTRADA} !h-8 !w-28 text-right tabular-nums ${l.precioNeto > 0 ? 'border-linea dark:border-slate-700' : 'border-amber-400'}`} aria-label={`Precio neto de ${l.nombre}`} />
                             : l.precioNeto > 0 ? clp(l.precioNeto) : <span className="text-urgente">falta</span>}
                         </td>
                         <td className="text-right tabular-nums">{clp(Math.round(l.cantidad * l.precioNeto))}</td>

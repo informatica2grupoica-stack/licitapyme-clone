@@ -5,7 +5,6 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { clienteDeNegocio } from '@/app/lib/tenant';
 import { fetchSeguro } from '@/app/lib/url-segura';
-import type { EmisorNota } from '@/app/lib/compras-nota-venta-pdf';
 import { IVA, lineasDesdeProductos, totalesNota, faltantesNota, type LineaNota, type DatosNota } from '@/app/lib/compras-nota-venta-core';
 
 export type EstadoNota = 'BORRADOR' | 'EMITIDA' | 'ANULADA';
@@ -70,7 +69,7 @@ async function clienteSugerido(negocioId: number): Promise<Pick<DatosNota, 'clie
 
 async function lineasDe(notaId: number): Promise<LineaNota[]> {
   const [rows] = await pool.query('SELECT producto_id, sku, nombre, cantidad, precio_neto FROM compras_nota_venta_linea WHERE nota_id = ? ORDER BY orden, id', [notaId]) as any;
-  return (rows as any[]).map(r => ({ productoId: r.producto_id == null ? null : Number(r.producto_id), sku: String(r.sku || ''), nombre: String(r.nombre), cantidad: Number(r.cantidad), precioNeto: Math.round(Number(r.precio_neto)) }));
+  return (rows as any[]).map(r => ({ productoId: r.producto_id == null ? null : Number(r.producto_id), sku: String(r.sku || ''), nombre: String(r.nombre), cantidad: Number(r.cantidad), precioNeto: Number(r.precio_neto) }));
 }
 
 function armar(r: any, lineas: LineaNota[]): NotaVenta {
@@ -149,8 +148,8 @@ export async function eliminarBorrador(negocioId: number, notaId: number): Promi
   await pool.query('DELETE FROM compras_nota_venta WHERE id = ? AND negocio_id = ?', [notaId, negocioId]);
 }
 
-/** Empresa que emite en este negocio (datos y logo), para los PDF de notas de venta y etiquetas. El logo solo se usa si es PNG o JPG. */
-export async function emisorDeNegocio(negocioId: number): Promise<{ emisor: EmisorNota; logo: () => Promise<{ bytes: Uint8Array; tipo: 'png' | 'jpg' } | null> }> {
+/** Empresa del negocio (datos y logo), para el remitente de las etiquetas de despacho. El logo solo se usa si es PNG o JPG. */
+export async function emisorDeNegocio(negocioId: number): Promise<{ emisor: { razonSocial: string; rut: string; giro: string; direccion: string }; logo: () => Promise<{ bytes: Uint8Array; tipo: 'png' | 'jpg' } | null> }> {
   const [rows] = await pool.query(
     `SELECT e.razon_social, e.rut, e.giro, e.direccion, e.logo_url FROM negocios n LEFT JOIN empresas e ON e.id = n.empresa_id WHERE n.id = ? LIMIT 1`, [negocioId]) as any;
   const f = (rows as any[])[0] ?? {};

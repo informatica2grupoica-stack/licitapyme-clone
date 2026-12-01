@@ -195,6 +195,9 @@ async function jobOrdenesCompra() { await loop('órdenes de compra', '/api/cron/
 async function jobEspejoObuma() { await loop('espejo Obuma', '/api/cron/obuma-espejo', { maxPasadas: 1 }); }
 async function jobComprasObuma() { await loop('compras Obuma', '/api/cron/obuma-compras', { maxPasadas: 1, body: { paginas: 5 } }); }
 
+// Guías de despacho hechas en Obuma → a su negocio (o a «Guías sin licitación»). Pocas llamadas: PDF/XML solo de lo nuevo.
+async function jobGuiasObuma() { await loop('guías Obuma', '/api/cron/guias-obuma', { maxPasadas: 1 }); }
+
 // DESACTIVADO 22-sep-2026, mismo día: soporte de Obuma confirmó por correo que
 // /v1.0/ext-proyectos.list.json expone el módulo real de Proyectos sin necesitar el access-url de
 // v2.0 — el login-scraping (app/lib/obuma-proyectos-scraper.ts, este cron) quedó obsoleto en horas.
@@ -240,6 +243,7 @@ cron.schedule('40 7 * * *',     jobOrdenesCompra, opts);
 // 07:45: justo después de las OC de MP, mismo criterio de horario.
 cron.schedule('45 7 * * *',     jobComprasObuma, opts);
 cron.schedule('55 7 * * *',     () => sinSolapar('espejo-obuma', jobEspejoObuma), opts);
+cron.schedule('20 8-20 * * 1-6', () => sinSolapar('guias-obuma', jobGuiasObuma), opts); // cada hora, lunes a sábado de 08:20 a 20:20
 // DESACTIVADO 22-sep-2026 — ver comentario de jobObumaProyectos más arriba: ya no hace falta,
 // Proyectos se lee por API real en cada carga de la pantalla.
 // cron.schedule('50 7 * * *',  jobObumaProyectos, opts);

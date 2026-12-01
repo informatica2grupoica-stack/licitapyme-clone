@@ -155,6 +155,8 @@ const PROVEEDORES_TEXTO: Record<string, ProveedorTexto> = {
   // _FALLBACK3.
   zai_alt:  { baseURL: 'https://api.z.ai/api/paas/v4', keyEnv: 'ZAI_API_KEY',      model: process.env.GLM_TEXT_MODEL_FALLBACK || 'glm-4.7', sinThinking: true },
   zai_alt2: { baseURL: 'https://api.z.ai/api/paas/v4', keyEnv: 'ZAI_API_KEY',      model: process.env.GLM_TEXT_MODEL_FALLBACK2 || 'glm-4.5-air', sinThinking: true },
+  // El GLM más barato, fijo (no depende de GLM_TEXT_MODEL): último respaldo del prefiltro vía opts.respaldoUnico.
+  zai_barato: { baseURL: 'https://api.z.ai/api/paas/v4', keyEnv: 'ZAI_API_KEY',    model: 'glm-4.7-flashx', sinThinking: true },
   // 4º rung (23-jul-2026): GLM-5.2 como ÚLTIMO recurso, para el caso raro donde los 3 anteriores
   // YA fallaron (se vio en vivo con 2467-70-LE26: flashx, 4.5-air Y 4.7 los tres dieron timeout
   // seguidos). Más caro ($1.4/$4.4 por M vs $0.6/$2.2 de 4.7) pero contexto de 1M y soporte
@@ -578,7 +580,7 @@ function cfgViabilidadRespaldos(activo: ProveedorTexto): ProveedorTexto[] {
   return chain;
 }
 
-export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeoutMsPrimario?: number; sinRespaldo?: boolean; soloGlm?: boolean; cadenaViabilidad?: boolean;modeloPreferido?: string; proveedorPreferido?: string; deepSeekUltimoRecurso?: boolean; geminiUltimoRecurso?: boolean; deadlineMs?: number; streamIdleMs?: number; streamCapMsPrimario?: number; streamCapMs?: number; respaldoKimi?: boolean } = {}) {
+export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeoutMsPrimario?: number; sinRespaldo?: boolean; soloGlm?: boolean; cadenaViabilidad?: boolean;modeloPreferido?: string; proveedorPreferido?: string; deepSeekUltimoRecurso?: boolean; geminiUltimoRecurso?: boolean; deadlineMs?: number; streamIdleMs?: number; streamCapMsPrimario?: number; streamCapMs?: number; respaldoKimi?: boolean; respaldoUnico?: string } = {}) {
   // Multiempresa: una empresa-cliente que ya gastó su tope mensual de IA no sigue gastando (Grupo ICA no tiene tope).
   await (await import('@/app/lib/medidor-cliente')).verificarTopeIA();
   const proveedorForzado = opts.proveedorPreferido ? PROVEEDORES_TEXTO[opts.proveedorPreferido] : undefined;
@@ -629,9 +631,15 @@ export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeo
     respaldos = [PROVEEDORES_TEXTO.kimi].filter((c) => process.env[c.keyEnv]);
   }
 
-  // Breaker: si el principal ya se declaró sin saldo y hay cadena, vamos directo al respaldo.
+  // opts.respaldoUnico: la cadena queda en ese solo proveedor de PROVEEDORES_TEXTO (sin DeepSeek/Gemini automáticos).
+  if (opts.respaldoUnico && !(opts.sinRespaldo || sinRespaldoGlobal)) {
+    respaldos = [PROVEEDORES_TEXTO[opts.respaldoUnico]].filter((c) => c && process.env[c.keyEnv]);
+  }
+
+  // Breaker: si el principal ya se declaró sin saldo y hay cadena, vamos directo al respaldo. El corte es de la cuenta
+  // Z.AI: no debe saltarse un principal de otro proveedor (DeepSeek, Kimi).
   const finLimite = opts.deadlineMs ? Date.now() + opts.deadlineMs : undefined;
-  if (cortadaPorSaldo('texto') && respaldos.length) return intentarCadena(respaldos, params, reqOpts, finLimite, activo.keyEnv, [`${activo.model}: sin saldo (breaker)`]);
+  if (cortadaPorSaldo('texto') && activo.keyEnv === 'ZAI_API_KEY' && respaldos.length)return intentarCadena(respaldos, params, reqOpts, finLimite, activo.keyEnv, [`${activo.model}: sin saldo (breaker)`]);
 
   try {
     if (dbg) console.log(`[ia-dbg] chat PRINCIPAL → ${activo.model} (${activo.baseURL})${timeoutPrimario ? ` timeout=${timeoutPrimario}ms` : ''}`);

@@ -32,6 +32,8 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
   const [valores, setValores] = useState<Record<string, string>>({});
   const [personas, setPersonas] = useState<Persona[]>([{ nombre: '', rut: '' }]);
   const [generando, setGenerando] = useState(false);
+  const [editando, setEditando] = useState<number | null>(null);   // id del documento que se está corrigiendo; null = documento nuevo
+  const [versiones, setVersiones] = useState<Record<number, number>>({});   // tras editar, el visor y la miniatura piden el PDF nuevo
   const [visor, setVisor] = useState<{ url: string; titulo: string } | null>(null);
   const [editor, setEditor] = useState<{ plantilla: Plantilla | null } | null>(null);
   const [bancoAbierto, setBancoAbierto] = useState(false);
@@ -39,7 +41,7 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
   const [logoArchivo, setLogoArchivo] = useState<File | null>(null);
   const [subiendoLogo, setSubiendoLogo] = useState(false);
 
-  const urlPdf = (id: number) => `/api/compras/${negocioId}/documentos-generados?pdf=${id}`;
+  const urlPdf = (id: number, version = versiones[id]) => `/api/compras/${negocioId}/documentos-generados?pdf=${id}${version ? `&v=${version}` : ''}`;
 
   const cargar = useCallback(async () => {
     try {
@@ -57,7 +59,16 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
       if ('organismo_acta' in v) v.organismo_acta = ctx.organismo; if ('id_licitacion' in v) v.id_licitacion = ctx.licitacionCodigo;
       // Acta de entrega: los artículos (SKU, cantidad, detalle) y la guía de despacho ya registrados en Compras entran escritos, editables.
       if (ctx.entregaSugerida) { if ('items' in v && !v.items) v.items = ctx.entregaSugerida.items; if ('guia_despacho' in v && !v.guia_despacho) v.guia_despacho = ctx.entregaSugerida.guiaDespacho; } }
-    setValores(v); setPersonas([{ nombre: '', rut: '' }]); setElegida(p);
+    setValores(v); setPersonas([{ nombre: '', rut: '' }]); setEditando(null); setElegida(p);
+  };
+
+  const editar = async (h: Generado) => {
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/documentos-generados?datos=${h.id}`);
+      const d = await res.json();
+      if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo abrir.');
+      setValores(d.valores); setPersonas(d.personas.length ? d.personas : [{ nombre: '', rut: '' }]); setEditando(h.id); setElegida(d.plantilla);
+    } catch (e: any) { toast.error('No se pudo abrir el documento para editarlo', e.message); }
   };
 
   const generar = async () => {
@@ -65,14 +76,16 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
     setGenerando(true);
     try {
       const res = await fetch(`/api/compras/${negocioId}/documentos-generados`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ plantillaId: elegida.id, valores, personas }),
+        method: editando ? 'PUT' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: editando, plantillaId: elegida.id, valores, personas }),
       });
       const d = await res.json();
-      if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo generar.');
-      toast.success('Documento generado', 'Quedó en el historial de este negocio.');
+      if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo guardar.');
+      toast.success(editando ? 'Cambios guardados' : 'Documento generado', editando ? 'El PDF se rehízo con lo corregido.' : 'Quedó en el historial de este negocio.');
+      const version = editando ? Date.now() : 0;
+      if (version) setVersiones(v => ({ ...v, [d.id]: version }));
       setElegida(null); await cargar();
-      setVisor({ url: urlPdf(d.id), titulo: elegida.nombre });
-    } catch (e: any) { toast.error('No se pudo generar el documento', e.message); }
+      setVisor({ url: urlPdf(d.id, version), titulo: elegida.nombre });
+    } catch (e: any) { toast.error(editando ? 'No se pudieron guardar los cambios' : 'No se pudo generar el documento', e.message); }
     finally { setGenerando(false); }
   };
 
@@ -176,7 +189,10 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
                 {h.creadoPor && <p className="text-[11.5px] text-zinc-400 truncate">{h.creadoPor}</p>}
                 <div className="mt-auto pt-1 flex items-center justify-between">
                   <a href={urlPdf(h.id)} download className="inline-flex items-center gap-1 text-[12px] font-semibold text-teal-700 hover:text-teal-800"><Download size={13} /> Descargar PDF</a>
-                  <button onClick={() => eliminar(h)} aria-label="Eliminar documento" title="Eliminar" className="p-1 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50"><Trash2 size={15} /></button>
+                  <span className="flex items-center gap-0.5">
+                    <button onClick={() => editar(h)} aria-label="Editar documento" title="Editar" className="p-1 rounded text-zinc-400 hover:text-teal-700 hover:bg-teal-50"><Pencil size={15} /></button>
+                    <button onClick={() => eliminar(h)} aria-label="Eliminar documento" title="Eliminar" className="p-1 rounded text-zinc-400 hover:text-rose-600 hover:bg-rose-50"><Trash2 size={15} /></button>
+                  </span>
                 </div>
               </div>
             </div>
@@ -184,12 +200,12 @@ export function GestionDocumentosCard({ negocioId }: { negocioId: number }) {
         </div>
       )}
 
-      <Modal open={!!elegida} onClose={() => !generando && setElegida(null)} title={elegida?.nombre} subtitle="Completa los datos de la izquierda: a la derecha ves cómo va quedando el documento." size="xl"
+      <Modal open={!!elegida} onClose={() => !generando && setElegida(null)} title={editando ? `Editar: ${elegida?.nombre ?? ''}` : elegida?.nombre} subtitle="Completa los datos de la izquierda: a la derecha ves cómo va quedando el documento." size="xl"
         footer={
           <div className="flex items-center justify-end gap-2">
             <button onClick={() => setElegida(null)} disabled={generando} className="text-[13px] font-semibold px-4 py-2 rounded-lg border border-zinc-300 text-zinc-700 hover:bg-zinc-50 disabled:opacity-60">Cancelar</button>
             <button onClick={generar} disabled={generando} className="inline-flex items-center gap-2 text-[13px] font-semibold px-4 py-2 rounded-lg bg-teal-600 text-white hover:bg-teal-700 disabled:opacity-60">
-              {generando && <Loader2 size={14} className="animate-spin" />} Generar PDF
+              {generando && <Loader2 size={14} className="animate-spin" />} {editando ? 'Guardar cambios' : 'Generar PDF'}
             </button>
           </div>
         }>

@@ -61,22 +61,37 @@ function GuiasEmitidas({ url, recargar }: { url: string; recargar: number }) {
   const [guias, setGuias] = useState<GuiaEmitida[] | null>(null);
   const [error, setError] = useState(false);
   const [sinExtraer, setSinExtraer] = useState(false);
-  const [pedidas, setPedidas] = useState(0);   // clics en «Extraer guías desde Obuma»
+  const [pedidas, setPedidas] = useState(0);   // clics en «Traer guías desde Obuma»
+  const [cargando, setCargando] = useState(true);
+  const [traidas, setTraidas] = useState<string | null>(null);   // «aaaa-mm-dd hh:mm» de la última vez que se trajeron
   useEffect(() => {
-    setGuias(null); setError(false); setSinExtraer(false);
+    setCargando(true); setError(false);
     fetch(`${url}?guias=1${recargar || pedidas ? '&actualizar=1' : ''}`).then(x => x.json())
-      .then(d => { if (!d?.success) setError(true); else if (d.sinExtraer) setSinExtraer(true); else setGuias(d.guias); })
-      .catch(() => setError(true));
+      .then(d => {
+        if (!d?.success) { setError(true); return; }
+        setSinExtraer(!!d.sinExtraer); setGuias(d.sinExtraer ? null : d.guias); setTraidas(d.consultadoAt ?? null);
+      })
+      .catch(() => setError(true))
+      .finally(() => setCargando(false));
   }, [url, recargar, pedidas]);
 
-  if (error) return <p className="text-[12px] text-zinc-500">No se pudieron consultar las guías emitidas en Obuma.</p>;
-  if (sinExtraer) return <button onClick={() => setPedidas(n => n + 1)} className="text-[12.5px] font-semibold text-teal-700 hover:underline">Extraer guías desde Obuma</button>;
-  if (guias === null) return <p className="inline-flex items-center gap-2 text-[12px] text-zinc-500"><Loader2 size={13} className="animate-spin" /> Buscando guías emitidas en Obuma…</p>;
-  if (guias.length === 0) return <p className="text-[12px] text-zinc-500">Todavía no hay guías de despacho emitidas en Obuma para esta licitación.</p>;
+  const aviso = cargando ? null
+    : error ? 'No se pudieron consultar las guías en Obuma. Vuelve a intentarlo.'
+    : sinExtraer ? 'Aún no se traen las guías de esta licitación. Si hiciste una en Obuma, tráela con el botón.'
+    : guias?.length === 0 ? 'No se encontraron guías de esta licitación en Obuma.' : null;
   return (
     <div className="space-y-1.5">
-      <p className="text-[12.5px] font-semibold text-zinc-800">Guías emitidas en Obuma</p>
-      <div className="overflow-x-auto rounded-lg border border-zinc-200">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <p className="text-[12.5px] font-semibold text-tinta dark:text-slate-100">Guías emitidas en Obuma
+          {traidas && <span className={`font-normal text-xs ${SUAVE}`}> · traídas el {traidas.slice(0, 10).split('-').reverse().join('-')} a las {traidas.slice(11, 16)}</span>}
+        </p>
+        <Boton tamano="sm" onClick={() => setPedidas(n => n + 1)} disabled={cargando} data-testid="traer-guias"
+          icono={cargando ? <Loader2 size={14} className="animate-spin" /> : undefined}>
+          {cargando ? 'Buscando…' : 'Traer guías desde Obuma'}
+        </Boton>
+      </div>
+      {aviso && <p className={`text-xs ${SUAVE}`}>{aviso}</p>}
+      {!!guias?.length && <div className="overflow-x-auto rounded-lg border border-zinc-200">
         <table className="w-full text-[12.5px]">
           <thead className="bg-zinc-50 text-zinc-500 text-left"><tr>
             <th className="px-3 py-2">Folio</th><th className="px-3 py-2">Fecha</th><th className="px-3 py-2 text-right">Neto</th>
@@ -107,7 +122,7 @@ function GuiasEmitidas({ url, recargar }: { url: string; recargar: number }) {
             );
           })}</tbody>
         </table>
-      </div>
+      </div>}
     </div>
   );
 }
