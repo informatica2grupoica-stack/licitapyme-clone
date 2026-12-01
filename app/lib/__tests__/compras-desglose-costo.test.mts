@@ -85,3 +85,31 @@ test('impuesto adicional: solo cuando el total de la factura calza', () => {
   assert.equal(impuestoDeCompra({ compra_tipo_dcto: '33', compra_total: '10' }).impuesto, null);            // Obuma no mandó los campos
   assert.equal(impuestoDeCompra({ ...c('10395', '0', '46188'), compra_tipo_dcto: '39' }).impuesto, 0);      // boleta: ya va por el total
 });
+
+// Compra internacional (2705-38-LE26): el agente de pagos factura el giro; las facturas del proveedor extranjero no existen.
+const afex = (folio: string, neto: number): DocObuma => ({ folio, tipo: '34', proveedorNombre: 'AFEX NUEVA BASE', total: neto, neto, observacion: null, impuesto: 0 });
+const internacional = (extra: Partial<Parameters<typeof desglosarCosto>[0]> = {}) => desglosarCosto({
+  documentos: [afex('1836713', 12078000), afex('1841078', 8270500), afex('1836725', 8015500), fac('867', 293055, 348735)],
+  ocs: [oc('3957', 12078000, [], { proveedor: 'ETER' }), oc('3951', 16286000, [], { proveedor: 'ZHENGZHOU' })],
+  gastos: [{ descripcion: 'aduana 867', monto: 293055 }], obuma: 28364000 + 293055, licitank: 28364000 + 293055, ...extra,
+});
+
+test('orden internacional pagada con 1 o 2 documentos del agente de pagos: no es diferencia', () => {
+  const r = internacional();
+  assert.deepEqual(r.conceptos, []);
+  assert.equal(r.sinExplicar.monto, 0);
+  assert.deepEqual(r.emparejadas.map(p => [p.oc, p.documentos.join('+')]), [['3957', '1836713'], ['3951', '1841078+1836725']]);
+});
+
+test('si hay más de una combinación posible no se empareja nada', () => {
+  const r = internacional({ documentos: [afex('A', 12078000), afex('B', 12078000), fac('867', 293055, 348735)], ocs: [oc('3957', 12078000, [])] });
+  assert.deepEqual(r.emparejadas, []);
+  assert.equal(r.conceptos.find(c => c.clave === 'oc-sin-factura')?.monto, 12078000);
+});
+
+test('documentos de emisores distintos no se juntan, y una OC con factura enlazada conserva la suya', () => {
+  const mezcla: DocObuma[] = [{ ...afex('X', 5000000), proveedorNombre: 'UNO' }, { ...afex('Y', 7078000), proveedorNombre: 'OTRO' }];
+  assert.deepEqual(internacional({ documentos: mezcla, ocs: [oc('3957', 12078000, [])], gastos: [], obuma: 12078000, licitank: 12078000 }).emparejadas, []);
+  const r = desglosarCosto({ documentos: [afex('1', 1000), afex('2', 1000)], ocs: [oc('9', 1000, [['1', 1000]]), oc('10', 1000, [])], gastos: [], obuma: 2000, licitank: 2000 });
+  assert.deepEqual(r.emparejadas.map(p => [p.oc, p.documentos.join('+')]), [['10', '2']]);   // la 9 se queda con el documento 1
+});

@@ -38,6 +38,8 @@ export interface DesgloseCosto {
   conceptos: ConceptoCosto[];
   sinExplicar: { monto: number; detalle: string[] };
   alertas: string[];
+  /** Órdenes que se pagaron con documentos del proyecto (no son diferencia). */
+  emparejadas: { oc: string; proveedor: string | null; emisor: string | null; documentos: string[]; monto: number; /** El documento es del mismo proveedor de la orden: solo falta enlazarlo en Obuma. Si no, la pagó un tercero (agente de pagos). */ mismoProveedor: boolean }[];
   /** Motivo por el que el desglose no está completo; null = completo. */
   incompleto: string | null;
 }
@@ -59,7 +61,32 @@ const TEXTOS: Record<ClaveConcepto, [string, string]> = {
 const r0 = (n: number) => Math.round(n);
 const clp = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(r0(n)).toLocaleString('es-CL')}`;
 const netoDe = (d: DocObuma) => d.neto ?? d.total / 1.19;
+const nombreSimple = (s: string | null) => (s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const esGastoPropio = (d: DocObuma) => !d.proveedorNombre && (d.folio === '' || d.folio === '0');
+
+/** Documentos de UN mismo emisor (hasta 3) cuya suma es el monto de la orden (±redondeo). Si hay más de una combinación posible, ninguna. */
+function pagoConDocumentos(monto: number, libres: DocObuma[]): DocObuma[] | null {
+  if (r0(monto) <= 0) return null;
+  const porEmisor = new Map<string, DocObuma[]>();
+  for (const d of libres) {
+    if (!d.proveedorNombre || d.anulada || d.tipo === '61' || netoDe(d) <= 0) continue;
+    porEmisor.set(d.proveedorNombre, [...(porEmisor.get(d.proveedorNombre) ?? []), d]);
+  }
+  const encontradas: DocObuma[][] = [];
+  const cerca = (suma: number) => Math.abs(suma - monto) <= TOLERANCIA_REDONDEO;
+  for (const ds of porEmisor.values()) {
+    for (let i = 0; i < ds.length; i++) {
+      const a = netoDe(ds[i]);
+      if (cerca(a)) encontradas.push([ds[i]]);
+      for (let j = i + 1; j < ds.length; j++) {
+        const b = a + netoDe(ds[j]);
+        if (cerca(b)) encontradas.push([ds[i], ds[j]]);
+        for (let k = j + 1; k < ds.length; k++) if (cerca(b + netoDe(ds[k]))) encontradas.push([ds[i], ds[j], ds[k]]);
+      }
+    }
+  }
+  return encontradas.length === 1 ? encontradas[0] : null;
+}
 
 export function desglosarCosto(e: {
   /** Gasto del proyecto según sus documentos. */
@@ -81,6 +108,7 @@ export function desglosarCosto(e: {
   const alertas: string[] = [];
   let faltaImpuesto = false;
   const usados = new Set<DocObuma>();
+  const sinFactura: { o: OcCosto; nombre: string }[] = [];
   const sinCuenta = new Set(e.foliosSinCuenta ?? []);
 
   const parejas = parejasAnuladas(e.documentos.filter(d => !(d.anulada && e.ocs.some(o => o.facturas.some(f => f.folio === d.folio)))));
@@ -106,10 +134,8 @@ export function desglosarCosto(e: {
     const facturado = docs.reduce((s, d) => s + netoDe(d), 0);
     const dif = o.neto - facturado;
 
-    if (!o.facturas.length && !docs.length) {
-      if (r0(o.neto)) anotar(o.propia ? 'orden-propia' : 'oc-sin-factura', o.neto, `${nombre}: ${clp(o.neto)}`);
-      continue;
-    }
+    // Se decide al final: primero las órdenes con factura enlazada se quedan con sus documentos.
+    if (!o.facturas.length && !docs.length) { sinFactura.push({ o, nombre }); continue; }
     if (fuera.length) {
       // Solo se atribuye entero cuando NINGUNA de sus facturas está en el proyecto; a medias no se sabe cuánto es de cada causa.
       if (!docs.length) {
@@ -134,6 +160,20 @@ export function desglosarCosto(e: {
     } else {
       dudas.push(`${nombre}: la orden suma ${clp(o.neto)} y sus documentos en el proyecto ${clp(facturado)}`);
     }
+  }
+
+  // Orden sin factura enlazada que SE PAGÓ con documentos del proyecto (compra internacional: el agente de pagos factura el giro, y las
+  // facturas del proveedor extranjero no existen): se reconoce solo si UNA combinación de hasta 3 documentos de un mismo emisor suma la orden.
+  const emparejadas: DesgloseCosto['emparejadas'] = [];
+  for (const { o, nombre } of sinFactura) {
+    const par = o.propia ? null : pagoConDocumentos(o.neto, e.documentos.filter(d => !usados.has(d)));
+    if (par) {
+      for (const d of par) usados.add(d);
+      const dif = o.neto - par.reduce((s, d) => s + netoDe(d), 0);
+      if (r0(dif)) anotar('redondeo', dif);
+      emparejadas.push({ oc: o.folio, proveedor: o.proveedor, emisor: par[0].proveedorNombre, documentos: par.map(d => d.folio), monto: r0(o.neto),
+        mismoProveedor: !!o.proveedor && nombreSimple(o.proveedor) === nombreSimple(par[0].proveedorNombre) });
+    } else if (r0(o.neto)) anotar(o.propia ? 'orden-propia' : 'oc-sin-factura', o.neto, `${nombre}: ${clp(o.neto)}`);
   }
 
   // Cada gasto de Licitank tapa UN documento libre del proyecto del mismo monto (neto o con IVA).
@@ -171,5 +211,5 @@ export function desglosarCosto(e: {
   const incompleto = e.documentosTruncados ? 'El proyecto tiene más documentos de los que guarda la copia: no se puede separar la diferencia completa.'
     : faltaImpuesto ? 'La copia de Obuma todavía no trae el dato de los impuestos: pulsa «Actualizar» en Proyectos (Obuma).'
     : null;
-  return { obuma: r0(e.obuma), licitank: r0(e.licitank), conceptos, sinExplicar: { monto: sinExplicar, detalle: dudas }, alertas, incompleto };
+  return { obuma: r0(e.obuma), licitank: r0(e.licitank), conceptos, sinExplicar: { monto: sinExplicar, detalle: dudas }, alertas, emparejadas, incompleto };
 }

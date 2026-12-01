@@ -52,6 +52,22 @@ export function DesgloseCostoObuma({ d }: { d: DesgloseCosto }) {
           </tbody>
         </table>
       </div>
+      {([
+        [true, 'Facturas del proveedor que están en el proyecto pero sin enlazar a su orden (no son diferencia; enlázalas en Obuma):', 'sin-enlazar'],
+        [false, 'Órdenes que se pagaron con documentos de otro emisor, por ejemplo un agente de pagos (no son diferencia):', 'pagadas-con-documentos'],
+      ] as const).map(([mismo, titulo, clave]) => {
+        const lista = d.emparejadas.filter(p => p.mismoProveedor === mismo);
+        return lista.length > 0 && (
+          <div key={clave} className="mt-2 text-[12px] text-tinta-2 dark:text-slate-400" data-testid={`oc-${clave}`}>
+            <p className="font-medium">{titulo}</p>
+            <ul className="mt-0.5 space-y-0.5 text-tinta-3">
+              {lista.map(p => (
+                <li key={p.oc}>OC {p.oc}{p.proveedor ? ` · ${p.proveedor}` : ''}: {fmt(p.monto)} = {p.documentos.length > 1 ? 'documentos' : 'documento'} {p.documentos.join(' + ')}{!mismo && p.emisor ? ` de ${p.emisor}` : ''}</li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
       <p className="mt-2 text-[12px] text-tinta-3">La ficha del proyecto en Obuma puede mostrar otra cifra: suma además horas e insumos y se actualiza solo al abrirla allá.</p>
     </div>
   );
