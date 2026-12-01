@@ -27,6 +27,7 @@ const hora = (f: string | null) => f ? f.replace('T', ' ').slice(0, 16).split(' 
 
 type EstadoCola = 'esperando' | 'leyendo' | 'listo' | 'error';
 interface ItemCola { id: number; nombre: string; estado: EstadoCola; resultado?: ResultadoRuteo; error?: string; file?: File; url?: string }
+type FiltroFichas = 'conFicha' | 'cumplen' | 'noCumplen';
 interface DocProyecto { nombre: string; url: string; yaLeido: boolean; parece: boolean }
 
 const FORMATOS = /\.(pdf|png|jpe?g|webp|docx?|xlsx?|txt|md|csv|tsv)$/i;
@@ -101,6 +102,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   const [incidenciaDe, setIncidenciaDe] = useState<ProductoFichasDTO[]>([]);
   const [marcados, setMarcados] = useState<Set<number>>(new Set());
   const [busqueda, setBusqueda] = useState('');
+  const [filtro, setFiltro] = useState<FiltroFichas | null>(null);   // cuadro del resumen pinchado: la lista muestra solo esos productos
   const { recargar: recargarCompras } = useCompras();   // las incidencias nacen como tareas: se refresca la lista de tareas
 
   const cargar = useCallback(async () => {
@@ -351,7 +353,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   const conFicha = panel.productos.filter(p => opcionesDeCompra(p).some(o => o.fichas.length > 0));
   const normalizar = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const palabras = normalizar(busqueda).split(/\s+/).filter(Boolean);
-  const productosVisibles = palabras.length === 0 ? panel.productos : panel.productos.filter(p => {
+  const encontrados = palabras.length === 0 ? panel.productos : panel.productos.filter(p => {
     const texto = normalizar([p.descripcion, ...p.cotizados.map(c => c.proveedor), ...p.opciones.flatMap(o => [o.proveedor ?? '', o.marca ?? '', o.modelo ?? '', ...o.fichas.map(f => f.nombre)])].join(' '));
     return palabras.every(w => texto.includes(w));
   });
@@ -373,8 +375,12 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
       await new Promise(r => setTimeout(r, 400));
     }
   };
-  const cumplen = conFicha.filter(p => estadoProducto(p) === 'CUMPLE').length;
-  const noCumplen = conFicha.filter(p => estadoProducto(p) === 'NO_CUMPLE').length;
+  const grupos: Record<FiltroFichas, ProductoFichasDTO[]> = {
+    conFicha,
+    cumplen: conFicha.filter(p => estadoProducto(p) === 'CUMPLE'),
+    noCumplen: conFicha.filter(p => estadoProducto(p) === 'NO_CUMPLE'),
+  };
+  const productosVisibles = filtro ? encontrados.filter(p => grupos[filtro].includes(p)) : encontrados;
 
   return (
     <div className="space-y-4" data-testid="fichas-tecnicas">
@@ -506,16 +512,22 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
         <p className="text-[11px] font-medium text-marca">Paso 2 · Revisa y compara con las bases</p>
         <div className="@container my-2.5" data-testid="fichas-resumen">
           <div className="grid grid-cols-1 @xl:grid-cols-3 gap-3">
-            {[
-              { rotulo: 'Productos con ficha', valor: conFicha.length, de: panel.productos.length, color: GRIS },
-              { rotulo: 'Cumplen las bases', valor: cumplen, de: null, color: VERDE },
-              { rotulo: 'No cumplen', valor: noCumplen, de: null, color: ROJO },
-            ].map(k => (
-              <div key={k.rotulo} className="rounded-xl border border-linea bg-white shadow-tarjeta px-4 py-3 dark:bg-slate-900 dark:border-slate-800">
-                <p className="text-[11px] text-tinta-2/80 dark:text-slate-400 flex items-center gap-1.5"><span aria-hidden style={{ backgroundColor: k.color }} className="w-1.5 h-1.5 rounded-full" />{k.rotulo}</p>
-                <p className="mt-1 text-[26px] font-semibold tracking-tight leading-none tabular-nums text-tinta dark:text-slate-100">{k.valor}{k.de != null && <span className="text-sm font-medium text-tinta-3"> de {k.de}</span>}</p>
-              </div>
-            ))}
+            {([
+              { id: 'conFicha', rotulo: 'Productos con ficha', de: panel.productos.length, color: GRIS },
+              { id: 'cumplen', rotulo: 'Cumplen las bases', de: null, color: VERDE },
+              { id: 'noCumplen', rotulo: 'No cumplen', de: null, color: ROJO },
+            ] as const).map(k => {
+              const activo = filtro === k.id;
+              const valor = grupos[k.id].length;
+              return (
+                <button key={k.id} type="button" onClick={() => setFiltro(activo ? null : k.id)} disabled={valor === 0 && !activo} aria-pressed={activo} data-testid={`fichas-filtro-${k.id}`}
+                  title={activo ? 'Ver todos los productos' : 'Ver solo estos productos'}
+                  className={`rounded-xl border text-left shadow-tarjeta px-4 py-3 cursor-pointer outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-amber-400 disabled:cursor-default ${activo ? 'border-marca bg-marca-suave ring-1 ring-marca' : 'border-linea bg-white enabled:hover:border-slate-300 enabled:hover:bg-slate-50 dark:bg-slate-900 dark:border-slate-800 dark:enabled:hover:bg-slate-800'}`}>
+                  <span className="text-[11px] text-tinta-2/80 dark:text-slate-400 flex items-center gap-1.5"><span aria-hidden style={{ backgroundColor: k.color }} className="w-1.5 h-1.5 rounded-full" />{k.rotulo}</span>
+                  <span className="block mt-1 text-[26px] font-semibold tracking-tight leading-none tabular-nums text-tinta dark:text-slate-100">{valor}{k.de != null && <span className="text-sm font-medium text-tinta-3"> de {k.de}</span>}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
@@ -543,10 +555,12 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
           <div className="mb-2 flex items-center gap-2">
             <input type="search" value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar ficha: nombre del archivo, producto, marca, modelo o proveedor…" aria-label="Buscar ficha" data-testid="fichas-buscador"
               className="w-full sm:w-[28rem] rounded-lg border border-linea bg-white px-3 py-1.5 text-[13px] text-tinta placeholder:text-tinta-3 outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-100" />
-            {busqueda.trim() && <span className="text-[12px] text-tinta-2">{productosVisibles.length} de {panel.productos.length}</span>}
+            {(busqueda.trim() || filtro) && <span className="text-[12px] text-tinta-2">{productosVisibles.length} de {panel.productos.length}</span>}
+            {filtro && <button type="button" onClick={() => setFiltro(null)} data-testid="fichas-filtro-quitar" className="text-[12px] font-semibold text-zinc-500 hover:text-zinc-800">Ver todos</button>}
           </div>
         )}
-        {busqueda.trim() && productosVisibles.length === 0 && <p className="text-[12.5px] text-zinc-400 py-2">Ninguna ficha coincide con «{busqueda.trim()}».</p>}
+        {busqueda.trim() && productosVisibles.length === 0 && <p className="text-[12.5px] text-zinc-400 py-2">Ninguna ficha coincide con «{busqueda.trim()}»{filtro ? ' en este grupo' : ''}.</p>}
+        {!busqueda.trim() && filtro && productosVisibles.length === 0 && <p className="text-[12.5px] text-zinc-400 py-2">Ya no quedan productos en este grupo.</p>}
         <div className="space-y-2">
           {productosVisibles.map(p => {
             const est = estadoProducto(p);
