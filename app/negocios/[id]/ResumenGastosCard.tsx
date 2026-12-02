@@ -22,7 +22,7 @@ interface ResumenGastos {
   gastadoNeto?: number | null;
   facturas: {
     cantidad: number; total: number;
-    detalle?: { dteId?: string; folio: string; proveedor: string | null; total: number | null; fecha: string | null; xmlUrl: string | null; ocFolio?: string | null }[];
+    detalle?: { dteId?: string; folio: string; proveedor: string | null; total: number | null; /** Neto real que calcula el servidor (total − IVA de la factura; una exenta no lleva IVA). */ neto?: number | null; fecha: string | null; xmlUrl: string | null; ocFolio?: string | null }[];
     descartadas?: { dteId?: string; folio: string; proveedor: string | null; total: number | null; fecha: string | null; xmlUrl: string | null; motivo: string }[];
     /** Notas de crédito (restan) y de débito (suman) del proyecto de Obuma, por OC, y el total CON IVA ya neto de ellas. */
     notas?: { ocFolio: string; tipo: '61' | '56'; folio: string; fecha: string | null; neto: number; total: number; proveedor: string | null }[];
@@ -145,6 +145,9 @@ export function ResumenGastosCard({ negocioId }: { negocioId: number }) {
   const nFac = resumen.facturas.cantidad;
   const notasFac = resumen.facturas.notas ?? [];
   const totalFac = resumen.facturas.totalConNotas ?? resumen.facturas.total;   // con IVA, neto de notas de crédito/débito
+  // Neto del pie: suma del neto real de cada factura y de cada nota (una exenta no lleva IVA; antes se dividía todo el total por 1,19).
+  const netoFacturas = (resumen.facturas.detalle ?? []).reduce((s, f) => s + (f.neto ?? (f.total != null ? Math.round(f.total / 1.19) : 0)), 0)
+    + notasFac.reduce((s, n) => s + n.neto, 0);
   const facturasPorOc = new Map<string, string[]>();
   for (const f of resumen.facturas.detalle ?? []) if (f.ocFolio) facturasPorOc.set(String(f.ocFolio), [...(facturasPorOc.get(String(f.ocFolio)) ?? []), f.folio]);
   const totalNetoOc = filasOc.reduce((s, f) => s + (f.neto ?? 0), 0);
@@ -294,7 +297,7 @@ export function ResumenGastosCard({ negocioId }: { negocioId: number }) {
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {resumen.facturas.detalle!.map((f, i) => {
-                  const neto = f.total != null ? Math.round(f.total / 1.19) : null;
+                  const neto = f.neto ?? (f.total != null ? Math.round(f.total / 1.19) : null);   // una exenta (Laconic, Finfast) no lleva IVA: no se parte el total
                   return (
                     <tr key={`${f.folio}-${i}`}>
                       <td className="px-4 py-2 font-semibold text-zinc-800">{f.proveedor || 'Proveedor'}</td>
@@ -317,8 +320,8 @@ export function ResumenGastosCard({ negocioId }: { negocioId: number }) {
               <tfoot>
                 <tr className="bg-zinc-50 border-t border-zinc-200 font-semibold text-zinc-800">
                   <td className="px-4 py-2" colSpan={4}>{plural(nFac, 'factura', 'facturas')}{notasFac.length ? ` y ${plural(notasFac.length, 'nota', 'notas')}` : ''}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(Math.round(totalFac / 1.19))}</td>
-                  <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(totalFac - Math.round(totalFac / 1.19))}</td>
+                  <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(netoFacturas)}</td>
+                  <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(totalFac - netoFacturas)}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(totalFac)}</td>
                   <td />
                 </tr>
