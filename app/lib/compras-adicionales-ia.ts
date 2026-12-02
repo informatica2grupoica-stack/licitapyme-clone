@@ -99,6 +99,31 @@ export function adicionalPorTramo(
   };
 }
 
+const numeroEsCl = (s: string) => Number(s.replace(/\./g, '').replace(',', '.'));
+const RE_TRAMO = /^(.*) \(solo ([\d.]+) de ([\d.]+) a \$([\d.,]+): diferencia con \$([\d.,]+)\)$/;
+
+/** Para la ORDEN DE COMPRA: un producto con tramos a otro precio (los que arma `adicionalPorTramo`) sale en las líneas reales de la
+ *  cotización (145 × $46.490 + 5 × $50.988) y no a un promedio. Los demás adicionales siguen dentro del precio de ambas líneas.
+ *  null = va en una sola línea: sin tramos, cambió la cantidad a comprar o alguien editó a mano el precio base o la diferencia. */
+export function lineasPorTramo(
+  item: { cantidad: number; precioUnitario: number }, precioBase: number | null,
+  adicionales: Array<{ concepto: string; cantidad: number; precioUnitario: number }>,
+): Array<{ cantidad: number; precioUnitario: number; tramo: string | null }> | null {
+  const tramos: Array<{ nombre: string; cantidad: number; extra: number; porUnidad: number }> = [];
+  for (const a of adicionales) {
+    const m = RE_TRAMO.exec(a.concepto);
+    if (!m) continue;
+    const cantidad = Number(m[2]), total = Number(m[3]), precio = numeroEsCl(m[4]), base = numeroEsCl(m[5]);
+    if (total !== item.cantidad || precioBase == null || Math.abs(base - precioBase) > 0.005 || a.cantidad !== 1) return null;
+    if (Math.abs(aCentavos(((precio - base) * cantidad) / total) - a.precioUnitario) > 0.005) return null;
+    tramos.push({ nombre: m[1], cantidad, extra: precio - base, porUnidad: a.precioUnitario });
+  }
+  const resto = item.cantidad - tramos.reduce((s, t) => s + t.cantidad, 0);
+  if (!tramos.length || resto <= 0) return null;
+  const normal = aCentavos(item.precioUnitario - tramos.reduce((s, t) => s + t.porUnidad, 0));
+  return [{ cantidad: resto, precioUnitario: normal, tramo: null }, ...tramos.map(t => ({ cantidad: t.cantidad, precioUnitario: aCentavos(normal + t.extra), tramo: t.nombre }))];
+}
+
 /** Lo que las bases exigen y la cotización no trae ("con quemador" pero el documento dice "sin quemador"). */
 export function faltantesDesdeIA(raw: unknown, textoDocumento?: string | null): Array<{ producto: number; concepto: string }> {
   if (!Array.isArray(raw)) return [];

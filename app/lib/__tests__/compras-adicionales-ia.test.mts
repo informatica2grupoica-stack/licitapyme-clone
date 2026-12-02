@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adicionalesDesdeIA, adicionalPorTramo, faltantesDesdeIA } from '../compras-adicionales-ia';
+import { adicionalesDesdeIA, adicionalPorTramo, lineasPorTramo, faltantesDesdeIA } from '../compras-adicionales-ia';
 
 const igual = (n: number) => n;
 test('18 bandejas para 1 carro: 18 por unidad; para 2 carros: 9', () => {
@@ -122,4 +122,15 @@ test('talla con otro precio dentro de las 150: el total queda como la cotizació
 test('un accesorio, o cantidades que no completan lo pedido, no es un tramo', () => {
   assert.equal(adicionalPorTramo({ descripcion: 'PLANTILLA GEL', cantidad: 5, precioUnitario: 2000 }, [...botines, { descripcion: 'PLANTILLA GEL', cantidad: 5, precioUnitario: 2000 }], 46490, 150), null);
   assert.equal(adicionalPorTramo(botines[8], botines, 46490, 200), null);
+});
+test('OC: la talla 45 sale en su propia línea, 145 + 5 a sus precios', () => {
+  const a = adicionalPorTramo(botines[8], botines, 46490, 150)!;
+  const l = lineasPorTramo({ cantidad: 150, precioUnitario: 46639.93 }, 46490, [a])!;
+  assert.deepEqual(l.map(x => [x.cantidad, x.precioUnitario]), [[145, 46490], [5, 50988]]);
+  assert.equal(l.reduce((s, x) => s + x.cantidad * x.precioUnitario, 0), 6_995_990);
+  // Con un flete repartido encima, va en las dos líneas.
+  assert.deepEqual(lineasPorTramo({ cantidad: 150, precioUnitario: 46739.93 }, 46490, [a, { concepto: 'Despacho', cantidad: 1, precioUnitario: 100 }])!.map(x => x.precioUnitario), [46590, 51088]);
+  // Otra cantidad a comprar o diferencia editada a mano: una sola línea.
+  assert.equal(lineasPorTramo({ cantidad: 140, precioUnitario: 46639.93 }, 46490, [a]), null);
+  assert.equal(lineasPorTramo({ cantidad: 150, precioUnitario: 46640 }, 46490, [{ ...a, precioUnitario: 150 }]), null);
 });
