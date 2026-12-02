@@ -99,7 +99,10 @@ function firmaOc(o: Record<string, unknown>): string {
 function ocSinMovimiento(c: ObumaCompraOc, prev: any): boolean {
   if (!prev || !prev.items_json || !prev.proveedor_rut) return false;
   if (String(c.compra_oc_facturada_tipo_dcto || '').trim() && !prev.facturas_json) return false;
-  try { return firmaOc(JSON.parse(String(prev.raw_json))) === firmaOc(c as any); } catch { return false; }
+  try {
+    const foto = JSON.parse(String(prev.raw_json));
+    return !foto.lectura_incompleta && firmaOc(foto) === firmaOc(c as any);
+  } catch { return false; }
 }
 
 /** ¿A una OC ya enlazada le quitaron la licitación en Obuma? Solo si quedó SIN referencia y tampoco la nombran la observación ni el
@@ -169,6 +172,25 @@ export interface ResumenSyncObuma {
   codigos: string[];
   /** Licitaciones que el cron se saltó por tener la compra Cerrada, Pagada o Cancelada. */
   omitidasPorCerradas: number;
+  /** Presente si Obuma no entregó el listado o las líneas de alguna OC: lo guardado puede estar atrasado y la pantalla no debe decir «sincronizado». */
+  aviso?: string;
+}
+
+/** Texto para la persona cuando Obuma no se pudo leer entero; undefined si se leyó todo. */
+export function avisoLecturaObuma(errorListado: string | null, ocSinLineas: string[], ocSinFacturas: string[], errorDetalle: string | null): string | undefined {
+  const que = errorListado ? ['No se pudo leer el listado de órdenes de compra.'] : [];
+  if (ocSinLineas.length) que.push(`No se pudieron leer las líneas de la OC ${ocSinLineas.join(', ')}.`);
+  if (ocSinFacturas.length) que.push(`No se pudieron leer las facturas de la OC ${ocSinFacturas.join(', ')}; se conservan las que ya estaban.`);
+  if (!que.length) return undefined;
+  const cupo = /limite de consultas/i.test(`${errorListado ?? ''} ${errorDetalle ?? ''}`);
+  return `${que.join(' ')} ${cupo ? 'Obuma bloqueó las consultas por el límite diario; se renueva a medianoche.' : 'Vuelve a intentarlo en unos minutos.'} Lo que ves puede estar atrasado.`;
+}
+
+/** Factura que queda guardada tras releerla: si la lectura falló (`nueva` ausente) se conserva la anterior; la marca de nota de crédito
+ *  tampoco se pierde al releer (solo la quita `marcarFacturasConNotaCredito`, que depende de otro listado y también puede fallar). */
+export function facturaAGuardar(nueva: FacturaObuma | undefined, previa: FacturaObuma | undefined): FacturaObuma | undefined {
+  if (!nueva) return previa;
+  return previa?.anulada ? { ...nueva, anulada: true } : nueva;
 }
 
 /** Códigos (en mayúsculas) cuya compra ya terminó (Cerrada, Pagada o Cancelada) en TODAS sus asignaciones. Si no se puede leer el estado, devuelve vacío (no se omite nada). */
@@ -246,6 +268,10 @@ export async function sincronizarComprasObuma(
 
   const candidatas: ObumaCompraOc[] = [];
   const leidas = new Map<string, ObumaCompraOc>();
+  let errorListado: string | null = null;
+  let errorDetalle: string | null = null;
+  const ocSinLineas: string[] = [];
+  const ocSinFacturas: string[] = [];
   for (let page = 1; page <= paginas; page++) {
     let lote: ObumaCompraOc[];
     try {
@@ -253,6 +279,8 @@ export async function sincronizarComprasObuma(
       lote = r.data || [];
     } catch (err) {
       console.warn(`[obuma-compras] página ${page} falló:`, String(err).slice(0, 150));
+      errorListado = String(err);
+      resumen.aviso = avisoLecturaObuma(errorListado, [], [], null);
       break;
     }
     resumen.paginasBarridas++;
@@ -306,7 +334,7 @@ export async function sincronizarComprasObuma(
   // OC está facturada: `compra_oc_facturada_tipo_dcto` trae "tipo#folio" por cada documento
   // (varias, separadas por coma, si son varias facturas para la misma OC — probado en vivo).
   // El formato varía ("33#81" o "T33 # 7280216"): lo resuelve paresFacturaDeOc.
-  const resolverFacturas = async (c: ObumaCompraOc): Promise<FacturaObuma[]> => {
+  const resolverFacturas = async (c: ObumaCompraOc, previas: FacturaObuma[]): Promise<FacturaObuma[]> => {
     const crudo = String(c.compra_oc_facturada_tipo_dcto || '').trim();
     if (!crudo) return [];
     const pares = paresFacturaDeOc(crudo);
@@ -314,21 +342,27 @@ export async function sincronizarComprasObuma(
     const facturas: FacturaObuma[] = [];
     for (const { tipoDcto, folioDte } of pares) {
       if (tipoDcto === TIPO_DOC_DIN) continue;   // DIN de importación: no es factura ni se busca en comprasDte (se lee del enlace al mostrar)
+      const previa = previas.find(f => f.tipoDcto === tipoDcto && f.folioDte === folioDte);
       try {
         const r = await listarComprasDte({ tipo_dcto: tipoDcto, folio_dcto: folioDte });
         const dte = r.data?.[0];
         if (dte) {
-          facturas.push({
+          facturas.push(facturaAGuardar({
             tipoDcto, folioDte, dteId: dte.dte_id,
             total: num(dte.dte_total), iva: dte.dte_total_iva != null && dte.dte_total_iva !== '' ? num(dte.dte_total_iva) : null, fecha: dte.dte_fecha || null,
             proveedorRazonSocial: dte.dte_razonsocial_emisor || null, proveedorRut: dte.dte_rut_emisor || null,
             s3Link: dte.s3_link || null, relCompraId: dte.rel_compra_id && dte.rel_compra_id !== '0' ? String(dte.rel_compra_id) : null,
-          });
+          }, previa)!);
         } else {
           console.warn(`[obuma-compras] OC ${c.compra_oc_folio}: Obuma no encontró la factura ${tipoDcto}#${folioDte} (enlace "${crudo}").`);
         }
       } catch (err) {
         console.warn(`[obuma-compras] factura ${tipoDcto}#${folioDte} de OC ${c.compra_oc_folio} falló:`, String(err).slice(0, 120));
+        errorDetalle = String(err);
+        const folio = String(c.compra_oc_folio || c.compra_oc_id);
+        if (!ocSinFacturas.includes(folio)) ocSinFacturas.push(folio);
+        const guardada = facturaAGuardar(undefined, previa);
+        if (guardada) facturas.push(guardada);
       }
       await dormir(PAUSA_MS);
     }
@@ -351,14 +385,19 @@ export async function sincronizarComprasObuma(
       items = r.data || [];
     } catch (err) {
       console.warn(`[obuma-compras] ítems de OC ${c.compra_oc_folio} fallaron:`, String(err).slice(0, 120));
+      errorDetalle = String(err);
+      ocSinLineas.push(String(c.compra_oc_folio || c.compra_oc_id));
     }
     await dormir(PAUSA_MS);
 
-    const facturas = await resolverFacturas(c);
-
-    // ¿Cambió algo que Compras use? (nueva, estado, neto, líneas o facturas). Solo esas licitaciones se re-sincronizan después.
+    // Lo guardado antes: para no perder facturas si Obuma falla y para saber si algo cambió.
     const [prevRows] = await pool.query(`SELECT estado, neto, items_json, facturas_json FROM obuma_compras WHERE compra_oc_id = ? LIMIT 1`, [c.compra_oc_id]) as any;
     const prev = (prevRows as any[])[0];
+    const facturas = await resolverFacturas(c, facturasDesdeJson(prev?.facturas_json ?? null));
+    const folioOc = String(c.compra_oc_folio || c.compra_oc_id);
+    const incompleta = ocSinLineas.includes(folioOc) || ocSinFacturas.includes(folioOc);
+
+    // ¿Cambió algo que Compras use? (nueva, estado, neto, líneas o facturas). Solo esas licitaciones se re-sincronizan después.
     const cambio = !prev || String(prev.estado ?? '') !== String(c.compra_oc_estado ?? '')
       || num(prev.neto) !== num(c.compra_oc_neto)
       || String(prev.items_json ?? '') !== String(items ? JSON.stringify(items) : '')
@@ -389,7 +428,8 @@ export async function sincronizarComprasObuma(
         c.rel_proveedor_id || null, proveedor.rut, proveedor.razonSocial,
         items ? JSON.stringify(items) : null,
         facturas.length ? JSON.stringify(facturas) : null,
-        JSON.stringify(c),
+        // Marcada como incompleta, el cron la vuelve a leer aunque Obuma no la haya movido (ver ocSinMovimiento).
+        JSON.stringify(incompleta ? { ...c, lectura_incompleta: 1 } : c),
       ],
     );
     resumen.nuevasOActualizadas++;
@@ -397,6 +437,7 @@ export async function sincronizarComprasObuma(
   }
 
   await revisarNotasDeCredito();
+  resumen.aviso = avisoLecturaObuma(errorListado, ocSinLineas, ocSinFacturas, errorDetalle);
   return resumen;
 }
 
