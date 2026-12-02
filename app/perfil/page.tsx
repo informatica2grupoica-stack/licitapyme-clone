@@ -10,6 +10,7 @@ import { Boton } from '@/app/components/ui/kit/Boton';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Tooltip } from '@/app/components/ui/Tooltip';
 import { Banner } from '@/app/components/ui/Banner';
+import { Nieve, CabeceraNavidad, GorroNavidad } from '@/app/components/NavidadPerfil';
 import { formatearRut, formatearTelefono, normalizarRut, normalizarTelefono } from '@/app/lib/perfil-datos';
 
 function AvatarPerfil({ nombre, email, size = 'lg', fotoUrl }: { nombre?: string; email?: string; size?: 'lg' | 'sm'; fotoUrl?: string | null }) {
@@ -177,9 +178,13 @@ export default function PerfilPage() {
 
         <div className="space-y-4">
           {/* Identidad */}
-          <section className={`${SUPERFICIE} flex flex-wrap items-center gap-4 p-5`}>
-            <div className="relative flex-shrink-0">
+          <section className={`${SUPERFICIE} relative overflow-hidden`}>
+            <Nieve />
+            <CabeceraNavidad />
+            <div className="flex flex-wrap items-start gap-4 px-5 pb-5">
+            <div className="relative -mt-9 flex-shrink-0 rounded-2xl ring-4 ring-white dark:ring-slate-900">
               <AvatarPerfil nombre={usuario.nombre ?? undefined} email={usuario.email} size="lg" fotoUrl={fotoUrl} />
+              <GorroNavidad />
               <Tooltip label="Cambiar foto">
                 <button type="button" onClick={() => inputFoto.current?.click()} disabled={subiendoFoto} aria-label="Cambiar foto"
                   className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-full border border-linea bg-white text-slate-500 shadow-tarjeta hover:text-marca focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900">
@@ -188,7 +193,7 @@ export default function PerfilPage() {
               </Tooltip>
               <input ref={inputFoto} type="file" accept="image/*" className="hidden" onChange={e => cambiarFoto(e.target.files?.[0])} />
             </div>
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 pt-3">
               <p className="truncate text-lg font-semibold tracking-tight text-tinta dark:text-slate-50">{usuario.nombre || 'Sin nombre'}</p>
               <p className="truncate text-sm text-tinta-2 dark:text-slate-400">{usuario.email}</p>
               {(form.cargo || form.area || usuario.empresa) && (
@@ -205,6 +210,7 @@ export default function PerfilPage() {
                   </button>
                 )}
               </div>
+            </div>
             </div>
           </section>
 
