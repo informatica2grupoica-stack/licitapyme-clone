@@ -21,10 +21,10 @@ interface Fila {
   obumaProveedor: string | null; obumaOc: string | null; obumaEstado: string | null; obumaSku: string | null;
   obumaUnit: number | null; obumaNeto: number | null; obumaCantidad?: number | null; otroProveedor: boolean; ocPropia?: boolean;
 }
-interface PorOc { ocFolio: string; proveedor: string | null; estado: string | null; planNeto: number | null; obumaNeto: number; facturadoNeto: number; facturas: number; ocPropia?: boolean; respaldoInternoNeto?: number; internoNeto?: number; internoFacturadoNeto?: number; internoFacturaFolio?: string | null; cubiertaPorInterna?: { ocFolio: string; facturaFolio: string | null }; din?: string[] }
+interface PorOc { ocFolio: string; proveedor: string | null; estado: string | null; planNeto: number | null; obumaNeto: number; facturadoNeto: number; facturas: number; ocPropia?: boolean; respaldoInternoNeto?: number; internoNeto?: number; internoFacturadoNeto?: number; internoFacturaFolio?: string | null; cubiertaPorInterna?: { ocFolio: string; facturaFolio: string | null }; din?: string[]; pagadaCon?: { documentos: string[]; emisor: string | null } }
 interface CuadreLado { obumaCantidad: number; obumaTotal: number; licitankCantidad: number; licitankTotal: number; diferencias: { concepto: string; monto: number; gastoPropio?: { descripcion: string; categoria: string } }[]; sinExplicar: number }
 interface Resumen {
-  cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; compensadas?: string[]; sinCuenta?: string[]; cuadra: boolean; costo?: DesgloseCosto } | null;
+  cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; compensadas?: string[]; sinCuenta?: string[]; declaracionesIngreso?: string[]; cuadra: boolean; costo?: DesgloseCosto } | null;
   comparaPorProducto?: boolean;
   lecturaObuma?: { texto: string; incompleta: boolean } | null;
   filas: Fila[];
@@ -184,6 +184,9 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
           )}
           {!!r.cuadre.sinCuenta?.length && (
             <p className="mt-2 text-[12px] font-medium text-alerta">Sin cuenta contable en Obuma (no suman al proyecto): {r.cuadre.sinCuenta.map(f => `N° ${f}`).join(', ')}. Asígnales la cuenta en Obuma.</p>
+          )}
+          {!!r.cuadre.declaracionesIngreso?.length && (
+            <p className="mt-2 text-[12px] text-tinta-2 dark:text-slate-400">Declaraciones de ingreso (DIN) de la importación: {r.cuadre.declaracionesIngreso.map(f => `N° ${f}`).join(', ')}. Obuma no las suma al proyecto; no hace falta asignarles cuenta.</p>
           )}
           <p className="mt-2 text-[12px] text-tinta-3">{r.cuadre.cuadra ? 'Todo lo que Obuma tiene en este proyecto está en Licitank o está explicado arriba.' : 'Hay diferencias sin explicar: sincroniza con Obuma y, si siguen, avisa al administrador.'}</p>
         </div>
@@ -372,7 +375,8 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
                     {o.respaldoInternoNeto && o.internoFacturadoNeto != null
                       ? <>{fmt(o.internoFacturadoNeto)}<span className="block text-[11px] text-tinta-3">{o.internoFacturaFolio ? `factura N° ${o.internoFacturaFolio} · ` : ''}no suma</span></>
                       : o.cubiertaPorInterna ? <span className="text-tinta-2 font-medium" title="Esta compra la hizo Inversiones Claro; Comercial MP la recibió con la OC interna y su factura">factura interna{o.cubiertaPorInterna.facturaFolio ? ` N° ${o.cubiertaPorInterna.facturaFolio}` : ''} ({o.cubiertaPorInterna.ocFolio})</span>
-                      : o.facturas ? <span className="font-semibold text-tinta dark:text-slate-100">{fmt(o.facturadoNeto)}</span>
+                      : o.facturas ? <><span className="font-semibold text-tinta dark:text-slate-100">{fmt(o.facturadoNeto)}</span>{o.pagadaCon && (
+                        <span className="block text-[11px] text-tinta-3 whitespace-normal max-w-[250px] ml-auto">pagada con {o.pagadaCon.documentos.length > 1 ? 'documentos' : 'documento'} {o.pagadaCon.documentos.join(' + ')}{o.pagadaCon.emisor ? ` de ${o.pagadaCon.emisor}` : ''}{o.din?.length ? ` · DIN N° ${o.din.join(', ')}` : ''}</span>)}</>
                       : o.din?.length ? <span className="text-tinta-2 font-medium" title="Importación: la OC se cierra con la declaración de ingreso (DIN), no con una factura de compra">DIN N° {o.din.join(', ')}</span>
                       : <span className="text-alerta font-medium">{/facturad/i.test(o.estado || '') ? 'falta traer la factura' : 'sin factura'}</span>}
                   </td>

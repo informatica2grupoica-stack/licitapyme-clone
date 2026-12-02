@@ -567,6 +567,19 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     ...(p.yaCreada ? [{ folio: p.yaCreada.folio ?? p.yaCreada.obumaCompraOcId, origen: p.ocRealObuma ? 'Emitida desde Licitank (adicional)' : 'Emitida desde Licitank', estado: p.yaCreada.estado || 'Emitida', monto: p.yaCreada.total, montoNota: 'con IVA', creadoPor: p.yaCreada.creadoPor ?? null }] : []),
   ];
   const foliosDe = (p: ProveedorOC) => [...(p.ocRealObuma?.folios ?? []), ...(p.yaCreada ? [p.yaCreada.folio ?? p.yaCreada.obumaCompraOcId] : [])];
+  // Semáforo: 0 = falta crear la OC, 1 = tiene OC pero falta factura o pago, 2 = todo al día. Se ordena en ese orden y 0/1 van en naranjo, 2 en verde.
+  const nivelProv = (p: ProveedorOC): 0 | 1 | 2 => {
+    const folios = foliosDe(p);
+    if (folios.length === 0) return 0;
+    const completo = folios.every(f => {
+      const oc = ocsObuma.find(o => o.folio === f);
+      if (/anulad/i.test(oc?.estado || '')) return true;
+      const conFactura = !!oc?.facturas.length || /factur/i.test(oc?.estado || '');
+      const anulada = !!oc?.facturas.length && oc.facturas.every(x => x.anulada);
+      return anulada || (conFactura && estadoPagoOc(pagosOc.filter(x => x.ocFolio === f), oc).estado === 'PAGADA');
+    });
+    return completo ? 2 : 1;
+  };
   const estadoTexto = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
   const colorEstado = (s: string) => /anulad/i.test(s) ? '#94a3b8' : /factur/i.test(s) ? '#059669' : '#0f766e';
   const alternarItem = (p: ProveedorOC, id: number) => setSeleccion(prev => {
@@ -644,12 +657,13 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
             </p>
           )}
           <div className="p-3 mt-3 space-y-3 bg-slate-50/70 border-t border-slate-100">
-            {proveedoresOC.map(p => {
+            {[...proveedoresOC].sort((a, b) => nivelProv(a) - nivelProv(b)).map(p => {
+              const nivel = nivelProv(p);
               const previewFlete = incluirFlete ? parsearMontoCL(fleteMonto) : null;
               const total = subtotalSel(p) + (ocAbierta === p.proveedorNombre && !p.yaCreada && previewFlete ? previewFlete : 0);
               const ocs = ocsDe(p);
               return (
-                <div key={`${p.proveedorNombre}#${p.yaCreada?.obumaCompraOcId ?? 'pendiente'}`} className="bg-white rounded-xl border border-slate-200 shadow-sm px-4 py-3">
+                <div key={`${p.proveedorNombre}#${p.yaCreada?.obumaCompraOcId ?? 'pendiente'}`} data-nivel={nivel} className={`rounded-xl border shadow-sm px-4 py-3 ${nivel === 2 ? 'bg-emerald-50 border-emerald-200' : 'bg-orange-50 border-orange-200'}`}>
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="min-w-[220px] sm:w-80 flex-shrink-0">
                       <p className="text-[13.5px] font-medium text-slate-900">{p.proveedorNombre}</p>

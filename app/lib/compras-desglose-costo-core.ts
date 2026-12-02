@@ -65,7 +65,7 @@ const nombreSimple = (s: string | null) => (s ?? '').normalize('NFD').replace(/[
 const esGastoPropio = (d: DocObuma) => !d.proveedorNombre && (d.folio === '' || d.folio === '0');
 
 /** Documentos de UN mismo emisor (hasta 3) cuya suma es el monto de la orden (±redondeo). Si hay más de una combinación posible, ninguna. */
-function pagoConDocumentos(monto: number, libres: DocObuma[]): DocObuma[] | null {
+export function pagoConDocumentos(monto: number, libres: DocObuma[]): DocObuma[] | null {
   if (r0(monto) <= 0) return null;
   const porEmisor = new Map<string, DocObuma[]>();
   for (const d of libres) {

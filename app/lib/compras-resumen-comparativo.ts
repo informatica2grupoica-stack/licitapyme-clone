@@ -8,12 +8,12 @@ import { costeadoPorProducto } from '@/app/lib/compras-auditoria-cotizacion';
 import { resumenGastosCompra } from '@/app/lib/compras-oc-obuma';
 import { emparejarPlanConObuma } from '@/app/lib/compras-sku-obuma';
 import { netoDeCompra, esOcDeGarantia } from '@/app/lib/obuma-compras';
-import { listarProyectosObuma } from '@/app/lib/compras-proyectos-obuma';
+import { listarProyectosObuma, type DocumentoDelProyecto } from '@/app/lib/compras-proyectos-obuma';
 import { textoAvisoLectura } from '@/app/lib/compras-copia-obuma-core';
 import { facturasSueltasDeProveedores } from '@/app/lib/obuma-facturas-sueltas';
 import { asociarNotasAOc, type NotaDeOc } from '@/app/lib/compras-notas-factura';
 import { parejasAnuladas } from '@/app/lib/compras-gasto-proyecto-core';
-import { desglosarCosto, type DesgloseCosto } from '@/app/lib/compras-desglose-costo-core';
+import { desglosarCosto, pagoConDocumentos, type DesgloseCosto } from '@/app/lib/compras-desglose-costo-core';
 import { listarGastos } from '@/app/lib/compras-gastos';
 import { listarOcPropias } from '@/app/lib/compras-oc-propia';
 import pool from '@/app/lib/db';
@@ -46,6 +46,8 @@ export interface FilaPorOc {
   cubiertaPorInterna?: { ocFolio: string; facturaFolio: string | null };
   /** N° de DIN (declaración de ingreso, importación) enlazada a la OC: no es factura. */
   din?: string[];
+  /** Compra internacional: la OC se «factura» con una DIN y la pagan documentos del proyecto (agente de pagos); estos son su «facturado». */
+  pagadaCon?: { documentos: string[]; emisor: string | null };
 }
 /** Cuadre entre lo que dice el PROYECTO en Obuma y lo que cuenta Licitank (todo con IVA, tal como lo muestra Obuma). */
 export interface DiferenciaCuadre {
@@ -68,6 +70,8 @@ export interface CuadreObuma {
   compensadas: string[];
   /** Folios del proyecto sin cuenta contable: Obuma no los suma. */
   sinCuenta: string[];
+  /** DIN (declaración de ingreso de una importación) del proyecto: Obuma no las suma, no se pide cuenta. */
+  declaracionesIngreso: string[];
   cuadra: boolean;
   /** Por qué el costo de Licitank no es igual al de los documentos del proyecto (neto). */
   costo: DesgloseCosto;
@@ -202,6 +206,7 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
     if (fila && c) fila.cubiertaPorInterna = c;
   }
 
+  const pagoDocs = new Map<string, DocumentoDelProyecto[]>();
   // Notas de crédito/débito del proyecto de Obuma: una factura anulada o corregida no puede seguir contando entera como «facturado».
   try {
     const { proyectos, meta } = await listarProyectosObuma();
@@ -216,6 +221,19 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       if (!notas?.length) continue;
       o.notas = notas;
       o.facturadoNeto += notas.reduce((s, n) => s + n.neto, 0);
+    }
+    // Compra internacional: la OC no trae factura sino una DIN. Lo que la paga son documentos del proyecto (agente de pagos, exentos) que juntos
+    // suman la orden: se reconocen solo si UNA combinación de hasta 3 documentos de un mismo emisor calza (compras-desglose-costo-core.ts).
+    const yaEnlazadas = new Set(gastos.facturas.detalle.map(f => `${f.folio}`));
+    for (const o of porOc) {
+      if (o.ocPropia || o.facturas > 0 || !o.din?.length) continue;
+      const ocupados = new Set([...pagoDocs.values()].flat().map(x => `${x.tipo}#${x.folio}#${Math.round(x.total)}`));
+      const par = pagoConDocumentos(o.obumaNeto, documentos.filter(d => !ocupados.has(`${d.tipo}#${d.folio}#${Math.round(d.total)}`) && !yaEnlazadas.has(d.folio)));
+      if (!par) continue;
+      pagoDocs.set(o.ocFolio, par as DocumentoDelProyecto[]);
+      o.facturas = par.length;
+      o.facturadoNeto = Math.round(par.reduce((s, d) => s + (d.neto ?? d.total / 1.19), 0));
+      o.pagadaCon = { documentos: par.map(d => d.folio), emisor: par[0].proveedorNombre };
     }
   } catch { /* sin snapshot de Obuma: se muestra lo facturado sin notas */ }
 
@@ -334,10 +352,14 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       // Factura anulada que Licitank no tiene + su nota de crédito: juntas suman cero, no son diferencia.
       const parejas = parejasAnuladas(proy.documentos.filter(d => !(d.anulada && enLicitank.has(d.folio))));
       const compensadas = [...parejas].filter(d => d.tipo !== '61').map(d => `La factura ${d.folio} ${d.proveedorNombre || ''} está anulada y la compensa su nota de crédito: juntas suman $0.`);
-      const sinCuenta = new Set((proy.documentosSinSumar ?? []).map(d => d.folio));
+      const sinCuentaTodos = proy.documentosSinSumar ?? [];
+      // La DIN no suma al proyecto en Obuma: se informa aparte y no se pide cuenta contable.
+      const declaracionesIngreso = sinCuentaTodos.filter(d => d.tipo === '914').map(d => d.folio);
+      const sinCuenta = new Set(sinCuentaTodos.filter(d => d.tipo !== '914').map(d => d.folio));
       // Cada gasto ya anotado en «Gastos extra» tapa UN gasto propio de Obuma del mismo monto: no se vuelve a ofrecer registrarlo.
       const anotados = gastosRows.filter(g => g.moneda === 'CLP').map(g => ({ monto: g.monto, usado: false }));
-      for (const d of proy.documentos) {
+      // Primero los gastos propios (sin documento): que un gasto registrado no se lo lleve una factura del mismo monto.
+      for (const d of [...proy.documentos.filter(x => !x.proveedorNombre), ...proy.documentos.filter(x => !!x.proveedorNombre)]) {
         foliosObuma.add(d.folio);
         if (parejas.has(d)) continue;
         const monto = Math.round(d.total);
@@ -350,8 +372,13 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
           facDif.push({ concepto: `Gasto propio en Obuma: ${obs}`, monto, gastoPropio: { descripcion: obs, categoria: /horas?\s*extra/i.test(obs) ? 'Horas extras' : /retiro|entrega|flete|transporte/i.test(obs) ? 'Flete / transporte' : '' } });
           continue;
         }
+        // La copia de proyectos se lee dos veces (JSON distinto en cada lectura): se compara por documento, no por objeto.
+        const oPaga = [...pagoDocs].find(([, ds]) => ds.some(x => x.folio === d.folio && x.tipo === d.tipo && Math.round(x.total) === Math.round(d.total)));
+        if (oPaga) { facDif.push({ concepto: `Documento ${d.folio} ${quien} — paga la OC ${oPaga[0]} (compra internacional: esa OC se factura con una DIN)`, monto }); continue; }
         if (enLicitank.has(d.folio)) continue;
         const desc = descartada.get(d.folio);
+        const ya = desc ? undefined : anotados.find(g => !g.usado && (Math.abs(g.monto - Math.round(d.neto ?? d.total / 1.19)) <= 1 || Math.abs(g.monto - monto) <= 1));
+        if (ya) { ya.usado = true; facDif.push({ concepto: `Factura ${d.folio} ${quien} — ya está en Gastos extra`, monto }); continue; }
         facDif.push({ concepto: desc ? `Factura ${d.folio} ${quien} — ${desc.motivo}` : `Factura ${d.folio} ${quien} — está en el proyecto pero no cuelga de ninguna OC`, monto });
       }
       // Facturas que Licitank tiene enlazadas a una OC de este negocio pero que en Obuma NO están contabilizadas en el centro de costo del proyecto.
@@ -385,7 +412,7 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
         proyectoFolio: proy.folio, proyectoNombre: proy.nombre,
         oc: { obumaCantidad: proy.cantidadOc, obumaTotal: Math.round(proy.totalGastado), licitankCantidad: vigentes.length, licitankTotal: licOcTotal, diferencias: ocDif, sinExplicar: ocSin },
         facturas: { obumaCantidad: proy.cantidadFacturas, obumaTotal: Math.round(proy.totalFacturado), licitankCantidad: facObuma.length, licitankTotal: licFacTotal, diferencias: facDif, sinExplicar: facSin },
-        soloEnOc, compensadas, sinCuenta: [...sinCuenta], cuadra: Math.abs(ocSin) <= 2 && Math.abs(facSin) <= 2,
+        soloEnOc, compensadas, sinCuenta: [...sinCuenta], declaracionesIngreso, cuadra: Math.abs(ocSin) <= 2 && Math.abs(facSin) <= 2,
       };
     }
   } catch { /* Obuma/snapshot no disponible: el comparativo sigue sin el cuadre */ }
