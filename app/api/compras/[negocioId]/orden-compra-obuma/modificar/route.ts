@@ -6,7 +6,7 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
-import { leerOcParaModificar, modificarOrdenCompraNegocio, sincronizarOcDesdeObuma } from '@/app/lib/compras-oc-obuma';
+import { leerOcParaModificar, modificarOrdenCompraNegocio, sincronizarOcDesdeObuma, agregarProductosAOcNegocio } from '@/app/lib/compras-oc-obuma';
 import { puedeOperarCompras } from '@/app/api/compras/[negocioId]/route';
 import type { CambiosOcObuma } from '@/app/lib/obuma';
 
@@ -57,6 +57,10 @@ async function __POST(request: NextRequest, { params }: Params) {
     if (!/^\d+$/.test(ocId)) return NextResponse.json({ error: 'Falta la orden de compra.' }, { status: 400 });
     if (body.sincronizar === true) {
       const r = await sincronizarOcDesdeObuma(a.id, ocId, a.userId, a.nombre);
+      return NextResponse.json({ success: true, ...r });
+    }
+    if (Array.isArray(body.agregarProductos)) {
+      const r = await agregarProductosAOcNegocio(a.id, ocId, body.agregarProductos.map((x: unknown) => Number(x)), a.userId, a.nombre);
       return NextResponse.json({ success: true, ...r });
     }
     const num = (v: unknown) => (v === undefined || v === null || v === '' ? undefined : Number(String(v).replace(',', '.')));

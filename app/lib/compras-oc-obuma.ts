@@ -889,6 +889,10 @@ export async function modificarOrdenCompraNegocio(
   try { items = JSON.parse(fila.items_json || '[]'); } catch { /* items_json corrupto: no se toca */ }
   const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
   const usadas = new Set<number>();
+  // Productos que se SUMAN a la OC: entran a items_json antes de calzar con las líneas de Obuma (así quedan con su cantidad y precio reales y con su productoId).
+  for (const n of (cambios.lineasNuevas ?? []) as Array<NonNullable<CambiosOcObuma['lineasNuevas']>[number] & { compraProductoId?: number }>) {
+    items.push({ productoId: n.compraProductoId ?? null, descripcion: n.nombre, cantidad: n.cantidad, precioUnitario: n.precio, subtotal: Math.round(n.cantidad * n.precio), obumaProductoId: n.obumaProductoId, obumaCodigoComercial: n.codigoComercial ?? null });
+  }
   for (const l of oc.lineas) {
     const i = items.findIndex((it, k) => !usadas.has(k) && ((it.obumaProductoId && it.obumaProductoId === l.productoId && l.productoId !== '0')
       || (it.obumaCodigoComercial && it.obumaCodigoComercial === l.codigoComercial) || norm(String(it.descripcion ?? '')).slice(0, 60) === norm(l.nombre).slice(0, 60)));
@@ -924,6 +928,42 @@ export async function modificarOrdenCompraNegocio(
   }).catch(() => {});
   await sincronizarTrasCambioDeOc(negocioId);
   return { folio: oc.folio, total: totalClp, simulado: false };
+}
+
+/** Suma a una OC YA emitida desde Licitank los productos de su proveedor que quedaron sin OC (compra elegida, aprobados, con SKU de Obuma).
+ *  Pedido del dueño 2-dic-2026 (759-30-LE26): una sola OC por proveedor. Los datos de cada línea salen de la compra elegida, no del navegador. */
+export async function agregarProductosAOcNegocio(
+  negocioId: number, obumaCompraOcId: string, productoIds: number[], actorId: number, actorNombre: string | null,
+): Promise<{ folio: string | null; total: number; simulado: boolean; agregados: number }> {
+  const ids = [...new Set(productoIds.filter(n => Number.isInteger(n) && n > 0))];
+  if (ids.length === 0) throw new Error('Elige al menos un producto para agregar a la OC.');
+  const [rows] = await pool.query(
+    `SELECT proveedor_nombre, proveedor_rut, items_json FROM compras_orden_compra_obuma WHERE negocio_id = ? AND obuma_compra_oc_id = ? LIMIT 1`,
+    [negocioId, obumaCompraOcId]) as any;
+  const fila = (rows as any[])[0];
+  if (!fila) throw new Error('Esa orden de compra no pertenece a este negocio.');
+  let yaEn = new Set<number>();
+  try { yaEn = new Set((JSON.parse(fila.items_json || '[]') as any[]).map(i => Number(i.productoId)).filter(Number.isFinite)); } catch { /* items_json corrupto */ }
+  const dig = (s: string | null | undefined) => String(s || '').replace(/[^0-9kK]/g, '').toUpperCase();
+  const grupos = await proveedoresParaOrdenCompra(negocioId, { buscarDuplicados: false });
+  const grupo = grupos.filter(g => !g.yaCreada && ((dig(g.proveedorRut) && dig(g.proveedorRut) === dig(fila.proveedor_rut)) || g.proveedorNombre.trim().toUpperCase() === String(fila.proveedor_nombre).trim().toUpperCase()))
+    .find(g => ids.every(id => g.items.some(it => it.productoId === id)));
+  if (!grupo) throw new Error('Esos productos no están pendientes de OC para el proveedor de esta orden (revisa que la compra elegida y los proveedores de las cotizaciones estén al día).');
+  const elegidos = ids.map(id => grupo.items.find(it => it.productoId === id)!);
+  for (const it of elegidos) {
+    if (yaEn.has(it.productoId)) throw new Error(`«${it.descripcion.slice(0, 40)}» ya está en esta orden.`);
+    if (!it.aprobado || it.estadoLinea === 'RECHAZADA') throw new Error(`«${it.descripcion.slice(0, 40)}» no está aprobado: no puede ir en la OC.`);
+    if (!it.obumaProductoId) throw new Error(`«${it.descripcion.slice(0, 40)}» no tiene SKU de Obuma: créalo antes de agregarlo.`);
+  }
+  const descripciones = await descripcionesProductosObuma(elegidos.map(it => String(it.obumaProductoId))).catch(() => new Map<string, string>());
+  const r = await modificarOrdenCompraNegocio(negocioId, obumaCompraOcId, {
+    lineasNuevas: elegidos.map(it => ({
+      obumaProductoId: String(it.obumaProductoId), codigoComercial: it.obumaCodigoComercial, nombre: it.descripcion, cantidad: it.cantidad, precio: it.precioUnitario,
+      descripcion: descripciones.get(String(it.obumaProductoId)) || null, compraProductoId: it.productoId,
+    })) as any,
+    forzarFacturada: false,
+  }, actorId, actorNombre);
+  return { ...r, agregados: elegidos.length };
 }
 
 export interface ItemOrdenCompraVista {

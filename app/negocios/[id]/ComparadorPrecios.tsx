@@ -224,7 +224,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
     const t = tecnico?.[`${c.id}:${p.id}`];
     const et = t ? (ESTILO_TECNICO[t.estado] ?? ESTILO_TECNICO.NO_CORRIDO) : null;
     const reemplazadaPor = reemp.get(`${c.id}:${p.id}`);
-    const bloqueada = reemplazadaPor != null && !esElegida;   // si ya estaba elegida se deja quitarla, no volver a elegirla
+    const bloqueada = false;   // 2-dic (pedido del dueño): una oferta «reemplazada» por otra más nueva del mismo proveedor se puede elegir igual; solo se ve atenuada y con su aviso
     const ads = item.adicionales as AdicionalCotizacion[];
     const sumaAds = totalAdicionales(ads);
     // Kit cotizado por componentes (base $0 + piezas): no hay «producto solo», el precio ES la suma de las piezas.

@@ -837,7 +837,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
     setCompra(c => {
       const n = { ...c };
       if (n[productoId] === cotizacionId) delete n[productoId];
-      else if (!cotizacionesReemplazadas(cotizaciones).has(`${cotizacionId}:${productoId}`)) n[productoId] = cotizacionId;   // una cotización reemplazada por otra más nueva del mismo proveedor no se elige
+      else n[productoId] = cotizacionId;   // 2-dic (dueño): también se puede elegir una reemplazada por otra más nueva del mismo proveedor
       return n;
     });
   // «Comprar todo aquí»: todo lo que esa cotización cubre, a ese proveedor (los productos que no cubre quedan como estaban).

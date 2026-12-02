@@ -17,8 +17,9 @@ import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
 import { parseJsonIA } from '@/app/lib/json-ia';
-import { juntarMilesConEspacio, normalizarLineas, tablaDeLineas, proveedorDesdeTexto, esEmpresaPropia, numeroDeTexto, descuentoPctDelTexto, descuentoMontoDelTexto, descuentoGlobalPorAplicar, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
+import { juntarMilesConEspacio, normalizarLineas, tablaDeLineas, proveedorDesdeTexto, proveedorDesdeCorreo, esEmpresaPropia, numeroDeTexto, descuentoPctDelTexto, descuentoMontoDelTexto, descuentoGlobalPorAplicar, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 import { empresasPropias } from '@/app/lib/auditor-compras-datos';
+import pool from '@/app/lib/db';
 import { conCupo } from '@/app/lib/cupo-ia';
 import { ivaIncluidoDelTexto, vigenciaDelTexto, incluyeFleteDelTexto, minimoDeVentaDelTexto, precioONull, textoLegible } from '@/app/lib/compras-cotizacion-lectura';
 
@@ -346,6 +347,12 @@ export async function extraerDatosCotizacionDeDocumento(
     if (esEmpresaPropia(proveedorNombre, proveedorRut, propias)) { proveedorNombre = null; proveedorRut = null; }
     if (!proveedorNombre) {
       const p = proveedorDesdeTexto(texto, propias);
+      if (p) { proveedorNombre = p.nombre; proveedorRut = proveedorRut || p.rut; }
+    }
+    if (!proveedorNombre) {
+      // Presupuesto sin membrete (solo el cliente = nuestra empresa): el emisor se reconoce por el dominio del correo de quien lo creó.
+      const [provs] = await pool.query('SELECT nombre_empresa AS nombre, rut FROM compras_proveedor WHERE activo = 1').catch(() => [[]] as any) as any;
+      const p = proveedorDesdeCorreo(texto, propias, provs as Array<{ nombre: string; rut: string | null }>);
       if (p) { proveedorNombre = p.nombre; proveedorRut = proveedorRut || p.rut; }
     }
     if (proveedorRut && esEmpresaPropia(null, proveedorRut, propias)) proveedorRut = null;

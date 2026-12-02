@@ -286,7 +286,7 @@ export function MatrizPrecios({ productos, cotizaciones, costeado, linksCosteo =
                     const detalleActivo = seleccion?.cotizacionId === c.id && seleccion.productoId === p.id;
                     const al = alertas?.[`${c.id}:${p.id}`] ?? [];
                     const reemplazadaPor = reemp.get(`${c.id}:${p.id}`);
-                    const bloqueada = reemplazadaPor != null && !elegida;   // si ya estaba elegida se deja quitarla, no volver a elegirla
+                    const bloqueada = false;   // 2-dic (pedido del dueño): la reemplazada se puede elegir igual; solo se ve atenuada y con su aviso
                     return (
                       <td key={c.id} className="px-2 py-2">
                         <div className={`relative rounded-lg border transition-colors ${reemplazadaPor != null ? 'opacity-50 bg-zinc-50 ' : ''}${elegida ? 'border-teal-500 bg-teal-50/60 ring-1 ring-teal-200' : detalleActivo ? 'border-teal-300 bg-teal-50/30' : 'border-transparent hover:border-zinc-300 hover:bg-zinc-50'}`}>

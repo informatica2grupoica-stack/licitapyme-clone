@@ -181,6 +181,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const [provInicial, setProvInicial] = useState<Partial<FormProveedor>>({});
   const [ocModificando, setOcModificando] = useState<{ obumaCompraOcId: string; folio: string | null; proveedor: string } | null>(null);
   const [ocSincronizando, setOcSincronizando] = useState<string | null>(null);
+  const [ocAgregando, setOcAgregando] = useState<string | null>(null);
   const sincronizarOc = async (ocId: string) => {
     setOcSincronizando(ocId);
     try {
@@ -191,6 +192,19 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       toast.success(data.cambio ? 'Orden actualizada con lo de Obuma' : 'La orden ya estaba al día', `OC ${data.folio ?? ''}: ${data.lineas} línea(s), total ${fmtCLP(data.total)}.`);
       void cargar();
     } catch (e: any) { toast.error('No se pudo actualizar la orden', e.message); } finally { setOcSincronizando(null); }
+  };
+
+  // Una sola OC por proveedor: los productos que quedaron sin OC se SUMAN a la que ya existe (Obuma: comprasOc.update; el servidor arma las líneas desde la compra elegida).
+  const agregarAOc = async (ocId: string, productoIds: number[], proveedor: string) => {
+    setOcAgregando(proveedor);
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/modificar`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ocId, agregarProductos: productoIds }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'No se pudo agregar a la orden');
+      toast.success('Productos agregados a la orden', `OC ${data.folio ?? ''}: +${data.agregados} producto(s), total ${fmtCLP(data.total)}.`);
+      void cargar();
+    } catch (e: any) { toast.error('No se pudo agregar a la orden', e.message); } finally { setOcAgregando(null); }
   };
 
   const cargar = useCallback(async () => {
@@ -551,6 +565,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // Sin las dos compuertas de la compra, por defecto solo entran las compras rápidas aprobadas (lo único que se puede emitir antes).
   const compuertasOk = compraOk && margenAprobado;
   // Con una OC ya hecha en Obuma que solo cubre parte de los productos, por defecto se marca lo que le falta (enOcObuma === false).
+  const rutComp = (v: string | null | undefined) => String(v || '').replace(/[^0-9kK]/g, '').toUpperCase();
   const idsSel = (p: ProveedorOC): number[] => seleccion[p.proveedorNombre] ?? p.items.filter(it => it.aprobado !== false && it.estadoLinea !== 'RECHAZADA' && (compuertasOk || it.compraRapida) && !(p.ocRealObuma && p.items.some(x => x.enOcObuma === false) && it.enOcObuma !== false)).map(it => it.productoId);
   // ¿Se puede emitir esta orden? Con las dos compuertas, siempre; si no, solo si TODO lo marcado es compra rápida aprobada.
   // Además hace falta el proyecto de Obuma vinculado (dueño, 30-nov-2026): así toda OC nace en su proyecto (el servidor también lo exige).
@@ -724,6 +739,18 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                             <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-red-600" />Posible duplicado
                           </span>
                         )}
+                        {(() => {
+                          const ocExistente = proveedoresOC.find(q => q.yaCreada && q !== p && ((rutComp(q.proveedorRut) && rutComp(q.proveedorRut) === rutComp(p.proveedorRut)) || q.proveedorNombre.trim().toUpperCase() === p.proveedorNombre.trim().toUpperCase()));
+                          if (!ocExistente) return null;
+                          return (
+                            <button onClick={() => void agregarAOc(ocExistente.yaCreada!.obumaCompraOcId, idsSel(p), p.proveedorNombre)} disabled={idsSel(p).length === 0 || !puedeEmitirOC(p) || ocAgregando === p.proveedorNombre}
+                              data-testid={`oc-agregar-${ocExistente.yaCreada!.folio ?? ocExistente.yaCreada!.obumaCompraOcId}`}
+                              title="Este proveedor ya tiene una orden: suma estos productos a ella en Obuma (una sola orden por proveedor)"
+                              className="flex items-center gap-1.5 text-[12.5px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-40 disabled:cursor-not-allowed px-3.5 py-2 rounded-lg whitespace-nowrap">
+                              {ocAgregando === p.proveedorNombre ? 'Agregando…' : `Agregar a la OC ${ocExistente.yaCreada!.folio ?? ''}`}
+                            </button>
+                          );
+                        })()}
                         <button onClick={() => abrirOC(p)} disabled={idsSel(p).length === 0 || !puedeEmitirOC(p)}
                           title={!puedeEmitirOC(p) ? 'Falta aprobar la compra y el margen (o la compra rápida de estos productos)' : undefined}
                           className="flex items-center gap-1.5 text-[12.5px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-40 disabled:cursor-not-allowed px-3.5 py-2 rounded-lg">

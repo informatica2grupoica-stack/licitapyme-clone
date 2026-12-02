@@ -1038,6 +1038,8 @@ export interface CambiosOcObuma {
   metodoDespacho?: string | null;
   /** Por `codId` de Obuma. Lo que no viene se deja como está. `precio` es neto (en la moneda de la OC). */
   lineas?: { codId: string; cantidad?: number; precio?: number; descripcion?: string }[];
+  /** Productos NUEVOS que se suman a la OC (2-dic-2026: la OC de Ventus ya existía y faltaban 5 productos). Se agregan al final; Obuma reemplaza todas las líneas al actualizar. */
+  lineasNuevas?: { obumaProductoId: string; codigoComercial?: string | null; nombre: string; descripcion?: string | null; cantidad: number; precio: number }[];
   /** Anula la OC (`oc_estado: 'ANULADA'`, probado con la 4075). */
   anular?: boolean;
   /** Solo administradores: permite modificar una OC que ya tiene productos facturados o despachados. */
@@ -1058,7 +1060,8 @@ export function armarDocActualizacionOc(
   for (const cod of porCod.keys()) if (!actual.lineas.some(l => l.codId === cod)) throw new Error('Una de las líneas a modificar no existe en la OC de Obuma.');
   const redondear = (n: number) => actual.internacional ? Math.round(n * 100) / 100 : Math.round(n);
 
-  const lineas = actual.lineas.map(l => {
+  if ((cambios.lineasNuevas?.length ?? 0) > 0 && actual.internacional) throw new Error('Agregar productos a una OC internacional no está soportado: hazlo directo en Obuma.');
+  const lineasActuales = actual.lineas.map(l => {
     const c = porCod.get(l.codId);
     const cantidad = c?.cantidad ?? l.cantidad;
     const precio = redondear(c?.precio ?? l.precio);
@@ -1067,6 +1070,19 @@ export function armarDocActualizacionOc(
     const desc = c?.descripcion != null ? textoSeguroObuma(c.descripcion).trim().slice(0, 1000) : l.descripcion;
     return { l, cantidad, precio, subtotal: redondear(cantidad * precio), desc };
   });
+  const lineasNuevas = (cambios.lineasNuevas ?? []).map(n => {
+    const cantidad = Number(n.cantidad), precio = redondear(Number(n.precio));
+    if (!n.obumaProductoId || !/^\d+$/.test(String(n.obumaProductoId))) throw new Error(`«${String(n.nombre).slice(0, 40)}» no tiene SKU de Obuma: no se puede agregar a la OC.`);
+    if (actual.lineas.some(l => l.productoId === String(n.obumaProductoId))) throw new Error(`«${String(n.nombre).slice(0, 40)}» ya está en la OC ${actual.folio ?? actual.id}.`);
+    if (!(cantidad > 0) || !Number.isFinite(cantidad)) throw new Error(`La cantidad de «${String(n.nombre).slice(0, 40)}» no es válida.`);
+    if (!(precio >= 0) || !Number.isFinite(precio)) throw new Error(`El precio de «${String(n.nombre).slice(0, 40)}» no es válido.`);
+    const desc = n.descripcion ? textoSeguroObuma(n.descripcion).trim().slice(0, 1000) : '';
+    const nombre = String(n.nombre).toUpperCase().trim().slice(0, 200);
+    const subtotal = redondear(cantidad * precio);
+    const l: LineaOcObuma = { codId: '', productoId: String(n.obumaProductoId), codigoComercial: n.codigoComercial ? String(n.codigoComercial) : '', nombre, descripcion: desc, cantidad, precio, subtotal, exento: false, descuento: 0, cantidadFacturada: 0, cantidadDespachada: 0 };
+    return { l, cantidad, precio, subtotal, desc };
+  });
+  const lineas = [...lineasActuales, ...lineasNuevas];
   const exento = redondear(lineas.filter(x => x.l.exento || actual.internacional).reduce((s, x) => s + x.subtotal, 0));
   const neto = redondear(lineas.filter(x => !x.l.exento && !actual.internacional).reduce((s, x) => s + x.subtotal, 0));
   const iva = actual.internacional ? 0 : Math.round(neto * 0.19);

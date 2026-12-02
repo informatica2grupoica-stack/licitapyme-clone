@@ -303,6 +303,27 @@ export function proveedorDesdeTexto(texto: string, propias: EmpresasPropias): { 
   return null;
 }
 
+/**
+ * Último respaldo SIN IA para el emisor: cuando el único nombre del documento es el CLIENTE (nuestra empresa) y el proveedor solo
+ * aparece en el correo de quien creó el presupuesto (caso 759-30-LE26, #514/#519: «neyxis…@imegaventus.cl» y ningún membrete).
+ * Se compara el dominio de cada correo (sin propios ni correo gratuito) con el nombre de los proveedores YA registrados, sin espacios:
+ * «imegaventus» = «IMEGA VENTUS SPA». Solo si calza con UN proveedor; ante la duda devuelve null (queda «por completar»).
+ */
+export function proveedorDesdeCorreo(texto: string, propias: EmpresasPropias, catalogo: Array<{ nombre: string; rut: string | null }>): { nombre: string; rut: string | null } | null {
+  const sinRazon = (n: string) => normNombre(n).replace(/[^a-z0-9]/g, '');
+  const gratis = new Set(['gmail', 'hotmail', 'outlook', 'yahoo', 'live', 'icloud', 'googlemail']);
+  const propiasSin = propias.nombres.map(sinRazon).filter(n => n.length >= 4);
+  const dominios = new Set<string>();
+  for (const m of String(texto || '').matchAll(/[\w.+-]+@([a-z0-9-]+(?:\.[a-z0-9-]+)*)\.[a-z]{2,}/gi)) {
+    const d = m[1].split('.').pop()!.toLowerCase();
+    if (d.length < 5 || gratis.has(d) || propiasSin.some(p => p.includes(d) || d.includes(p))) continue;
+    dominios.add(d);
+  }
+  const calzan = new Map<string, { nombre: string; rut: string | null }>();
+  for (const d of dominios) for (const p of catalogo) { const n = sinRazon(p.nombre); if (n.length >= 5 && n === d) calzan.set(n, p); }
+  return calzan.size === 1 ? [...calzan.values()][0] : null;
+}
+
 // ─── Adicionales: la cantidad y el precio salen de la LÍNEA del documento, no de lo que "recuerda" la IA ─────────────────────────
 // Caso real (Impulzo 399, 3 sets): la IA devolvió el micrófono y los cables como adicionales del set pero con cantidad 1 en vez de
 // la de la línea (3); al dividir por los 3 sets quedó 0,33 por set y el precio del set se subvaloró un 14 %.

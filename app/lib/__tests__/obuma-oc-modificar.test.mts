@@ -144,3 +144,30 @@ test('descripción: va como producto_descripcion al crear el producto y en las l
   assert.equal(det[1].producto_descripcion, undefined);
   assert.equal(textoSeguroObuma(`5' x 3`), '5" x 3');
 });
+
+test('lineasNuevas: suma productos al final de la OC, recalcula el total y no toca las líneas que ya había', async () => {
+  simular();
+  const oc = (await leerOcObuma('500'))!;
+  const r = armarDocActualizacionOc(oc, { lineasNuevas: [
+    { obumaProductoId: '777', codigoComercial: 'C777', nombre: 'Vitrina vertical', cantidad: 2, precio: 50 },
+    { obumaProductoId: '778', nombre: 'Refrigerador', cantidad: 1, precio: 1000, descripcion: 'Con "puertas"' },
+  ] }, { proveedorRut: '76.000.000-0', proveedorRazonSocial: 'PROVEEDOR SPA', centroCostoCodigo: null });
+  const det = r.doc.oc_detalle as any[];
+  assert.equal(det.length, 4);
+  assert.equal(det[0].producto_nombre, 'HORNO');
+  assert.equal(det[2].producto_id, '777');
+  assert.equal(det[2].producto_nombre, 'VITRINA VERTICAL');
+  assert.equal(det[2].producto_precio, 50);
+  assert.equal(det[3].producto_id, '778');
+  assert.equal(r.neto, 200 + 100 + 100 + 1000);   // HORNO 2×100 + FLETE 100 + 2×50 + 1×1000
+  assert.equal(r.iva, Math.round(r.neto * 0.19));
+});
+
+test('lineasNuevas: un producto que ya está en la OC, sin SKU o con cantidad cero se rechaza', async () => {
+  simular();
+  const oc = (await leerOcObuma('500'))!;
+  const ctx = { proveedorRut: null, proveedorRazonSocial: 'PROVEEDOR SPA', centroCostoCodigo: null };
+  assert.throws(() => armarDocActualizacionOc(oc, { lineasNuevas: [{ obumaProductoId: '91', nombre: 'HORNO', cantidad: 1, precio: 1 }] }, ctx), /ya está en la OC/);
+  assert.throws(() => armarDocActualizacionOc(oc, { lineasNuevas: [{ obumaProductoId: '', nombre: 'X', cantidad: 1, precio: 1 }] }, ctx), /no tiene SKU/);
+  assert.throws(() => armarDocActualizacionOc(oc, { lineasNuevas: [{ obumaProductoId: '5', nombre: 'X', cantidad: 0, precio: 1 }] }, ctx), /cantidad/);
+});
