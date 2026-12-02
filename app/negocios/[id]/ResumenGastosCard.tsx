@@ -46,8 +46,8 @@ const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno
 
 type Tono = 'ok' | 'pendiente' | 'neutro' | 'alerta';
 const TONO: Record<Tono, { borde: string; circulo: string }> = {
-  ok: { borde: 'border-emerald-200 bg-emerald-50/50', circulo: 'bg-emerald-600 text-white' },
-  pendiente: { borde: 'border-amber-200 bg-amber-50/50', circulo: 'bg-amber-500 text-white' },
+  ok: { borde: 'border-emerald-200 bg-emerald-50', circulo: 'bg-emerald-600 text-white' },
+  pendiente: { borde: 'border-orange-200 bg-orange-50', circulo: 'bg-orange-500 text-white' },
   alerta: { borde: 'border-rose-200 bg-rose-50/50', circulo: 'bg-rose-600 text-white' },
   neutro: { borde: 'border-zinc-200 bg-white', circulo: 'bg-zinc-300 text-white' },
 };

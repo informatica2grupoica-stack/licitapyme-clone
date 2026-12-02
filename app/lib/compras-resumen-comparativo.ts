@@ -12,7 +12,7 @@ import { listarProyectosObuma, type DocumentoDelProyecto } from '@/app/lib/compr
 import { textoAvisoLectura } from '@/app/lib/compras-copia-obuma-core';
 import { facturasSueltasDeProveedores } from '@/app/lib/obuma-facturas-sueltas';
 import { asociarNotasAOc, type NotaDeOc } from '@/app/lib/compras-notas-factura';
-import { parejasAnuladas } from '@/app/lib/compras-gasto-proyecto-core';
+import { parejasCompensadas } from '@/app/lib/compras-gasto-proyecto-core';
 import { desglosarCosto, pagoConDocumentos, type DesgloseCosto } from '@/app/lib/compras-desglose-costo-core';
 import { listarGastos } from '@/app/lib/compras-gastos';
 import { listarOcPropias } from '@/app/lib/compras-oc-propia';
@@ -90,6 +90,8 @@ export interface ResumenComparativo {
   avisos: string[];
   /** false = la mayoría de los productos no tiene costeo propio (kit): la comparación con el costeo es solo por el total. */
   comparaPorProducto: boolean;
+  /** OC cuya factura quedó anulada por nota de crédito y sin factura nueva: no suman al costo (compras-oc-sin-efecto-core.ts). */
+  ocsSinEfecto: { oc: string; proveedor: string | null; neto: number; notas: string[] }[];
   /** La última lectura de Obuma falló. incompleta = no hay copia anterior completa: no se cuadra. */
   lecturaObuma: { texto: string; incompleta: boolean } | null;
 }
@@ -279,6 +281,7 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
   // Una OC en $0 (p. ej. la garantía de seriedad de FINFAST) no es una compra: no necesita factura.
   const sinFactura = porOc.filter(o => o.facturas === 0 && o.obumaNeto > 0 && !o.din?.length && !o.cubiertaPorInterna);
   const anuladas = porOc.filter(o => o.notas?.length && o.obumaNeto > 0 && Math.abs(o.facturadoNeto) <= 2);
+  if (gastos.ocsSinEfecto.length) avisos.push(`${gastos.ocsSinEfecto.length} OC sin efecto (su factura quedó anulada por una nota de crédito y no hay factura nueva, así que no suman al costo): ${gastos.ocsSinEfecto.map(o => `OC ${o.folio} ${o.proveedor || ''} (${clp(o.neto)})`).join('; ')}. Si el proveedor va a volver a facturar, enlaza la factura nueva a la OC en Obuma y vuelve a contar sola.`);
   if (anuladas.length) avisos.push(`${anuladas.length} OC con la factura anulada por nota de crédito y sin factura nueva: ${anuladas.map(o => `OC ${o.ocFolio} ${o.proveedor || ''}`).join('; ')}.`);
   if (sinFactura.length) avisos.push(`${sinFactura.length} OC sin factura todavía: ${sinFactura.map(o => `OC ${o.ocFolio} ${o.proveedor || ''} (${o.estado || '—'})`).join('; ')}.`);
   if (gastos.facturas.descartadas.length) avisos.push(`${gastos.facturas.descartadas.length} factura(s) no se suman por estar mal enlazadas o duplicadas en Obuma (ver el recuadro de arriba).`);
@@ -350,7 +353,7 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       const facDif: DiferenciaCuadre[] = [];
       const foliosObuma = new Set<string>();
       // Factura anulada que Licitank no tiene + su nota de crédito: juntas suman cero, no son diferencia.
-      const parejas = parejasAnuladas(proy.documentos.filter(d => !(d.anulada && enLicitank.has(d.folio))));
+      const parejas = parejasCompensadas(proy.documentos.filter(d => !enLicitank.has(d.folio)));
       const compensadas = [...parejas].filter(d => d.tipo !== '61').map(d => `La factura ${d.folio} ${d.proveedorNombre || ''} está anulada y la compensa su nota de crédito: juntas suman $0.`);
       const sinCuentaTodos = proy.documentosSinSumar ?? [];
       // La DIN no suma al proyecto en Obuma: se informa aparte y no se pide cuenta contable.
@@ -417,5 +420,5 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
     }
   } catch { /* Obuma/snapshot no disponible: el comparativo sigue sin el cuadre */ }
 
-  return { cuadre, filas, lineasSinPlan, porOc, gastosExtra, totales, avisos, comparaPorProducto, lecturaObuma };
+  return { cuadre, filas, lineasSinPlan, porOc, gastosExtra, totales, avisos, comparaPorProducto, lecturaObuma, ocsSinEfecto: gastos.ocsSinEfecto.map(o => ({ oc: o.folio, proveedor: o.proveedor, neto: o.neto, notas: o.notas })) };
 }

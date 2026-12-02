@@ -21,6 +21,8 @@ import {
 } from '@/app/lib/obuma';
 import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
 import { comprasObumaDeLicitacion, netoDeCompra, type FacturaObuma } from '@/app/lib/obuma-compras';
+import { efectoDeOcs } from '@/app/lib/compras-oc-sin-efecto';
+import { claveFactura, type OcSinEfecto } from '@/app/lib/compras-oc-sin-efecto-core';
 import { rutNormalizado } from '@/app/lib/ordenes-compra';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import { listarOcPropias } from '@/app/lib/compras-oc-propia';
@@ -1052,6 +1054,8 @@ export interface ResumenGastosCompra {
   ocsPropias: { folio: string; creadoPor?: string | null; proveedor: string; estado: string; fecha: string; neto: number; total: number; /** Parte de una OC interna (empresa del grupo) que es solo respaldo: no suma al costo. */ respaldoInternoNeto?: number; lineas: { producto: string; sku: string | null; cantidad: number | null; precio: number | null; subtotal: number | null }[] }[];
   /** Gasto real NETO: lo de Obuma sin anuladas (si Obuma aún no trae nada, lo emitido por Licitank) + las OC propias. */
   gastadoNeto: number | null;
+  /** OC cuya factura quedó anulada por nota de crédito y sin factura nueva: no suman al gasto (compras-oc-sin-efecto-core.ts). */
+  ocsSinEfecto: OcSinEfecto[];
   facturas: {
     cantidad: number; total: number;
     detalle: { dteId: string; folio: string; proveedor: string | null; total: number | null; /** Neto real: total − IVA (con impuesto específico, total ÷ 1,19 no sirve). */ neto?: number | null; fecha: string | null; xmlUrl: string | null; ocFolio: string | null }[];
@@ -1075,10 +1079,13 @@ export async function resumenGastosCompra(negocioId: number, montoCosteado: numb
   const codigo = await codigoP;
   const todasObuma = codigo ? await comprasObumaDeLicitacion(codigo) : [];
   // Una OC ANULADA no es gasto (caso 759-21-LE26: WINPY 26 por $6,9M inflaba el total).
-  const cruzadas = todasObuma.filter(c => !/anulad/i.test(c.estado || ''));
+  // Tampoco la «sin efecto»: su factura quedó compensada por una nota de crédito y no hay factura nueva (Obuma la suma en cero).
+  const efecto = await efectoDeOcs(negocioId, todasObuma);
+  const idsSinEfecto = new Set(efecto.sinEfecto.map(x => x.id));
+  const cruzadas = todasObuma.filter(c => !/anulad/i.test(c.estado || '') && !idsSinEfecto.has(String(c.compraOcId)));
   // Tampoco la que emitió Licitank y después se anuló en Obuma: la tabla de OC la volvía a meter sin estado
   // (979: la 4038 → 3 OC por $15,7M en vez de 2 por $10,3M).
-  const anuladasObuma = new Set(todasObuma.filter(c => /anulad/i.test(c.estado || '')).map(c => String(c.compraOcId)));
+  const anuladasObuma = new Set([...todasObuma.filter(c => /anulad/i.test(c.estado || '')).map(c => String(c.compraOcId)), ...idsSinEfecto]);
   const ocCreadas = (ocRows as any[])
     .filter(r => !r.obuma_compra_oc_id || !anuladasObuma.has(String(r.obuma_compra_oc_id)))
     .map(r => ({ nombre: r.proveedor_nombre, folio: r.obuma_folio, total: Number(r.total_neto), fecha: r.fecha_oc, creadoPor: r.creado_por_nombre ?? null }));
@@ -1106,7 +1113,8 @@ export async function resumenGastosCompra(negocioId: number, montoCosteado: numb
       if (vistas.has(k)) continue;
       vistas.add(k);
       const descartar = (motivo: string) => descartadas.push({ dteId: f.dteId, folio: f.folioDte, proveedor: f.proveedorRazonSocial, total: f.total, fecha: f.fecha, xmlUrl: f.s3Link, motivo });
-      if (f.anulada) { descartar(`Tiene nota de crédito en Obuma: la factura quedó anulada y no cuenta como gasto.`); continue; }
+      // Compensada por una nota de crédito del proyecto aunque Obuma no la marque «anulada»: así la factura de reemplazo no se descarta como «duplicada» de la anulada.
+      if (f.anulada || efecto.compensadas.has(claveFactura(f.folioDte, f.total))) { descartar(`Tiene nota de crédito en Obuma: la factura quedó anulada y no cuenta como gasto.`); continue; }
       const rutFactura = rutNormalizado(f.proveedorRut);
       if (rutOc && rutFactura && rutOc !== rutFactura) {
         descartar(`El emisor no es el proveedor de la OC ${c.folio || ''} (${c.proveedorRazonSocial || 'otro'}): factura mal enlazada en Obuma.`);
@@ -1155,6 +1163,7 @@ export async function resumenGastosCompra(negocioId: number, montoCosteado: numb
       lineas: o.items.map(i => ({ producto: i.descripcion, sku: i.codigo, cantidad: i.cantidad, precio: i.precio, subtotal: Math.round(i.cantidad * i.precio) })),
     })),
     gastadoNeto: gastadoRealNeto != null ? Math.round(gastadoRealNeto) : null,
+    ocsSinEfecto: efecto.sinEfecto,
     facturas: {
       cantidad: facturas.length + facturasPropias.length, total: totalFacturas,
       detalle: [

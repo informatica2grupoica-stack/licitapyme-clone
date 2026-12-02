@@ -216,6 +216,13 @@ export async function marcarHitoReparto(
     if (hito === 'ocEmitida' && datos.ocMonto !== undefined) { set.push('oc_monto = ?'); vals.push(datos.ocMonto ?? null); }
     if (hito === 'anticipoPagado' && datos.anticipoMonto !== undefined) { set.push('anticipo_monto = ?'); vals.push(datos.anticipoMonto ?? null); }
     if (hito === 'carpetaProyectoCreada' && datos.carpetaProyectoId !== undefined) { set.push('carpeta_proyecto_id = ?'); vals.push(datos.carpetaProyectoId || null); }
+    // Un proyecto de Obuma junta todos los costos de UNA compra: si otro negocio ya lo tiene vinculado, los costos se mezclarían.
+    if (hito === 'carpetaProyectoCreada' && datos.carpetaProyectoId) {
+      const [otros] = await pool.query(
+        `SELECT r.negocio_id, n.licitacion_codigo FROM compras_reparto_administrativo r JOIN negocios n ON n.id = r.negocio_id
+          WHERE r.carpeta_proyecto_id = ? AND r.negocio_id <> ? LIMIT 1`, [String(datos.carpetaProyectoId), negocioId]) as any;
+      if ((otros as any[]).length) throw new Error(`El proyecto N° ${datos.carpetaProyectoId} de Obuma ya está vinculado a la licitación ${(otros as any[])[0].licitacion_codigo} (negocio ${(otros as any[])[0].negocio_id}): un proyecto es de una sola compra porque junta todos sus costos. Si ese vínculo es un error, quítalo primero allá.`);
+    }
     if (hito === 'provisionFondos') {
       if (datos.provisionFondosMonto !== undefined) { set.push('provision_fondos_monto = ?'); vals.push(datos.provisionFondosMonto ?? null); }
       if (datos.cuentaOrigen !== undefined) { set.push('cuenta_origen = ?'); vals.push(datos.cuentaOrigen || null); }

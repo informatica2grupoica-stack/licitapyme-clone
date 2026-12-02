@@ -189,7 +189,8 @@ export function TareasComprasCard() {
       )}
       {(['VALIDACION', 'ADMINISTRATIVO', 'ENTREGA', 'MANUAL'] as const).map(cat => {
         const todas = porCategoria[cat];
-        const items = todas?.filter(visible);
+        // Semáforo: las que faltan primero (vencidas antes), las hechas al final.
+        const items = todas?.filter(visible).sort((a, b) => (a.estado === 'HECHA' ? 2 : a.vencida ? 0 : 1) - (b.estado === 'HECHA' ? 2 : b.vencida ? 0 : 1));
         if (!items || items.length === 0) return null;
         const hechasCat = todas.filter(t => t.estado === 'HECHA').length;
         return (
@@ -197,7 +198,7 @@ export function TareasComprasCard() {
             <p className="px-4 py-2.5 text-xs font-semibold text-tinta-2 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/40 border-b border-linea dark:border-slate-800 flex items-center justify-between"><span>{CATEGORIA_LABEL[cat] || cat}</span><span className="font-semibold normal-case text-tinta-2">{hechasCat} de {todas.length} hechas</span></p>
             <div className="divide-y divide-linea dark:divide-slate-800">
               {items.map(t => (
-                <div key={t.id} className="px-4 py-3 flex items-start gap-3">
+                <div key={t.id} className={`px-4 py-3 flex items-start gap-3 ${t.estado === 'HECHA' ? 'bg-emerald-50' : 'bg-orange-50'}`}>
                   <button
                     onClick={() => puedeOperar && cambiarEstado(t.id, siguienteEstado(t.estado))}
                     disabled={!puedeOperar || guardandoTarea === t.id}

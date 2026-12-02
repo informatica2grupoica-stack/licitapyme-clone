@@ -17,13 +17,14 @@ export function GastoExtraModal({ negocioId, categoriaInicial, descripcionInicia
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [guardando, setGuardando] = useState(false);
   const [archivo, setArchivo] = useState<File | null>(null);
+  const [repetido, setRepetido] = useState<string | null>(null);
   const [form, setForm] = useState({ categoriaClave: '', categoriaLibre: categoriaInicial || '', descripcion: descripcionInicial || '', monto: montoInicial != null ? String(Math.round(montoInicial)) : '', fechaGasto: '' });
 
   useEffect(() => {
     fetch('/api/compras/gastos/categorias').then(r => r.json()).then(d => { if (d.success) setCategorias(d.categorias || []); }).catch(() => {});
   }, []);
 
-  const guardar = async () => {
+  const guardar = async (confirmarRepetido = false) => {
     if (!form.descripcion.trim() || !form.monto.trim()) return;
     setGuardando(true);
     try {
@@ -35,6 +36,7 @@ export function GastoExtraModal({ negocioId, categoriaInicial, descripcionInicia
         fd.set('file', archivo);
         if (form.categoriaClave) fd.set('categoriaClave', form.categoriaClave); else if (form.categoriaLibre.trim()) fd.set('categoriaLibre', form.categoriaLibre.trim());
         fd.set('descripcion', form.descripcion.trim()); fd.set('monto', String(monto)); fd.set('moneda', 'CLP');
+        if (confirmarRepetido) fd.set('confirmarRepetido', '1');
         if (form.fechaGasto) fd.set('fechaGasto', form.fechaGasto);
         res = await fetch(`/api/compras/${negocioId}/gastos`, { method: 'POST', body: fd });
       } else {
@@ -42,11 +44,12 @@ export function GastoExtraModal({ negocioId, categoriaInicial, descripcionInicia
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             categoriaClave: form.categoriaClave || null, categoriaLibre: form.categoriaClave ? null : (form.categoriaLibre.trim() || null),
-            descripcion: form.descripcion.trim(), monto, moneda: 'CLP', fechaGasto: form.fechaGasto || null,
+            descripcion: form.descripcion.trim(), monto, moneda: 'CLP', fechaGasto: form.fechaGasto || null, ...(confirmarRepetido ? { confirmarRepetido: true } : {}),
           }),
         });
       }
       const data = await res.json();
+      if (data.duplicado) { setRepetido(data.error); return; }   // parece repetido: no es un error, se pide confirmar abajo
       if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo registrar');
       toast.success('Gasto extra registrado');
       onGuardado();
@@ -95,9 +98,16 @@ export function GastoExtraModal({ negocioId, categoriaInicial, descripcionInicia
             <Paperclip size={14} /> {archivo ? archivo.name : 'Adjuntar comprobante (opcional)'}
             <input type="file" className="hidden" onChange={e => setArchivo(e.target.files?.[0] ?? null)} />
           </label>
+          {repetido && (
+            <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900" data-testid="gasto-repetido">
+              <p className="font-semibold">¿Es el mismo gasto?</p>
+              <p>{repetido}</p>
+              <button type="button" onClick={() => { setRepetido(null); void guardar(true); }} className="mt-1.5 text-[12px] font-semibold text-amber-900 underline">Es otro gasto: guardarlo igual</button>
+            </div>
+          )}
           <div className="flex items-center justify-end gap-3 pt-1">
             <button onClick={onCerrar} className="text-[13px] text-zinc-500 hover:text-zinc-800">Cancelar</button>
-            <button onClick={guardar} disabled={guardando || !form.descripcion.trim() || !form.monto.trim()}
+            <button onClick={() => { setRepetido(null); void guardar(); }} disabled={guardando || !form.descripcion.trim() || !form.monto.trim()}
               className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 px-4 py-2 rounded-lg">
               {guardando && <Loader2 size={13} className="animate-spin" />} Guardar gasto
             </button>

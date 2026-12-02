@@ -19,6 +19,7 @@ import { registrarEvento } from '@/app/lib/historial';
 import { comprasObumaDeLicitacion, type CompraObumaFila, type ItemCompraObuma } from '@/app/lib/obuma-compras';
 import { rutNormalizado } from '@/app/lib/ordenes-compra';
 import { lineaPorSku, skusCompartidos } from '@/app/lib/compras-cruce-sku-core';
+import { efectoDeOcs } from '@/app/lib/compras-oc-sin-efecto';
 import { proveedoresParaOrdenCompra, type ProveedorOrdenCompra, type ItemOrdenCompra } from '@/app/lib/compras-oc-obuma';
 
 const TOLERANCIA_EXACTA = 0.06;
@@ -43,7 +44,10 @@ async function codigoDeNegocio(negocioId: number): Promise<string | null> {
 
 export async function emparejarPlanConObuma(negocioId: number): Promise<EmparejamientoPlanObuma> {
   const codigo = await codigoDeNegocio(negocioId);
-  const ocs = codigo ? (await comprasObumaDeLicitacion(codigo)).filter(c => !/anulad/i.test(c.estado || '')) : [];
+  const vigentes = codigo ? (await comprasObumaDeLicitacion(codigo)).filter(c => !/anulad/i.test(c.estado || '')) : [];
+  // Una OC «sin efecto» (factura compensada por nota de crédito y sin factura nueva) no es el comprado de ningún producto.
+  const sinEfecto = new Set((await efectoDeOcs(negocioId, vigentes)).sinEfecto.map(x => x.id));
+  const ocs = vigentes.filter(c => !sinEfecto.has(String(c.compraOcId)));
   const grupos = await proveedoresParaOrdenCompra(negocioId);
 
   const lineas = ocs.flatMap(oc => oc.items.map(linea => ({ oc, linea })));

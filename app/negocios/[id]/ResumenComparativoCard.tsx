@@ -26,6 +26,7 @@ interface CuadreLado { obumaCantidad: number; obumaTotal: number; licitankCantid
 interface Resumen {
   cuadre: { proyectoFolio: number | null; proyectoNombre: string | null; oc: CuadreLado; facturas: CuadreLado; soloEnOc: string[]; compensadas?: string[]; sinCuenta?: string[]; declaracionesIngreso?: string[]; cuadra: boolean; costo?: DesgloseCosto } | null;
   comparaPorProducto?: boolean;
+  ocsSinEfecto?: { oc: string; proveedor: string | null; neto: number; notas: string[] }[];
   lecturaObuma?: { texto: string; incompleta: boolean } | null;
   filas: Fila[];
   lineasSinPlan: { ocFolio: string; proveedor: string | null; producto: string; sku: string | null; cantidad: number | null; neto: number | null }[];
@@ -397,6 +398,13 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
             </tfoot>
           </table>
         </div>
+        {!!r.ocsSinEfecto?.length && (
+          <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-2.5 text-[12.5px] text-amber-900 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-200" data-testid="ocs-sin-efecto">
+            <p className="font-semibold">OC sin efecto: su factura quedó anulada por una nota de crédito y no hay factura nueva, así que no suman al costo</p>
+            <ul className="mt-0.5 list-disc pl-5">{r.ocsSinEfecto.map(o => <li key={o.oc}>OC {o.oc}{o.proveedor ? ` · ${o.proveedor}` : ''}: {fmt(o.neto)}{o.notas.length ? ` (nota de crédito N° ${o.notas.join(', ')})` : ''}</li>)}</ul>
+            <p className="mt-0.5">Si el proveedor va a volver a facturar, enlaza la factura nueva a la OC en Obuma: vuelve a contar sola.</p>
+          </div>
+        )}
         <p className="mt-2 text-[12px] text-tinta-3">«Comparar» abre, lado a lado, la cotización elegida, la OC de Obuma y la factura de esa orden. Si Obuma la marca facturada y aquí falta la factura, la trae sola al abrir.</p>
       </div>
       {agregandoGasto !== null && <GastoExtraModal negocioId={negocioId} categoriaInicial={agregandoGasto.categoria || undefined} descripcionInicial={agregandoGasto.descripcion} montoInicial={agregandoGasto.monto} onCerrar={() => setAgregandoGasto(null)} onGuardado={() => { setAgregandoGasto(null); recargar(); }} />}

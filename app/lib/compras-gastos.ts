@@ -10,6 +10,7 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { comprasObumaDeLicitacion, netoDeCompra } from '@/app/lib/obuma-compras';
+import { gastoRepetido } from '@/app/lib/compras-duplicados-core';
 import { ocsDisponiblesParaGasto, type OcDisponibleParaGasto } from '@/app/lib/compras-gastos-oc';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { validarMontoCLP } from '@/app/lib/numeros';
@@ -45,7 +46,12 @@ export interface DatosGasto {
   ocObumaFolio?: string | null;
   /** Cantidad y precio neto por unidad (migration-211). `monto` es siempre el total. Solo cuando la cantidad es mayor que 1. */
   cantidad?: number | null; precioUnitario?: number | null;
+  /** Se guarda aunque ya haya un gasto igual (la persona confirmó que es otro). */
+  confirmarRepetido?: boolean;
 }
+
+/** Ya hay un gasto igual registrado (mismo monto y misma descripción o mismo N° de documento): la pantalla pide confirmar. */
+export class GastoRepetidoError extends Error { duplicado = true; }
 
 /** Las líneas de gasto (transporte, flete, armado…) de las OC vigentes de Obuma que aún no tienen gasto anotado. */
 export async function listarOcsDisponiblesParaGasto(negocioId: number): Promise<OcDisponibleParaGasto[]> {
@@ -91,6 +97,11 @@ export async function registrarGasto(
     datos = { ...datos, monto: Math.round(datos.monto * tc.valor), moneda: 'CLP', notas: [datos.notas, original].filter(Boolean).join(' · ') };
   }
   datos = { ...datos, monto: validarMontoCLP(datos.monto, 'El monto en pesos') };   // ya convertido a pesos: nada que la base recorte en silencio
+  // Alerta contra duplicados: el mismo gasto dos veces suma doble al costo real y nadie lo nota.
+  if (!datos.confirmarRepetido) {
+    const igual = gastoRepetido((await listarGastos(negocioId)).map(g => ({ id: g.id, descripcion: g.descripcion, monto: g.monto, moneda: g.moneda })), datos);
+    if (igual) throw new GastoRepetidoError(`Ya hay un gasto igual registrado: «${igual.descripcion}» por $${Math.round(igual.monto).toLocaleString('es-CL')}. Si es otro gasto distinto, confírmalo para guardarlo igual.`);
+  }
   const ahora = ahoraChileSQL();
   // La columna del enlace solo entra al INSERT cuando hay OC: sin migration-176 los gastos normales se siguen guardando.
   // Cantidad y unitario (migration-211) también entran solo cuando hay cantidad > 1. En USD el unitario se pasa a pesos con el mismo tipo de cambio.

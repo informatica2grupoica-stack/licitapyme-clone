@@ -86,6 +86,7 @@ async function __POST(request: NextRequest, { params }: Params) {
         notas: (form.get('notas') as string) || null,
         ocObumaFolio: (form.get('ocObumaFolio') as string) || null,
         cantidad: form.get('cantidad') ? Number(form.get('cantidad')) : null,
+        confirmarRepetido: form.get('confirmarRepetido') === '1',
       };
     } else {
       const body = await request.json();
@@ -95,6 +96,7 @@ async function __POST(request: NextRequest, { params }: Params) {
         monto: Number(body.monto || 0), moneda: body.moneda || 'CLP', fechaGasto: body.fechaGasto || null,
         comprobanteUrl: null, notas: body.notas || null, ocObumaFolio: body.ocObumaFolio || null,
         cantidad: body.cantidad != null ? Number(body.cantidad) : null,
+        confirmarRepetido: body.confirmarRepetido === true,
       };
     }
 
@@ -109,6 +111,8 @@ async function __POST(request: NextRequest, { params }: Params) {
     const gastoId = await registrarGasto(id, datos, userId, nombre);
     return NextResponse.json({ success: true, id: gastoId });
   } catch (error: any) {
+    // Un gasto que parece repetido no es un fallo: la pantalla pide confirmar y vuelve a enviar con confirmarRepetido.
+    if (error?.duplicado) return NextResponse.json({ error: error.message, duplicado: true }, { status: 409 });
     console.error('[compras/gastos][POST]', String(error));
     // QA 24-nov: moneda o categoría que no existen y un JSON roto devolvían 500 (y el texto técnico «Unexpected end of JSON input»). Una regla de negocio es 400; solo un fallo del sistema es 500.
     if (error instanceof SyntaxError) return NextResponse.json({ error: 'Los datos del gasto llegaron incompletos o mal formados.' }, { status: 400 });

@@ -136,6 +136,14 @@ const estadoDeCompra = (f: { estadoCompra: EstadoDeLaCompra }): Exclude<EstadoCo
   f.estadoCompra === 'EN_PROCESO' ? 'en_proceso' : f.estadoCompra === 'ENTREGADA' ? 'entregadas'
     : f.estadoCompra === 'CERRADA' ? 'cerradas' : f.estadoCompra === 'PAGADA' ? 'pagadas' : f.estadoCompra === 'CANCELADA' ? 'canceladas' : 'abiertas';
 
+// Semáforo de la lista (2-dic-2026): 0 = la OC del cliente aún no llega, 1 = falta encargado o hay tareas vencidas, 2 = al día.
+// null = pre-compra o compra ya cerrada/cancelada/pagada: no compite ni se pinta.
+const nivelCompra = (f: ComprasFila): 0 | 1 | 2 | null => {
+  if (f.precompra || f.cierreLegado || f.estadoCompra === 'CERRADA' || f.estadoCompra === 'PAGADA' || f.estadoCompra === 'CANCELADA') return null;
+  if (!f.ocFecha) return 0;
+  return !f.asignadoA || f.tareasVencidas > 0 ? 1 : 2;
+};
+
 // "Urgente" = Cadena de Urgencia (§3.7/§15.2): el plazo de entrega OFERTADO es menor a 3 días —
 // no es una cuenta regresiva desde hoy, es que el compromiso mismo era muy corto. Un solo texto
 // para no repetir la frase en cada lugar donde se explica.
@@ -390,7 +398,7 @@ function FilaCompras({ f, esJefeDeVentas, esAdmin, puedeCerrar, puedeEstado, can
   };
 
   return (
-    <div className={`bg-white dark:bg-slate-900 rounded-xl border overflow-hidden ${f.urgente ? 'border-rose-200' : 'border-linea dark:border-slate-800'}`}>
+    <div data-nivel={nivelCompra(f) ?? undefined} className={`rounded-xl border overflow-hidden ${nivelCompra(f) === 2 ? 'bg-emerald-50 dark:bg-emerald-950/30' : nivelCompra(f) != null ? 'bg-orange-50 dark:bg-orange-950/30' : 'bg-white dark:bg-slate-900'} ${f.urgente ? 'border-rose-200' : nivelCompra(f) === 2 ? 'border-emerald-200' : nivelCompra(f) != null ? 'border-orange-200' : 'border-linea dark:border-slate-800'}`}>
       <ModalElegirEncargado open={modalEncargado} onClose={() => setModalEncargado(false)} candidatos={candidatos}
         actualId={f.asignadoA ?? null} guardando={asignando} onConfirmar={asignar} />
       <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -1645,6 +1653,8 @@ export default function ComprasPage() {
         default:           return t(b.ganadoAt) - t(a.ganadoAt);
       }
     });
+    // Semáforo: lo que falta algo primero (sin OC, luego pendientes), lo al día después; el orden elegido se respeta dentro de cada grupo.
+    arr.sort((a, b) => (nivelCompra(a) ?? 1.5) - (nivelCompra(b) ?? 1.5));
     // Urgentes siempre primero, dentro del orden elegido.
     arr.sort((a, b) => Number(b.urgente) - Number(a.urgente));
     return arr;

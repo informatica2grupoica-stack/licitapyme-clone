@@ -7,7 +7,7 @@ import pool from '@/app/lib/db';
 import { resumenComparativoCompra, type ResumenComparativo } from '@/app/lib/compras-resumen-comparativo';
 import { resumenGastosCompra } from '@/app/lib/compras-oc-obuma';
 import { listarProyectosObuma, type DocumentoDelProyecto } from '@/app/lib/compras-proyectos-obuma';
-import { parejasAnuladas } from '@/app/lib/compras-gasto-proyecto-core';
+import { parejasCompensadas } from '@/app/lib/compras-gasto-proyecto-core';
 
 export type EtapaAuditoria = 'costeo-cotizado' | 'cotizado-oc' | 'oc-factura';
 export interface Hallazgo {
@@ -95,7 +95,7 @@ export async function auditoriaCompra(negocioId: number): Promise<AuditoriaCompr
   const netoDoc = (d: DocumentoDelProyecto) => r0(d.neto ?? d.total / 1.19);
   // Las notas de crédito y de débito nunca cuelgan de una OC en Licitank, y su folio puede repetirse con el de una factura de otro proveedor: no se comparan por folio.
   // Una factura anulada que ninguna OC tiene y su nota de crédito suman cero: no son documentos sueltos que revisar.
-  const compensadas = parejasAnuladas(documentos.filter(d => !(d.anulada && foliosEnlazados.has(d.folio))));
+  const compensadas = parejasCompensadas(documentos.filter(d => !foliosEnlazados.has(d.folio)));
   const sueltas = documentos.filter(d => !compensadas.has(d) && d.proveedorNombre && (d.tipo === '61' || d.tipo === '56' || !foliosEnlazados.has(d.folio)));
   const notasCredito = documentos.filter(d => d.tipo === '61' && !compensadas.has(d));
   const sueltaUsada = new Set<string>();

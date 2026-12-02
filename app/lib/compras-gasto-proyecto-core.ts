@@ -49,6 +49,24 @@ export function impuestoDeCompra(c: CompraConImpuestos): { impuesto: number | nu
 
 interface DocConAnulacion { tipo: string; total: number; proveedorNombre: string | null; anulada?: boolean }
 
+/** Facturas compensadas por una nota de crédito del MISMO proveedor y monto (una a una), estén o no marcadas «anuladas» en Obuma: la nota de
+ *  crédito es un documento aparte y la factura puede seguir sin marca (OC 3850 de 2392-33-LP26: factura 10861 y NC 1383 por $65.259.600, el
+ *  proyecto las suma en cero). `total` viene con signo. Devuelve los documentos de las parejas (factura y nota). */
+export function parejasCompensadas<T extends { tipo: string; total: number; proveedorNombre: string | null; anulada?: boolean }>(documentos: T[], enlazada?: (d: T) => boolean): Set<T> {
+  const salida = new Set<T>();
+  const igual = (a: string | null, b: string | null) => !!a && !!b && a === b;
+  // Con varias facturas del mismo monto (una anulada y su reemplazo) la nota compensa primero la que Obuma marcó anulada, luego la que NINGUNA orden tiene
+  // enlazada: nunca la factura vigente (PTM del 1089: la nota 9068 es de la 81227 anulada y no de la 81251, que es la de la OC 4064).
+  const prioridad = (d: T) => (d.anulada ? 0 : enlazada?.(d) ? 2 : 1);
+  const facturas = documentos.filter(d => d.tipo !== '61' && d.total > 0 && d.proveedorNombre).sort((x, y) => prioridad(x) - prioridad(y));
+  for (const f of facturas) {
+    if (salida.has(f)) continue;
+    const nc = documentos.find(d => d.tipo === '61' && !salida.has(d) && igual(d.proveedorNombre, f.proveedorNombre) && Math.abs(d.total + f.total) <= 2);
+    if (nc) { salida.add(f); salida.add(nc); }
+  }
+  return salida;
+}
+
 /** Facturas anuladas con SU nota de crédito en la misma lista (mismo proveedor y monto, una a una): juntas suman cero.
  *  `total` viene con signo (la nota de crédito en negativo). Devuelve los documentos de las parejas. */
 export function parejasAnuladas<T extends DocConAnulacion>(documentos: T[]): Set<T> {

@@ -66,7 +66,7 @@ export default function GuiasSinLicitacionPage() {
         {datos && datos.guias.length > 0 && (
           <ul className="divide-y divide-linea rounded-xl border border-linea bg-white shadow-tarjeta dark:divide-slate-800 dark:bg-slate-900 dark:border-slate-800">
             {datos.guias.map(g => (
-              <li key={g.folio} className="flex flex-col gap-3 p-4 @3xl:flex-row @3xl:items-center">
+              <li key={g.folio} className="flex flex-col gap-3 bg-orange-50 p-4 @3xl:flex-row @3xl:items-center">
                 <div className="min-w-0 flex-1 space-y-0.5">
                   <p className="text-sm font-semibold text-tinta dark:text-slate-100">
                     Guía {g.folio} <span className="font-normal text-tinta-2 dark:text-slate-400">· {fechaCorta(g.fecha)} · <span className="tabular-nums">{clp(g.neto)}</span> neto</span>

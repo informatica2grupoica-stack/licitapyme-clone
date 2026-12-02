@@ -5,10 +5,12 @@
 // tipo (anticipo / pago total / saldo), monto, fecha y comprobante obligatorio. La factura de cada OC
 // no se registra a mano: llega sola desde Obuma (obuma_compras.facturas_json).
 import pool from '@/app/lib/db';
-import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
+import { estadoPagoOc, TOLERANCIA_PAGO } from '@/app/lib/compras-pagos-oc-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { comprasObumaDeLicitacion, esOcDeGarantia } from '@/app/lib/obuma-compras';
+import { efectoDeOcs } from '@/app/lib/compras-oc-sin-efecto';
+import { pagoSospechoso, NOTA_MINIMA } from '@/app/lib/compras-duplicados-core';
 
 export type TipoPagoOc = 'ANTICIPO' | 'PAGO_TOTAL' | 'SALDO';
 export const TIPOS_PAGO_OC: TipoPagoOc[] = ['ANTICIPO', 'PAGO_TOTAL', 'SALDO'];
@@ -71,8 +73,9 @@ export async function ocsConFacturas(negocioId: number): Promise<OcConFacturas[]
       total: r.factura_total != null ? Number(r.factura_total) : null, s3Link: r.factura_url ?? null,
     }] : [],
   }));
+  const sinEfecto = new Set((await efectoDeOcs(negocioId, compras)).sinEfecto.map(x => x.id));
   return [...compras
-    .filter(c => !/anulad/i.test(c.estado || '') && !esOcDeGarantia(c))
+    .filter(c => !/anulad/i.test(c.estado || '') && !esOcDeGarantia(c) && !sinEfecto.has(String(c.compraOcId)))
     .map(c => {
       // Obuma guarda la misma factura más de una vez en la OC (una por línea facturada): se cuenta una sola vez.
       const vistos = new Set<string>();
@@ -98,12 +101,23 @@ export async function registrarPagoOc(
 ): Promise<void> {
   if (!datos.ocFolio.trim()) throw new Error('Falta la orden de compra.');
   const oc = (await ocsConFacturas(negocioId)).find(o => o.folio === datos.ocFolio.trim());
+  // Una OC «sin efecto» ya no aparece en la lista: se avisa con su motivo en vez de dejar pagar una orden que Obuma no cuenta.
+  const codigo = await licitacionDeNegocio(negocioId);
+  const sinEfecto = codigo ? (await efectoDeOcs(negocioId, await comprasObumaDeLicitacion(codigo))).sinEfecto.find(x => x.folio === datos.ocFolio.trim()) : null;
+  if (sinEfecto) throw new Error(`La OC ${sinEfecto.folio} no cuenta: su factura quedó anulada por una nota de crédito en Obuma y no hay factura nueva. Registra el pago cuando llegue la factura vigente.`);
   if (ocSoloFacturasAnuladas(oc)) throw new Error(`La factura de la OC ${datos.ocFolio.trim()} tiene nota de crédito en Obuma: no se puede registrar un pago.`);
   if (!TIPOS_PAGO_OC.includes(datos.tipo)) throw new Error('Tipo de pago desconocido.');
   if (!(datos.monto > 0)) throw new Error('El monto tiene que ser mayor que cero.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(datos.fecha)) throw new Error('Falta la fecha del pago.');
   const [principal, ...extras] = datos.adjuntos;
   if (!principal?.url) throw new Error('Falta el comprobante del pago.');
+  // Alerta contra duplicados (OC 4058: dos pagos totales de $50.151): un pago igual a otro o que deja la OC pagada de más pide una nota que diga por qué
+  // (comisión, diferencia de cambio, otro pago real…). No se bloquea: se exige que alguien lo confirme a propósito.
+  const previos = (await listarPagosOc(negocioId)).filter(p => p.ocFolio === datos.ocFolio.trim());
+  const est = estadoPagoOc(previos, oc);
+  const sospechoso = pagoSospechoso(previos, est.pagado, est.debido, { monto: datos.monto, fecha: datos.fecha }, TOLERANCIA_PAGO);
+  if (sospechoso && (datos.nota?.trim().length ?? 0) < NOTA_MINIMA)
+    throw new Error(`${sospechoso.texto} ¿Es un pago distinto? Escribe en la nota por qué (comisión, diferencia de cambio, otro pago real) y vuelve a guardar. Si fue un error, no lo registres de nuevo.`);
   await pool.query(
     `INSERT INTO compras_oc_pago (negocio_id, oc_folio, proveedor_nombre, tipo, monto, fecha, archivo_url, archivo_nombre, adjuntos_json, nota, creado_por, creado_por_nombre, created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,

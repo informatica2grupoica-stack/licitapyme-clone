@@ -43,7 +43,7 @@ const sinTildes = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLo
 function EstadoOc({ oc }: { oc: Oc }) {
   if (oc.estado === 'FACTURADA') return <span className="text-emerald-700 dark:text-emerald-400"><Estado color="#10b981">Facturada</Estado></span>;
   if (oc.estado === 'ANULADA') return <span className="text-tinta-3"><Estado color="#cbd5e1">Anulada</Estado></span>;
-  return <span className="text-amber-700 dark:text-amber-400"><Estado color="#f59e0b">Esperando la factura</Estado></span>;
+  return <span className="text-orange-700 dark:text-orange-400"><Estado color="#f97316">Esperando la factura</Estado></span>;
 }
 
 export default function OcComercialMpPage() {
@@ -70,7 +70,9 @@ export default function OcComercialMpPage() {
   const porFecha = useMemo(() => (ocs ?? []).filter(o => (!desde || o.fechaOc >= desde) && (!hasta || o.fechaOc <= hasta)), [ocs, desde, hasta]);
   const visibles = useMemo(() => {
     const t = sinTildes(q.trim());
-    return porFecha.filter(o => (filtro === 'todas' || o.estado === filtro) && (!t || sinTildes([
+    // Semáforo: esperando factura primero, facturadas después, anuladas al final (el orden por fecha se mantiene dentro de cada grupo).
+    const peso = (e: string) => e === 'FACTURADA' ? 1 : e === 'ANULADA' ? 2 : 0;
+    return [...porFecha].sort((a, b) => peso(a.estado) - peso(b.estado)).filter(o => (filtro === 'todas' || o.estado === filtro) && (!t || sinTildes([
       o.folio, o.licitacionCodigo, o.licitacionNombre, o.proveedor.nombre, o.proveedor.rut, o.factura?.folio, String(o.negocioId),
       ...o.items.map(i => `${i.codigo ?? ''} ${i.descripcion}`),
     ].filter(Boolean).join(' ')).includes(t)));
@@ -158,7 +160,7 @@ function FilaOc({ oc, abierta, onAbrir }: { oc: Oc; abierta: boolean; onAbrir: (
   const dif = oc.factura?.neto != null ? Math.round(oc.factura.neto - oc.neto) : null;
   const [enviar, setEnviar] = useState(false);
   return (
-    <Tarjeta className="!p-0">
+    <Tarjeta className={`!p-0 ${oc.estado === 'FACTURADA' ? '!bg-emerald-50 !border-emerald-200' : oc.estado === 'ANULADA' ? '' : '!bg-orange-50 !border-orange-200'}`}>
       <button type="button" onClick={onAbrir} aria-expanded={abierta}
         className="w-full text-left px-4 py-3.5 rounded-xl transition-colors duration-150 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 grid grid-cols-[1fr_auto] @3xl:grid-cols-[150px_1fr_170px_150px_20px] items-center gap-x-4 gap-y-1">
         <div>

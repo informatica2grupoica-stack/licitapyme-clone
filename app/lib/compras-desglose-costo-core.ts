@@ -3,7 +3,7 @@
 // real de Licitank. Solo explica: no cambia ningún costo. Cada peso va a UNA causa; lo que no se puede demostrar queda «sin
 // explicar» (nunca se fuerza a cero). Caso 3789-30-LE26: $3.071 = impuesto adicional $13.257 + redondeo $14 − gastos $10.200.
 // El impuesto se reconoce por los datos tributarios de la factura, nunca por el texto de la línea.
-import { parejasAnuladas } from './compras-gasto-proyecto-core';
+import { parejasCompensadas } from './compras-gasto-proyecto-core';
 
 /** Diferencia entre una OC y sus facturas que se toma como redondeo de precios. */
 export const TOLERANCIA_REDONDEO = 20;
@@ -111,7 +111,8 @@ export function desglosarCosto(e: {
   const sinFactura: { o: OcCosto; nombre: string }[] = [];
   const sinCuenta = new Set(e.foliosSinCuenta ?? []);
 
-  const parejas = parejasAnuladas(e.documentos.filter(d => !(d.anulada && e.ocs.some(o => o.facturas.some(f => f.folio === d.folio)))));
+  // Factura y nota de crédito del mismo proveedor y monto suman cero, estén o no marcadas «anuladas» (los documentos de una OC vigente no se tocan).
+  const parejas = parejasCompensadas(e.documentos.filter(d => !e.ocs.some(o => o.facturas.some(f => f.folio === d.folio) || o.notas.some(n => n.folio === d.folio))));
   for (const d of parejas) usados.add(d);
   const restoParejas = [...parejas].reduce((s, d) => s + netoDe(d), 0);
   if (r0(restoParejas)) anotar('redondeo', -restoParejas);

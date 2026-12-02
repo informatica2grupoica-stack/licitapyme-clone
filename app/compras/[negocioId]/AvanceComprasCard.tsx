@@ -14,9 +14,9 @@ const COLOR: Record<EstadoPaso, string> = {
   hecho: 'text-emerald-800 dark:text-emerald-300', parcial: 'text-amber-800 dark:text-amber-300', falta: 'text-slate-500 dark:text-slate-400', rechazado: 'text-rose-800 dark:text-rose-300',
 };
 const FONDO: Record<EstadoPaso, string> = {
-  hecho: 'bg-emerald-50 dark:bg-emerald-950/30', parcial: 'bg-amber-50 dark:bg-amber-950/30', falta: 'bg-slate-50 dark:bg-slate-900/40', rechazado: 'bg-rose-50 dark:bg-rose-950/30',
+  hecho: 'bg-emerald-50 dark:bg-emerald-950/30', parcial: 'bg-orange-100 dark:bg-orange-950/30', falta: 'bg-slate-50 dark:bg-slate-900/40', rechazado: 'bg-rose-50 dark:bg-rose-950/30',
 };
-const SEGMENTO: Record<EstadoPaso, string> = { hecho: 'bg-emerald-500', parcial: 'bg-amber-400', falta: 'bg-slate-300 dark:bg-slate-600', rechazado: 'bg-rose-500' };
+const SEGMENTO: Record<EstadoPaso, string> = { hecho: 'bg-emerald-500', parcial: 'bg-orange-400', falta: 'bg-slate-300 dark:bg-slate-600', rechazado: 'bg-rose-500' };
 const bordeFila = (i: ItemAvance) => i.completo ? 'border-l-emerald-500' : i.pasos.some(p => p.estado === 'rechazado') ? 'border-l-rose-500' : i.pasos.some(p => p.estado !== 'falta') ? 'border-l-amber-400' : 'border-l-slate-200 dark:border-l-slate-700';
 function IconoPaso({ estado }: { estado: EstadoPaso }) {
   if (estado === 'hecho') return <Check size={13} className="text-emerald-600 flex-shrink-0" strokeWidth={3} />;
@@ -72,7 +72,8 @@ export function AvanceComprasCard({ negocioId, novedades, onVistas, version }: {
 
   // El «correlativo» del acta se repite (varios productos bajo la línea 1): se numera por posición en la lista completa.
   const posicion = useMemo(() => new Map((avance?.items ?? []).map((i, n) => [i.id, n + 1])), [avance]);
-  const items = useMemo(() => (avance?.items ?? []).filter(i => !soloFalta || !i.completo), [avance, soloFalta]);
+  // Semáforo: los productos a los que les falta algo primero, los listos al final (el N° de cada uno no cambia).
+  const items = useMemo(() => (avance?.items ?? []).filter(i => !soloFalta || !i.completo).sort((a, b) => Number(a.completo) - Number(b.completo)), [avance, soloFalta]);
 
   if (cargando && !avance) return <div className="flex items-center justify-center py-10"><Loader2 className="w-5 h-5 animate-spin text-slate-400" /></div>;
   if (error && !avance) return <p className="text-[13px] text-rose-700 py-4">{error}</p>;
@@ -158,7 +159,7 @@ export function AvanceComprasCard({ negocioId, novedades, onVistas, version }: {
             </thead>
             <tbody>
               {items.map(it => (
-                <tr key={it.id} data-producto-id={it.id} className={`border-t border-linea dark:border-slate-800 border-l-4 ${bordeFila(it)} hover:bg-slate-50/60 dark:hover:bg-slate-900/40`}>
+                <tr key={it.id} data-producto-id={it.id} className={`border-t border-linea dark:border-slate-800 border-l-4 ${bordeFila(it)} ${it.completo ? 'bg-emerald-50 dark:bg-emerald-950/20' : 'bg-orange-50 dark:bg-orange-950/20'}`}>
                   <td className="px-2 py-2 align-top max-w-[220px]">
                     <p className="text-[12.5px] font-semibold text-tinta dark:text-slate-100 leading-tight">{posicion.get(it.id)}. {it.descripcion}</p>
                     <div className="flex gap-0.5 mt-1.5" aria-label={`${it.pasos.filter(p => p.estado === 'hecho').length} de ${it.pasos.length} pasos hechos`}>

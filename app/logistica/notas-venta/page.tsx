@@ -35,7 +35,9 @@ export default function NotasVentaPage() {
     return () => { vivo = false; };
   }, []);
 
-  const visibles = useMemo(() => (notas ?? []).filter(n => filtro === 'TODAS' || n.estado === filtro), [notas, filtro]);
+  // Semáforo: borradores (falta emitir) primero, emitidas después, anuladas al final.
+  const peso = (e: Resumen['estado']) => e === 'BORRADOR' ? 0 : e === 'EMITIDA' ? 1 : 2;
+  const visibles = useMemo(() => (notas ?? []).filter(n => filtro === 'TODAS' || n.estado === filtro).sort((a, b) => peso(a.estado) - peso(b.estado)), [notas, filtro]);   // eslint-disable-line react-hooks/exhaustive-deps
   const cuenta = (e: Resumen['estado']) => (notas ?? []).filter(n => n.estado === e).length;
 
   return (
@@ -61,7 +63,7 @@ export default function NotasVentaPage() {
                   </tr></thead>
                   <tbody>
                     {visibles.map(n => (
-                      <tr key={n.id} className="h-11 border-t border-linea hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-white/[0.04]">
+                      <tr key={n.id} className={`h-11 border-t border-linea dark:border-slate-800 ${n.estado === 'BORRADOR' ? 'bg-orange-50 hover:bg-orange-100/70' : n.estado === 'EMITIDA' ? 'bg-emerald-50 hover:bg-emerald-100/70' : 'hover:bg-slate-50 dark:hover:bg-white/[0.04]'}`}>
                         <td className="px-4 font-mono text-xs">
                           <Link href={`/compras/${n.negocioId}`} className="text-marca hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 rounded">{n.licitacionCodigo ?? `Negocio ${n.negocioId}`}</Link>
                         </td>
