@@ -151,6 +151,10 @@ Para cada módulo: tablas con dueño → todas sus rutas con chequeo de cliente 
 
 ## Bitácora
 
+## 2026-12-02 (5) — Arreglo de perfiles (4) desplegado y reprobado con el Gestor en producción
+`e6d0937f` en `origin/master` y visto en `licitank.cl`: `/equipo` carga (lista sin correos), `/mi-empresa` avisa que la configura el admin, Órdenes de compra en el menú y la API responde 200 (0 órdenes), negocio de ICA → 404 (también al intentar comentar), ajeno de su empresa pasa la regla para el Gestor, admin y Compras 403.
+**Falta:** volver a elegir el perfil del Gestor y guardar (recibe Descartadas/Historial/Empresas); crear Consulta, Analista y Externo y probar el bloqueo de «solo mirar»; al terminar, desactivar usuarios de prueba y volver el tope a 2.
+
 ## 2026-12-02 (4) — Corregidos los fallos de perfiles de las empresas-cliente (en código, SIN commit ni desplegar; ICA no cambia)
 **Regla:** en el negocio de OTRA persona, «ver los negocios de otras personas» es solo mirar: para modificar hace falta un permiso de trabajo (costeo, Auditor, aprobar, repartir). Lo corta `proxy.ts` para todo POST/PUT/PATCH/DELETE de `/api/negocios/<id>/…` de empresas-cliente (`accesos-cliente-core.ts`). En lo propio asignado se sigue pudiendo.
 **Arreglado:** `/equipo` ya no revienta para quien no es admin; `/mi-empresa` le dice que la configura su admin; Órdenes de compra visibles a quien ve los negocios del equipo (listado, aceptación, página y menú); Gestor recibe Descartadas, Historial y Empresas (tres casillas nuevas en «Mi equipo»).

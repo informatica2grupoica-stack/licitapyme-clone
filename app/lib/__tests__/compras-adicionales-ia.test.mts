@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { adicionalesDesdeIA, faltantesDesdeIA } from '../compras-adicionales-ia';
+import { adicionalesDesdeIA, adicionalPorTramo, faltantesDesdeIA } from '../compras-adicionales-ia';
 
 const igual = (n: number) => n;
 test('18 bandejas para 1 carro: 18 por unidad; para 2 carros: 9', () => {
@@ -108,4 +108,18 @@ test('kit cotizado para el lote: se divide por 30, piezas a PRECIO DE LISTA y la
 test('sin redondeo: un precio entero queda entero y los decimales se respetan', () => {
   assert.equal(adicionalesDesdeIA([{ concepto: 'Pieza', cantidadLinea: 1, precioUnitario: 1000 }], 1, n => n * 1.1)[0].precioUnitario, 1100);     // 1100,0000000002 → 1100
   assert.equal(adicionalesDesdeIA([{ concepto: 'Tijera', cantidadLinea: 1, precioUnitario: 3101 }], 1, n => n * 0.95)[0].precioUnitario, 2945.95);
+});
+
+// 1191688-50-LE26, Apro CO-206080: 150 botines = 145 a $46.490 + 5 talla 45 a $50.988. Sumar la talla 45 cobra solo la diferencia.
+const botin = (talla: number, cantidad: number, precioUnitario = 46490) => ({ descripcion: `912219101114${talla} BOTIN NORSEG PATAGON CT VARON CAFÉ ${talla}`, cantidad, precioUnitario });
+const botines = [botin(37, 8), botin(38, 12), botin(39, 20), botin(40, 20), botin(41, 25), botin(42, 26), botin(43, 15), botin(44, 5), botin(45, 5, 50988), botin(46, 1), botin(35, 4), botin(36, 9)];
+test('talla con otro precio dentro de las 150: el total queda como la cotización', () => {
+  const a = adicionalPorTramo(botines[8], botines, 46490, 150)!;
+  assert.equal(a.cantidad, 1);
+  assert.equal(a.precioUnitario, 149.93);
+  assert.equal(Math.round((46490 + a.precioUnitario) * 150), 6_995_990);
+});
+test('un accesorio, o cantidades que no completan lo pedido, no es un tramo', () => {
+  assert.equal(adicionalPorTramo({ descripcion: 'PLANTILLA GEL', cantidad: 5, precioUnitario: 2000 }, [...botines, { descripcion: 'PLANTILLA GEL', cantidad: 5, precioUnitario: 2000 }], 46490, 150), null);
+  assert.equal(adicionalPorTramo(botines[8], botines, 46490, 200), null);
 });

@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { MenuAcciones } from '@/app/components/ui/MenuAcciones';
 import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import { lineasDesdeTabla, lineasSinAsignar, productoQueCubreLaLinea, factoresPrecioDeCotizacion, lineasAlternativas, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
-import { adicionalesDesdeIA } from '@/app/lib/compras-adicionales-ia';
+import { adicionalesDesdeIA, adicionalPorTramo } from '@/app/lib/compras-adicionales-ia';
 import { fletePorSumar, fleteDeLaCotizacion, netoDelDocumento, CONCEPTO_DESPACHO } from '@/app/lib/compras-precio-vs-costeo';
 import { precioNetoClp } from '@/app/lib/compras-pareo-global-core';
 import { mismaCapacidad } from '@/app/lib/compras-cotizacion-emparejar';
@@ -52,7 +52,9 @@ export function lineasPendientes(c: Pick<CotizacionFilaUI, 'moneda' | 'descripci
   for (const a of c.items.flatMap(i => i.adicionales as AdicionalFila[])) {
     const parecidas = lineas.filter(l => !tapadas.has(l) && lineasSinAsignar([l], [String(a.concepto)]).length === 0);
     const fs = factoresPrecioDeCotizacion(c);
-    const l = parecidas.find(x => x.precioUnitario != null && fs.some(f => Math.abs((x.precioUnitario as number) * f - Number(a.precioUnitario)) <= Math.max(1, Number(a.precioUnitario) * 0.0005))) ?? parecidas[0];
+    // Sin precio igual (adicional que solo trae la diferencia de un tramo): la línea cuyo texto completo está en el concepto.
+    const l = parecidas.find(x => x.precioUnitario != null && fs.some(f => Math.abs((x.precioUnitario as number) * f - Number(a.precioUnitario)) <= Math.max(1, Number(a.precioUnitario) * 0.0005)))
+      ?? parecidas.find(x => String(a.concepto).startsWith(x.descripcion)) ?? parecidas[0];
     if (l) tapadas.add(l);
   }
   const fleteAparte = c.fleteMonto != null && c.fleteMonto > 0;
@@ -119,13 +121,14 @@ const fmtFecha = (ymd: string) => `${ymd.slice(8, 10)}-${ymd.slice(5, 7)}-${ymd.
 /** Agrega UNA línea del documento como adicional del producto en esa cotización. El PUT reemplaza la lista del producto: se manda lo
  *  que ya tenía + la nueva. La usan la lista de cotizaciones y la lista de opciones de cada producto (`ComparadorPrecios`). */
 export async function agregarLineaComoAdicional(
-  negocioId: number, c: Pick<CotizacionFilaUI, 'id' | 'items'>, l: LineaCotizacion, productoId: number,
+  negocioId: number, c: Pick<CotizacionFilaUI, 'id' | 'items' | 'descripcionLibre'>, l: LineaCotizacion, productoId: number,
   productos: Array<{ id: number; cantidad?: number | string | null }>,
 ): Promise<void> {
   const prod = productos.find(p => p.id === productoId);
   const item = c.items.find(i => i.productoId === productoId);
   const cantProd = prod?.cantidad != null && Number(prod.cantidad) > 0 ? Number(prod.cantidad) : null;
-  const nuevos = l.precioUnitario == null || l.cantidad == null ? []
+  const tramo = setArmado(item) ? null : adicionalPorTramo(l, lineasDesdeTabla(String(c.descripcionLibre || '')), item?.precioBase ?? item?.precioUnitario ?? null, cantProd);
+  const nuevos = tramo ? [tramo] : l.precioUnitario == null || l.cantidad == null ? []
     : adicionalesDesdeIA([{ concepto: l.descripcion, cantidadLinea: l.cantidad, precioUnitario: l.precioUnitario }], cantProd, n => n);
   if (!nuevos.length) throw new Error('La línea no trae cantidad o precio válidos.');
   const previos = ((item?.adicionales ?? []) as AdicionalFila[]).map(a => ({ concepto: a.concepto, cantidad: a.cantidad, precioUnitario: a.precioUnitario }));

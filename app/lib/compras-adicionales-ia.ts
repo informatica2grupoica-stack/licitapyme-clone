@@ -73,6 +73,32 @@ export function adicionalesDesdeIA(raw: unknown, cantidadProducto: number | null
   return out;
 }
 
+/** El mismo artículo sin sus números (código, talla, medida): «…1445 BOTIN CAFÉ 45» y «…1437 BOTIN CAFÉ 37» son el mismo. */
+const sinNumeros = (x: string) => norm(x).replace(/\S*\d\S*/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** La línea que se suma NO es un accesorio sino PARTE de las unidades pedidas, a otro precio (1191688-50-LE26: 150 botines = 145 a
+ *  $46.490 + 5 talla 45 a $50.988). Sumarla entera cobraba esos 5 dos veces ($7.228.440 en vez de $6.995.990): solo se suma la
+ *  DIFERENCIA de precio de esas unidades, repartida en el total. Se exige que las líneas del mismo artículo sumen justo lo pedido y que
+ *  otra de ellas tenga el precio base del producto. null = no es ese caso (se suma como accesorio, igual que antes). */
+export function adicionalPorTramo(
+  linea: { descripcion: string; cantidad: number | null; precioUnitario: number | null },
+  lineas: Array<{ descripcion: string; cantidad: number | null; precioUnitario: number | null }>,
+  precioBase: number | null, cantidadProducto: number | null,
+): AdicionalEntrada | null {
+  const { cantidad, precioUnitario } = linea;
+  const nombre = sinNumeros(linea.descripcion);
+  if (!nombre || cantidad == null || precioUnitario == null || precioBase == null || !cantidadProducto || cantidad >= cantidadProducto) return null;
+  const grupo = lineas.filter(l => sinNumeros(l.descripcion) === nombre);
+  if (Math.abs(grupo.reduce((s, l) => s + (l.cantidad ?? 0), 0) - cantidadProducto) > 1e-9) return null;
+  if (Math.abs(precioUnitario - precioBase) <= 1 || !grupo.some(l => l.precioUnitario != null && Math.abs(l.precioUnitario - precioBase) <= 1)) return null;
+  const pesos = (n: number) => `$${n.toLocaleString('es-CL')}`;
+  return {
+    concepto: `${linea.descripcion.slice(0, 90)} (solo ${cantidad} de ${cantidadProducto} a ${pesos(precioUnitario)}: diferencia con ${pesos(precioBase)})`.slice(0, 160),
+    cantidad: 1,
+    precioUnitario: aCentavos(((precioUnitario - precioBase) * cantidad) / cantidadProducto),
+  };
+}
+
 /** Lo que las bases exigen y la cotización no trae ("con quemador" pero el documento dice "sin quemador"). */
 export function faltantesDesdeIA(raw: unknown, textoDocumento?: string | null): Array<{ producto: number; concepto: string }> {
   if (!Array.isArray(raw)) return [];
