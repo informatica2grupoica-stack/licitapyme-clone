@@ -98,6 +98,17 @@ export async function negocioEsDeCliente(negocioId: number, clienteId: number): 
   }
 }
 
+/** A quién está asignado un negocio de ESA empresa. null = sin asignar, de otra empresa o error de lectura (quien pregunta falla cerrado). */
+export async function asignadoDeNegocio(negocioId: number, clienteId: number): Promise<number | null> {
+  try {
+    const [rows] = await pool.query(`SELECT asignado_a FROM negocios WHERE id = ? AND cliente_id = ? LIMIT 1`, [negocioId, clienteId]);
+    const v = (rows as Array<{ asignado_a: number | null }>)[0]?.asignado_a;
+    return v == null ? null : Number(v);
+  } catch {
+    return null;
+  }
+}
+
 /** Anti-IDOR para ids que llegan en el cuerpo de una petición (a quién reasignar, con qué empresa postular, qué etiquetas poner):
  *  true solo si TODOS pertenecen a la empresa de quien consulta. Lista blanca de tablas (todas tienen cliente_id). */
 export async function registroEsDeMiEmpresa(

@@ -26,11 +26,15 @@
 // escrita todavía (ver obuma-memoria.ts) — escribirla a ciegas arriesgaría cruzar mal el costo
 // real de una experiencia, que es justo el dato que no se puede inventar.
 
+import { leerConCupo, enModoPruebas } from '@/app/lib/obuma-cupo';
 import { totalesOc } from '@/app/lib/compras-combustible-core';
 
 const BASE_V1 = process.env.OBUMA_API_URL || 'https://api.obuma.cl/v1.0';
 const BASE_V2 = BASE_V1.replace(/\/v1\.0\/?$/, '/v2.0');
 const TOKEN = process.env.OBUMA_API_TOKEN || '';
+
+/** Escrituras que no salen a Obuma: QA local (OBUMA_SIMULAR=1) o modo pruebas. */
+const simularEscritura = () => process.env.OBUMA_SIMULAR === '1' || enModoPruebas();
 
 export interface ObumaListado<T> {
   'data-actual-total': number;
@@ -50,19 +54,24 @@ async function llamar<T = any>(
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join('&');
   const url = `${base}${path}${qs ? `?${qs}` : ''}`;
-  const res = await fetch(url, {
-    headers: {
-      'access-token': TOKEN,
-      'Content-Type': 'application/json',
-      'Accept': 'application/json',
-      ...extraHeaders,
-    },
-    signal: AbortSignal.timeout(20_000),
+  // Cupo diario, contador y modo pruebas: obuma-cupo.ts. Una respuesta grabada no trae estado HTTP.
+  let estado: number | string = 'grabada';
+  const texto = await leerConCupo(path, qs, async () => {
+    const res = await fetch(url, {
+      headers: {
+        'access-token': TOKEN,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        ...extraHeaders,
+      },
+      signal: AbortSignal.timeout(20_000),
+    });
+    estado = res.status;
+    return res.text();
   });
-  const texto = await res.text();
   let json: any;
   try { json = JSON.parse(texto); } catch {
-    throw new Error(`Obuma ${path}: respuesta no-JSON (HTTP ${res.status}): ${texto.slice(0, 200)}`);
+    throw new Error(`Obuma ${path}: respuesta no-JSON (HTTP ${estado}): ${texto.slice(0, 200)}`);
   }
   // Obuma no usa códigos HTTP para sus propios errores de negocio — vienen como {"result":...} o
   // un string plano "Error NNN... texto". Se detecta por forma, no por status.
@@ -376,6 +385,7 @@ const PREFIJO_SKU_MERCADO_PUBLICO = '60';
 const CORRELATIVO_INICIAL = 203; // mismo piso que ya usa grupoica-intranet para esta cuenta
 
 async function llamarPost<T = any>(base: string, path: string, payload: Record<string, unknown>): Promise<T> {
+  if (enModoPruebas()) throw new Error('Modo pruebas: no se escribe en Obuma.');
   if (!TOKEN) throw new Error('Obuma no está conectado: falta la configuración de acceso. Avisa al administrador.');
   const res = await fetch(`${base}${path}`, {
     method: 'POST',
@@ -587,7 +597,7 @@ export async function crearProductoObuma(datos: DatosCrearProductoObuma): Promis
     sucursal_id: '1',
   };
   // Solo QA local: OBUMA_SIMULAR=1 no escribe en Obuma, registra lo que habría mandado.
-  if (process.env.OBUMA_SIMULAR === '1') { console.warn('[obuma][SIMULADO] productos.create', JSON.stringify(payload).slice(0, 500)); return { productoId: `SIM${Date.now()}`, codigoComercial: datos.codigoComercial }; }
+  if (simularEscritura()) { console.warn('[obuma][SIMULADO] productos.create', JSON.stringify(payload).slice(0, 500)); return { productoId: `SIM${Date.now()}`, codigoComercial: datos.codigoComercial }; }
   let json: any;
   try {
     json = await llamarPost<any>(BASE_V1, '/productos.create.json', payload);
@@ -956,7 +966,7 @@ export async function crearOrdenCompraObuma(
   // Obuma lo calcula como la SUMA de cantidades (4003: 1 línea de 85 → 85; 3998: 2 líneas → 8).
   doc.oc_cantidad_items = String(itemsPayload.reduce((s, it) => s + Number(it.cantidad), 0));
 
-  if (process.env.OBUMA_SIMULAR === '1') { console.warn('[obuma][SIMULADO] comprasOc.create', JSON.stringify(doc).slice(0, 800)); return { compraOcId: `SIM${Date.now()}`, folio: `SIM-${Date.now() % 100000}`, subtotalNeto, iva, total }; }
+  if (simularEscritura()) { console.warn('[obuma][SIMULADO] comprasOc.create', JSON.stringify(doc).slice(0, 800)); return { compraOcId: `SIM${Date.now()}`, folio: `SIM-${Date.now() % 100000}`, subtotalNeto, iva, total }; }
   const json = await llamarPost<any>(BASE_V1, '/comprasOc.create.json', { docs: [doc] });
   // Mismo patrón que productos.create.json: la respuesta no siempre trae el ID en un campo
   // predecible — se busca en las formas conocidas antes de rendirse.
@@ -1150,7 +1160,7 @@ export async function modificarOrdenCompraObuma(
     ? (await centrosDeCostoCompleto().catch(() => [])).find(c => c.id === antes.centroCosto || c.codigo === antes.centroCosto) ?? null : null;
   const armado = armarDocActualizacionOc(antes, cambios, { proveedorRut: prov.proveedor_rut || null, proveedorRazonSocial: prov.proveedor_razon_social, centroCostoCodigo: centro?.codigo ?? null });
 
-  if (process.env.OBUMA_SIMULAR === '1') {
+  if (simularEscritura()) {
     console.warn('[obuma][SIMULADO] comprasOc.update', JSON.stringify(armado.doc).slice(0, 1500));
     return { antes, despues: null, simulado: true, subtotal: armado.subtotal, neto: armado.neto, iva: armado.iva, total: armado.total };
   }
@@ -1255,7 +1265,7 @@ export async function crearProveedorObuma(datos: DatosCrearProveedorObuma): Prom
   if (datos.plazoPago) payload.proveedor_plazodepago = datos.plazoPago;
   if (datos.permitirDteSinOc) payload.proveedor_permitir_dte_sin_referencia = '1';
 
-  if (process.env.OBUMA_SIMULAR === '1') { console.warn('[obuma][SIMULADO] proveedores.create', JSON.stringify(payload).slice(0, 500)); return { proveedorId: `SIM${Date.now()}`, noGuardados: [] }; }
+  if (simularEscritura()) { console.warn('[obuma][SIMULADO] proveedores.create', JSON.stringify(payload).slice(0, 500)); return { proveedorId: `SIM${Date.now()}`, noGuardados: [] }; }
   const json = await llamarPost<any>(BASE_V1, '/proveedores.create.json', payload);
   const detalle: string = json.result?.result_detail || json.result_detail || '';
   const proveedorId = json.data?.proveedor_id || json.proveedor_id || detalle.match(/proveedor_id\s*:\s*(\d+)/i)?.[1];
@@ -1322,7 +1332,7 @@ export async function actualizarProveedorObuma(
     payload[clave] = String(v).trim(); pedidos[clave] = String(v).trim();
   }
   if (!Object.keys(pedidos).length) throw new Error('No hay datos de contacto para enviar a Obuma.');
-  if (process.env.OBUMA_SIMULAR === '1') { console.warn('[obuma][SIMULADO] proveedores.update', JSON.stringify(payload).slice(0, 500)); return { guardados: Object.keys(pedidos), noGuardados: [], alterados: [] }; }
+  if (simularEscritura()) { console.warn('[obuma][SIMULADO] proveedores.update', JSON.stringify(payload).slice(0, 500)); return { guardados: Object.keys(pedidos), noGuardados: [], alterados: [] }; }
   await llamarPost<any>(BASE_V1, '/proveedores.update.json', payload);
   const despues = await proveedorPorId(proveedorId);
   if (!despues) throw new Error('Obuma respondió OK pero no se pudo releer el proveedor para confirmarlo.');

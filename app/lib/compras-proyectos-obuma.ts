@@ -7,6 +7,7 @@
 // vivo, por API real, sin login: `proyecto_id` del Proyecto es el MISMO `rel_proyecto_id` que trae
 // `contabilidadCentrosDeCostos.list.json` — confirmado en vivo (folio 155 → proyecto_id 30532,
 // exactamente el ID que ya usaba la reconstrucción vieja) — así que ya no hace falta aproximar nada.
+import { conOrigenObuma, enModoPruebas } from '@/app/lib/obuma-cupo';
 import pool from '@/app/lib/db';
 import {
   centrosDeCostoCompleto, comprasOcCompleto, comprasCompleto, proyectosExtCompleto, clientesObumaCompleto,
@@ -369,7 +370,8 @@ async function calcularProyectosObuma(forzar = false): Promise<{ proyectos: Proy
 // ── Persistencia: los proyectos se crean de vez en cuando, no hay por qué rearmarlos contra Obuma en
 // cada visita. Se guarda el resultado armado en BD y la pantalla lo lee al tiro; se refresca solo en
 // segundo plano si el snapshot es viejo, o a mano con `forzar`. (Pedido del usuario, 23-sep-2026.)
-const SNAPSHOT_VIEJO_MS = 30 * 60_000;
+// Cada renovación son ~23 llamadas; el botón «Actualizar» sigue siendo inmediato.
+const SNAPSHOT_VIEJO_MS = 2 * 3600_000;
 let tablaSnapshotLista = false;
 
 async function asegurarTablaSnapshot() {
@@ -399,6 +401,7 @@ const listarConCopia = lectorConCopia<ProyectoObuma, MetaProyectosObuma>({
   calcular: calcularProyectosObuma,
   leer: leerCopia,
   guardar: async (r, generadoAt) => {
+    if (enModoPruebas()) return;   // datos grabados: no pisan la copia compartida
     await pool.query(
       `REPLACE INTO obuma_proyectos_snapshot (id, datos, meta, generado_at) VALUES (1, ?, ?, ?)`,
       [JSON.stringify(r.proyectos), JSON.stringify(r.meta), generadoAt],
@@ -409,7 +412,8 @@ const listarConCopia = lectorConCopia<ProyectoObuma, MetaProyectosObuma>({
 
 export async function listarProyectosObuma(forzar = false): Promise<{ proyectos: ProyectoObuma[]; meta: MetaProyectosObuma }> {
   await asegurarTablaSnapshot();
-  return listarConCopia(forzar);
+  // Sin forzar es una pantalla mirando: su renovación respeta la reserva de cupo.
+  return forzar ? listarConCopia(true) : conOrigenObuma('pantalla', () => listarConCopia(false));
 }
 
 /** Agrega a cada negocio coincidente el estado actual de su compra (Abierta, En proceso, Entregada, Cerrada, Pagada, Cancelada,

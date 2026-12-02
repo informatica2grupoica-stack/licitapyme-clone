@@ -151,6 +151,30 @@ Para cada módulo: tablas con dueño → todas sus rutas con chequeo de cliente 
 
 ## Bitácora
 
+## 2026-12-02 (4) — Corregidos los fallos de perfiles de las empresas-cliente (en código, SIN commit ni desplegar; ICA no cambia)
+**Regla:** en el negocio de OTRA persona, «ver los negocios de otras personas» es solo mirar: para modificar hace falta un permiso de trabajo (costeo, Auditor, aprobar, repartir). Lo corta `proxy.ts` para todo POST/PUT/PATCH/DELETE de `/api/negocios/<id>/…` de empresas-cliente (`accesos-cliente-core.ts`). En lo propio asignado se sigue pudiendo.
+**Arreglado:** `/equipo` ya no revienta para quien no es admin; `/mi-empresa` le dice que la configura su admin; Órdenes de compra visibles a quien ve los negocios del equipo (listado, aceptación, página y menú); Gestor recibe Descartadas, Historial y Empresas (tres casillas nuevas en «Mi equipo»).
+**Verificado:** tsc limpio, 2.278 tests (4 nuevos), aislamiento contra producción sin bloqueantes. **No** visto en pantalla ni en el servidor.
+**Pendiente:** commit + `deploy.sh`; los usuarios ya creados conservan sus permisos viejos (en «Editar» volver a elegir el perfil y guardar); Gestor sigue sin poder editar la ficha de un negocio ajeno (`editar_otros_negocios` no se ofrece); las subidas por código fuera de `/api/negocios/<id>` no pasan por la regla de solo mirar.
+
+## 2026-12-02 (3) — Prueba en producción del perfil Gestor de Comercial MP (usuario 35, solo lecturas; sin corregir nada)
+**Bien:** 65 negocios, los de su empresa; negocios 1790 y 1895 de ICA → 404; `/admin/clientes` y `/compras` bloqueados; integraciones 403.
+**Fallos:** (1) `/equipo` revienta («This page couldn't load», `Object.keys(undefined)` en `perfilDe`: la API no manda `permisos` a quien no es admin); no está en su menú. (2) `/api/ordenes-compra/listado` 403 y sin «Órdenes de compra» en el menú: exige permisos de Compras (cerrado a clientes), así que en una empresa-cliente solo la ve el admin aunque el plan Básico la incluye. (3) Sin Descartadas (redirige a Negocios) ni Empresas («solo para administradores»), como se vio en el código. (4) `/mi-empresa` le muestra «Configura tu empresa» aunque guardar exige admin (no se probó guardar).
+**Pendiente:** corregir (decide el dueño); probar Analista, Consulta y Externo (faltan crear); al terminar, desactivar usuarios de prueba y volver el tope a 2.
+
+## 2026-12-02 (2) — Prueba en producción con el admin de Comercial MP (solo lecturas): sin fugas en lo probado
+**Probado:** 6 negocios de ICA × 7 subrutas = 42 respuestas 404; admin, compras (incluidas notas de venta y guías de Obuma), aprobaciones, entregas, Obuma y ofertas de competencia → 403; 65 negocios propios, ninguno de otra empresa; en 33 rutas no apareció «Alexis», «Carolina», «grupoica», «76.902» ni «Inversiones Claro»; 7 códigos de ICA: solo documentos oficiales (cliente 0, comprobado en la BD con los 10 de 3443-44-LP26), comentarios vacíos, viabilidad de ICA 403.
+**Visto:** «Competencia» sale en el menú de Comercial MP (la página `/competencia` cuelga del módulo negocios y arma con datos propios; el comentario de planes dice que Competencia queda fuera): decidir.
+**Hecho con OK del dueño:** máx. de usuarios de Comercial MP subido de 2 a **5** en producción (antes 2; volver al terminar las pruebas).
+**Revisión de perfiles en código (sin probar en pantalla, sin cambios):** (1) «Consulta» promete no modificar, pero con `ver_otros_negocios` las rutas de comentarios (comenta y avanza etapa), `comercial` POST/PATCH (puntos y documentos del checklist), `lineas-oferta` PUT y `comercial/costeo` DELETE solo exigen poder VER el negocio. (2) «Gestor» ve los negocios del equipo pero `PATCH /api/negocios/<id>` de otro pide `editar_otros_negocios`, que no se ofrece; tampoco recibe `ver_descartadas`, `ver_historial` ni `config_empresa`. Corregir toca reglas que también usa ICA: decide el dueño.
+**Pendiente:** crear (las agrega el dueño; Claude no pone claves en producción) 4 personas de prueba `prueba.<perfil>@comercialmp.invalid` (Gestor, Analista, Consulta, Externo); las claves las genera y guarda el dueño; al terminar, desactivarlas.
+
+## 2026-12-02 — Revisión del estado de multiempresa (solo lectura, sin cambios de código)
+**Verificado:** tsc limpio; 2.267 tests; producción: 0 asignados cruzados, 0 razones sociales cruzadas, 0 avisos y 0 acuses ajenos, 0 notas de venta en negocios de otras empresas. Aislamiento contra producción: **1 bloqueante**, `compras_nota_venta_linea` (migration-213) sin clasificar en `tablas-dueno.ts` (cuelga de `compras_nota_venta` por `nota_id`; Compras no está abierto: es clasificación, no fuga).
+**Estado:** `app/lib/enlace-clave.ts` ya está en git. `docker-compose.whatsapp.yml` sigue con la misma clave de Evolution del `.env.local` (S-3). `licitank.cl` responde sin HSTS y con `X-Powered-By` (S-7). Comercial MP: Pro, activa, vence 2027-03-28, máx. 2 usuarios (1 admin activo). Cliente 2 suspendido; 5–7 son las de prueba (vencen 2026-12-11).
+**Pendiente (decisión del dueño):** pruebas con perfiles en Comercial MP (subir máx. de usuarios antes).
+**Después, el mismo día (con OK del dueño):** tabla clasificada como DERIVADA en `tablas-dueno.ts` (sin commit); aislamiento sin bloqueantes, tsc limpio, 2.274 tests. Pruebas con perfiles: ICA en Chrome y Comercial MP en el navegador integrado; falta que el dueño inicie sesión en ambos.
+
 ## 2026-11-27 (34) — Enlace de bienvenida: cada persona crea su clave (en código, SIN subir ni desplegar)
 **Qué:** al aprobar una solicitud se entrega un enlace (la clave temporal solo aparece si el enlace falla); en la ficha → Usuarios hay «Enlace para crear clave» (solo personas activas de empresas-cliente; no cambia la clave hasta que se usa). Un solo uso, 72 h, en la base solo la huella, no queda en la bitácora; reutiliza `password_resets` y `/restablecer` (`enlace-clave.ts`), sin migración. **No envía correos** (requiere OK del dueño). `/restablecer` decía «ICA Licitaciones» a todas las empresas: ahora «LICITANK».
 **Regla:** pedir después «olvidé mi contraseña» anula el enlace de bienvenida (un enlace vivo por persona).

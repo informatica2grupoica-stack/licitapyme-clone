@@ -52,6 +52,7 @@ export const CLASE_TABLA: Record<string, ClaseTabla> = Object.fromEntries([
     'documentos_origen_manual',     // → documentos_cache (cliente_id)
     'compras_cotizacion_item',      // → compras_cotizacion (negocio_id): siempre se une por ahí
     'compras_veredicto',            // → compras_producto (negocio)
+    'compras_nota_venta_linea',     // → compras_nota_venta (negocio_id): siempre se une por ahí
   ]),
   ...lista('LEGADO', ['doc_chunks', 'doc_files', 'doc_pipeline', 'documentos_licitacion', 'search_alerts']),
 ]);

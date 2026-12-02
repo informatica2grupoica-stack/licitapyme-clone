@@ -24,6 +24,7 @@ import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { Tooltip } from '@/app/components/ui/Tooltip';
 import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import { MiniaturaDoc, urlInline } from '@/app/negocios/[id]/MiniaturaDoc';
+import { veOrdenesComoCliente } from '@/app/lib/accesos-cliente-core';
 import { IconReceipt as Receipt, IconLoader2 as Loader2, IconSearch as Search, IconFilter as Filter, IconX as X, IconCalendar as Calendar, IconBuilding as Building2, IconPackage as Package, IconChevronDown as ChevronDown, IconChevronUp as ChevronUp, IconExternalLink as ExternalLink, IconEye as Eye, IconDownload as Download, IconArrowUpRight as ArrowUpRight, IconFolderSymlink as FolderInput, IconCheck as Check } from '@tabler/icons-react';
 
 interface ItemOC { descripcion: string; cantidad: number | null; precioNeto: number | null; total: number | null }
@@ -469,7 +470,8 @@ export default function OrdenesCompraPage() {
   // Admin, o perfil de Compras (permiso compras / compras_todo).
   // Solo lectura: no puede copiar OC como experiencia a otras licitaciones.
   const soloLectura = usuario?.rol !== 'admin' && !usuario?.permisos?.compras && !usuario?.permisos?.compras_todo && !usuario?.permisos?.compras_auditor;
-  const puedeVer = usuario?.rol === 'admin' || !!usuario?.permisos?.compras || !!usuario?.permisos?.compras_todo || !!usuario?.permisos?.compras_ver || !!usuario?.permisos?.compras_auditor;
+  const puedeVer = usuario?.rol === 'admin' || !!usuario?.permisos?.compras || !!usuario?.permisos?.compras_todo || !!usuario?.permisos?.compras_ver || !!usuario?.permisos?.compras_auditor
+    || veOrdenesComoCliente(usuario?.clienteId, usuario?.permisos);
 
   const [ordenes, setOrdenes] = useState<OrdenCompra[]>([]);
   const [total, setTotal] = useState(0);

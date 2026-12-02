@@ -2,6 +2,7 @@
 // Cada pasada baja el listado completo de una entidad (limit 1000 por página: toda la cuenta son ~75 llamadas, el límite es 1.500/día POR MÉTODO)
 // y hace upsert por (cliente_id, entidad, obuma_id). Se usa el listado completo y no `fecha_desde` porque ese filtro omite registros (ver docs/memoria/obuma-api.md)
 // y así también se reflejan los cambios de estado, pagos y anulaciones de documentos viejos.
+import { enModoPruebas } from '@/app/lib/obuma-cupo';
 import pool from '@/app/lib/db';
 import { listarObumaCrudo, obumaCrudoPorId } from '@/app/lib/obuma';
 import { createHash } from 'crypto';
@@ -94,6 +95,7 @@ async function guardar(valores: unknown[][]) {
 export async function sincronizarEntidadObuma(entidad: string, clienteId = 1, modo: 'rapido' | 'completo' = 'rapido', maxPaginas = 60, esperaMs = 400): Promise<ResultadoEspejo> {
   const m = ENTIDADES_OBUMA[entidad];
   if (!m) throw new Error(`Entidad de Obuma desconocida: ${entidad}`);
+  if (enModoPruebas()) throw new Error('Modo pruebas: el espejo de Obuma no se actualiza.');
   const parar = modo === 'rapido' && NUEVO_PRIMERO.has(entidad);
   let totalObuma: number | null = null, llamadas = 0, vistas = 0, nuevas = 0, cambiadas = 0, refrescadas = 0, error: string | undefined;
   const tocados = new Set<string>();

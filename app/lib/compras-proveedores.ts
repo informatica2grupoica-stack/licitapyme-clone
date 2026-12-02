@@ -6,6 +6,7 @@
 //
 // Sin esto, un proveedor era solo texto libre (nombre + RUT) tipeado de nuevo en cada cotización,
 // sin ficha ni datos para pagarle cuando llega la orden de compra.
+import { enModoPruebas } from '@/app/lib/obuma-cupo';
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
@@ -430,6 +431,7 @@ const LOTE_ESCRITURA_SYNC = 6; // deja margen bajo el límite del pool para otra
 export async function sincronizarProveedoresObuma(
   actorId: number, actorNombre: string | null,
 ): Promise<{ creados: number; actualizados: number; total: number }> {
+  if (enModoPruebas()) throw new Error('Modo pruebas: no se importan proveedores desde Obuma.');
   const [remotos, formasPago, bancos, todasLasOc, filasLocales] = await Promise.all([
     proveedoresObumaCompleto(),
     mapaFormasPagoCompleto(),

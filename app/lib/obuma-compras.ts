@@ -12,6 +12,7 @@
 //
 // Solo se guardan las compras que SÍ mencionan una licitación nuestra: esto no es un espejo del
 // ERP completo (~16.700 compras en la cuenta), es la vista cruzada que pidió el usuario.
+import { enModoPruebas, tocaAhora } from '@/app/lib/obuma-cupo';
 import pool from '@/app/lib/db';
 import { CLIENTE_ICA } from '@/app/lib/tenant';
 import { estadoCompraEfectivo } from '@/app/lib/compras-estado-core';
@@ -95,12 +96,16 @@ function firmaOc(o: Record<string, unknown>): string {
   return CAMPOS_CHECKPOINT.map(k => String(o?.[k] ?? '').trim()).join('|');
 }
 
-/** ¿La OC no tiene movimiento desde la última sincronización? (misma firma, con ítems, RUT y facturas ya resueltos). */
-function ocSinMovimiento(c: ObumaCompraOc, prev: any): boolean {
+const RELEER_LINEAS_MS = 24 * 3600_000;
+
+/** ¿La OC no tiene movimiento desde la última sincronización? (misma firma, con ítems, RUT y facturas ya resueltos).
+ *  Con `maxEdadMs`, además la lectura guardada no puede ser más vieja que eso. */
+export function ocSinMovimiento(c: ObumaCompraOc, prev: any, maxEdadMs: number | null = null): boolean {
   if (!prev || !prev.items_json || !prev.proveedor_rut) return false;
   if (String(c.compra_oc_facturada_tipo_dcto || '').trim() && !prev.facturas_json) return false;
   try {
     const foto = JSON.parse(String(prev.raw_json));
+    if (maxEdadMs != null && !(Date.now() - Date.parse(foto.leida_at) < maxEdadMs)) return false;
     return !foto.lectura_incompleta && firmaOc(foto) === firmaOc(c as any);
   } catch { return false; }
 }
@@ -219,9 +224,10 @@ async function codigosConCompraTerminada(): Promise<Set<string>> {
  * backfill inicial.
  */
 export async function sincronizarComprasObuma(
-  { paginas = 5, soloCodigo }: { paginas?: number; soloCodigo?: string | string[] } = {},
+  { paginas = 5, soloCodigo, pantalla = false }: { paginas?: number; soloCodigo?: string | string[]; pantalla?: boolean } = {},
 ): Promise<ResumenSyncObuma> {
   const resumen: ResumenSyncObuma = { paginasBarridas: 0, vistas: 0, candidatas: 0, nuevasOActualizadas: 0, codigos: [], omitidasPorCerradas: 0 };
+  if (enModoPruebas()) { resumen.aviso = 'Modo pruebas: no se sincroniza con Obuma.'; return resumen; }
   const nuestras = await licitacionesOfertadas(CLIENTE_ICA);   // Obuma es solo de Grupo ICA (Inversiones Claro)
   // El cron (sin soloCodigo) no gasta consultas de Obuma en compras ya Cerradas, Pagadas o Canceladas (tope diario por método de la API).
   // Esas se actualizan solo con el botón «Sincronizar con Obuma ahora» de su negocio, que sí pasa soloCodigo.
@@ -236,7 +242,7 @@ export async function sincronizarComprasObuma(
     if (!soloCodigo) {
       if (Date.now() - ultimaRevisionNc < NC_CADA_MS) return;
       ultimaRevisionNc = Date.now();
-    }
+    } else if (pantalla && !(await tocaAhora(`nc:${[soloCodigo].flat().join(',')}`.slice(0, 100), NC_CADA_MS))) return;
     try { for (const c of await marcarFacturasConNotaCredito(soloCodigo ?? codigos)) if (!resumen.codigos.includes(c)) resumen.codigos.push(c); }
     catch (err) { console.warn('[obuma-compras] no se pudieron revisar las notas de crédito:', String(err).slice(0, 150)); }
   };
@@ -297,7 +303,7 @@ export async function sincronizarComprasObuma(
   if (hayCentros) {
     const alcance = soloCodigo ? codigos.filter(c => (Array.isArray(soloCodigo) ? soloCodigo : [soloCodigo]).includes(c)) : codigos;
     if (alcance.length) {
-      try { resumen.codigos.push(...await desenlazarOcSinCodigo(alcance, leidas, centroACodigo, !!soloCodigo, centrosConProyecto)); }
+      try { resumen.codigos.push(...await desenlazarOcSinCodigo(alcance, leidas, centroACodigo, !!soloCodigo && !pantalla, centrosConProyecto)); }
       catch (err) { console.warn('[obuma-compras] no se pudieron revisar las OC ya enlazadas:', String(err).slice(0, 150)); }
     }
   }
@@ -370,9 +376,11 @@ export async function sincronizarComprasObuma(
   };
 
   for (const c of candidatas) {
-    if (!soloCodigo) {
+    // Solo el botón relee todo. El cron y la pantalla se saltan las OC sin movimiento; la pantalla además relee las de más de un día,
+    // porque un cambio solo en las líneas (SKU de la OC 4119) no mueve ningún campo del listado.
+    if (!soloCodigo || pantalla) {
       const [chk] = await pool.query(`SELECT items_json, facturas_json, proveedor_rut, raw_json FROM obuma_compras WHERE compra_oc_id = ? LIMIT 1`, [c.compra_oc_id]) as any;
-      if (ocSinMovimiento(c, (chk as any[])[0])) { resumen.sinMovimiento = (resumen.sinMovimiento ?? 0) + 1; continue; }
+      if (ocSinMovimiento(c, (chk as any[])[0], pantalla ? RELEER_LINEAS_MS : null)) { resumen.sinMovimiento = (resumen.sinMovimiento ?? 0) + 1; continue; }
     }
     const referencia = c.compra_oc_referencia || '';
     const licitacionCodigo = codigoDe(c);
@@ -429,7 +437,7 @@ export async function sincronizarComprasObuma(
         items ? JSON.stringify(items) : null,
         facturas.length ? JSON.stringify(facturas) : null,
         // Marcada como incompleta, el cron la vuelve a leer aunque Obuma no la haya movido (ver ocSinMovimiento).
-        JSON.stringify(incompleta ? { ...c, lectura_incompleta: 1 } : c),
+        JSON.stringify({ ...c, leida_at: new Date().toISOString(), ...(incompleta ? { lectura_incompleta: 1 } : {}) }),
       ],
     );
     resumen.nuevasOActualizadas++;

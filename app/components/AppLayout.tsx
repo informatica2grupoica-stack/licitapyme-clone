@@ -11,6 +11,7 @@ import { useSession, tieneModulo } from '@/app/lib/session-context';
 import { moduloDeRuta, NOMBRE_MODULO, type Modulo } from '@/app/lib/modulos';
 import { useToast } from '@/app/components/ui/toast';
 import { useTheme } from '@/app/lib/theme-context';
+import { veOrdenesComoCliente } from '@/app/lib/accesos-cliente-core';
 import { EntregaPendienteModal } from '@/app/components/EntregaPendienteModal';
 import { CierreVencidoModal } from '@/app/components/CierreVencidoModal';
 import { AprobacionPendienteModal } from '@/app/components/AprobacionPendienteModal';
@@ -423,6 +424,7 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (soloCompras) return HREFS_SOLO_COMPRAS.includes(i.href);
       if (esExterno) return i.href === '/negocios' || i.href === '/mis-reportes'; // externo: "Mis licitaciones" + sus reportes
       if (!i.adminOnly || usuario?.rol === 'admin') return true;
+      if (i.href === '/ordenes-compra' && veOrdenesComoCliente(usuario?.clienteId, usuario?.permisos)) return true;
       const permisoNav = PERMISO_DE_NAV[i.href];
       if (permisoNav && usuario?.permisos?.[permisoNav]) return true;
       if (i.href === '/radar' && usuario?.permisos?.acceso_radar) return true;

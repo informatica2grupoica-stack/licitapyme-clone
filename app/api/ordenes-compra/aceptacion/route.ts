@@ -5,6 +5,7 @@ import { clienteDeHeader } from '@/app/lib/tenant';
 import { listarOrdenesCompra, type OrdenCompraListaFila } from '@/app/lib/ordenes-compra';
 import { estadoAceptacionOcs, type AceptacionOc } from '@/app/lib/compras';
 import { permisosDeUsuario } from '@/app/lib/api-auth';
+import { veOrdenesComoCliente } from '@/app/lib/accesos-cliente-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
   if (!id) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   if (rol !== 'admin') {
     const p = await permisosDeUsuario(parseInt(id), rol);
-    if (!p.compras && !p.compras_todo && !p.compras_ver && !p.compras_auditor) return NextResponse.json({ error: 'Sin acceso a las órdenes de compra.' }, { status: 403 });
+    if (!p.compras && !p.compras_todo && !p.compras_ver && !p.compras_auditor && !veOrdenesComoCliente(clienteDeHeader(request), p)) return NextResponse.json({ error: 'Sin acceso a las órdenes de compra.' }, { status: 403 });
   }
   try {
     const clienteId = clienteDeHeader(request);

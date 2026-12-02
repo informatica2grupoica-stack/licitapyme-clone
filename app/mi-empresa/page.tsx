@@ -20,8 +20,13 @@ export default function MiEmpresaPage() {
       <div className="mx-auto max-w-3xl space-y-4 px-4 py-6">
         <header>
           <h1 className="text-lg font-medium text-slate-900">Configura tu empresa</h1>
-          {usuario && usuario.clienteId !== 1 && <p className="text-sm text-slate-500">Revisamos lo que ya le vendiste al Estado y te proponemos tus palabras clave y tu perfil. Marca lo que sirva, corrige lo que no y guarda.</p>}
+          {usuario && usuario.clienteId !== 1 && usuario.rol === 'admin' && <p className="text-sm text-slate-500">Revisamos lo que ya le vendiste al Estado y te proponemos tus palabras clave y tu perfil. Marca lo que sirva, corrige lo que no y guarda.</p>}
         </header>
+        {usuario && usuario.clienteId !== 1 && usuario.rol !== 'admin' ? (
+          <p className="rounded-xl border border-linea bg-white px-4 py-3 text-sm text-tinta-2 shadow-tarjeta dark:bg-slate-900 dark:border-slate-800">
+            La configuración de la empresa la hace tu administrador.
+          </p>
+        ) : (<>
         <ConfigurarEmpresa />
         <CriteriosViabilidadEmpresa />
         <EtapasEmpresa />
@@ -30,6 +35,7 @@ export default function MiEmpresaPage() {
         <IntegracionesEmpresa />
         <WhatsappEmpresa />
         <ExportarDatosEmpresa />
+        </>)}
       </div>
     </AppLayout>
   );

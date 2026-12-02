@@ -4,7 +4,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionFromRequest } from '@/app/lib/auth-edge';
 import { estadoVigente } from '@/app/lib/rol-vigente';
 import { sesionRevocada } from '@/app/lib/sesiones-revocadas';
-import { fichaCliente, negocioEsDeCliente } from '@/app/lib/tenant';
+import { fichaCliente, negocioEsDeCliente, asignadoDeNegocio } from '@/app/lib/tenant';
+import { negocioQueModifica, puedeModificarAjeno } from '@/app/lib/accesos-cliente-core';
 import { rutaPermitida, moduloDeRuta } from '@/app/lib/modulos';
 import { permisosDeUsuario, type Permiso } from '@/app/lib/api-auth';
 import { publicarCambio } from '@/app/lib/sse-bus';
@@ -156,6 +157,12 @@ export async function proxy(request: NextRequest) {
     if (idNegocio && !(await negocioEsDeCliente(Number(idNegocio), clienteId))) {
       if (pathname.startsWith('/api/')) return NextResponse.json({ error: 'No encontrado' }, { status: 404 });
       return NextResponse.redirect(new URL('/dashboard', request.url));
+    }
+    // Solo mirar: en el negocio de otra persona, «ver los negocios de otras personas» no alcanza para modificar (perfil Consulta).
+    const aModificar = usuario.rol === 'admin' ? null : negocioQueModifica(pathname, request.method);
+    if (aModificar && (await asignadoDeNegocio(aModificar, clienteId)) !== Number(usuario.id)
+        && !puedeModificarAjeno(await permisosDeUsuario(usuario.id, usuario.rol))) {
+      return NextResponse.json({ error: 'Tu perfil solo permite mirar los negocios de otras personas.' }, { status: 403 });
     }
   }
 

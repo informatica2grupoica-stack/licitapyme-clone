@@ -11,6 +11,7 @@
 // GET  → estado (cuántas compras hay guardadas y de cuándo es la última).
 // POST → corre la sincronización. Body/query: { paginas?: number } (default 5, máximo 50 — el
 //        backfill inicial se corrió a mano con 39, que cubre el historial completo a ago-2026).
+import { conOrigenObuma } from '@/app/lib/obuma-cupo';
 import { igualSecreto } from '@/app/lib/cron-secret';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
@@ -50,7 +51,7 @@ export async function POST(req: NextRequest) {
 
   const t0 = Date.now();
   try {
-    const r = await sincronizarComprasObuma({ paginas });
+    const r = await conOrigenObuma('cron', () => sincronizarComprasObuma({ paginas }));
     // Una OC que cambió en Obuma (anulada, facturada, rehecha) deja al día su negocio de Compras: Comprado/Pendiente, tarea, reparto y margen.
     const negociosSincronizados = await sincronizarNegociosDeLicitaciones(r.codigos).catch(e => { console.warn('[cron/obuma-compras] no se pudo sincronizar Compras:', String(e).slice(0, 150)); return 0; });
     // Facturas de venta que Obuma ya muestra pagadas: se marcan solas en Licitank (no llama a Obuma si no hay facturas por pagar).

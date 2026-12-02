@@ -2,6 +2,7 @@
 // Órdenes de compra REALES contra Obuma (spec §11.1) — una por proveedor del escenario elegido.
 // GET: proveedores del escenario elegido con sus ítems y si ya tienen OC creada.
 // POST: crea la OC de verdad en Obuma para UN proveedor (escritura real).
+import { conOrigenObuma, tocaAhora } from '@/app/lib/obuma-cupo';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
@@ -21,7 +22,6 @@ export const maxDuration = 30;
 
 type Params = { params: Promise<{ negocioId: string }> };
 
-const ultimaSyncObuma = new Map<number, number>();
 
 function getUser(req: NextRequest) {
   const id = req.headers.get('x-user-id');
@@ -43,14 +43,13 @@ export async function GET(request: NextRequest, { params }: Params) {
     if (!(await puedeOperarCompras(userId, rol, asignacion.asignadoA, asignacion.coencargados)))
       return NextResponse.json({ error: 'Sin acceso.' }, { status: 403 });
 
-    // Las OC hechas directo en Obuma solo se ven si la copia local está al día: se refresca esta licitación (máx. 1 vez por minuto).
-    const ultima = ultimaSyncObuma.get(id) ?? 0;
-    if (Date.now() - ultima > 60_000) {
-      ultimaSyncObuma.set(id, Date.now());
+    // Las OC hechas directo en Obuma solo se ven si la copia local está al día: se refresca esta licitación, solo lo que cambió y
+    // como máximo cada 10 minutos (el freno es compartido y sobrevive a reinicios). Para releer todo está «Sincronizar con Obuma ahora».
+    if (await tocaAhora(`pantalla:${id}`, 10 * 60_000)) {
       // Espera como máximo 2,5 s (antes 15 s, y la pantalla quedaba cargando): si Obuma tarda, la sincronización sigue en segundo plano
       // y la próxima lectura ya trae lo nuevo.
       await Promise.race([
-        sincronizarComprasObuma({ paginas: 5, soloCodigo: asignacion.licitacionCodigo }),
+        conOrigenObuma('pantalla', () => sincronizarComprasObuma({ paginas: 5, soloCodigo: asignacion.licitacionCodigo, pantalla: true })),
         new Promise(r => setTimeout(r, 2_500)),
       ]).catch(e => console.warn('[compras/orden-compra-obuma] sync previo falló:', String(e).slice(0, 150)));
     }

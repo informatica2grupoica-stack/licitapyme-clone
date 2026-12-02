@@ -6,6 +6,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { clienteDeHeader } from '@/app/lib/tenant';
 import { listarOrdenesCompra } from '@/app/lib/ordenes-compra';
 import { permisosDeUsuario } from '@/app/lib/api-auth';
+import { veOrdenesComoCliente } from '@/app/lib/accesos-cliente-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -21,7 +22,7 @@ export async function GET(request: NextRequest) {
   if (!userId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   if (rol !== 'admin') {
     const p = await permisosDeUsuario(userId, rol);
-    if (!p.compras && !p.compras_todo && !p.compras_ver && !p.compras_auditor) return NextResponse.json({ error: 'Sin acceso a las órdenes de compra.' }, { status: 403 });
+    if (!p.compras && !p.compras_todo && !p.compras_ver && !p.compras_auditor && !veOrdenesComoCliente(clienteDeHeader(request), p)) return NextResponse.json({ error: 'Sin acceso a las órdenes de compra.' }, { status: 403 });
   }
 
   const sp = request.nextUrl.searchParams;

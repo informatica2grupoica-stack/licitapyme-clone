@@ -67,7 +67,7 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
   const sincronizar = useCallback(async (silencioso = false) => {
     setSincronizando(true);
     try {
-      const r = await fetch(`/api/compras/${negocioId}/sincronizar-obuma`, { method: 'POST' }).then(x => x.json());
+      const r = await fetch(`/api/compras/${negocioId}/sincronizar-obuma${silencioso ? '?auto=1' : ''}`, { method: 'POST' }).then(x => x.json());
       if (r.error) throw new Error(r.error);
       if (r.resumen?.aviso) toast.error('Obuma no se sincronizó completo', r.resumen.aviso);
       else if (!silencioso) toast.success('Obuma sincronizado', 'Se volvieron a traer las OC y facturas de esta licitación.');

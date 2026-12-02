@@ -58,6 +58,7 @@ export default function EquipoPage() {
   const perfilDe = useCallback((p: Persona): string => {
     if (p.rol === 'admin') return 'admin';
     if (p.rol === 'externo') return 'externo';
+    if (!p.permisos) return PERSONALIZADO; // a quien no es admin la API no le manda correo ni permisos de los demás
     const suyos = Object.keys(p.permisos).filter(k => p.permisos[k] && clavesCatalogo.has(k)).sort().join(',');
     const igual = perfiles.find(f => f.rol === 'usuario' && [...f.permisos].sort().join(',') === suyos);
     return igual?.id ?? PERSONALIZADO;
@@ -172,7 +173,7 @@ export default function EquipoPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate text-sm font-medium text-tinta dark:text-slate-100">{p.nombre || p.email}{esYo && <span className="ml-1.5 text-xs font-normal text-tinta-3">(tú)</span>}</p>
-                      <p className="truncate text-xs text-tinta-2 dark:text-slate-400">{p.email} · {nombrePerfil(perfilDe(p))} · {fechaCorta(p.ultimo_login)}</p>
+                      <p className="truncate text-xs text-tinta-2 dark:text-slate-400">{admin ? `${p.email} · ${nombrePerfil(perfilDe(p))} · ${fechaCorta(p.ultimo_login)}` : p.rol === 'admin' ? 'Administrador' : p.rol === 'externo' ? 'Externo' : 'Usuario'}</p>
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-xs text-tinta-2 dark:text-slate-300">

@@ -13,6 +13,9 @@ const ETIQUETAS: Record<string, { etiqueta: string; ayuda: string }> = {
   alertas_anexos:          { etiqueta: 'Avisos de anexos', ayuda: 'Recibir avisos cuando una licitación trae anexos que hay que completar.' },
   ver_otros_negocios:      { etiqueta: 'Ver los negocios de otras personas', ayuda: 'Sin esto, solo ve los negocios que tiene asignados.' },
   exportar:                { etiqueta: 'Exportar', ayuda: 'Descargar listados y reportes.' },
+  ver_descartadas:         { etiqueta: 'Ver las descartadas', ayuda: '' },
+  ver_historial:           { etiqueta: 'Ver el historial', ayuda: 'Lo que ha pasado en la empresa.' },
+  config_empresa:          { etiqueta: 'Administrar razones sociales', ayuda: 'Ver y cambiar los datos de la pantalla Empresas.' },
   comentar_viabilidad:     { etiqueta: 'Comentar la viabilidad', ayuda: 'Dejar comentarios en el análisis de viabilidad.' },
   // `viabilidad_automatica` no se ofrece: el análisis automático (al asignar y por cron) hoy corre solo para Grupo ICA.
   chat_licitacion:         { etiqueta: 'Chat IA de la licitación', ayuda: 'Preguntarle a la IA sobre una licitación.' },
