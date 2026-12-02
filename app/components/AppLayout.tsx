@@ -872,8 +872,11 @@ export function AppLayout({ children, breadcrumb }: AppLayoutProps) {
       {/* Bloqueante: licitaciones vencidas sin resolver (postulada/descartadas) */}
       <CierreVencidoModal />
       {/* No bloqueante: aviso de que hay algo esperando aprobación en /aprobaciones */}
-      <AprobacionPendienteModal />
-      <AvisoComprasModal />
+      {/* Pila única abajo a la derecha, por encima de los toasts (bottom-5, ~56 px): así no se montan entre sí */}
+      <div className="fixed bottom-24 right-4 z-[110] w-[calc(100vw-2rem)] max-w-sm flex flex-col-reverse gap-3 pointer-events-none [&>*]:pointer-events-auto">
+        <AprobacionPendienteModal />
+        <AvisoComprasModal />
+      </div>
       <EntregaPendienteModal />
       {/* Bloqueante: la OC del cliente se canceló y los encargados tienen que fundamentar por qué */}
       <ModalFundamentoCancelacion />

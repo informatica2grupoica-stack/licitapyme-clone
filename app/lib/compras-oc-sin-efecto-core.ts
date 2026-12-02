@@ -9,9 +9,11 @@ import { pagoConDocumentos, type DocObuma } from './compras-desglose-costo-core'
 
 export interface OcEntrada {
   id: string; folio: string; proveedor: string | null; neto: number;
+  /** Total con IVA de la OC: el cuadre con IVA la descuenta de lo que Obuma cuenta. */
+  total?: number;
   facturas: { folio: string; total: number | null; anulada?: boolean }[];
 }
-export interface OcSinEfecto { id: string; folio: string; proveedor: string | null; neto: number; facturas: string[]; notas: string[] }
+export interface OcSinEfecto { id: string; folio: string; proveedor: string | null; neto: number; total: number; facturas: string[]; notas: string[] }
 
 /** Clave de una factura para saber si está compensada: folio y monto (el folio solo puede repetirse entre proveedores distintos). */
 export const claveFactura = (folio: string, total: number | null | undefined) => `${String(folio).trim()}#${Math.round(Math.abs(total ?? 0))}`;
@@ -30,7 +32,7 @@ export function evaluarOcsSinEfecto(ocs: OcEntrada[], documentos: DocObuma[]): {
     const libres = documentos.filter(d => !pares.has(d) && !d.anulada && !enlazadas.has(String(d.folio).trim()));
     if (pagoConDocumentos(o.neto, libres)) continue;
     const notas = o.facturas.map(f => documentos.find(d => d.tipo !== '61' && String(d.folio).trim() === String(f.folio).trim() && Math.round(Math.abs(d.total)) === Math.round(Math.abs(f.total ?? 0)))).filter((d): d is DocObuma => !!d).map(d => notaDe(d)?.folio).filter((x): x is string => !!x);
-    sinEfecto.push({ id: o.id, folio: o.folio, proveedor: o.proveedor, neto: o.neto, facturas: o.facturas.map(f => String(f.folio)), notas });
+    sinEfecto.push({ id: o.id, folio: o.folio, proveedor: o.proveedor, neto: o.neto, total: o.total ?? Math.round(o.neto * 1.19), facturas: o.facturas.map(f => String(f.folio)), notas });
   }
   return { sinEfecto, compensadas };
 }

@@ -85,7 +85,7 @@ export function AvisoComprasModal() {
   // Tarjeta discreta abajo a la derecha (sin fondo oscuro, no tapa la pantalla). Se cierra sola;
   // el aviso queda siempre en la campana, que lleva a la misma pantalla.
   return (
-    <div className="fixed bottom-4 right-4 z-[110] w-[calc(100vw-2rem)] max-w-sm bg-white rounded-xl border border-zinc-200 shadow-flotante overflow-hidden" role="status" aria-labelledby="aviso-compras-titulo" data-testid="aviso-compras-modal">
+    <div className="w-full bg-white rounded-xl border border-zinc-200 shadow-flotante overflow-hidden" role="status" aria-labelledby="aviso-compras-titulo" data-testid="aviso-compras-modal">
       <div className="px-4 py-3.5 flex items-start gap-3">
         <div className={`w-8 h-8 rounded-lg border flex items-center justify-center flex-shrink-0 ${tono.caja}`}>
           <Icono size={16} className={tono.icono} />

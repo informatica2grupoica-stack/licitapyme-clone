@@ -342,6 +342,8 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
           ocDif.push({ concepto: `OC ${folio} ${o.proveedorRazonSocial || ''} — ${donde}: Obuma no la cuenta aquí; se corrige en Obuma`, monto: -Math.round(o.total ?? 0) });
         }
       }
+      // OC «sin efecto»: Obuma aún la tiene en el proyecto como orden, pero su factura quedó anulada y no es gasto (se descuenta de lo que cuenta Obuma).
+      for (const o of gastos.ocsSinEfecto) ocDif.push({ concepto: `OC ${o.folio} ${o.proveedor || ''} — sin efecto: su factura quedó anulada por la nota de crédito N° ${o.notas.join(', ') || '—'}; Obuma sigue mostrándola como orden pero no es gasto`, monto: o.total });
       const ocSin = Math.round(proy.totalGastado - ocDif.reduce((s, d) => s + d.monto, 0) - licOcTotal);
 
       // Facturas: se compara documento a documento lo que Obuma contabilizó en el centro de costo del proyecto.
@@ -353,7 +355,8 @@ export async function resumenComparativoCompra(negocioId: number): Promise<Resum
       const facDif: DiferenciaCuadre[] = [];
       const foliosObuma = new Set<string>();
       // Factura anulada que Licitank no tiene + su nota de crédito: juntas suman cero, no son diferencia.
-      const parejas = parejasCompensadas(proy.documentos.filter(d => !enLicitank.has(d.folio)));
+      // Las notas de crédito siempre pueden compensar (Obuma suele enlazarlas a la OC como si fueran una factura); las facturas, solo las que ninguna OC vigente tiene.
+      const parejas = parejasCompensadas(proy.documentos.filter(d => d.tipo === '61' || !enLicitank.has(d.folio)));
       const compensadas = [...parejas].filter(d => d.tipo !== '61').map(d => `La factura ${d.folio} ${d.proveedorNombre || ''} está anulada y la compensa su nota de crédito: juntas suman $0.`);
       const sinCuentaTodos = proy.documentosSinSumar ?? [];
       // La DIN no suma al proyecto en Obuma: se informa aparte y no se pide cuenta contable.

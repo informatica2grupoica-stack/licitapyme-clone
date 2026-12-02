@@ -112,7 +112,7 @@ export function desglosarCosto(e: {
   const sinCuenta = new Set(e.foliosSinCuenta ?? []);
 
   // Factura y nota de crédito del mismo proveedor y monto suman cero, estén o no marcadas «anuladas» (los documentos de una OC vigente no se tocan).
-  const parejas = parejasCompensadas(e.documentos.filter(d => !e.ocs.some(o => o.facturas.some(f => f.folio === d.folio) || o.notas.some(n => n.folio === d.folio))));
+  const parejas = parejasCompensadas(e.documentos.filter(d => d.tipo === '61' || !e.ocs.some(o => o.facturas.some(f => f.folio === d.folio))));
   for (const d of parejas) usados.add(d);
   const restoParejas = [...parejas].reduce((s, d) => s + netoDe(d), 0);
   if (r0(restoParejas)) anotar('redondeo', -restoParejas);

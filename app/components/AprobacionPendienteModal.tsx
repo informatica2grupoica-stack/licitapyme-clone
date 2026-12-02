@@ -64,7 +64,7 @@ export function AprobacionPendienteModal() {
   if (!visible || !puedeAprobar) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-[100] w-[calc(100vw-2rem)] max-w-sm bg-white rounded-xl border border-zinc-200 shadow-flotante overflow-hidden" role="status">
+    <div className="w-full bg-white rounded-xl border border-zinc-200 shadow-flotante overflow-hidden" role="status">
       <div className="px-4 py-3.5 flex items-start gap-3">
         <div className="w-8 h-8 rounded-lg bg-cyan-50 border border-cyan-200 flex items-center justify-center flex-shrink-0">
           <ClipboardCheck size={16} className="text-cyan-600" />

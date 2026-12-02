@@ -17,7 +17,7 @@ export async function efectoDeOcs(negocioId: number, ocs: CompraObumaFila[]): Pr
     if (!documentos.length) return VACIO();
     return evaluarOcsSinEfecto(
       ocs.filter(c => !/anulad/i.test(c.estado || '')).map(c => ({
-        id: String(c.compraOcId), folio: String(c.folio || c.compraOcId), proveedor: c.proveedorRazonSocial, neto: Math.round(c.neto ?? 0) || Math.round((c.total ?? 0) - (c.iva ?? 0)),
+        id: String(c.compraOcId), folio: String(c.folio || c.compraOcId), proveedor: c.proveedorRazonSocial, total: Math.round(c.total ?? 0) || undefined, neto: Math.round(c.neto ?? 0) || Math.round((c.total ?? 0) - (c.iva ?? 0)),
         facturas: c.facturas.map(f => ({ folio: String(f.folioDte), total: f.total ?? null, ...(f.anulada ? { anulada: true } : {}) })),
       })),
       documentos,
