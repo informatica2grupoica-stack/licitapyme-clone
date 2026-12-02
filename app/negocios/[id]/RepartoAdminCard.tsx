@@ -34,7 +34,7 @@ interface Reparto {
 }
 type Hito = 'ocEmitida' | 'pagoRegistrado' | 'anticipoPagado' | 'facturaCompraRegistrada' | 'carpetaProyectoCreada' | 'provisionFondos';
 
-interface ItemOC { productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number; obumaProductoId: string | null; obumaCodigoComercial: string | null; aprobado?: boolean; estadoLinea?: 'APROBADA' | 'RECHAZADA' | 'SIN_DECIDIR' | null; compraRapida?: boolean; enOcObuma?: boolean; foliosOc?: string[] }
+interface ItemOC { productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number; obumaProductoId: string | null; obumaCodigoComercial: string | null; aprobado?: boolean; estadoLinea?: 'APROBADA' | 'RECHAZADA' | 'SIN_DECIDIR' | null; compraRapida?: boolean; enOcObuma?: boolean; foliosOc?: string[]; precioOc?: number; subtotalOc?: number }
 interface ProveedorOC {
   proveedorNombre: string; proveedorId: number | null; proveedorRut: string | null; proveedorObumaId?: string | null;
   proveedorDireccion: string | null; proveedorComuna: string | null; proveedorEmail: string | null; proveedorTelefono: string | null;
@@ -824,8 +824,11 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                   <td className="px-2 py-2 font-medium text-slate-800">{it.descripcion.split(' - ')[0]}</td>
                                   <td className="px-2 py-2 whitespace-nowrap tabular-nums">{it.obumaCodigoComercial ? <span className="text-slate-700">{it.obumaCodigoComercial}</span> : <span className="text-amber-700">sin SKU todavía</span>}</td>
                                   <td className="px-2 py-2 text-right tabular-nums">{it.cantidad}</td>
-                                  <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(it.precioUnitario)}</td>
-                                  <td className="px-2 py-2 text-right tabular-nums font-semibold">{fmtCLP(it.subtotal)}</td>
+                                  <td className="px-2 py-2 text-right tabular-nums">
+                                    {fmtCLP(it.precioOc ?? it.precioUnitario)}
+                                    {it.precioOc != null && Math.abs(it.precioOc - it.precioUnitario) > 1 && <div className="text-[10.5px] font-normal text-amber-700" title="El precio de la orden en Obuma es distinto al de la cotización elegida">cotización: {fmtCLP(it.precioUnitario)}</div>}
+                                  </td>
+                                  <td className="px-2 py-2 text-right tabular-nums font-semibold">{fmtCLP(it.subtotalOc ?? it.subtotal)}</td>
                                   <td className="px-2 py-2">{chipAprob(it)}</td>
                                   {editable && <td className={`px-2 py-2 text-right text-[11px] font-semibold ${marcado ? 'text-teal-700' : 'text-zinc-400'}`}>{marcado ? 'Sí, va' : 'No va'}</td>}
                                 </tr>
@@ -835,7 +838,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                           <tfoot>
                             <tr className="bg-slate-50 font-semibold text-slate-800 border-t border-slate-200">
                               <td className="px-3 py-2" colSpan={editable ? 6 : 5}>{editable ? `Total de la orden (${idsSel(p).length} de ${p.items.length} productos marcados)` : 'Total'}</td>
-                              <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(editable ? subtotalSel(p) : p.subtotal)}</td>
+                              <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(editable ? subtotalSel(p) : p.items.reduce((s, it) => s + (it.subtotalOc ?? it.subtotal), 0))}</td>
                               <td className="px-2 py-2 text-[11px] font-normal text-zinc-500" colSpan={editable ? 2 : 1}>neto, sin IVA</td>
                             </tr>
                           </tfoot>

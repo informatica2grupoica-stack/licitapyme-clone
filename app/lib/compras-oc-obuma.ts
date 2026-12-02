@@ -46,6 +46,8 @@ export interface ItemOrdenCompra {
   enOcObuma?: boolean;
   /** Folios de las OC que de verdad traen este producto (por SKU / lo que emitió Licitank). Vacío = ninguna. Ausente = no se pudo verificar. */
   foliosOc?: string[];
+  /** Precio neto unitario y subtotal de la línea tal como están en la OC de Obuma (solo en tarjetas con OC). Manda sobre la cotización: lo que vale es la OC. */
+  precioOc?: number; subtotalOc?: number;
 }
 export interface ProveedorOrdenCompra {
   proveedorNombre: string; proveedorId: number | null; proveedorRut: string | null;
@@ -297,6 +299,16 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       // Estado real en Obuma de la OC nuestra (SOLICITADA, FACTURADA…), para no mostrarla siempre como "emitida".
       const real = todasObuma.find(c => c.compraOcId === oc.obumaCompraOcId);
       const estado = real?.estado ?? null;
+      // Precio de cada línea según la OC de Obuma (visi-cooler 290 de 759-30-LE26: la cotización elegida decía $300.967 y la OC, la buena, $280.447).
+      // Solo por SKU propio que aparezca en UNA línea de la OC; si no, se queda el de la cotización.
+      if (real) for (const it of items) {
+        const ks = [it.obumaCodigoComercial, it.obumaProductoId].filter((k): k is string => !!k && k !== '0' && !/^\d{1,4}$/.test(String(k))).map(String);
+        if (ks.length === 0) continue;
+        const ls = real.items.filter(i => ks.includes(String(i.codigoComercial)) || ks.includes(String(i.productoId)));
+        if (ls.length !== 1 || ls[0].precio == null) continue;
+        it.precioOc = Math.round(ls[0].precio);
+        it.subtotalOc = Math.round(ls[0].subtotal ?? ls[0].precio * (ls[0].cantidad ?? it.cantidad));
+      }
       // El monto es el de la OC como está HOY en Obuma, no el que se guardó al emitirla (OC 4068: se emitió por $1.406.000 y es $1.770.801).
       const totalHoy = real?.totalOriginal ?? real?.total;
       return { ...g, items, subtotal: items.reduce((s, it) => s + it.subtotal, 0),
