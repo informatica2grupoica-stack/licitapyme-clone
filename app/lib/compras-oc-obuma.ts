@@ -24,7 +24,7 @@ import {
   listarComprasOc, listarComprasOcItems, mapaFormasPagoCompleto, listarMonedasExtranjerasObuma, type ObumaFormaPago, type DatosCrearProveedorObuma,
 } from '@/app/lib/obuma';
 import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
-import { comprasObumaDeLicitacion, netoDeCompra, type FacturaObuma } from '@/app/lib/obuma-compras';
+import { comprasObumaDeLicitacion, netoDeCompra, sincronizarComprasObuma, type FacturaObuma } from '@/app/lib/obuma-compras';
 import { efectoDeOcs } from '@/app/lib/compras-oc-sin-efecto';
 import { claveFactura, type OcSinEfecto } from '@/app/lib/compras-oc-sin-efecto-core';
 import { rutNormalizado } from '@/app/lib/ordenes-compra';
@@ -641,6 +641,8 @@ export async function crearOrdenCompraParaProveedor(
     internacional?: boolean; monedaId?: string | null; tipoCambio?: number | null;
     /** Orden de UNA cotización: puede salir antes de aprobar la compra completa si sus productos están aprobados y el margen proyectado cumple. */
     porCotizacion?: boolean;
+    /** Lo que escribe quien emite (p. ej. el N° de cotización del proveedor): reemplaza la observación automática (el código va en la referencia). */
+    observacion?: string | null;
   },
   actorId: number, actorNombre: string | null,
 ): Promise<{ obumaCompraOcId: string; folio: string | null; total: number; monedaCodigo: string; totalMoneda: number; advertencia: string | null }> {
@@ -792,7 +794,7 @@ export async function crearOrdenCompraParaProveedor(
       : cargas.size > 0 && itemsOrden.every(it => cargas.has(it.productoId))
       ? { concepto: 'gasto' }   // probado con la OC 4082: queda «gasto»; la cuenta de cabecera (oc_concepto_gasto) Obuma la ignora por API, queda la del producto
       : { concepto: 'inventario' }),
-    observacion: `Compra para licitación ${licitacionCodigo || negocioId}${opciones.porCotizacion ? itemsOrden.filter(it => it.cotizacion && !it.compraRapida).slice(0, 1).map(it => ` · Cotización ${it.cotizacion!.numero} (#${it.cotizacion!.id})`).join('') : ''}`,
+    observacion: opciones.observacion || `Compra para licitación ${licitacionCodigo || negocioId}${opciones.porCotizacion ? itemsOrden.filter(it => it.cotizacion && !it.compraRapida).slice(0, 1).map(it => ` · Cotización ${it.cotizacion!.numero} (#${it.cotizacion!.id})`).join('') : ''}`,
     centroCostoId: centroCosto?.id ?? null,
     centroCostoCodigo: centroCosto ? ((await centrosDeCostoCompleto().catch(() => [])).find(c => c.id === centroCosto.id)?.codigo || null) : null,
     items: lineasOrden.flatMap(it => {
@@ -861,6 +863,11 @@ export async function crearOrdenCompraParaProveedor(
     activo: true, ocNumero: resumenFolios,
     nota: `OC emitida desde Licitank en Obuma: folio ${creada.folio ?? creada.compraOcId} a ${nombreReal}, ${internacional ? montoTexto : `${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(creada.subtotalNeto)} neto`}.`,
   }, actorId, actorNombre);
+  // La orden recién creada se copia ya desde Obuma: sin eso «Ver OC» no salía hasta la siguiente sincronización (296: 4137 y 4138). Con tope, no frena la pantalla.
+  if (licitacionCodigo) await Promise.race([
+    sincronizarComprasObuma({ paginas: 1, soloCodigo: licitacionCodigo, pantalla: true }),
+    new Promise(r => setTimeout(r, 8_000)),
+  ]).catch(e => console.warn('[compras-oc] no se pudo copiar la OC recién creada:', String(e).slice(0, 150)));
   await sincronizarTrasCambioDeOc(negocioId);
 
   // Con el RUT genérico Obuma elige el proveedor por RUT (la API no recibe id) y toma el primero de la lista: se relee la OC y, si quedó con

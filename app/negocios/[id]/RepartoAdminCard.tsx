@@ -182,6 +182,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const [monedasObuma, setMonedasObuma] = useState<Array<{ id: string; codigo: string; nombre: string }>>([]);
   const [tiposCambioHoy, setTiposCambioHoy] = useState<Record<string, number>>({});
   const [confirmadoOC, setConfirmadoOC] = useState(false);
+  const [observacionOc, setObservacionOc] = useState('');
   // Pedido explícito del usuario (14-sep-2026, caso real: el encargado de compras ya había creado
   // esta OC directo en Obuma) — segunda casilla, solo aparece cuando hay un posible duplicado real.
   const [confirmadoPeseADuplicado, setConfirmadoPeseADuplicado] = useState(false);
@@ -336,7 +337,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   };
 
   const abrirOC = (p: ProveedorOC) => {
-    setOcAbierta(claveDe(p)); setFormaPagoId(''); setIncluirFlete(!!p.fleteSugerido); setFleteMonto(p.fleteSugerido ? String(Math.round(p.fleteSugerido)) : ''); setConfirmadoOC(false); setConfirmadoPeseADuplicado(false);
+    setOcAbierta(claveDe(p)); setFormaPagoId(''); setIncluirFlete(!!p.fleteSugerido); setFleteMonto(p.fleteSugerido ? String(Math.round(p.fleteSugerido)) : ''); setConfirmadoOC(false); setConfirmadoPeseADuplicado(false); setObservacionOc('');
     const monedaCot = p.monedaCotizacion ? monedasObuma.find(m => m.codigo === p.monedaCotizacion) : undefined;
     setOcInternacional(!!monedaCot); setMonedaOcId(monedaCot?.id ?? '');
     const tcInicial = p.tipoCambioCotizacion ?? (monedaCot ? tiposCambioHoy[monedaCot.codigo] : undefined);
@@ -369,7 +370,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           proveedorNombre, porCotizacion: deCotizacion || undefined, formaPagoId, incluirFlete, fleteMonto: incluirFlete ? fleteMonto : null, productoIds, centroCostoId: centroElegido || undefined,
-          fechaEntrega, metodoDespacho, concepto: conceptoOc,
+          fechaEntrega, metodoDespacho, concepto: conceptoOc, observacion: observacionOc.trim() || undefined,
           internacional: ocInternacional, monedaId: ocInternacional ? monedaOcId : undefined, tipoCambio: ocInternacional ? tipoCambioOc : undefined,
           confirmarPeseADuplicado: hayDuplicado ? confirmadoPeseADuplicado : undefined,
         }),
@@ -1104,6 +1105,12 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                           <option value="gasto">Gasto</option>
                           <option value="activo">Activo</option>
                         </select>
+                      </label>
+
+                      <label className="block text-[10.5px] text-zinc-500">Observación (opcional)
+                        <textarea value={observacionOc} onChange={e => setObservacionOc(e.target.value)} rows={2} maxLength={500} placeholder="Ej. Cotización N° 205734" data-testid="oc-observacion"
+                          className="mt-0.5 w-full text-[11.5px] text-zinc-800 border border-zinc-200 rounded-lg px-2 py-1 outline-none focus:ring-1 focus:ring-teal-500" />
+                        <span>Es lo que sale impreso en la orden de Obuma; vacía, va «Compra para licitación…». Después se cambia con «Modificar OC».</span>
                       </label>
 
                       <label className="flex items-center gap-2 text-[11px] text-zinc-700">

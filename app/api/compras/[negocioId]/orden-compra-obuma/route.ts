@@ -116,6 +116,7 @@ async function __POST(request: NextRequest, { params }: Params) {
       concepto: ['inventario', 'gasto', 'activo'].includes(body.concepto) ? body.concepto : undefined,
       internacional: !!body.internacional,
       porCotizacion: body.porCotizacion === true,
+      observacion: String(body.observacion ?? '').trim().slice(0, 500) || null,
       monedaId: body.internacional ? String(body.monedaId ?? '').trim() || null : null,
       // Tipo de cambio con decimales («943,52» o «943.52»).
       tipoCambio: body.internacional ? Number(String(body.tipoCambio ?? '').trim().replace(',', '.')) : null,

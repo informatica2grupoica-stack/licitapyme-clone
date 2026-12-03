@@ -11,6 +11,13 @@ Pedido del dueño: ver si tiene descuento y la cantidad sin buscar, siempre en e
 En la 3489-29 ninguna de las 26 cotizaciones tiene descuento general guardado.
 **3-dic: el dueño pidió borrar y que él las carga.** Borradas las 26 del negocio 751 desde Chrome (0 quedan; cada una con copia «Deshacer», `auditor_evento` 4484-4509; respaldo fresco en `scripts/scratch/respaldo-751-2026-12-03-antes-de-borrar/`). Tras borrar, 56 productos siguen con estado «Cotizando» sin cotizaciones (el borrado solo devuelve el estado en compras directas). El sitio respondió muy lento 1-2 min después y se recuperó (causa no confirmada). **Pendiente:** el dueño sube los archivos; medir y comparar; reponer el agregado a mano de la tijera Mayo ($173,57).
 
+## 2026-12-03 — Observación al crear la OC y «Ver OC» inmediato (sin commit ni desplegar)
+- Pedido del dueño: poder escribir una referencia (suelen poner el N° de cotización) al crear la OC. Campo «Observación (opcional)» en la ventana; lo escrito **reemplaza** el texto automático (el dueño la quiere modificable; el código va en la referencia). Ya emitida se cambia con «Modificar OC». Los PDF de APRO piden citar su N° de cotización.
+- «Ver OC» no salía en la 4137 y 4138 porque la orden recién creada no estaba copiada en `obuma_compras`: ahora se copia al emitirla (tope 8 s).
+- Observaciones del 296: el dueño puso en Obuma «Cotizacion 205734» (4136) y «Cotizacion 206080» (4138); la 4137 quedó «Cotizacion 216012» desde «Modificar OC».
+- **Pendiente:** en Obuma la 4136 ya no tiene la línea «Lentes transparentes» (200 × $990; total $5.749.961) y LICITANK la sigue mostrando, con $5.402.500 porque comparte SKU con los lentes UV. Preguntar si fue a propósito.
+- El dueño emitió las 3 del 296: 4136 (cot. 2), 4137 (cot. 3, $8.550.150 con IVA) y 4138 (cot. 1, $8.298.465 con IVA).
+
 ## 2026-12-03 — Tras la primera OC «Por cotización» (296, 4136) el resto se pegaba a su tarjeta (corregido; sin commit ni desplegar)
 - **Causa:** 5 productos (252, 253, 254, 265, 267) seguían «Comprado» por las OC 4131–4133, hechas directo en Obuma y anuladas; la vuelta a «Pendiente» solo miraba las OC emitidas desde Licitank.
 - **Regla:** un producto cuyo SKU solo está en OC anuladas de su licitación (ni en otra vigente de Obuma, ni emitido desde Licitank, ni OC propia, ni compra rápida aprobada) vuelve a «Pendiente» (`compras-oc-anuladas-core.ts`).
