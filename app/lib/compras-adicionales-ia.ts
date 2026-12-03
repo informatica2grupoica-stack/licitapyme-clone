@@ -103,6 +103,12 @@ export function adicionalesDesdeIA(raw: unknown, cantidadProducto: number | null
   return out;
 }
 
+/** «Volver a leer» un producto cuyas piezas puso una persona: las piezas se conservan, así que la base también. La lectura nueva ponía otra
+ *  base debajo y la pieza se contaba dos veces (3489-29 #564: $84.953 + las dos pinzas cargadas a mano = $263.527 en vez de $178.574). */
+export function baseAlReleer(leida: number | null, previa: number | null | undefined, piezasDePersona: boolean): number | null {
+  return piezasDePersona && previa != null ? previa : leida;
+}
+
 /** El mismo artículo sin sus números (código, talla, medida): «…1445 BOTIN CAFÉ 45» y «…1437 BOTIN CAFÉ 37» son el mismo. */
 const sinNumeros = (x: string) => norm(x).replace(/\S*\d\S*/g, ' ').replace(/\s+/g, ' ').trim();
 

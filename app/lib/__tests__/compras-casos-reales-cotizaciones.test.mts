@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lineasDesdeTabla, precioPorUnidadDeProducto, conversionDesdeTexto } from '../compras-cotizacion-lineas';
-import { adicionalesDesdeIA, baseDeCotizacionPorUnidad, cotizacionEsPorUnidad } from '../compras-adicionales-ia';
+import { adicionalesDesdeIA, baseDeCotizacionPorUnidad, cotizacionEsPorUnidad, baseAlReleer } from '../compras-adicionales-ia';
 import { vaIncluidoEnOtro, precioEfectivo, descuentoDelPrecio, CONCEPTO_DESPACHO } from '../compras-precio-vs-costeo';
 
 // ── 3789-30-LE26 (negocio 1089), Sinergia Trade #319, 16-nov-2026 ─────────────────────────────────────────────────────────────────────
@@ -117,4 +117,13 @@ test('pocas líneas: solo cambia si es un set y TODAS traen la misma cantidad me
   assert.equal(adicionalesDesdeIA(quemador, 10, igual, { producto: 'HORNO ROTATORIO', cantidadLineaBase: 1 })[0].cantidad, 0.1);   // no es un set
   assert.equal(adicionalesDesdeIA(quemador, 10, igual, { producto: 'SET DE HORNO', cantidadLineaBase: 10 })[0].cantidad, 0.1);     // la base es el lote
   assert.equal(adicionalesDesdeIA(quemador, 10, igual, { producto: 'SET DE HORNO', cantidadLineaBase: null })[0].cantidad, 0.1);   // una sola línea
+});
+
+// «Volver a leer» con piezas puestas por una persona: el precio base que dejó se queda; si no, se sumaba dos veces (3489-29 #564: $263.527).
+test('volver a leer no cambia la base cuando las piezas las puso una persona', () => {
+  assert.equal(baseAlReleer(84953, 0, true), 0);
+  assert.equal(baseAlReleer(0, 231341, true), 231341);
+  assert.equal(baseAlReleer(84953, 0, false), 84953);     // sin piezas de una persona: manda la lectura nueva
+  assert.equal(baseAlReleer(84953, null, true), 84953);   // no había precio: se usa el leído
+  assert.equal(baseAlReleer(84953, undefined, true), 84953);
 });

@@ -40,7 +40,7 @@ import { parsearDiasDeTexto } from '@/app/lib/numeros';
 import { auditarCotizacionEnSegundoPlano, rutValido } from '@/app/lib/compras-auditoria-cotizacion';
 import { netoDesdeBruto, precioONull, conDescuento } from '@/app/lib/compras-cotizacion-lectura';
 import { vaIncluidoEnOtro, CONCEPTO_DESPACHO } from '@/app/lib/compras-precio-vs-costeo';
-import { adicionalesDesdeIA, cotizacionEsPorUnidad, baseDeCotizacionPorUnidad, faltantesDesdeIA, incluidosDesdeIA, citaVerificada } from '@/app/lib/compras-adicionales-ia';
+import { adicionalesDesdeIA, cotizacionEsPorUnidad, baseDeCotizacionPorUnidad, faltantesDesdeIA, incluidosDesdeIA, citaVerificada, baseAlReleer } from '@/app/lib/compras-adicionales-ia';
 import { recomendarCombinaciones, type EtiquetaRecomendada } from '@/app/lib/compras-recomendaciones';
 import { esSubestadoFuera } from '@/app/lib/compras-no-adjudicadas';
 import { aplicarDespacho, esCondicion, esDespacho } from '@/app/lib/compras-despacho';
@@ -799,12 +799,17 @@ export async function homologarCotizacionIA(cotizacionId: number): Promise<{ ite
 
   let escritos = 0;
   const ahora = ahoraChileSQL();
+  // Productos con piezas puestas por una persona (el despacho repartido no cuenta): releer no les cambia el precio base (`baseAlReleer`).
+  const [conPiezas] = await pool.query(
+    `SELECT DISTINCT producto_id FROM compras_cotizacion_adicional WHERE cotizacion_id = ? AND creado_por IS NOT NULL AND concepto <> ?`, [cotizacionId, CONCEPTO_DESPACHO]) as any;
+  const deUnaPersona = new Set((conPiezas as any[]).map(x => Number(x.producto_id)));
   for (const { it, producto, esIncluido, precioClp, adic } of R.finales) {
+    const base = baseAlReleer(precioClp, preciosPrevios[producto.id], deUnaPersona.has(producto.id));
     await pool.query(
       `INSERT INTO compras_cotizacion_item (cotizacion_id, producto_id, precio_unitario, precio_base, cumple, detalle_desviacion)
        VALUES (?,?,?,?,?,?)
        ON DUPLICATE KEY UPDATE precio_unitario = VALUES(precio_unitario), precio_base = VALUES(precio_base), cumple = VALUES(cumple), detalle_desviacion = VALUES(detalle_desviacion)`,
-      [cotizacionId, producto.id, precioClp, precioClp, it.cumple, esIncluido ? `Va incluido en el precio de «${productos[codigo(it.incluidoEn) - 1]?.descripcion?.slice(0, 60) ?? 'otro producto'}».` : (it.detalle || null)],
+      [cotizacionId, producto.id, base, base, it.cumple, esIncluido ? `Va incluido en el precio de «${productos[codigo(it.incluidoEn) - 1]?.descripcion?.slice(0, 60) ?? 'otro producto'}».` : (it.detalle || null)],
     );
     escritos++;
     // Los que puso el agente (creado_por NULL) se rehacen en cada homologación: si no, una lectura mala (1110: el colchón y la batería
