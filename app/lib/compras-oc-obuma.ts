@@ -12,6 +12,7 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
 import { motivoNoEmitirPorCotizacion, type CotizacionDeItem } from '@/app/lib/compras-oc-cotizacion-core';
+import { productosSoloEnOcAnuladas } from '@/app/lib/compras-oc-anuladas-core';
 import { numerosDeCotizacion } from '@/app/lib/compras-vinculos-core';
 import { seleccionDesdeClave } from '@/app/lib/compras-auditor';
 import { marcarHitoReparto, obtenerReparto } from '@/app/lib/compras-reparto';
@@ -515,15 +516,16 @@ export async function refrescarFoliosReparto(negocioId: number): Promise<void> {
 }
 
 async function marcarCompradosConOcInterno(negocioId: number, grupos?: ProveedorOrdenCompra[]): Promise<number[]> {
-  const [gs, [ocRows], [propRows]] = await Promise.all([
+  const [gs, [ocRows], [propRows], obuma] = await Promise.all([
     grupos ? Promise.resolve(grupos) : proveedoresParaOrdenCompra(negocioId, { buscarDuplicados: false }),
     // Todas las OC que emitió Licitank en Obuma, con su estado real en Obuma (si la sincronización aún no la trae, cuenta como vigente).
     pool.query(
-      `SELECT o.items_json, oc.estado FROM compras_orden_compra_obuma o
+      `SELECT o.obuma_compra_oc_id, o.items_json, oc.estado FROM compras_orden_compra_obuma o
          LEFT JOIN obuma_compras oc ON oc.compra_oc_id = o.obuma_compra_oc_id
         WHERE o.negocio_id = ?`, [negocioId]) as any,
     // OC propias (Comercial MP): también compran (979: la vacuolavadora seguía «Pendiente» con su OC MP-2026-0001 emitida).
     pool.query(`SELECT items_json, estado FROM compras_oc_propia WHERE negocio_id = ?`, [negocioId]).catch(() => [[]]) as any,
+    licitacionDeNegocio(negocioId).then(c => c ? comprasObumaDeLicitacion(c) : []).catch(() => []),
   ]);
   const ids = new Set<number>();        // productos con una OC vigente
   const enAnulada = new Set<number>();  // productos que estaban en una OC que se anuló
@@ -535,6 +537,9 @@ async function marcarCompradosConOcInterno(negocioId: number, grupos?: Proveedor
   for (const g of gs) {
     if (!g.yaCreada && g.ocRealObuma) for (const it of g.items) if (it.aprobado && it.estadoLinea !== 'RECHAZADA' && it.enOcObuma !== false) ids.add(it.productoId);
   }
+
+  // También las anuladas que se hicieron directo en Obuma (sin fila en Licitank): se reconocen por el SKU.
+  for (const id of productosSoloEnOcAnuladas(gs.flatMap(g => g.items), obuma, new Set((ocRows as any[]).map(r => String(r.obuma_compra_oc_id))))) enAnulada.add(id);
 
   // Vuelta atrás: un producto que quedó «Comprado» por una OC que después se anuló, y que no está en ninguna OC vigente ni tiene compra
   // rápida aprobada, vuelve a «Pendiente». Antes se quedaba «Comprado» para siempre y nadie veía que faltaba comprarlo.

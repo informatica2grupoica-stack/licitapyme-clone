@@ -11,6 +11,25 @@ Pedido del dueño: ver si tiene descuento y la cantidad sin buscar, siempre en e
 En la 3489-29 ninguna de las 26 cotizaciones tiene descuento general guardado.
 **3-dic: el dueño pidió borrar y que él las carga.** Borradas las 26 del negocio 751 desde Chrome (0 quedan; cada una con copia «Deshacer», `auditor_evento` 4484-4509; respaldo fresco en `scripts/scratch/respaldo-751-2026-12-03-antes-de-borrar/`). Tras borrar, 56 productos siguen con estado «Cotizando» sin cotizaciones (el borrado solo devuelve el estado en compras directas). El sitio respondió muy lento 1-2 min después y se recuperó (causa no confirmada). **Pendiente:** el dueño sube los archivos; medir y comparar; reponer el agregado a mano de la tijera Mayo ($173,57).
 
+## 2026-12-03 — Tras la primera OC «Por cotización» (296, 4136) el resto se pegaba a su tarjeta (corregido; sin commit ni desplegar)
+- **Causa:** 5 productos (252, 253, 254, 265, 267) seguían «Comprado» por las OC 4131–4133, hechas directo en Obuma y anuladas; la vuelta a «Pendiente» solo miraba las OC emitidas desde Licitank.
+- **Regla:** un producto cuyo SKU solo está en OC anuladas de su licitación (ni en otra vigente de Obuma, ni emitido desde Licitank, ni OC propia, ni compra rápida aprobada) vuelve a «Pendiente» (`compras-oc-anuladas-core.ts`).
+- Revisados (solo lectura) los 20 negocios con productos «Comprado»: solo el 296 cambia. tsc y 454 pruebas. No se probó en el navegador (el servidor local escribe en producción).
+- Mientras no se despliega, los 5 se pasaron a «Pendiente» a mano en licitank.cl (3-dic): quedan la 4136 y, sin emitir, la cotización 3 (4 productos, $7.185.000) y la 1 (calzado, $6.973.500).
+- OC 4136 vista en Obuma: $5.029.900 neto, igual a la cotización 2. Salió con la careta bajo el SKU del botín (6026767216) y los dos lentes bajo 6026767207: sigue pendiente decidir SKU nuevos.
+
+## 2026-12-03 — 296 (1191688-50-LE26): se rehace la compra tras anular la OC (revisadas las 3 cotizaciones de Apro; pareo corregido)
+Quedan los SKU y 3 cotizaciones nuevas (#578 calzado, #579, #580); sin compra elegida. Cantidades y totales calzan con los PDF. **Corregido en pantalla con OK del dueño** (botón de la lista de la fila → «¿Qué productos cubre esta cotización?»); las 3 suman justo lo del documento. Antes estaba así:
+- Fonos (262) sin precio, pero vienen en #579 línea 4: $2.990 × 15.
+- «Gorro polar» (150 u) de #580 quedó en gorro invierno (267) y también en legionario (266): se cuenta dos veces ($538.500).
+- Por confirmar: lentes 255/256 (la «claro» quedó en UV y la «IN OUT» en transparentes). SKU compartido: calzado 265 y careta 263 tienen el mismo (6026767216).
+- 16 productos siguen «Comprado» sin ninguna OC registrada.
+- **Compra elegida (3-dic 11:55, OK del dueño):** Apro, 16 productos, $19.188.400; margen 40,3 % con arnés y legionario a costeo. Las aprobaciones quedaron «desactualizadas»: hay que reenviar.
+- **Aprobado por el dueño (3-dic):** compra, margen y 18 líneas. «Órdenes» por cotización muestra 3 OC listas (#2 $5.029.900, #3 $7.185.000, #1 $6.973.500); ninguna emitida.
+- **Ojo antes de emitir:** el SKU 6026767216 se creó como «NORSEG PATAGON CT» (calzado) y la careta usa el mismo; los dos lentes comparten 6026767207.
+- **Revisado (3-dic):** Obuma 1132805 = «BOTÍN VARON CAFÉ NORSEG PATAGON CT» (la careta nunca tuvo producto propio); 1132796 = «LENTE FOTOCROMÁTICO UNDER COVER SKY 9000» y lo cotizado es Sky 3000 IN OUT y 3M OX claro 12163. Se arregla en «Aprobación y SKU»: «Deshacer SKU» (solo Licitank, no toca aprobaciones) y «Crear SKU» de nuevo. Pendiente de OK del dueño.
+- **Falta:** precio del arnés y del legionario (van a costeo), y emitir la OC.
+
 ## 2026-12-03 — Aprobación y OC «Por cotización» (opción además de «Por proveedor»; desplegado, commit a0c6f62d)
 Pedido y OK del dueño («hagámoslo así»). Selector «Agrupar» en «Aprobación y SKU» y en «Órdenes»; «Por proveedor» sigue por defecto (regla del 2-dic) y no cambia.
 - **Regla:** el encargado manda una cotización a aprobar; el jefe de ventas aprueba o rechaza sus productos mirando el margen proyectado de TODO el proyecto (lo elegido a precio de cotización, el resto a costeo). Con eso + SKU sale la OC de esa cotización sin esperar la compra completa. Si el margen proyectado queda bajo 20 %, no se puede calcular o está rechazado, hay que aprobar la compuerta de margen aparte (con motivo). El servidor lo exige (`compras-oc-cotizacion-core.ts`, `porCotizacion`).
