@@ -11,13 +11,16 @@ Pedido del dueño: ver si tiene descuento y la cantidad sin buscar, siempre en e
 En la 3489-29 ninguna de las 26 cotizaciones tiene descuento general guardado.
 **3-dic: el dueño pidió borrar y que él las carga.** Borradas las 26 del negocio 751 desde Chrome (0 quedan; cada una con copia «Deshacer», `auditor_evento` 4484-4509; respaldo fresco en `scripts/scratch/respaldo-751-2026-12-03-antes-de-borrar/`). Tras borrar, 56 productos siguen con estado «Cotizando» sin cotizaciones (el borrado solo devuelve el estado en compras directas). El sitio respondió muy lento 1-2 min después y se recuperó (causa no confirmada). **Pendiente:** el dueño sube los archivos; medir y comparar; reponer el agregado a mano de la tijera Mayo ($173,57).
 
-## 2026-12-03 — Aprobación y OC «Por cotización» (opción además de «Por proveedor»; sin commit ni desplegar)
+## 2026-12-03 — Aprobación y OC «Por cotización» (opción además de «Por proveedor»; desplegado, commit a0c6f62d)
 Pedido y OK del dueño («hagámoslo así»). Selector «Agrupar» en «Aprobación y SKU» y en «Órdenes»; «Por proveedor» sigue por defecto (regla del 2-dic) y no cambia.
 - **Regla:** el encargado manda una cotización a aprobar; el jefe de ventas aprueba o rechaza sus productos mirando el margen proyectado de TODO el proyecto (lo elegido a precio de cotización, el resto a costeo). Con eso + SKU sale la OC de esa cotización sin esperar la compra completa. Si el margen proyectado queda bajo 20 %, no se puede calcular o está rechazado, hay que aprobar la compuerta de margen aparte (con motivo). El servidor lo exige (`compras-oc-cotizacion-core.ts`, `porCotizacion`).
 - **Cambio que vale en los dos modos:** un producto aprobado uno a uno ya puede crear su SKU (antes: solo compra aprobada o compra rápida).
 - Una OC por cotización, con su flete y moneda, y «Cotización N (#id)» en la observación de Obuma; sin «Agregar a la OC» de otra. Compras rápidas siguen por tienda. Sin migración: la cotización sale de la `clave` de la compra elegida (o proveedor + precio). El envío queda en `historial_eventos` (COMPRAS_COTIZACION_ENVIADA).
 - Editar o borrar una cotización sigue borrando TODAS las aprobaciones por producto (regla anterior).
 - tsc y 452 pruebas; visto con datos inventados a 1366 y 800, claro. **Sin probar** con datos reales, ni emitir (Obuma real), ni oscuro. La 3489-29 aún no puede emitir: falta vincular su proyecto de Obuma, elegir la compra, aprobar y crear SKU.
+- **Revisado desplegado (3-dic, solo mirando):** «Aprobación» en el 415 y «Órdenes» en el 1110 se ven con datos reales; en la 3489-29 sale vacío porque no hay compra elegida. No se aprobó, envió ni emitió nada.
+- Arreglo (sin commit): el número de cotización se tomaba solo por producto; ahora exige el mismo proveedor (en el 415 el carro de ALPHAMETAL salía como «Cotización 1»).
+- **Pendiente 415:** su compra elegida (15-oct) trae 4 productos repetidos y el carro con el id del locker (367 → 327): margen -24,9 % y OC al doble si se aprueba. Hay que volver a elegir la compra. Único caso entre 25 compras elegidas.
 
 ## 2026-12-03 — Revisión de cotizaciones cargadas («Por revisar»)
 Pedido del dueño: al cargar (son hasta decenas de archivos) avisar y corregir en el momento, sin borrar y volver a subir.

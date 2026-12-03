@@ -269,8 +269,11 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
   const cotPorId = new Map<number, any>((cotRows as any[]).map(c => [Number(c.id), c]));
   const cotizacionDe = (productoId: number, proveedor: string, precio: number): CotizacionDeItem | null => {
     if (rapidasAprobadas.has(productoId)) return null;
-    const id = elegidas[productoId] ?? (precioRows as any[]).find(r => Number(r.producto_id) === productoId
-      && nombreComparable(r.proveedor_nombre) === nombreComparable(proveedor) && Math.abs(Number(r.precio_unitario) - precio) < 0.01)?.cotizacion_id;
+    // La clave guarda una sola cotización por producto: con líneas repetidas (415) rotulaba la de otro proveedor, así que se exige el mismo.
+    const elegida = cotPorId.get(Number(elegidas[productoId]));
+    const id = elegida && nombreComparable(elegida.proveedor_nombre) === nombreComparable(proveedor) ? elegida.id
+      : (precioRows as any[]).find(r => Number(r.producto_id) === productoId
+        && nombreComparable(r.proveedor_nombre) === nombreComparable(proveedor) && Math.abs(Number(r.precio_unitario) - precio) < 0.01)?.cotizacion_id;
     const c = id != null ? cotPorId.get(Number(id)) : null;
     if (!c) return null;
     const extranjera = !!c.moneda && c.moneda !== 'CLP';
