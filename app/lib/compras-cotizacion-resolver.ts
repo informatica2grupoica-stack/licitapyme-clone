@@ -274,7 +274,10 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     // y se guarda en CLP, igual que el precio del producto (precioClpDeItemIA ya multiplica por el tipo de cambio).
     const aNetoClp = (n: number) => (tipoCambio ? Number(aNeto(n)) * tipoCambio : Number(aNeto(n)));
     const cantProducto = producto.cantidad != null ? Number(producto.cantidad) : null;
-    let adic = adicionalesDesdeIA(adicCorregidos, cantProducto, aNetoClp);
+    // Cantidad de la línea que dio el precio del producto (0 = hay precio pero no se encontró su línea; null = no hay precio propio: kit).
+    const precioPropio = Number(it.precioUnitarioAsignado);
+    const cantidadLineaBase = precioPropio > 0 ? (lineasDelDoc.find(l => l.precioUnitario != null && Math.abs(l.precioUnitario - precioPropio) <= 1.5)?.cantidad ?? 0) : null;
+    let adic = adicionalesDesdeIA(adicCorregidos, cantProducto, aNetoClp, { producto: String(producto.descripcion), cantidadLineaBase });
     // TIPO «cotización de UNA unidad» (set/kit: 14 instrumentos para 1 set, el producto pide 30): cada línea ya es por unidad y la línea del
     // precio de cabecera no cuenta dos veces. Generalizado a partir de 3789-30-LE26 (#278: $15.623 en vez de $171.671).
     // Lo mismo con un KIT cotizado para el lote completo (Sinergia #319: 150 alicates, 90 pinzas… para 30 sets): el producto no tiene línea

@@ -26,7 +26,9 @@ export function citaVerificada(cita: unknown, textoDocumento: string | null | un
 /** Línea de accesorio que la IA leyó, tal como aparece en el documento (cantidad de la LÍNEA, no por unidad del producto). */
 export interface AdicionalLeido { concepto: string; cantidadLinea: number; precioUnitario: number }
 
-const ES_SERVICIO = /flete|transport|despacho|env[ií]o|instala|capacita|mano de obra|armado|montaje|puesta en marcha/i;
+// «marcaje»/«grabado» se cobran por pieza: su cantidad es el número de piezas, no el de sets (3489-29 #560: 5 piezas de 1 set + marcaje 5).
+const ES_SERVICIO = /flete|transport|despacho|env[ií]o|instala|capacita|mano de obra|armado|montaje|puesta en marcha|marcaje|grabado/i;
+const ES_SET = /^\W*(set|kit|juego)\b/i;
 
 /** ¿La cotización es de UNA unidad del producto (un set, un kit) y no del lote completo?
  *  Caso 3789-30-LE26: 30 sets de podología, la cotización trae 14 instrumentos con 1 a 5 piezas cada uno = el contenido de UN set
@@ -39,6 +41,21 @@ export function cotizacionEsPorUnidad(raw: unknown, cantidadProducto: number | n
     .map(a => Number(a?.cantidadLinea ?? a?.cantidad ?? 1))
     .filter(n => Number.isFinite(n) && n > 0);
   return piezas.length >= 4 && piezas.every(n => n < cantidadProducto);
+}
+
+/** El producto del que se habla y la cantidad de la línea que dio el precio base (null = no hay: el precio es la suma de las piezas). */
+export interface DatoSet { producto: string; cantidadLineaBase: number | null }
+
+/** Un SET con pocas líneas donde TODAS traen la misma cantidad k, menor que lo pedido: el documento cotiza k sets (3489-29 #566: 1 de cada
+ *  espéculo para 10 sets; #564: 2 de cada pinza para 12). Con 4 o más piezas decide `cotizacionEsPorUnidad`. null = no es ese caso. */
+function setsQueCotiza(raw: unknown[], cantidadProducto: number, set: DatoSet): number | null {
+  if (!ES_SET.test(set.producto)) return null;
+  const cantidades = (raw as any[])
+    .filter(a => typeof a?.concepto === 'string' && a.concepto.trim() && Number(a?.precioUnitario) > 0 && !ES_SERVICIO.test(a.concepto))
+    .map(a => Number(a?.cantidadLinea ?? a?.cantidad ?? 1));
+  if (set.cantidadLineaBase != null) cantidades.push(set.cantidadLineaBase);
+  const k = cantidades[0];
+  return cantidades.length >= 2 && cantidades.length <= 4 && k > 0 && k < cantidadProducto && cantidades.every(n => n === k) ? k : null;
 }
 
 /** En una cotización de un KIT el precio de cabecera es el de UNA pieza (la primera: 9.900 del alicate) y esa pieza ya está entre los
@@ -63,10 +80,12 @@ export function baseRepartidaTambien(adicionales: Array<{ concepto: string }>, p
 /** Limpia lo que devolvió la IA y lo deja como adicionales por unidad del producto, con el precio en NETO.
  *  · cantidad por unidad = cantidad de la línea ÷ cantidad del producto (18 bandejas para 1 carro → 18; para 2 carros → 9);
  *  · si la cotización es de UNA unidad (`cotizacionEsPorUnidad`), la cantidad de la línea ya es por unidad: no se divide;
+ *  · un SET con pocas líneas, todas con la misma cantidad k menor que lo pedido, cotiza k sets: se divide por k (`setsQueCotiza`);
  *  · precio ≤ 0, sin nombre o sin cantidad: se descarta (nunca se inventa un adicional). */
-export function adicionalesDesdeIA(raw: unknown, cantidadProducto: number | null, aNeto: (n: number) => number): AdicionalEntrada[] {
+export function adicionalesDesdeIA(raw: unknown, cantidadProducto: number | null, aNeto: (n: number) => number, set?: DatoSet): AdicionalEntrada[] {
   if (!Array.isArray(raw)) return [];
-  const divisor = cantidadProducto != null && Number.isFinite(cantidadProducto) && cantidadProducto > 0 && !cotizacionEsPorUnidad(raw, cantidadProducto) ? cantidadProducto : 1;
+  const hayCantidad = cantidadProducto != null && Number.isFinite(cantidadProducto) && cantidadProducto > 0;
+  const divisor = !hayCantidad || cotizacionEsPorUnidad(raw, cantidadProducto) ? 1 : (set && setsQueCotiza(raw, cantidadProducto, set)) || cantidadProducto;
   const out: AdicionalEntrada[] = [];
   for (const a of raw) {
     const concepto = typeof a?.concepto === 'string' ? a.concepto.trim().slice(0, 160) : '';

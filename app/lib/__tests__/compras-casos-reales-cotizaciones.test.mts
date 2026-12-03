@@ -89,3 +89,32 @@ test('descuento sobre el total: el despacho del proveedor no se descuenta', () =
   assert.equal(precioEfectivo(0, ads), 2500);                        // sin descuento sobre el total: como antes
   assert.equal(precioEfectivo(1000, [], 5), 950);                    // producto simple: base de lista − 5 %
 });
+
+// ── 3489-29-LP26 (negocio 751), Thiemed / Salamanca, 3-dic-2026 ───────────────────────────────────────────────────────────────────────
+// Documentos que cotizan 1 o 2 sets cuando se piden varios: se repartían entre todos los sets y el precio quedaba 3 a 10 veces más bajo.
+const piezas = (l: Array<[string, number, number]>) => l.map(([concepto, cantidadLinea, precioUnitario]) => ({ concepto, cantidadLinea, precioUnitario }));
+const totalDe = (a: Array<{ cantidad: number; precioUnitario: number }>) => a.reduce((s, x) => s + x.cantidad * x.precioUnitario, 0);
+
+test('3489-29 #560 taponamiento: el marcaje (5, uno por pieza) no hace pensar que es el lote de 3', () => {
+  const raw = piezas([['KILLIAN SEPTUM SPECULUM', 1, 231341], ['HARTMAN NASAL FORCEPS', 1, 303391], ['PINZA BAYONETA LUCAE', 1, 43252], ['HARTMANN PINZA AURIC', 1, 253539], ['BANDEJA/INSTRUMENTOS', 1, 69927], ['MARCAJE DE INSTRUMENTAL EN CHILE', 5, 3553]]);
+  assert.equal(cotizacionEsPorUnidad(raw, 3), true);
+  assert.equal(totalDe(adicionalesDesdeIA(raw, 3, igual)), 919215);
+});
+
+test('3489-29 #564 Magill: 2 de cada una para 12 sets = el documento cotiza 2 sets', () => {
+  const adultos = piezas([['MAGILL CATHETER FORCEPS ADULT', 2, 93621]]);
+  const a = adicionalesDesdeIA(adultos, 12, igual, { producto: 'SET PINZA MAGILL ADULTO/PEDIATRICA', cantidadLineaBase: 2 });
+  assert.equal(84953 + totalDe(a), 178574);
+});
+
+test('3489-29 #566 espéculos: 1 de cada uno para 10 sets = cada línea es por set', () => {
+  const raw = piezas([['GRAVE ESPÉCULO PEQ.', 1, 40546], ['GRAVE ESPÉCULO MEDIO', 1, 42724], ['GRAVE ESPÉCULO LAR.', 1, 45166]]);
+  assert.equal(74547 + totalDe(adicionalesDesdeIA(raw, 10, igual, { producto: 'SET ESPECULOS', cantidadLineaBase: 1 })), 202983);
+});
+
+test('pocas líneas: solo cambia si es un set y TODAS traen la misma cantidad menor que lo pedido', () => {
+  const quemador = piezas([['Quemador', 1, 1000]]);
+  assert.equal(adicionalesDesdeIA(quemador, 10, igual, { producto: 'HORNO ROTATORIO', cantidadLineaBase: 1 })[0].cantidad, 0.1);   // no es un set
+  assert.equal(adicionalesDesdeIA(quemador, 10, igual, { producto: 'SET DE HORNO', cantidadLineaBase: 10 })[0].cantidad, 0.1);     // la base es el lote
+  assert.equal(adicionalesDesdeIA(quemador, 10, igual, { producto: 'SET DE HORNO', cantidadLineaBase: null })[0].cantidad, 0.1);   // una sola línea
+});

@@ -71,3 +71,11 @@ test('otra medida (menos de lo pedido) no se asigna; más de lo pedido sí, con 
   assert.equal(precio(r, 2), 450000);
   assert.equal(r.finales.find((f: any) => f.producto.id === 2)!.it.cumple, 'INFERIOR_NEGOCIABLE');
 });
+
+test('set que cotiza 2 juegos para 12 pedidos: cada set cuesta una de cada pinza, no se reparte entre 12 (3489-29 #564)', async () => {
+  const productos = [{ id: 1, descripcion: 'SET PINZA MAGILL ADULTO/PEDIATRICA', cantidad: 12 }];
+  const r = await correr(productos, cotiz(doc([['MAGILL CATHETER FORCEPS PEDIATRIC', 2, 84953], ['MAGILL CATHETER FORCEPS ADULT', 2, 93621]])),
+    [{ producto: 'P1', cumple: 'CUMPLE', precioUnitarioAsignado: 84953, adicionales: [{ concepto: 'MAGILL CATHETER FORCEPS ADULT', cantidadLinea: 2, precioUnitario: 93621 }] }]);
+  const f = r.finales[0];
+  assert.equal((f.precioClp ?? 0) + f.adic.reduce((s, a) => s + a.cantidad * a.precioUnitario, 0), 178574);
+});

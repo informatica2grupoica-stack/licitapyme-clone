@@ -7,7 +7,8 @@ import { tablaDeLineas } from '../compras-cotizacion-lineas';
 const cot = (p: Partial<CotizacionARevisar> & { id: number }): CotizacionARevisar => ({ proveedorNombre: 'Prov', items: [], ...p });
 
 // 3489-29-LP26 #560: la línea del precio base (Killian) también entraba repartida en los 3 sets.
-const lineas = [231341, 303391, 43252, 253539, 69927].map((p, i) => ({ concepto: `Pieza ${i + 1}`, cantidadLinea: 1, precioUnitario: p })).concat({ concepto: 'Marcaje', cantidadLinea: 5, precioUnitario: 3553 });
+// La sexta línea llega a 5 para que se reparta: la revisión tiene que seguir viendo lo ya guardado así (el marcaje ya no reparte).
+const lineas = [231341, 303391, 43252, 253539, 69927].map((p, i) => ({ concepto: `Pieza ${i + 1}`, cantidadLinea: 1, precioUnitario: p })).concat({ concepto: 'Accesorio', cantidadLinea: 5, precioUnitario: 3553 });
 
 test('la línea base repartida entre los adicionales deja la base en 0', () => {
   const adic = adicionalesDesdeIA(lineas, 3, n => n);

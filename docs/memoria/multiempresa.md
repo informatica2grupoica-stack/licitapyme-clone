@@ -151,6 +151,14 @@ Para cada módulo: tablas con dueño → todas sus rutas con chequeo de cliente 
 
 ## Bitácora
 
+## 2026-12-03 (2) — ▶ Pruebas de perfiles en pausa (el dueño pidió dejarlo aquí): empieza aquí
+**Quedó en producción:** Comercial MP con tope **5** usuarios (antes 2) y un usuario de prueba activo, `prueba.gestor@comercialmp.invalid` (id 35).
+**Falta:** crear y probar Consulta (que no modifique negocios ajenos), Analista y Externo; ver en pantalla Descartadas/Historial/Empresas con el Gestor; desactivar los usuarios de prueba y volver el tope a 2; decidir si «Competencia» debe verse en empresas-cliente; pendientes de seguridad y legales de la revisión del 02-dic.
+**Dato de uso:** el navegador integrado de Claude bloquea los `confirm()`: «Restablecer clave» y «Desactivar» se hacen desde Chrome. Las cuentas y claves las pone el dueño.
+
+## 2026-12-03 — Gestor de prueba con sus permisos nuevos
+Comprobado en la BD: el usuario 35 quedó con `ver_descartadas`, `ver_historial` y `config_empresa` tras volver a guardar su perfil. No visto aún en pantalla con su sesión. **Sigue:** crear Consulta, Analista y Externo; probar «solo mirar»; al final desactivarlos y volver el tope de Comercial MP a 2.
+
 ## 2026-12-02 (5) — Arreglo de perfiles (4) desplegado y reprobado con el Gestor en producción
 `e6d0937f` en `origin/master` y visto en `licitank.cl`: `/equipo` carga (lista sin correos), `/mi-empresa` avisa que la configura el admin, Órdenes de compra en el menú y la API responde 200 (0 órdenes), negocio de ICA → 404 (también al intentar comentar), ajeno de su empresa pasa la regla para el Gestor, admin y Compras 403.
 **Falta:** volver a elegir el perfil del Gestor y guardar (recibe Descartadas/Historial/Empresas); crear Consulta, Analista y Externo y probar el bloqueo de «solo mirar»; al terminar, desactivar usuarios de prueba y volver el tope a 2.
