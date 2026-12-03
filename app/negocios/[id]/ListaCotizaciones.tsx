@@ -13,6 +13,7 @@ import { precioNetoClp } from '@/app/lib/compras-pareo-global-core';
 import { mismaCapacidad } from '@/app/lib/compras-cotizacion-emparejar';
 import { fichaPorValidar } from '@/app/lib/compras-cotizacion-specs-core';
 import type { SetGuardado } from '@/app/lib/compras-sets-core';
+import { numerosDeCotizacion, textoDescuento } from '@/app/lib/compras-vinculos-core';
 import { useToast } from '@/app/components/ui/toast';
 import { IconEye as Eye, IconListCheck as ListChecks, IconWand as Sparkles, IconPencil as Pencil, IconTrash as Trash, IconLoader2 as Loader2, IconAlertTriangle as Alerta, IconChevronRight as Flecha, IconCheck as Check, IconFileText as Doc } from '@tabler/icons-react';
 
@@ -166,6 +167,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
   const [quitandoFlete, setQuitandoFlete] = useState<number | null>(null);
   const [filtro, setFiltro] = useState('');
   const [leyendoSpecs, setLeyendoSpecs] = useState<number | null>(null);
+  const numeroDe = numerosDeCotizacion(cotizaciones);
   /** «Leer specs»: si la cotización trae especificaciones técnicas, esos productos pasan también a Fichas técnicas. */
   const leerSpecs = async (id: number) => {
     if (!negocioId || leyendoSpecs != null) return;   // una lectura a la vez: cada una puede tardar minutos
@@ -349,8 +351,9 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                   className="flex items-center gap-1.5 min-w-0 text-left">
                   <Flecha size={14} className={`flex-shrink-0 text-zinc-400 transition-transform ${abierta ? 'rotate-90' : ''}`} />
                   <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold text-zinc-900 truncate leading-tight">{c.proveedorNombre}{c.proveedorNuevo != null && <span className="ml-1.5 text-[10px] font-medium text-zinc-400">{c.proveedorNuevo ? 'nuevo' : 'antiguo'}</span>}</span>
+                    <span className="block text-[13px] font-semibold text-zinc-900 truncate leading-tight"><span className="tabular-nums text-zinc-500 mr-1.5">{numeroDe.get(c.id)}.</span>{c.proveedorNombre}{c.proveedorNuevo != null && <span className="ml-1.5 text-[10px] font-medium text-zinc-400">{c.proveedorNuevo ? 'nuevo' : 'antiguo'}</span>}</span>
                     <span className="block text-[11px] text-zinc-400 truncate leading-tight">#{c.id} · {origenLabel[c.origen] ?? c.origen}{c.proveedorRut ? ` · ${c.proveedorRut}` : ''}</span>
+                    <span className={`block text-[11px] truncate leading-tight ${c.descuentoPct ? 'font-semibold text-emerald-700' : 'text-zinc-400'}`}>{c.descuentoPct ? `Descuento ${textoDescuento(c.descuentoPct, (c as { descuentoSobreTotal?: boolean }).descuentoSobreTotal)}` : textoDescuento(null)}</span>
                     <span className="block @3xl:hidden text-[11.5px] truncate leading-tight mt-0.5">{resumenCubre}</span>
                   </span>
                 </button>

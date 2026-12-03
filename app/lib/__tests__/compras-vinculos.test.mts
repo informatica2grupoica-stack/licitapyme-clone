@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validarVinculos, precioPonderado, vinculosVigentes, lineasOcPorVinculos, cantidadSegunDocumento } from '../compras-vinculos-core';
+import { validarVinculos, precioPonderado, vinculosVigentes, lineasOcPorVinculos, cantidadSegunDocumento, numerosDeCotizacion, textoDescuento } from '../compras-vinculos-core';
 
 // 1191688-50-LE26: 150 botines, 145 a $46.490 y 5 (talla 45) a $50.988.
 const botines = [
@@ -41,4 +41,11 @@ test('cantidad según el documento', () => {
   assert.equal(cantidadSegunDocumento([{ productoId: 1, tipo: 'producto', cotizado: 100 }, { productoId: 1, tipo: 'adicional', cotizado: 7 }], 1), 100);
   assert.equal(cantidadSegunDocumento([{ productoId: 1, tipo: 'producto', cotizado: null }], 1), null);
   assert.equal(cantidadSegunDocumento([], 1), null);
+});
+
+test('número por orden de subida y texto del descuento', () => {
+  assert.deepEqual([...numerosDeCotizacion([{ id: 543 }, { id: 343 }, { id: 400 }])], [[343, 1], [400, 2], [543, 3]]);
+  assert.equal(textoDescuento(null), 'Sin descuento general');
+  assert.equal(textoDescuento(7.5, true), '7,5 % · sobre el total');
+  assert.equal(textoDescuento(10, false), '10 % · ya en el precio');
 });

@@ -66,6 +66,16 @@ export function lineasOcPorVinculos(cantidad: number, v: Vinculo[], adicionales:
   };
 }
 
+/** Número de cada cotización dentro del negocio, en el orden en que se subieron (1, 2, 3…). Si se borra una, las siguientes corren. */
+export const numerosDeCotizacion = (cotizaciones: Array<{ id: number }>): Map<number, number> =>
+  new Map([...cotizaciones].sort((a, b) => a.id - b.id).map((c, i) => [c.id, i + 1]));
+
+/** El descuento general de una cotización, dicho siempre igual. */
+export function textoDescuento(pct: number | null | undefined, sobreTotal?: boolean): string {
+  if (pct == null || !(pct > 0)) return 'Sin descuento general';
+  return `${String(pct).replace('.', ',')} % · ${sobreTotal ? 'sobre el total' : 'ya en el precio'}`;
+}
+
 /** Unidades que cotiza el documento para un producto SIN líneas repartidas, a partir de «cómo se leyó el documento». null = no se sabe. */
 export function cantidadSegunDocumento(explicadas: Array<{ productoId?: number | null; tipo: string; cotizado?: number | null }>, productoId: number): number | null {
   const suyas = explicadas.filter(e => e.productoId === productoId && (e.tipo === 'producto' || e.tipo === 'doble'));

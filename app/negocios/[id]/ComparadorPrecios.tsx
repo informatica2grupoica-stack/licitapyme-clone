@@ -18,7 +18,7 @@ import type { MatrizProps } from './MatrizPrecios';
 import { lineasPendientes, explicarLineas } from './ListaCotizaciones';
 import { RepartirLineas } from './RepartirLineas';
 import { esAdicionalDeTramo } from '@/app/lib/compras-adicionales-ia';
-import { cantidadCubierta, cantidadSegunDocumento, type Vinculo } from '@/app/lib/compras-vinculos-core';
+import { cantidadCubierta, cantidadSegunDocumento, numerosDeCotizacion, textoDescuento, type Vinculo } from '@/app/lib/compras-vinculos-core';
 import { EmparejarAMano, type AsignacionMano, type CotizacionDeLista } from './EmparejarAMano';
 import { EditorPrecioOferta } from './EditorPrecioOferta';
 import { lineasDesdeTabla, factoresPrecioDeCotizacion, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
@@ -151,6 +151,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
   const lineasDeCot = useMemo(() => new Map(cotizaciones.map(c => [c.id, lineasDesdeTabla(String((c as unknown as { descripcionLibre?: string | null }).descripcionLibre || ''))] as const)), [cotizaciones]);
   // Líneas del documento sin usar, por cotización (las cotizaciones llegan completas, con el texto del documento).
   const pendientesPorCot = useMemo(() => new Map(cotizaciones.map(c => [c.id, lineasPendientes(c as unknown as Parameters<typeof lineasPendientes>[0], productos)] as const)), [cotizaciones, productos]);
+  const numeroDe = useMemo(() => numerosDeCotizacion(cotizaciones), [cotizaciones]);
   const explicadasPorCot = useMemo(() => new Map(cotizaciones.map(c => [c.id, explicarLineas(c as unknown as Parameters<typeof explicarLineas>[0], productos)] as const)), [cotizaciones, productos]);
   const [emparejando, setEmparejando] = useState<number | null>(null);   // producto abierto en «Emparejar a mano»
   const [buscaProducto, setBuscaProducto] = useState('');
@@ -272,8 +273,9 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
     const cant = num(p.cantidad);
     // Cantidad cubierta: la de las líneas repartidas o, si no hay reparto, la que dice el documento (un tramo ya suma lo pedido; un kit no se puede saber).
     const repartidas = ((item as { vinculos?: Vinculo[] }).vinculos ?? []);
-    const segunDoc = repartidas.length || incluido || esKit || p.esServicio || ads.some(a => esAdicionalDeTramo(a.concepto)) ? null : cantidadSegunDocumento(explicadasPorCot.get(c.id) ?? [], p.id);
-    const cubierta = repartidas.length ? cantidadCubierta(repartidas) : segunDoc;
+    const conTramo = ads.some(a => esAdicionalDeTramo(a.concepto));
+    const segunDoc = repartidas.length || incluido || esKit || p.esServicio || conTramo ? null : cantidadSegunDocumento(explicadasPorCot.get(c.id) ?? [], p.id);
+    const cubierta = repartidas.length ? cantidadCubierta(repartidas) : conTramo ? cant : segunDoc;
     const cantidadDispareja = cubierta != null && (repartidas.length ? Math.abs(cubierta - cant) > 0.001 : cubierta < cant - 0.001);
     const abrirReparto = onRepartirLineas && !p.esServicio ? () => setRepartiendo({ cotizacionId: c.id, productoId: p.id }) : null;
     const queIncluye = incluido ? 'Va incluido en otro producto' : esKit ? `Kit de ${ads.length} componente${ads.length === 1 ? '' : 's'}` : ads.length > 0 ? `Producto + ${ads.length} adicional${ads.length === 1 ? '' : 'es'}` : 'Solo el producto';
@@ -288,7 +290,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
           ) : <span />}
           <div className="min-w-0">
             <p className="text-[13px] font-semibold text-tinta dark:text-slate-100 leading-tight truncate" title={c.proveedorNombre}>{c.proveedorNombre}</p>
-            <p className="text-xs text-tinta-2 dark:text-slate-400 truncate">Cotización #{c.id}{c.plazoEntregaTexto ? ` · ${c.plazoEntregaTexto}` : ''}</p>
+            <p className="text-xs text-tinta-2 dark:text-slate-400 truncate" title={`Número interno #${c.id}`}>Cotización {numeroDe.get(c.id)} · #{c.id}{c.plazoEntregaTexto ? ` · ${c.plazoEntregaTexto}` : ''}</p>
             {reemplazadaPor != null && <p className="text-xs text-tinta-2">Reemplazada por la #{reemplazadaPor} del mismo proveedor</p>}
           </div>
           <div className="text-right @3xl:hidden">
@@ -320,22 +322,29 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
           </div>
           <MenuAcciones etiqueta={`Acciones de la oferta de ${c.proveedorNombre}`} acciones={acc} />
         </div>
+        {/* Siempre los mismos datos y en el mismo orden en todas las ofertas: cuánto cotiza y con qué descuento. */}
+        <dl className={`mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-1 text-xs ${onElegirCelda ? 'pl-8' : ''}`}>
+          <div className="flex items-baseline gap-1.5 @3xl:min-w-[290px]" data-testid={`cantidad-${c.id}-${p.id}`}>
+            <dt className="text-tinta-3">Cantidad cotizada</dt>
+            <dd className={`font-semibold tabular-nums ${cantidadDispareja ? 'text-amber-700 dark:text-amber-400' : cubierta != null ? 'text-tinta dark:text-slate-100' : 'text-tinta-3'}`}>
+              {incluido ? 'Va incluida en otro producto' : cubierta == null ? (esKit ? 'Kit: ver desglose' : 'Sin dato') : `${cubierta.toLocaleString('es-CL')} de ${cant.toLocaleString('es-CL')} ${p.unidad || 'un.'}`}
+            </dd>
+            {abrirReparto && <button type="button" onClick={abrirReparto} className="font-medium text-marca underline underline-offset-2 hover:text-marca-fuerte">{repartidas.length ? 'Editar líneas' : 'Repartir en líneas'}</button>}
+          </div>
+          <div className="flex items-baseline gap-1.5" data-testid={`descuento-oferta-${c.id}-${p.id}`}>
+            <dt className="text-tinta-3">Descuento</dt>
+            <dd className={c.descuentoPct ? 'font-semibold text-emerald-700 dark:text-emerald-400' : 'text-tinta-2 dark:text-slate-300'}>{textoDescuento(c.descuentoPct, c.descuentoSobreTotal)}</dd>
+          </div>
+        </dl>
         {onEditarAdicionales && !bloqueada && (
           <button type="button" onClick={() => setEditorDe({ cotizacionId: c.id, productoId: p.id })} data-testid={`editar-precio-${c.id}-${p.id}`}
             className={`mt-1.5 text-xs font-medium text-marca hover:text-marca-fuerte underline underline-offset-2 ${onElegirCelda ? 'ml-8' : ''}`}>
             Editar precio y agregados
           </button>
         )}
-        {cantidadDispareja && (
-          <p className={`mt-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 ${onElegirCelda ? 'pl-8' : ''}`} data-testid={`cantidad-${c.id}-${p.id}`}>
-            <Estado color="#d97706">{repartidas.length ? 'Las líneas cubren' : 'El documento cotiza'} {cubierta!.toLocaleString('es-CL')} de {cant.toLocaleString('es-CL')} {p.unidad || 'un.'}</Estado>
-            {abrirReparto && <button type="button" onClick={abrirReparto} className="ml-2 text-marca underline underline-offset-2 hover:text-marca-fuerte">{repartidas.length ? 'Completar líneas' : 'Repartir en líneas'}</button>}
-          </p>
-        )}
         {repartidas.length > 0 && (
           <div className={`mt-2.5 border-t border-linea dark:border-slate-800 pt-2 ${onElegirCelda ? 'pl-8' : ''}`} data-testid={`reparto-${c.id}-${p.id}`}>
-            <p className="text-[11px] text-zinc-500 mb-0.5">Repartido en {repartidas.length} línea{repartidas.length === 1 ? '' : 's'}{cantidadDispareja ? '' : `: ${cubierta!.toLocaleString('es-CL')} de ${cant.toLocaleString('es-CL')}`}
-              {abrirReparto && <button type="button" onClick={abrirReparto} className="ml-2 font-medium text-marca underline underline-offset-2 hover:text-marca-fuerte">Editar líneas</button>}</p>
+            <p className="text-[11px] text-zinc-500 mb-0.5">Repartido en {repartidas.length} línea{repartidas.length === 1 ? '' : 's'}</p>
             <table className="w-full max-w-[520px] text-[12px] tabular-nums">
               <tbody>
                 {repartidas.map((l, i) => (
@@ -678,7 +687,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
               <tbody>
                 {resumenVisible.map(({ c, cubiertos, faltan, subtotal, flete, total, nAvisos }) => (
                   <tr key={c.id} className="border-b border-zinc-100 last:border-0 align-middle">
-                    <td className="px-4 py-2"><p className="text-[13px] font-semibold text-zinc-900">{c.proveedorNombre}</p><p className="text-[11px] text-zinc-400">Cotización #{c.id}</p></td>
+                    <td className="px-4 py-2"><p className="text-[13px] font-semibold text-zinc-900">{c.proveedorNombre}</p><p className="text-[11px] text-zinc-400">Cotización {numeroDe.get(c.id)} · #{c.id}</p></td>
                     <td className="px-3 py-2 text-[12.5px] whitespace-nowrap">{faltan === 0 ? <span className="font-semibold text-emerald-700">Todos ({cubiertos} de {productos.length})</span> : <span className="font-semibold text-amber-700">{cubiertos} de {productos.length} · faltan {faltan}</span>}</td>
                     <td className="px-3 py-2 text-right text-[13px] font-semibold text-tinta tabular-nums whitespace-nowrap">{total > 0 ? clp(total) : <span className="text-zinc-300">—</span>}{menorTotal != null && faltan === 0 && nAvisos === 0 && total === menorTotal && <span className="ml-1 text-[10.5px] font-semibold text-amber-600">★ menor</span>}
                       {flete > 0 && <span className="block text-[11px] font-normal text-zinc-500" data-testid={`total-desglose-${c.id}`}>Productos {clp(subtotal)} + flete {clp(flete)}</span>}</td>
