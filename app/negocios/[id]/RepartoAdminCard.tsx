@@ -594,6 +594,15 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     : compuertasOk || (idsSel(p).length > 0 && idsSel(p).every(id => p.items.find(it => it.productoId === id)?.compraRapida)));
   // Lo marcado que aún no tiene SKU de Obuma: no se puede emitir (el servidor también lo rechaza).
   const marcadosSinSku = (p: ProveedorOC) => p.items.filter(it => idsSel(p).includes(it.productoId) && !it.obumaProductoId && !it.obumaCodigoComercial);
+  // Productos DISTINTOS marcados con el mismo SKU: se avisa (no bloquea), porque al editar esa OC en la web de Obuma queda una sola línea (296).
+  const skuRepetidos = (p: ProveedorOC) => {
+    const porSku = new Map<string, Set<number>>();
+    for (const it of p.items.filter(x => idsSel(p).includes(x.productoId))) {
+      const sku = it.obumaCodigoComercial || it.obumaProductoId;
+      if (sku && !/^d{1,4}$/.test(sku)) porSku.set(sku, (porSku.get(sku) ?? new Set()).add(it.productoId));
+    }
+    return [...porSku].filter(([, ids]) => ids.size > 1).map(([sku]) => sku);
+  };
   // ¿Lo marcado repite algo que la OC de Obuma ya trae? Si solo va lo que a esa OC le falta, no es duplicado.
   const ocRealDuplica = (p: ProveedorOC) => !!p.ocRealObuma && !(idsSel(p).length > 0 && idsSel(p).every(id => p.items.find(it => it.productoId === id)?.enOcObuma === false));
   const subtotalSel = (p: ProveedorOC) => p.items.filter(it => idsSel(p).includes(it.productoId)).reduce((s, it) => s + it.subtotal, 0);
@@ -960,6 +969,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                       subtitle="Revisa los datos: al confirmar se crea de verdad en Obuma."
                       footer={<>
                         <Boton variante="fantasma" onClick={() => setOcAbierta(null)}>Cancelar</Boton>
+                        {skuRepetidos(p).length > 0 && (
+                          <span className="text-[12px] text-amber-700 dark:text-amber-400 self-center" data-testid="oc-sku-repetido">El SKU {skuRepetidos(p).join(', ')} va en productos distintos: si después editas la orden en la web de Obuma, puede quedar una sola línea.</span>
+                        )}
                         {marcadosSinSku(p).length > 0 && (
                           <span className="text-[12px] text-amber-700 self-center">Falta el SKU de {marcadosSinSku(p).length} producto(s): créalo en «Aprobación y SKU».</span>
                         )}

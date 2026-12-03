@@ -942,7 +942,7 @@ function FilaGantt({ f, inicioRango, pxDia, onSeleccionar, seleccionada, ultimaU
           </div>
           <Link href={`/compras/${f.negocioId}`} title="Abrir la licitación de compra"
             className="mt-1.5 h-[38px] text-[13px] font-semibold leading-[19px] line-clamp-2 overflow-hidden text-tinta dark:text-slate-100 hover:text-teal-700 hover:underline">{f.licitacionNombre || f.licitacionCodigo}</Link>
-          <div className="mt-auto grid grid-cols-3 gap-x-3 pt-1.5">
+          <div className="mt-auto grid grid-cols-[repeat(4,auto)] justify-between gap-x-2 pt-1.5">
             <div className="min-w-0">
               <p className="text-xs text-slate-400">Código</p>
               <p className="flex items-center gap-1 text-xs font-mono text-tinta dark:text-slate-200 truncate">{f.licitacionCodigo}
@@ -951,6 +951,12 @@ function FilaGantt({ f, inicioRango, pxDia, onSeleccionar, seleccionada, ultimaU
             <div className="min-w-0">
               <p className="text-xs text-slate-400">Monto</p>
               <p className="text-xs font-semibold tabular-nums text-tinta dark:text-slate-100">{fmtCLPCorto(f.montoNuestro)}</p>
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs text-slate-400">Postulada</p>
+              <p className="text-xs tabular-nums text-tinta dark:text-slate-200 truncate" title={f.postuladaAt ? `Se postuló el ${fmtFecha(f.postuladaAt)}` : 'Sin registro de la fecha de postulación'}>
+                {f.postuladaAt ? dayjs(f.postuladaAt.slice(0, 10)).format('DD-MM-YY') : '—'}
+              </p>
             </div>
             <div className="min-w-0">
               <p className="text-xs text-slate-400">{f.precompra ? 'Adjudicación est.' : ultimaUrgente ? 'Última ganada' : 'Ganada'}</p>

@@ -13,6 +13,7 @@ import { registrarEvento } from '@/app/lib/historial';
 import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
 import { motivoNoEmitirPorCotizacion, type CotizacionDeItem } from '@/app/lib/compras-oc-cotizacion-core';
 import { productosSoloEnOcAnuladas } from '@/app/lib/compras-oc-anuladas-core';
+import { emparejarLineasOc } from './compras-oc-lineas-core';
 import { numerosDeCotizacion } from '@/app/lib/compras-vinculos-core';
 import { seleccionDesdeClave } from '@/app/lib/compras-auditor';
 import { marcarHitoReparto, obtenerReparto } from '@/app/lib/compras-reparto';
@@ -462,8 +463,8 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
 /** Un producto con OC emitida pasa a «Comprado». Misma regla que «Órdenes y facturas»: la OC que emitió Licitank (sus productos marcados) o
  *  una OC real hecha directo en Obuma al mismo proveedor (por RUT, sin anuladas). Solo avanza desde Pendiente o Cotizando: nunca retrocede
  *  ni pisa En bodega / Entregado. Antes crear la OC no tocaba el estado y la 1191 seguía «Pendiente» con OC y factura (22-oct-2026). */
-export async function marcarCompradosConOc(negocioId: number, grupos?: ProveedorOrdenCompra[]): Promise<number[]> {
-  try { return await marcarCompradosConOcInterno(negocioId, grupos); } finally {
+export async function marcarCompradosConOc(negocioId: number, grupos?: ProveedorOrdenCompra[], quitados?: number[]): Promise<number[]> {
+  try { return await marcarCompradosConOcInterno(negocioId, grupos, quitados); } finally {
     await sincronizarTareaOcProveedores(negocioId);
     await refrescarFoliosReparto(negocioId).catch(e => console.warn('[compras-oc] no se pudo refrescar los folios del reparto:', String(e).slice(0, 150)));
   }
@@ -471,8 +472,8 @@ export async function marcarCompradosConOc(negocioId: number, grupos?: Proveedor
 
 /** Todo lo que tiene que quedar al día cuando cambia una OC (se emite, se anula, se factura, llega desde Obuma), en CUALQUIER negocio:
  *  productos Comprado/Pendiente, tarea de OC a proveedores, folios del reparto y el margen aprobado. Nunca bloquea la acción principal. */
-export async function sincronizarTrasCambioDeOc(negocioId: number): Promise<void> {
-  await marcarCompradosConOc(negocioId).catch(e => console.warn(`[compras-oc] negocio ${negocioId}: no se pudo marcar Comprado:`, String(e).slice(0, 150)));
+export async function sincronizarTrasCambioDeOc(negocioId: number, quitados?: number[]): Promise<void> {
+  await marcarCompradosConOc(negocioId, undefined, quitados).catch(e => console.warn(`[compras-oc] negocio ${negocioId}: no se pudo marcar Comprado:`, String(e).slice(0, 150)));
   await revisarMargenAprobado(negocioId).catch(e => console.warn(`[compras-oc] negocio ${negocioId}: no se pudo revisar el margen:`, String(e).slice(0, 150)));
 }
 
@@ -515,7 +516,7 @@ export async function refrescarFoliosReparto(negocioId: number): Promise<void> {
   await pool.query(`UPDATE compras_reparto_administrativo SET oc_numero = ? WHERE negocio_id = ?`, [texto, negocioId]);
 }
 
-async function marcarCompradosConOcInterno(negocioId: number, grupos?: ProveedorOrdenCompra[]): Promise<number[]> {
+async function marcarCompradosConOcInterno(negocioId: number, grupos?: ProveedorOrdenCompra[], quitados: number[] = []): Promise<number[]> {
   const [gs, [ocRows], [propRows], obuma] = await Promise.all([
     grupos ? Promise.resolve(grupos) : proveedoresParaOrdenCompra(negocioId, { buscarDuplicados: false }),
     // Todas las OC que emitió Licitank en Obuma, con su estado real en Obuma (si la sincronización aún no la trae, cuenta como vigente).
@@ -528,7 +529,7 @@ async function marcarCompradosConOcInterno(negocioId: number, grupos?: Proveedor
     licitacionDeNegocio(negocioId).then(c => c ? comprasObumaDeLicitacion(c) : []).catch(() => []),
   ]);
   const ids = new Set<number>();        // productos con una OC vigente
-  const enAnulada = new Set<number>();  // productos que estaban en una OC que se anuló
+  const enAnulada = new Set<number>(quitados);  // productos que estaban en una OC que se anuló, o cuya línea se borró en Obuma
   const leer = (json: string | null, destino: Set<number>) => {
     try { for (const it of JSON.parse(json || '[]')) if (it?.productoId != null) destino.add(Number(it.productoId)); } catch { /* items_json corrupto: no se adivina */ }
   };
@@ -556,7 +557,7 @@ async function marcarCompradosConOcInterno(negocioId: number, grupos?: Proveedor
           [ahoraChileSQL(), negocioId, reabrir.map(r => Number(r.id))]);
         await registrarEvento({
           tipo: 'COMPRAS_PRODUCTO_REABIERTO', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId: null, actorNombre: 'Sistema',
-          mensaje: `Vuelve a «Pendiente» porque su orden de compra se anuló y no hay otra vigente: ${reabrir.map(r => `«${String(r.descripcion).split(' - ')[0].slice(0, 60)}»`).join(', ')}.`,
+          mensaje: `Vuelve a «Pendiente» porque su orden de compra se anuló o se le quitó esa línea, y no hay otra vigente: ${reabrir.map(r => `«${String(r.descripcion).split(' - ')[0].slice(0, 60)}»`).join(', ')}.`,
           metadata: { negocio_id: negocioId, productos: reabrir.map(r => Number(r.id)) },
         }).catch(() => {});
       }
@@ -959,12 +960,9 @@ export async function sincronizarOcDesdeObuma(
 
   let anteriores: any[] = [];
   try { anteriores = JSON.parse(fila.items_json || '[]'); } catch { /* items_json corrupto: se rearma desde Obuma */ }
-  const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
-  const usadas = new Set<number>();
-  const items = oc.lineas.map(l => {
-    const i = anteriores.findIndex((it, k) => !usadas.has(k) && ((it.obumaProductoId && it.obumaProductoId === l.productoId && l.productoId !== '0')
-      || (it.obumaCodigoComercial && it.obumaCodigoComercial === l.codigoComercial) || norm(String(it.descripcion ?? '')).slice(0, 60) === norm(l.nombre).slice(0, 60)));
-    if (i >= 0) usadas.add(i);
+  const calce = emparejarLineasOc(anteriores, oc.lineas, factor);
+  const items = oc.lineas.map((l, n) => {
+    const i = calce[n];
     const base = i >= 0 ? anteriores[i] : { descripcion: l.nombre, obumaProductoId: l.productoId, obumaCodigoComercial: l.codigoComercial };
     return { ...base, cantidad: l.cantidad, precioUnitario: Math.round(l.precio * factor * 100) / 100, subtotal: Math.round(l.cantidad * l.precio * factor) };
   });
@@ -981,7 +979,9 @@ export async function sincronizarOcDesdeObuma(
       metadata: { negocio_id: negocioId, obuma_compra_oc_id: obumaCompraOcId, origen: 'sincronizacion_desde_obuma' },
     }).catch(() => {});
   }
-  await sincronizarTrasCambioDeOc(negocioId);
+  // El producto cuya línea se borró en Obuma vuelve a «Pendiente» (si no está en otra OC), para poder corregir su SKU y agregarlo de nuevo.
+  const quedan = new Set(items.map(it => Number(it.productoId)));
+  await sincronizarTrasCambioDeOc(negocioId, anteriores.map(it => Number(it.productoId)).filter(id => id > 0 && !quedan.has(id)));
   return { folio: oc.folio, total: totalClp, lineas: items.length, cambio };
 }
 
@@ -1005,17 +1005,14 @@ export async function modificarOrdenCompraNegocio(
   // Items guardados en Licitank: se actualiza cantidad y precio de los que calzan con una línea de la OC (por producto de Obuma, código o nombre).
   let items: any[] = [];
   try { items = JSON.parse(fila.items_json || '[]'); } catch { /* items_json corrupto: no se toca */ }
-  const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
-  const usadas = new Set<number>();
   // Productos que se SUMAN a la OC: entran a items_json antes de calzar con las líneas de Obuma (así quedan con su cantidad y precio reales y con su productoId).
   for (const n of (cambios.lineasNuevas ?? []) as Array<NonNullable<CambiosOcObuma['lineasNuevas']>[number] & { compraProductoId?: number }>) {
     items.push({ productoId: n.compraProductoId ?? null, descripcion: n.nombre, cantidad: n.cantidad, precioUnitario: n.precio, subtotal: Math.round(n.cantidad * n.precio), obumaProductoId: n.obumaProductoId, obumaCodigoComercial: n.codigoComercial ?? null });
   }
-  for (const l of oc.lineas) {
-    const i = items.findIndex((it, k) => !usadas.has(k) && ((it.obumaProductoId && it.obumaProductoId === l.productoId && l.productoId !== '0')
-      || (it.obumaCodigoComercial && it.obumaCodigoComercial === l.codigoComercial) || norm(String(it.descripcion ?? '')).slice(0, 60) === norm(l.nombre).slice(0, 60)));
+  const calce = emparejarLineasOc(items, oc.lineas, factor);
+  for (const [n, l] of oc.lineas.entries()) {
+    const i = calce[n];
     if (i < 0) continue;
-    usadas.add(i);
     items[i] = { ...items[i], cantidad: l.cantidad, precioUnitario: Math.round(l.precio * factor * 100) / 100, subtotal: Math.round(l.cantidad * l.precio * factor) };
   }
   const flete = oc.lineas.find(l => /^FLETE/i.test(l.nombre));

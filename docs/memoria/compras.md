@@ -3,19 +3,36 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-03 — Fecha de postulación en Compras (sin commit ni desplegar)
-Pedido del dueño: que cada licitación en Compras diga cuándo se postuló. Sale de `negocios.postulada_en` (migration-76) en la lista, las tarjetas del calendario/urgentes, la cabecera de la ficha y el Excel. Sin registro (anterior a la migración 76) no se muestra nada; no se inventa. tsc ok; sin ver en pantalla (sin sesión y sin túnel a la BD). La vista Gantt y «por avances» no la muestran.
+## 2026-12-03 — 3489-29: estado de las cotizaciones y sets de Thiemed (solo lectura, nada corregido)
+25 cotizaciones, 57 de 88 productos con oferta, 17 avisos. Copia: `scripts/scratch/respaldo-751-actual/`.
+**Sets de Thiemed:** la lectura divide por la cantidad pedida piezas de documentos que cotizan menos sets: #560 taponamiento (cotiza 1, pide 3), #562 DIU (1, pide 4), #564 Magill (2, pide 12) y #566 espéculos (1, pide 10) quedan bajo el precio real. #561 (cotiza 10) y #565 (1 set) bien. #563 es un juego repartido entre cirugía menor (3) y sutura (12), ambos sin precio base. Inferido de las cantidades del documento; falta OK del dueño.
+Siguen: #547 espéculo nasal = cánula ($672) y oxígeno fijo = vaso ($3.782); #547 set espéculos = Killian nasal (probable error); #552 set curación toma la caja x 10 como unidad.
+
+## 2026-12-03 — Fecha de postulación en Compras (sin desplegar)
+Pedido del dueño: que cada licitación en Compras diga cuándo se postuló. Sale de `negocios.postulada_en` (migration-76) en la lista, las tarjetas del calendario/urgentes, la cabecera de la ficha y el Excel. Sin registro (anterior a la migración 76) no se muestra nada; no se inventa. tsc ok; visto en el local con datos reales. También en la fila de la vista Gantt (la que abre por defecto); «por avances» no la muestra.
 
 ## 2026-12-03 — Ofertas más ordenadas: número de cotización, cantidad cotizada y descuento (sin commit ni desplegar)
 Pedido del dueño: ver si tiene descuento y la cantidad sin buscar, siempre en el mismo orden, y enumerar las cotizaciones. En cada oferta de «Compara y elige» va una línea fija «Cantidad cotizada N de M · Descuento …»; «Cotización 3 · #420» (número por orden de subida dentro del negocio; si se borra una, corren) también en «Por proveedor» y en la lista de cotizaciones, que dice el descuento. «Sin descuento general» no informa descuentos por línea (la lectura ya los deja dentro del precio). tsc y 444 pruebas; visto con datos de ejemplo.
 En la 3489-29 ninguna de las 26 cotizaciones tiene descuento general guardado.
 **3-dic: el dueño pidió borrar y que él las carga.** Borradas las 26 del negocio 751 desde Chrome (0 quedan; cada una con copia «Deshacer», `auditor_evento` 4484-4509; respaldo fresco en `scripts/scratch/respaldo-751-2026-12-03-antes-de-borrar/`). Tras borrar, 56 productos siguen con estado «Cotizando» sin cotizaciones (el borrado solo devuelve el estado en compras directas). El sitio respondió muy lento 1-2 min después y se recuperó (causa no confirmada). **Pendiente:** el dueño sube los archivos; medir y comparar; reponer el agregado a mano de la tijera Mayo ($173,57).
 
+## 2026-12-03 — 296: arnés y gorro legionario quedan pendientes (dueño)
+- «Arnés de seguridad para orilladora» y «Gorro legionario» se dejaron fuera a propósito: sin SKU ni OC (16 de 18 con SKU); en el margen proyectado van a su valor costeado ($100.830 y $490.350). Las OC 4136, 4137 y 4138 no los incluyen.
+
+## 2026-12-03 — Línea borrada en Obuma y SKU repetido (sin commit ni desplegar)
+- «Actualizar desde Obuma» (y «Modificar OC») emparejan cada línea con el producto más parecido (nombre, cantidad, precio, código): `compras-oc-lineas-core.ts`. Antes tomaba el primero con ese SKU.
+- El producto cuya línea se borró en Obuma vuelve a «Pendiente» si no está en otra OC: ahí se corrige su SKU y se usa «Agregar a la OC», sin tocar la base.
+- Al emitir, aviso (no bloquea) si dos productos distintos marcados comparten SKU. No se avisa en «Agregar a la OC».
+- 296: marca, modelo y código de proveedor de los lentes UV corregidos en LICITANK (3M, OX CLARO 12163, 60301216300000).
+- tsc y pruebas de compras. **Sin probar** con una OC real ni visto en pantalla.
+
 ## 2026-12-03 — Observación al crear la OC y «Ver OC» inmediato (sin commit ni desplegar)
 - Pedido del dueño: poder escribir una referencia (suelen poner el N° de cotización) al crear la OC. Campo «Observación (opcional)» en la ventana; lo escrito **reemplaza** el texto automático (el dueño la quiere modificable; el código va en la referencia). Ya emitida se cambia con «Modificar OC». Los PDF de APRO piden citar su N° de cotización.
 - «Ver OC» no salía en la 4137 y 4138 porque la orden recién creada no estaba copiada en `obuma_compras`: ahora se copia al emitirla (tope 8 s).
 - Observaciones del 296: el dueño puso en Obuma «Cotizacion 205734» (4136) y «Cotizacion 206080» (4138); la 4137 quedó «Cotizacion 216012» desde «Modificar OC».
-- **Pendiente:** en Obuma la 4136 ya no tiene la línea «Lentes transparentes» (200 × $990; total $5.749.961) y LICITANK la sigue mostrando, con $5.402.500 porque comparte SKU con los lentes UV. Preguntar si fue a propósito.
+- **Editar en la web de Obuma una OC con dos líneas del mismo producto deja una sola** (4136, historial: creada por API 12:05 con 11 líneas, «EDITADA» 12:22 → 10; se perdió «Lentes transparentes», SKU 6026767207 compartido con los UV). No es límite de ítems (el editor dice 999). Es el único caso en la copia de OC vigentes; no se reprodujo con una OC de prueba. Evitarlo: no editar en la web de Obuma una OC con el mismo SKU en dos líneas. LICITANK ahora avisa al emitir.
+- **Repuesta el 3-dic (OK del dueño):** SKU nuevo «LENTE SEGURIDAD SKY 3000 IN OUT» 6026767217 (Obuma 1132842, costo $990) para los transparentes y línea agregada a la 4136: 11 líneas, $5.029.900 neto / $5.985.581 con IVA (releída en Obuma). Antes hubo que quitar a mano la entrada de ese producto en `items_json` de la fila 84: la app no deja deshacer el SKU ni «Agregar a la OC» mientras LICITANK crea que está en la orden, y «Actualizar desde Obuma» le habría asignado la línea de los UV. (Resuelto en código: ver «Línea borrada en Obuma».) Los lentes UV siguen en 6026767207; su producto de Obuma (1132796) se renombró el 3-dic en la web de Obuma (OK del dueño) a «LENTE SEGURIDAD 3M OX CLARO 12163». El mismo día se corrigieron su costo estándar a $2.853 y venta neta a $3.570.
+- El formulario de SKU prellenó marca y código de proveedor de la OTRA línea de lentes (3M / 60301216300000): revisar esos dos campos antes de crear.
 - El dueño emitió las 3 del 296: 4136 (cot. 2), 4137 (cot. 3, $8.550.150 con IVA) y 4138 (cot. 1, $8.298.465 con IVA).
 
 ## 2026-12-03 — Tras la primera OC «Por cotización» (296, 4136) el resto se pegaba a su tarjeta (corregido; sin commit ni desplegar)
