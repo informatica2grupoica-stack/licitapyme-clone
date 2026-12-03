@@ -1421,6 +1421,15 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
           // El panel se cierra al tiro: recargar la pantalla entera (141 productos) tardaba ~15 s con el botón en «Guardando…».
           void cargar().then(() => recargarCompartido());
         } : undefined}
+        onRepartirLineas={puedeOperar ? async (cotizacionId, productoId, lineas, adicionales) => {
+          try {
+            const r = await fetch(`/api/compras/${negocioId}/cotizaciones/${cotizacionId}/lineas`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productoId, lineas, adicionales }) });
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok || !d.success) throw new Error(d.error || 'No se pudieron guardar las líneas.');
+            toast.success(lineas.length ? 'Líneas guardadas' : 'Reparto quitado', lineas.length ? 'El precio del producto es el promedio de sus líneas.' : 'El precio quedó como estaba.');
+            await cargar(); recargarCompartido();
+          } catch (e: any) { toast.error('No se pudieron guardar las líneas', e.message); return false; }
+        } : undefined}
         onEditarAdicionales={puedeOperar ? async (cotizacionId, productoId, adicionales, precioBase) => {
           try {
             const r = await fetch(`/api/compras/${negocioId}/cotizaciones/${cotizacionId}/adicionales`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productoId, adicionales, ...(precioBase != null ? { precioBase } : {}) }) });

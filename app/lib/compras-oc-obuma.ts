@@ -30,6 +30,8 @@ import { netoDeFactura } from '@/app/lib/obuma-factura-neto';
 import { cargasDeProductos } from '@/app/lib/compras-combustible';
 import { calcularCarga, lineasOcCombustible } from '@/app/lib/compras-combustible-core';
 import { lineasPorTramo } from '@/app/lib/compras-adicionales-ia';
+import { vinculosDeCotizaciones } from '@/app/lib/compras-vinculos';
+import { vinculosVigentes, lineasOcPorVinculos } from '@/app/lib/compras-vinculos-core';
 import { adicionalesDeCotizaciones } from '@/app/lib/compras-adicionales';
 
 async function licitacionDeNegocio(negocioId: number): Promise<string | null> {
@@ -52,6 +54,8 @@ export interface ItemOrdenCompra {
   precioOc?: number; subtotalOc?: number;
   /** Solo sin OC: las líneas con que saldrá en la orden cuando parte de las unidades tiene otro precio (talla 45). */
   lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>;
+  /** Solo sin OC: las líneas repartidas de la cotización no calzan con la cantidad a comprar; así no se puede emitir. */
+  avisoCantidad?: string;
 }
 export interface ProveedorOrdenCompra {
   proveedorNombre: string; proveedorId: number | null; proveedorRut: string | null;
@@ -415,8 +419,8 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
   // La pantalla de «Crear OC» muestra las mismas líneas que se van a emitir (la OC las vuelve a calcular al emitir).
   for (const g of lista) {
     if (g.yaCreada) continue;
-    const partidas = await partirEnTramos(negocioId, g.items).catch(() => g.items);
-    g.items = g.items.map(it => { const l = partidas.filter(x => x.productoId === it.productoId); return l.length > 1 ? { ...it, lineasReales: l.map(({ descripcion, cantidad, precioUnitario, subtotal }) => ({ descripcion, cantidad, precioUnitario, subtotal })) } : it; });
+    const partidas = await partirEnTramos(negocioId, g.items, false).catch(() => g.items);
+    g.items = g.items.map(it => { const l = partidas.filter(x => x.productoId === it.productoId); return l.length > 1 ? { ...it, lineasReales: l.map(({ descripcion, cantidad, precioUnitario, subtotal }) => ({ descripcion, cantidad, precioUnitario, subtotal })) } : l[0]?.avisoCantidad ? { ...it, avisoCantidad: l[0].avisoCantidad } : it; });
   }
   return lista;
 }
@@ -723,7 +727,7 @@ export async function crearOrdenCompraParaProveedor(
     if (carga && Math.abs(it.precioUnitario * it.cantidad - calcularCarga(carga).costo) > 1)
       throw new Error(`La carga de combustible «${it.descripcion}» suma ${calcularCarga(carga).costo} (neto + impuesto) pero la compra aprobada dice ${Math.round(it.precioUnitario * it.cantidad)}: corrígela antes de emitir la OC.`);
   }
-  const lineasOrden = await partirEnTramos(negocioId, itemsOrden);
+  const lineasOrden = await partirEnTramos(negocioId, itemsOrden, true);
   const creada = await crearOrdenCompraObuma({
     proveedorRut: ficha.rut || null, proveedorRazonSocial: ficha.razonSocial,
     proveedorDireccion: ficha.direccion, proveedorComuna: ficha.comuna,
@@ -830,18 +834,35 @@ export async function crearOrdenCompraParaProveedor(
 
 /** Los productos cotizados con parte de las unidades a otro precio (talla 45 de 1191688-50-LE26) salen en la OC en sus líneas reales.
  *  La cotización se reconoce por el precio por unidad aprobado; si ninguna calza exacto, el producto va en una sola línea. */
-async function partirEnTramos<T extends { lineasReales?: unknown; productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>(negocioId: number, items: T[]): Promise<T[]> {
+/*  Con líneas repartidas a mano (migration-216) mandan esas. Si no cubren lo que se compra, `estricto` (al emitir) corta con el motivo;
+ *  en la pantalla el producto queda en una línea con `avisoCantidad`. */
+async function partirEnTramos<T extends { lineasReales?: unknown; avisoCantidad?: string; productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>(negocioId: number, items: T[], estricto: boolean): Promise<T[]> {
   if (!items.length) return items;
   const [rows] = await pool.query(
-    `SELECT i.cotizacion_id, i.producto_id, i.precio_base, i.precio_unitario FROM compras_cotizacion_item i JOIN compras_cotizacion c ON c.id = i.cotizacion_id
-      WHERE c.negocio_id = ? AND c.descuento_sobre_total = 0 AND i.producto_id IN (${items.map(() => '?').join(',')})`,
+    `SELECT i.cotizacion_id, i.producto_id, i.precio_base, i.precio_unitario, c.descuento_sobre_total, c.descuento_pct FROM compras_cotizacion_item i JOIN compras_cotizacion c ON c.id = i.cotizacion_id
+      WHERE c.negocio_id = ? AND i.producto_id IN (${items.map(() => '?').join(',')})`,
     [negocioId, ...items.map(it => it.productoId)]) as any;
-  const adicionales = await adicionalesDeCotizaciones([...new Set((rows as any[]).map(r => Number(r.cotizacion_id)))]);
+  const ids = [...new Set((rows as any[]).map(r => Number(r.cotizacion_id)))];
+  const [adicionales, vinculos] = await Promise.all([adicionalesDeCotizaciones(ids), vinculosDeCotizaciones(ids)]);
+  const enLineas = (it: T, lineas: Array<{ cantidad: number; precioUnitario: number; tramo: string | null }>): T[] =>
+    lineas.map(l => ({ ...it, lineasReales: undefined, descripcion: l.tramo ? `${it.descripcion} - ${l.tramo}` : it.descripcion, cantidad: l.cantidad, precioUnitario: l.precioUnitario, subtotal: Math.round(l.cantidad * l.precioUnitario) }));
   return items.flatMap(it => {
     for (const r of rows as any[]) {
       if (Number(r.producto_id) !== it.productoId || Math.abs(Number(r.precio_unitario) - it.precioUnitario) >= 0.01) continue;
-      const lineas = lineasPorTramo(it, r.precio_base != null ? Number(r.precio_base) : null, adicionales.get(`${r.cotizacion_id}:${it.productoId}`) ?? []);
-      if (lineas) return lineas.map(l => ({ ...it, lineasReales: undefined, descripcion: l.tramo ? `${it.descripcion} - ${l.tramo}` : it.descripcion, cantidad: l.cantidad, precioUnitario: l.precioUnitario, subtotal: Math.round(l.cantidad * l.precioUnitario) }));
+      const clave = `${r.cotizacion_id}:${it.productoId}`;
+      const base = r.precio_base != null ? Number(r.precio_base) : null;
+      const ads = adicionales.get(clave) ?? [];
+      const sobreTotal = Number(r.descuento_sobre_total) === 1;
+      const repartidas = vinculosVigentes(vinculos.get(clave), base);
+      if (repartidas.length) {
+        const oc = lineasOcPorVinculos(it.cantidad, repartidas, ads, sobreTotal ? Number(r.descuento_pct) : null);
+        if (!oc) return [it];
+        if ('lineas' in oc) return enLineas(it, oc.lineas);
+        if (estricto) throw new Error(`«${it.descripcion.split(' - ')[0].slice(0, 60)}»: ${oc.falta}. Completa las líneas en «Repartir en líneas» o cambia la cantidad a comprar.`);
+        return [{ ...it, avisoCantidad: oc.falta }];
+      }
+      const lineas = sobreTotal ? null : lineasPorTramo(it, base, ads);
+      if (lineas) return enLineas(it, lineas);
     }
     return [it];
   });
@@ -999,7 +1020,7 @@ export async function agregarProductosAOcNegocio(
   }
   const descripciones = await descripcionesProductosObuma(elegidos.map(it => String(it.obumaProductoId))).catch(() => new Map<string, string>());
   const r = await modificarOrdenCompraNegocio(negocioId, obumaCompraOcId, {
-    lineasNuevas: (await partirEnTramos(negocioId, elegidos)).map(it => ({
+    lineasNuevas: (await partirEnTramos(negocioId, elegidos, true)).map(it => ({
       obumaProductoId: String(it.obumaProductoId), codigoComercial: it.obumaCodigoComercial, nombre: it.descripcion, cantidad: it.cantidad, precio: it.precioUnitario,
       descripcion: descripciones.get(String(it.obumaProductoId)) || null, compraProductoId: it.productoId,
     })) as any,

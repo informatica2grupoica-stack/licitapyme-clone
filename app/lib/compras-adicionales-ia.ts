@@ -102,6 +102,9 @@ export function adicionalPorTramo(
 const numeroEsCl = (s: string) => Number(s.replace(/\./g, '').replace(',', '.'));
 const RE_TRAMO = /^(.*) \(solo ([\d.]+) de ([\d.]+) a \$([\d.,]+): diferencia con \$([\d.,]+)\)$/;
 
+/** ¿Este adicional es la diferencia de precio de un tramo (lo arma `adicionalPorTramo`)? */
+export const esAdicionalDeTramo = (concepto: string): boolean => RE_TRAMO.test(concepto);
+
 /** Para la ORDEN DE COMPRA: un producto con tramos a otro precio (los que arma `adicionalPorTramo`) sale en las líneas reales de la
  *  cotización (145 × $46.490 + 5 × $50.988) y no a un promedio. Los demás adicionales siguen dentro del precio de ambas líneas.
  *  null = va en una sola línea: sin tramos, cambió la cantidad a comprar o alguien editó a mano el precio base o la diferencia. */

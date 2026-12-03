@@ -17,6 +17,8 @@ import { marcarCotizandoSiHayCotizacion } from '@/app/lib/compras-avance-estados
 import { programarPareoGlobal } from '@/app/lib/compras-pareo-global';
 import pool from '@/app/lib/db';
 import { setsDeCotizaciones, setVigente } from '@/app/lib/compras-sets';
+import { vinculosDeCotizaciones } from '@/app/lib/compras-vinculos';
+import { vinculosVigentes, type Vinculo } from '@/app/lib/compras-vinculos-core';
 import type { SetGuardado } from '@/app/lib/compras-sets-core';
 import { precioPorUnidadDeProducto, conversionDesdeTexto, productoQueCubreLaLinea, numeroApareceEnTexto, lineasDesdeTabla, corregirAdicionalesConLineas, lineasSinAsignar, lineaDelProducto, desajustesProductoLinea, sinComponentesDeLaLineaPropia, factoresPrecioDeCotizacion, lineasAlternativas, asignacionRespaldadaPorDocumento, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 import { resolverCotizacion } from '@/app/lib/compras-cotizacion-resolver';
@@ -543,6 +545,8 @@ export interface CotizacionFila {
   /** YYYY-MM-DD. Antes no se traía: al editar una cotización la vigencia se perdía (el formulario la dejaba en blanco). */
   vigenciaAt: string | null;
   items: Array<{ productoId: number; precioUnitario: number | null; precioBase: number | null; adicionales: AdicionalFila[]; cumple: CumpleItem; detalleDesviacion: string | null;
+    /** Líneas de la cotización repartidas en este producto, con cantidad y precio (migration-216); vacío = sin repartir. */
+    vinculos?: Vinculo[];
     /** Respuesta vigente a «¿armar el set?» (migration-215). */
     set?: SetGuardado | null }>;
 }
@@ -567,7 +571,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
   const cotizaciones = rows as any[];
   if (cotizaciones.length === 0) return [];
   const ids = cotizaciones.map(c => c.id);
-  const [[itemRows], adicionales, [despRows], [sobreRows], sets] = await Promise.all([
+  const [[itemRows], adicionales, [despRows], [sobreRows], sets, vinculos] = await Promise.all([
     pool.query(
       `SELECT cotizacion_id, producto_id, precio_unitario, precio_base, cumple, detalle_desviacion
          FROM compras_cotizacion_item WHERE cotizacion_id IN (${ids.map(() => '?').join(',')})`,
@@ -577,6 +581,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
     despachoP as any,
     sobreTotalP as any,
     setsDeCotizaciones(ids),
+    vinculosDeCotizaciones(ids),
   ]);
   const itemsPorCotiz = new Map<number, any[]>();
   for (const it of itemRows as any[]) {
@@ -608,6 +613,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
       // precioBase = el producto solo; precioUnitario = producto + adicionales (lo que se compara y se compra).
       precioBase: it.precio_base == null ? (it.precio_unitario == null ? null : Number(it.precio_unitario)) : Number(it.precio_base),
       adicionales: adicionales.get(`${c.id}:${it.producto_id}`) || [],
+      vinculos: vinculosVigentes(vinculos.get(`${c.id}:${it.producto_id}`), it.precio_base == null ? null : Number(it.precio_base)),
       cumple: it.cumple, detalleDesviacion: it.detalle_desviacion,
       set: setVigente(sets.get(`${c.id}:${it.producto_id}`), it.precio_base != null ? Number(it.precio_base) : it.precio_unitario != null ? Number(it.precio_unitario) : null),
     })),

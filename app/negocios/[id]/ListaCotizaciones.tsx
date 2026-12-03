@@ -28,8 +28,14 @@ export interface CotizacionFilaUI {
   /** Notas de la lectura (incluye «IVA sin confirmar: …» cuando el documento no dice si sus precios llevan IVA). */
   notas?: string | null;
   tipoCambioUsado?: number | null;
-  items: Array<{ productoId: number; precioUnitario: number | null; precioBase?: number | null; adicionales: unknown[]; set?: SetGuardado | null }>;
+  items: Array<{ productoId: number; precioUnitario: number | null; precioBase?: number | null; adicionales: unknown[]; set?: SetGuardado | null; vinculos?: Array<{ texto: string; cantidad: number; precioUnitario: number }> }>;
 }
+
+/** El producto en que esta línea quedó repartida a mano (migration-216), o null. */
+const repartidaEn = (c: Pick<CotizacionFilaUI, 'items'>, l: LineaCotizacion): number | null => {
+  const t = l.descripcion.replace(/\s+/g, ' ').trim().slice(0, 255);
+  return c.items.find(i => i.vinculos?.some(v => v.texto === t))?.productoId ?? null;
+};
 
 interface AdicionalFila { concepto: string; cantidad: number; precioUnitario: number }
 
@@ -48,7 +54,7 @@ export function lineasPendientes(c: Pick<CotizacionFilaUI, 'moneda' | 'descripci
   ];
   // Cada adicional tapa UNA sola línea (la de su mismo precio si hay varias parecidas): por nombre, «ACOPLE RAPIDO DE BOLA … AHNPROC»
   // escondía también «ACOPLE RAPIDO MACHO … AHNPROC» y no se podía agregar (979, cotización AHN 9853).
-  const tapadas = new Set<LineaCotizacion>();
+  const tapadas = new Set<LineaCotizacion>(lineas.filter(l => repartidaEn(c, l) != null));
   for (const a of c.items.flatMap(i => i.adicionales as AdicionalFila[])) {
     const parecidas = lineas.filter(l => !tapadas.has(l) && lineasSinAsignar([l], [String(a.concepto)]).length === 0);
     const fs = factoresPrecioDeCotizacion(c);
@@ -89,6 +95,8 @@ export function explicarLineas(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcion
   const fleteAparte = c.fleteMonto != null && c.fleteMonto > 0;
   const adics = c.items.flatMap(i => (i.adicionales as AdicionalFila[]).map(a => ({ a, productoId: i.productoId })));
   return lineas.map(l => {
+    const enReparto = repartidaEn(c, l);
+    if (enReparto != null) return { linea: l, destino: prods.find(p => p.id === enReparto)?.descripcion ?? null, tipo: 'producto' as const, nota: 'repartida a mano en este producto', cotizado: l.cantidad, productoId: enReparto };
     // El flete que la cotización cobra aparte se suma una vez al total: no es «sin asignar».
     if (fleteAparte && /flete|transport|despacho|env[ií]o|shipping|freight/i.test(l.descripcion)) return { linea: l, destino: 'Flete del proveedor', tipo: 'producto' as const, nota: 'se suma aparte, una vez, al total', esFlete: true };
     if (pend.has(l)) return { linea: l, destino: null, tipo: 'sin' as const, nota: null };

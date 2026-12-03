@@ -15,7 +15,10 @@ import { margenCosteoVsCotizaciones, GASTO_ENTREGA_PCT } from '@/app/lib/compras
 import { MargenCosteoVsCotizaciones } from './MargenCosteoVsCotizaciones';
 import { ESTILO_VEREDICTO, ESTILO_TECNICO, cotizacionesReemplazadas } from './MatrizPrecios';
 import type { MatrizProps } from './MatrizPrecios';
-import { lineasPendientes } from './ListaCotizaciones';
+import { lineasPendientes, explicarLineas } from './ListaCotizaciones';
+import { RepartirLineas } from './RepartirLineas';
+import { esAdicionalDeTramo } from '@/app/lib/compras-adicionales-ia';
+import { cantidadCubierta, cantidadSegunDocumento, type Vinculo } from '@/app/lib/compras-vinculos-core';
 import { EmparejarAMano, type AsignacionMano, type CotizacionDeLista } from './EmparejarAMano';
 import { EditorPrecioOferta } from './EditorPrecioOferta';
 import { lineasDesdeTabla, factoresPrecioDeCotizacion, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
@@ -98,7 +101,9 @@ function CantidadAComprar({ p, base, onGuardar }: { p: ProductoCmp; base: number
   );
 }
 
-export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, linksCosteo = {}, lecturaLink: lecLink, onCompraPorLink, seleccion, onSeleccionar, alertas, tecnico, onAgregar, compra, onElegirCelda, onComprarTodoAqui, acciones, onVerMatriz, costeoCompras = {}, onAgregarLinea, onCambiarCantidad, onEditarAdicionales, onEmparejar }: MatrizProps & {
+export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, linksCosteo = {}, lecturaLink: lecLink, onCompraPorLink, seleccion, onSeleccionar, alertas, tecnico, onAgregar, compra, onElegirCelda, onComprarTodoAqui, acciones, onVerMatriz, costeoCompras = {}, onAgregarLinea, onCambiarCantidad, onEditarAdicionales, onEmparejar, onRepartirLineas }: MatrizProps & {
+  /** Guarda varias líneas de una cotización en un producto, cada una con su cantidad y precio (vacío = quita el reparto). */
+  onRepartirLineas?: (cotizacionId: number, productoId: number, lineas: Vinculo[], adicionales: AdicionalCotizacion[]) => Promise<boolean | void>;
   /** Guarda «esta línea de esta cotización es el precio de este producto» (panel «Emparejar a mano»). Sin esta función no sale el botón. */
   onEmparejar?: (a: AsignacionMano) => Promise<void>;
   /** Guarda la lista completa de componentes/adicionales de un producto en una cotización (editar un precio en el cuadro «Qué trae el kit»). */
@@ -116,6 +121,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
   const [editPrecio, setEditPrecio] = useState<{ clave: string; valor: string } | null>(null);
   const [guardandoPrecio, setGuardandoPrecio] = useState<string | null>(null);
   const [editorDe, setEditorDe] = useState<{ cotizacionId: number; productoId: number } | null>(null);   // «Editar precio y agregados»
+  const [repartiendo, setRepartiendo] = useState<{ cotizacionId: number; productoId: number } | null>(null);   // «Repartir en líneas»
   const cancelarPrecio = useRef(false);   // Escape: el blur que sigue no guarda
   const guardarPrecio = async (cotizacionId: number, productoId: number, ads: AdicionalCotizacion[], i: number) => {
     if (cancelarPrecio.current) { cancelarPrecio.current = false; return; }
@@ -145,6 +151,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
   const lineasDeCot = useMemo(() => new Map(cotizaciones.map(c => [c.id, lineasDesdeTabla(String((c as unknown as { descripcionLibre?: string | null }).descripcionLibre || ''))] as const)), [cotizaciones]);
   // Líneas del documento sin usar, por cotización (las cotizaciones llegan completas, con el texto del documento).
   const pendientesPorCot = useMemo(() => new Map(cotizaciones.map(c => [c.id, lineasPendientes(c as unknown as Parameters<typeof lineasPendientes>[0], productos)] as const)), [cotizaciones, productos]);
+  const explicadasPorCot = useMemo(() => new Map(cotizaciones.map(c => [c.id, explicarLineas(c as unknown as Parameters<typeof explicarLineas>[0], productos)] as const)), [cotizaciones, productos]);
   const [emparejando, setEmparejando] = useState<number | null>(null);   // producto abierto en «Emparejar a mano»
   const [buscaProducto, setBuscaProducto] = useState('');
   const [buscaProveedor, setBuscaProveedor] = useState('');
@@ -257,11 +264,18 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
       ...(acciones ? [{ label: 'Cambiar producto', onClick: () => acciones.onAsignar(c.id) }] : []),
       ...(onEditarAdicionales && !bloqueada ? [
         { label: 'Editar precio y agregados', onClick: () => setEditorDe({ cotizacionId: c.id, productoId: p.id }) },
+        ...(onRepartirLineas && !p.esServicio ? [{ label: 'Repartir en líneas (tallas, dos precios)', onClick: () => setRepartiendo({ cotizacionId: c.id, productoId: p.id }) }] : []),
         { label: hayDecimales ? 'Redondear precios hacia arriba' : 'Redondear (no hay decimales)', onClick: () => redondear('arriba'), disabled: !hayDecimales },
         ...(hayDecimales ? [{ label: 'Redondear precios hacia abajo', onClick: () => redondear('abajo') }] : []),
       ] : []),
     ];
     const cant = num(p.cantidad);
+    // Cantidad cubierta: la de las líneas repartidas o, si no hay reparto, la que dice el documento (un tramo ya suma lo pedido; un kit no se puede saber).
+    const repartidas = ((item as { vinculos?: Vinculo[] }).vinculos ?? []);
+    const segunDoc = repartidas.length || incluido || esKit || p.esServicio || ads.some(a => esAdicionalDeTramo(a.concepto)) ? null : cantidadSegunDocumento(explicadasPorCot.get(c.id) ?? [], p.id);
+    const cubierta = repartidas.length ? cantidadCubierta(repartidas) : segunDoc;
+    const cantidadDispareja = cubierta != null && (repartidas.length ? Math.abs(cubierta - cant) > 0.001 : cubierta < cant - 0.001);
+    const abrirReparto = onRepartirLineas && !p.esServicio ? () => setRepartiendo({ cotizacionId: c.id, productoId: p.id }) : null;
     const queIncluye = incluido ? 'Va incluido en otro producto' : esKit ? `Kit de ${ads.length} componente${ads.length === 1 ? '' : 's'}` : ads.length > 0 ? `Producto + ${ads.length} adicional${ads.length === 1 ? '' : 'es'}` : 'Solo el producto';
     return (
       <div key={c.id} className={`rounded-xl border px-3.5 py-3 transition-colors ${reemplazadaPor != null ? 'opacity-60 bg-slate-50 dark:bg-slate-800/40 ' : 'bg-white dark:bg-slate-900 '}${esElegida ? 'border-marca ring-1 ring-marca/20 bg-marca-suave/60 dark:bg-teal-950/30' : detalleActivo ? 'border-teal-300' : 'border-linea dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'}`}>
@@ -311,6 +325,25 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
             className={`mt-1.5 text-xs font-medium text-marca hover:text-marca-fuerte underline underline-offset-2 ${onElegirCelda ? 'ml-8' : ''}`}>
             Editar precio y agregados
           </button>
+        )}
+        {cantidadDispareja && (
+          <p className={`mt-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 ${onElegirCelda ? 'pl-8' : ''}`} data-testid={`cantidad-${c.id}-${p.id}`}>
+            <Estado color="#d97706">{repartidas.length ? 'Las líneas cubren' : 'El documento cotiza'} {cubierta!.toLocaleString('es-CL')} de {cant.toLocaleString('es-CL')} {p.unidad || 'un.'}</Estado>
+            {abrirReparto && <button type="button" onClick={abrirReparto} className="ml-2 text-marca underline underline-offset-2 hover:text-marca-fuerte">{repartidas.length ? 'Completar líneas' : 'Repartir en líneas'}</button>}
+          </p>
+        )}
+        {repartidas.length > 0 && (
+          <div className={`mt-2.5 border-t border-linea dark:border-slate-800 pt-2 ${onElegirCelda ? 'pl-8' : ''}`} data-testid={`reparto-${c.id}-${p.id}`}>
+            <p className="text-[11px] text-zinc-500 mb-0.5">Repartido en {repartidas.length} línea{repartidas.length === 1 ? '' : 's'}{cantidadDispareja ? '' : `: ${cubierta!.toLocaleString('es-CL')} de ${cant.toLocaleString('es-CL')}`}
+              {abrirReparto && <button type="button" onClick={abrirReparto} className="ml-2 font-medium text-marca underline underline-offset-2 hover:text-marca-fuerte">Editar líneas</button>}</p>
+            <table className="w-full max-w-[520px] text-[12px] tabular-nums">
+              <tbody>
+                {repartidas.map((l, i) => (
+                  <tr key={i}><td className="py-0.5 text-zinc-600 dark:text-slate-300">{corto(l.texto, 70)}</td><td className="py-0.5 text-right whitespace-nowrap text-zinc-600 dark:text-slate-300">{l.cantidad.toLocaleString('es-CL')} × {clpExacto(l.precioUnitario)}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {al.length > 0 && <div className="mt-1.5 pl-8 flex flex-wrap gap-x-4">{al.map(x => <span key={x} className="text-xs font-medium text-rose-700 dark:text-rose-400"><Estado color="#dc2626">{x}</Estado></span>)}</div>}
         {ads.length > 0 && (
@@ -667,6 +700,22 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
           </div>
         </details>
       )}
+      {repartiendo && onRepartirLineas && (() => {
+        const p = productos.find(x => x.id === repartiendo.productoId);
+        const c = cotizaciones.find(x => x.id === repartiendo.cotizacionId);
+        const item = c?.items.find(i => i.productoId === repartiendo.productoId);
+        if (!p || !c || !item) return null;
+        const cx = c as unknown as { moneda?: string | null; tipoCambioUsado?: number | null; notas?: string | null };
+        const factores = factoresPrecioDeCotizacion({ moneda: cx.moneda, tipoCambioUsado: cx.tipoCambioUsado, notas: cx.notas });
+        const sobreTotal = c.descuentoSobreTotal && c.descuentoPct ? c.descuentoPct : null;
+        return (
+          <RepartirLineas subtitulo={`${p.descripcion} · ${c.proveedorNombre} · cotización #${c.id}`} cantidad={num(p.cantidad)} unidad={p.unidad || 'un.'}
+            guardadas={(item as { vinculos?: Vinculo[] }).vinculos ?? []} adicionales={item.adicionales as AdicionalCotizacion[]} esKit={item.precioBase === 0}
+            descuentoPct={sobreTotal} descuentoPorLinea={sobreTotal ? null : c.descuentoPct ?? null} factor={factores[factores.length - 1]}
+            lineasDoc={lineasDeCot.get(c.id) ?? []} precioActual={item.precioUnitario}
+            onGuardar={(lineas, adicionales) => onRepartirLineas(c.id, p.id, lineas, adicionales)} onCerrar={() => setRepartiendo(null)} />
+        );
+      })()}
       {editorDe && onEditarAdicionales && (() => {
         const p = productos.find(x => x.id === editorDe.productoId);
         const c = cotizaciones.find(x => x.id === editorDe.cotizacionId);
