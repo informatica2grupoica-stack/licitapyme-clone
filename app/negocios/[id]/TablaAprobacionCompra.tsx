@@ -47,7 +47,7 @@ const aDecision = (l: any): [number, DecisionLinea] => [l.productoId, { estado: 
 
 export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, puedeOperar, compraEstado, onAprobarCompra, onRapidaCambio }: {
   negocioId: number; refresco: string; esJefeDeVentas: boolean; puedeOperar: boolean; compraEstado: string | null; onAprobarCompra: () => Promise<unknown> | void;
-  /** Se llama tras aprobar/rechazar una compra rápida (para que la pantalla habilite el SKU y la OC de ese producto). */
+  /** Se llama tras aprobar/rechazar un producto o una compra rápida (para que la pantalla habilite su SKU y su OC). */
   onRapidaCambio?: () => Promise<unknown> | void;
 }) {
   const toast = useToast();
@@ -91,6 +91,7 @@ export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, pue
       if (!r.success) throw new Error(r.error || 'No se pudo guardar');
       setDecisiones(Object.fromEntries((r.lineas || []).map(aDecision)));
       setRechazando(null); setMotivo('');
+      await onRapidaCambio?.();
     } catch (e: any) { toast.error('No se pudo guardar', e.message); }
     finally { setGuardando(false); }
   };

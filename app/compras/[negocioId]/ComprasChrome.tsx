@@ -374,6 +374,7 @@ export function ComprasChrome({ negocioId }: { negocioId: number }) {
           <p className="text-[12px] text-tinta-2 dark:text-slate-400 flex items-center gap-x-2 gap-y-0.5 flex-wrap mt-0.5">
             <span className="font-medium text-tinta dark:text-slate-200 tabular-nums">{asignacion.licitacionCodigo}</span>
             {licitacionOrganismo && <span>· {licitacionOrganismo}</span>}
+            {asignacion.postuladaAt && <span>· Postulada {fmtFecha(asignacion.postuladaAt)}</span>}
             <span>· Ganado {fmtFecha(asignacion.ganadoAt)}</span>
             <Link href={`/negocios/${negocioId}`} className="inline-flex items-center gap-0.5 text-teal-700 hover:text-teal-800 font-semibold">
               Ver licitación <ArrowUpRight size={11} />

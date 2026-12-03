@@ -51,6 +51,7 @@ interface ComprasFila {
   plazoEntregaDias: number | null;
   fielCumplimiento?: boolean;
   postuladoPorNombre: string | null;
+  postuladaAt: string | null;
   plazoAceptacionOCDias: number | null;
   hitoInicioPlazo: string | null;
   hitosGantt: HitosPlan | null;
@@ -415,6 +416,11 @@ function FilaCompras({ f, esJefeDeVentas, esAdmin, puedeCerrar, puedeEstado, can
             <span className="text-xs text-tinta-2 dark:text-slate-400" title={f.precompra ? 'Fecha estimada de adjudicación según Mercado Público' : `Ganado ${fmtFecha(f.ganadoAt)}`}>{f.precompra
                 ? (f.adjudicacionEstimadaAt ? <>Adjudicación estimada <b className="font-semibold">{fmtFechaCorta(f.adjudicacionEstimadaAt)}</b></> : 'Sin fecha de adjudicación informada')
                 : <>Ganada <b className="font-semibold">{haceCuanto(f.ganadoAt)}</b> · {diaHoraCorta(f.ganadoAt)}</>}</span>
+            {f.postuladaAt && (
+              <span className="text-xs text-tinta-2 dark:text-slate-400" title={f.postuladoPorNombre ? `Postuló ${f.postuladoPorNombre}` : undefined}>
+                Postulada <b className="font-semibold">{fmtFecha(f.postuladaAt)}</b>
+              </span>
+            )}
             {f.ocFecha && (
               <span className="inline-flex items-center gap-1 text-xs text-emerald-600">
                 <PackageCheck size={11} /> OC {fmtFechaCorta(f.ocFecha)}
@@ -576,10 +582,13 @@ function TarjetaDiaCompras({ f, compacta = false }: { f: ComprasFila; compacta?:
       {/* Quien postuló/preparó la licitación en Negocios (negocios.asignado_a) — persona distinta
          del encargado de Compras de arriba, que la ejecuta recién después de ganada. Pedido
          explícito del usuario, 15-sep-2026. */}
-      {f.postuladoPorNombre && (
-        <div className="flex items-center gap-1.5 mt-1 text-[9.5px] text-tinta-2 truncate">
+      {(f.postuladoPorNombre || f.postuladaAt) && (
+        <div className="flex items-center gap-1.5 mt-1 text-[9.5px] text-tinta-2">
           <Users size={11} className="flex-shrink-0" />
-          <span className="truncate">Postuló: <span className="font-semibold text-tinta-2 dark:text-slate-400">{f.postuladoPorNombre}</span></span>
+          <span className="min-w-0">
+            {f.postuladoPorNombre ? <>Postuló: <span className="font-semibold text-tinta-2 dark:text-slate-400">{f.postuladoPorNombre}</span></> : 'Postulada'}
+            {f.postuladaAt && <span className="tabular-nums"> · {fmtFechaCorta(f.postuladaAt.slice(0, 10))}</span>}
+          </span>
         </div>
       )}
     </Link>
@@ -1693,13 +1702,15 @@ export default function ComprasPage() {
           'Organismo': f.licitacionOrganismo || '',
           'Región': f.licitacionRegion || '',
           'Postuló': f.postuladoPorNombre || '',
+          'Postulada (fecha)': fechaHoraParaExcel(f.postuladaAt).fecha,
+          'Postulada (hora)': fechaHoraParaExcel(f.postuladaAt).hora,
           'Urgente': f.urgente ? 'Sí' : 'No',
           'Estado de la compra': f.precompra ? 'Pre-compra' : ETIQUETA_ESTADO_COMPRA[f.estadoCompra],
           'Cierre': f.cierreLegado === 'ENTREGADA' ? 'Cerrada' : f.cierreLegado ? 'Cancelada' : 'Abierta',
         };
       });
       const ws = hojaDeFilas(XLSX, filas);
-      ws['!cols'] = [{ wch: 16 }, { wch: 52 }, { wch: 16 }, { wch: 24 }, { wch: 26 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 9 }, { wch: 10 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 15 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 9 }, { wch: 12 }];
+      ws['!cols'] = [{ wch: 16 }, { wch: 52 }, { wch: 16 }, { wch: 24 }, { wch: 26 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 9 }, { wch: 10 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 15 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 16 }, { wch: 15 }, { wch: 9 }, { wch: 20 }, { wch: 12 }];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, ambito === 'precompras' ? 'Pre-compras' : 'Compras');
       XLSX.writeFile(wb, `compras-${dayjs().format('DD-MM-YYYY')}.xlsx`);

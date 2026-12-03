@@ -22,6 +22,8 @@ import { FacturaVisor } from './FacturaVisor';
 import { OrdenCompraVisor } from './OrdenCompraVisor';
 import { ModificarOcObumaModal } from './ModificarOcObumaModal';
 import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
+import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
+import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type CotizacionDeItem, type MargenProyecto } from '@/app/lib/compras-oc-cotizacion-core';
 import { IconClipboardList as ClipboardList, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconFileText as FileText, IconBolt as Zap, IconTruck as Truck, IconPaperclip as Paperclip, IconX as X } from '@tabler/icons-react';
 
 interface Reparto {
@@ -34,8 +36,10 @@ interface Reparto {
 }
 type Hito = 'ocEmitida' | 'pagoRegistrado' | 'anticipoPagado' | 'facturaCompraRegistrada' | 'carpetaProyectoCreada' | 'provisionFondos';
 
-interface ItemOC { productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number; obumaProductoId: string | null; obumaCodigoComercial: string | null; aprobado?: boolean; estadoLinea?: 'APROBADA' | 'RECHAZADA' | 'SIN_DECIDIR' | null; compraRapida?: boolean; enOcObuma?: boolean; foliosOc?: string[]; precioOc?: number; subtotalOc?: number; avisoCantidad?: string; lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }> }
+interface ItemOC { productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number; obumaProductoId: string | null; obumaCodigoComercial: string | null; aprobado?: boolean; estadoLinea?: 'APROBADA' | 'RECHAZADA' | 'SIN_DECIDIR' | null; compraRapida?: boolean; enOcObuma?: boolean; foliosOc?: string[]; precioOc?: number; subtotalOc?: number; avisoCantidad?: string; lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>; cotizacion?: CotizacionDeItem | null }
 interface ProveedorOC {
+  /** Solo en la pantalla: identifica la tarjeta (el proveedor, o proveedor + cotización) y la cotización si es una sola. */
+  clave?: string; cotizacion?: CotizacionDeItem | null;
   proveedorNombre: string; proveedorId: number | null; proveedorRut: string | null; proveedorObumaId?: string | null;
   proveedorDireccion: string | null; proveedorComuna: string | null; proveedorEmail: string | null; proveedorTelefono: string | null;
   proveedorGiro: string | null; proveedorContacto: string | null;
@@ -128,7 +132,20 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // (como ya se hacía), el "con IVA" es siempre calculado, nunca un campo aparte que se desincronice.
   const [proveedoresOCTodos, setProveedoresOC] = useState<ProveedorOC[]>([]);
   // Se filtra al dibujar (no al cargar): el proveedor a ocultar llega después, cuando la tarjeta de OC propia termina de cargar.
-  const proveedoresOC = useMemo(() => proveedoresOCTodos.filter(p => !esProveedorOcultado(p, ocultarProveedor) && !(ocultarProductos.length > 0 && p.items.length > 0 && p.items.every(i => ocultarProductos.includes(i.productoId)))), [proveedoresOCTodos, ocultarProveedor, ocultarProductos]);
+  const [agrupar, setAgrupar] = useAgrupar(negocioId);
+  const porCot = agrupar === 'cotizacion' && parte !== 'hitos';
+  // Estado de las compuertas y margen proyectado: solo se usan agrupando por cotización.
+  const [aprob, setAprob] = useState<{ compraEstado: string | null; margenEstado: string | null; margen: MargenProyecto | null }>({ compraEstado: null, margenEstado: null, margen: null });
+  const proveedoresOC = useMemo(() => {
+    const visibles = proveedoresOCTodos.filter(p => !esProveedorOcultado(p, ocultarProveedor) && !(ocultarProductos.length > 0 && p.items.length > 0 && p.items.every(i => ocultarProductos.includes(i.productoId))));
+    return porCot ? separarPorCotizacion<ItemOC, ProveedorOC>(visibles) : visibles.map(p => ({ ...p, clave: p.proveedorNombre, cotizacion: null }));
+  }, [proveedoresOCTodos, ocultarProveedor, ocultarProductos, porCot]);
+  const claveDe = (p: ProveedorOC) => p.clave ?? p.proveedorNombre;
+  // La tarjeta es la orden de UNA cotización pendiente: usa las reglas de «Por cotización».
+  const esDeCotizacion = (p: ProveedorOC) => porCot && !!p.cotizacion && !p.yaCreada && !p.ocRealObuma;
+  const motivoCot = (p: ProveedorOC, ids: number[]) => motivoNoEmitirPorCotizacion(p.items.filter(it => ids.includes(it.productoId)), {
+    compraAprobada: ['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(aprob.compraEstado ?? ''), margenEstado: aprob.margenEstado, margen: aprob.margen, minimo: 20,
+  });
   // Pagos por OC con comprobante (pedido del dueño, 21-oct-2026) y las OC de Obuma con su factura.
   const [pagosOc, setPagosOc] = useState<PagoOc[]>([]);
   const [ocsObuma, setOcsObuma] = useState<OcObuma[]>([]);
@@ -150,7 +167,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const [centroElegido, setCentroElegido] = useState('');
   const [formasPago, setFormasPago] = useState<FormaPago[]>([]);
   const [cargandoFormasPago, setCargandoFormasPago] = useState(false);
-  const [ocAbierta, setOcAbierta] = useState<string | null>(null); // proveedorNombre
+  const [ocAbierta, setOcAbierta] = useState<string | null>(null); // clave de la tarjeta
   const [formaPagoId, setFormaPagoId] = useState('');
   // Obuma los pide en la OC; sin ellos había que editarla a mano después (OC 4005).
   const [fechaEntrega, setFechaEntrega] = useState('');
@@ -215,8 +232,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       ]);
       const compraAprobada = dApr.success && ['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(dApr.compra?.estado);
       setCompraOk(!!compraAprobada);
+      if (dApr.success) setAprob({ compraEstado: dApr.compra?.estado ?? null, margenEstado: dApr.margen?.estado ?? null, margen: dApr.margenActual ?? null });
       // Una compra rápida aprobada por el jefe de ventas también abre esta sección (solo para esos productos), aunque la compra completa no esté aprobada.
-      setVisible(!!compraAprobada || (dOC.success && (dOC.proveedores || []).some((pv: any) => (pv.items || []).some((it: any) => it.compraRapida))));
+      setVisible(!!compraAprobada || (dOC.success && (dOC.proveedores || []).some((pv: any) => (pv.items || []).some((it: any) => it.compraRapida || it.estadoLinea === 'APROBADA'))));
       // Control de gasto: la OC real en Obuma exige AMBAS compuertas (ver compras-oc-obuma.ts) —
       // se avisa acá ANTES de que la persona llene todo el formulario y recién ahí se entere.
       setMargenAprobado(dApr.success && ['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(dApr.margen?.estado));
@@ -310,7 +328,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo guardar el RUT');
       setEstadoProvs(prev => ({ ...prev, [data.nombre || p.proveedorNombre]: data.existe ? 'existe' : 'no_existe' }));
-      if (ocAbierta === p.proveedorNombre) setEstadoProveedorObuma(data.existe ? 'existe' : 'no_existe');
+      if (proveedoresOC.some(x => claveDe(x) === ocAbierta && x.proveedorNombre === p.proveedorNombre)) setEstadoProveedorObuma(data.existe ? 'existe' : 'no_existe');
       toast.success(data.existe ? 'Proveedor encontrado en Obuma' : 'RUT guardado: el proveedor no está en Obuma todavía', data.existe ? `Se llama «${data.nombre}» en Obuma: Licitank usará ese nombre. Ya puedes crear la orden.` : 'Puedes crearlo con el botón «Crear proveedor en Obuma».');
       await cargar();
       if (!data.existe) { setProvInicial({ rut: data.rut, razonSocial: p.proveedorNombre, giro: p.proveedorGiro || '', contacto: p.proveedorContacto || '', direccion: p.proveedorDireccion || '', comuna: p.proveedorComuna || '', telefono: p.proveedorTelefono || '', email: p.proveedorEmail || '' }); setModalProveedorAbierto(true); }
@@ -318,7 +336,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   };
 
   const abrirOC = (p: ProveedorOC) => {
-    setOcAbierta(p.proveedorNombre); setFormaPagoId(''); setIncluirFlete(!!p.fleteSugerido); setFleteMonto(p.fleteSugerido ? String(Math.round(p.fleteSugerido)) : ''); setConfirmadoOC(false); setConfirmadoPeseADuplicado(false);
+    setOcAbierta(claveDe(p)); setFormaPagoId(''); setIncluirFlete(!!p.fleteSugerido); setFleteMonto(p.fleteSugerido ? String(Math.round(p.fleteSugerido)) : ''); setConfirmadoOC(false); setConfirmadoPeseADuplicado(false);
     const monedaCot = p.monedaCotizacion ? monedasObuma.find(m => m.codigo === p.monedaCotizacion) : undefined;
     setOcInternacional(!!monedaCot); setMonedaOcId(monedaCot?.id ?? '');
     const tcInicial = p.tipoCambioCotizacion ?? (monedaCot ? tiposCambioHoy[monedaCot.codigo] : undefined);
@@ -338,7 +356,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     setModalProveedorAbierto(true);
   };
 
-  const crearOC = async (proveedorNombre: string, hayDuplicado: boolean, productoIds: number[]) => {
+  const crearOC = async (proveedorNombre: string, hayDuplicado: boolean, productoIds: number[], deCotizacion: boolean) => {
     if (!formaPagoId) { toast.error('Falta la forma de pago', 'Elige una antes de crear la orden.'); return; }
     if (!fechaEntrega || !metodoDespacho) { toast.error('Faltan datos de entrega', 'Elige la fecha de entrega y el método de despacho.'); return; }
     if (incluirFlete && !fleteMonto.trim()) { toast.error('Falta el monto del flete', ''); return; }
@@ -350,7 +368,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          proveedorNombre, formaPagoId, incluirFlete, fleteMonto: incluirFlete ? fleteMonto : null, productoIds, centroCostoId: centroElegido || undefined,
+          proveedorNombre, porCotizacion: deCotizacion || undefined, formaPagoId, incluirFlete, fleteMonto: incluirFlete ? fleteMonto : null, productoIds, centroCostoId: centroElegido || undefined,
           fechaEntrega, metodoDespacho, concepto: conceptoOc,
           internacional: ocInternacional, monedaId: ocInternacional ? monedaOcId : undefined, tipoCambio: ocInternacional ? tipoCambioOc : undefined,
           confirmarPeseADuplicado: hayDuplicado ? confirmadoPeseADuplicado : undefined,
@@ -566,11 +584,13 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const compuertasOk = compraOk && margenAprobado;
   // Con una OC ya hecha en Obuma que solo cubre parte de los productos, por defecto se marca lo que le falta (enOcObuma === false).
   const rutComp = (v: string | null | undefined) => String(v || '').replace(/[^0-9kK]/g, '').toUpperCase();
-  const idsSel = (p: ProveedorOC): number[] => seleccion[p.proveedorNombre] ?? p.items.filter(it => it.aprobado !== false && it.estadoLinea !== 'RECHAZADA' && (compuertasOk || it.compraRapida) && !(p.ocRealObuma && p.items.some(x => x.enOcObuma === false) && it.enOcObuma !== false)).map(it => it.productoId);
+  const idsSel = (p: ProveedorOC): number[] => seleccion[claveDe(p)] ?? p.items.filter(it => it.aprobado !== false && it.estadoLinea !== 'RECHAZADA' && (compuertasOk || it.compraRapida || (esDeCotizacion(p) && it.estadoLinea === 'APROBADA')) && !(p.ocRealObuma && p.items.some(x => x.enOcObuma === false) && it.enOcObuma !== false)).map(it => it.productoId);
   // ¿Se puede emitir esta orden? Con las dos compuertas, siempre; si no, solo si TODO lo marcado es compra rápida aprobada.
   // Además hace falta el proyecto de Obuma vinculado (dueño, 30-nov-2026): así toda OC nace en su proyecto (el servidor también lo exige).
   const proyectoOk = !!reparto.carpetaProyectoCreadaAt;
-  const puedeEmitirOC = (p: ProveedorOC) => proyectoOk && (compuertasOk || (idsSel(p).length > 0 && idsSel(p).every(id => p.items.find(it => it.productoId === id)?.compraRapida)));
+  const puedeEmitirOC = (p: ProveedorOC) => proyectoOk && (esDeCotizacion(p)
+    ? idsSel(p).length > 0 && !motivoCot(p, idsSel(p))
+    : compuertasOk || (idsSel(p).length > 0 && idsSel(p).every(id => p.items.find(it => it.productoId === id)?.compraRapida)));
   // Lo marcado que aún no tiene SKU de Obuma: no se puede emitir (el servidor también lo rechaza).
   const marcadosSinSku = (p: ProveedorOC) => p.items.filter(it => idsSel(p).includes(it.productoId) && !it.obumaProductoId && !it.obumaCodigoComercial);
   // ¿Lo marcado repite algo que la OC de Obuma ya trae? Si solo va lo que a esa OC le falta, no es duplicado.
@@ -598,8 +618,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const estadoTexto = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
   const colorEstado = (s: string) => /anulad/i.test(s) ? '#94a3b8' : /factur/i.test(s) ? '#059669' : '#0f766e';
   const alternarItem = (p: ProveedorOC, id: number) => setSeleccion(prev => {
-    const act = prev[p.proveedorNombre] ?? idsSel(p);
-    return { ...prev, [p.proveedorNombre]: act.includes(id) ? act.filter(x => x !== id) : [...act, id] };
+    const act = prev[claveDe(p)] ?? idsSel(p);
+    return { ...prev, [claveDe(p)]: act.includes(id) ? act.filter(x => x !== id) : [...act, id] };
   });
   // Tarjeta «Primero el proyecto de Obuma»: se ve desde el principio (también antes de aprobar la compra) y encima de las órdenes.
   const tarjetaProyecto = (
@@ -652,6 +672,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       {parte === 'oc' && proveedoresOC.length === 0 && (
         <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">Todavía no hay una forma de comprar elegida: las órdenes de compra salen del escenario elegido en «Costeo y auditoría».</p>
       )}
+      {parte !== 'hitos' && proveedoresOC.length > 0 && <SelectorAgrupar id="ordenes" valor={agrupar} onCambio={v => { setAgrupar(v); setSeleccion({}); setOcAbierta(null); }} />}
       {parte !== 'hitos' && proveedoresOC.length > 0 && (
         <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">
           <div className="px-4 py-3 bg-zinc-50 border-b border-zinc-100">
@@ -659,14 +680,14 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
               <FileText size={15} /> Órdenes de compra a proveedores
               <span className="ml-1 text-xs font-semibold tabular-nums text-slate-500">{proveedoresOC.filter(p => p.yaCreada || p.ocRealObuma).length} de {proveedoresOC.length} emitidas</span>
             </p>
-            <p className="text-[12.5px] text-slate-500 mt-0.5">Una orden por proveedor, con lo que le compramos. Para emitirla, el proveedor tiene que existir en Obuma: si no está, lo creas aquí mismo. La orden se crea de verdad en Obuma.</p>
+            <p className="text-[12.5px] text-slate-500 mt-0.5">{porCot ? 'Una orden por cotización, con los productos que el jefe de ventas aprobó.' : 'Una orden por proveedor, con lo que le compramos.'} Para emitirla, el proveedor tiene que existir en Obuma: si no está, lo creas aquí mismo. La orden se crea de verdad en Obuma.</p>
           </div>
-          {!compuertasOk && proveedoresOC.some(pv => pv.items.some(it => it.compraRapida)) && (
+          {!porCot && !compuertasOk && proveedoresOC.some(pv => pv.items.some(it => it.compraRapida)) && (
             <p className="mx-4 mt-2 text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5" data-testid="oc-aviso-compra-rapida">
               ✔ Los productos con «compra rápida» ya los aprobó el jefe de ventas: puedes crear su proveedor en Obuma y emitir su orden de compra ya, sin esperar la aprobación de la compra completa.
             </p>
           )}
-          {!compuertasOk && !proveedoresOC.some(pv => pv.items.some(it => it.compraRapida)) && (
+          {!porCot && !compuertasOk && !proveedoresOC.some(pv => pv.items.some(it => it.compraRapida)) && (
             <p className="mx-4 mt-2 text-[10.5px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
               Falta aprobar la compra y el margen — control de gasto: no se puede emitir dinero real en Obuma sin los dos hitos aprobados. Solo se pueden emitir antes las compras rápidas aprobadas por el jefe de ventas.
             </p>
@@ -675,13 +696,13 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
             {[...proveedoresOC].sort((a, b) => nivelProv(a) - nivelProv(b)).map(p => {
               const nivel = nivelProv(p);
               const previewFlete = incluirFlete ? parsearMontoCL(fleteMonto) : null;
-              const total = subtotalSel(p) + (ocAbierta === p.proveedorNombre && !p.yaCreada && previewFlete ? previewFlete : 0);
+              const total = subtotalSel(p) + (ocAbierta === claveDe(p) && !p.yaCreada && previewFlete ? previewFlete : 0);
               const ocs = ocsDe(p);
               return (
-                <div key={`${p.proveedorNombre}#${p.yaCreada?.obumaCompraOcId ?? 'pendiente'}`} data-nivel={nivel} className={`rounded-xl border shadow-sm px-4 py-3 ${nivel === 2 ? 'bg-emerald-50 border-emerald-200' : 'bg-orange-50 border-orange-200'}`}>
+                <div key={`${claveDe(p)}#${p.yaCreada?.obumaCompraOcId ?? 'pendiente'}`} data-nivel={nivel} className={`rounded-xl border shadow-sm px-4 py-3 ${nivel === 2 ? 'bg-emerald-50 border-emerald-200' : 'bg-orange-50 border-orange-200'}`}>
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="min-w-[220px] sm:w-80 flex-shrink-0">
-                      <p className="text-[13.5px] font-medium text-slate-900">{p.proveedorNombre}</p>
+                      <p className="text-[13.5px] font-medium text-slate-900">{porCot && p.cotizacion ? `Cotización ${p.cotizacion.numero} · ` : ''}{p.proveedorNombre}</p>
                       <p className="text-[11px] text-slate-500">{p.proveedorRut && <>RUT {p.proveedorRut} · </>}{p.yaCreada || p.ocRealObuma ? `${p.items.length} producto(s)` : `${idsSel(p).length} de ${p.items.length} productos en la orden`}</p>
                     </div>
                     {/* La OC de este proveedor, rotulada: número, estado, origen y monto. */}
@@ -725,13 +746,13 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                         Modificar OC
                       </button>
                     )}
-                    {p.ocRealObuma && !p.yaCreada && puedeOperar && ocAbierta !== p.proveedorNombre ? (
+                    {p.ocRealObuma && !p.yaCreada && puedeOperar && ocAbierta !== claveDe(p) ? (
                       <button onClick={() => abrirOC(p)} disabled={!puedeEmitirOC(p)} data-testid={`oc-crear-otra-${p.proveedorNombre}`}
                         title="Ya hay una OC de este proveedor en Obuma. Esto crea OTRA orden aparte (compra adicional o de prueba)."
                         className="self-center text-[12px] font-medium text-slate-500 hover:text-teal-700 disabled:opacity-40 whitespace-nowrap">
                         {p.items.some(it => it.enOcObuma === false) ? `Crear OC de lo que falta (${p.items.filter(it => it.enOcObuma === false).length})` : '+ Otra orden adicional'}
                       </button>
-                    ) : !p.yaCreada && !p.ocRealObuma && puedeOperar && ocAbierta !== p.proveedorNombre ? (
+                    ) : !p.yaCreada && !p.ocRealObuma && puedeOperar && ocAbierta !== claveDe(p) ? (
                       <div className="self-center flex-shrink-0 flex items-center gap-2">
                         {p.posibleDuplicadoObuma && (
                           <span title={`Posible OC real ya existente: ${p.posibleDuplicadoObuma.referencia}`}
@@ -741,7 +762,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                         )}
                         {(() => {
                           const ocExistente = proveedoresOC.find(q => q.yaCreada && q !== p && ((rutComp(q.proveedorRut) && rutComp(q.proveedorRut) === rutComp(p.proveedorRut)) || q.proveedorNombre.trim().toUpperCase() === p.proveedorNombre.trim().toUpperCase()));
-                          if (!ocExistente) return null;
+                          if (!ocExistente || porCot) return null;
                           return (
                             <button onClick={() => void agregarAOc(ocExistente.yaCreada!.obumaCompraOcId, idsSel(p), p.proveedorNombre)} disabled={idsSel(p).length === 0 || !puedeEmitirOC(p) || ocAgregando === p.proveedorNombre}
                               data-testid={`oc-agregar-${ocExistente.yaCreada!.folio ?? ocExistente.yaCreada!.obumaCompraOcId}`}
@@ -752,7 +773,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                           );
                         })()}
                         <button onClick={() => abrirOC(p)} disabled={idsSel(p).length === 0 || !puedeEmitirOC(p)}
-                          title={!puedeEmitirOC(p) ? 'Falta aprobar la compra y el margen (o la compra rápida de estos productos)' : undefined}
+                          title={!puedeEmitirOC(p) ? (esDeCotizacion(p) ? motivoCot(p, idsSel(p)) ?? 'Marca al menos un producto' : 'Falta aprobar la compra y el margen (o la compra rápida de estos productos)') : undefined}
                           className="flex items-center gap-1.5 text-[12.5px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-40 disabled:cursor-not-allowed px-3.5 py-2 rounded-lg">
                           <Zap size={13} /> Crear orden de compra
                         </button>
@@ -760,6 +781,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                     ) : null}
                     </div>
                   </div>
+
+                  {esDeCotizacion(p) && idsSel(p).length === 0 && <p className="mt-1.5 text-xs text-alerta">El jefe de ventas todavía no aprueba productos de esta cotización.</p>}
+                  {esDeCotizacion(p) && idsSel(p).length > 0 && motivoCot(p, idsSel(p)) && <p className="mt-1.5 text-xs text-alerta" data-testid={`oc-motivo-${p.cotizacion!.id}`}>{motivoCot(p, idsSel(p))}</p>}
 
                   {!p.yaCreada && !p.ocRealObuma && (() => {
                     const e = estadoProvs[p.proveedorNombre];
@@ -789,7 +813,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                   })()}
                   {/* Tabla de productos de la orden: qué se compra, a qué precio, si tiene SKU y quién lo aprobó. Con la orden pendiente se marcan con la casilla; emitida, es solo lectura. */}
                   {(() => {
-                    const editable = !p.yaCreada && (!p.ocRealObuma || ocAbierta === p.proveedorNombre);
+                    const editable = !p.yaCreada && (!p.ocRealObuma || ocAbierta === claveDe(p));
                     const chipAprob = (it: ItemOC) => it.estadoLinea === 'RECHAZADA' ? conPunto('#dc2626', 'Rechazado')
                       : it.compraRapida ? conPunto('#059669', 'Compra rápida aprobada')
                       : it.estadoLinea === 'APROBADA' || it.aprobado ? conPunto('#059669', 'Aprobado')
@@ -843,7 +867,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                             </tr>
                           </tfoot>
                         </table>
-                        {editable && <p className="px-3 py-1.5 text-[11px] text-zinc-500 border-t border-zinc-100">Marca con la casilla lo que va en la orden. Se emite <b>una sola orden por proveedor</b>. Un producto sin aprobar o rechazado no puede ir. Cuando esté lista, aprieta «Crear orden de compra».</p>}
+                        {editable && <p className="px-3 py-1.5 text-[11px] text-zinc-500 border-t border-zinc-100">Marca con la casilla lo que va en la orden. Se emite <b>una sola orden por {porCot ? 'cotización' : 'proveedor'}</b>. Un producto sin aprobar o rechazado no puede ir. Cuando esté lista, aprieta «Crear orden de compra».</p>}
                       </div>
                     );
                   })()}
@@ -930,7 +954,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                     </div>
                   )}
 
-                  {ocAbierta === p.proveedorNombre && !p.yaCreada && (
+                  {ocAbierta === claveDe(p) && !p.yaCreada && (
                     <Modal open onClose={() => setOcAbierta(null)} size="md" title={`Crear orden de compra en Obuma · ${p.proveedorNombre}`}
                       subtitle="Revisa los datos: al confirmar se crea de verdad en Obuma."
                       footer={<>
@@ -939,7 +963,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                           <span className="text-[12px] text-amber-700 self-center">Falta el SKU de {marcadosSinSku(p).length} producto(s): créalo en «Aprobación y SKU».</span>
                         )}
                         {estadoProveedorObuma === 'existe' && (
-                          <Boton variante="primario" onClick={() => crearOC(p.proveedorNombre, !!p.posibleDuplicadoObuma || ocRealDuplica(p), idsSel(p))}
+                          <Boton variante="primario" onClick={() => crearOC(p.proveedorNombre, !!p.posibleDuplicadoObuma || ocRealDuplica(p), idsSel(p), esDeCotizacion(p))}
                             icono={creandoOC === p.proveedorNombre ? <Loader2 size={15} className="animate-spin" /> : undefined}
                             disabled={creandoOC === p.proveedorNombre || idsSel(p).length === 0 || marcadosSinSku(p).length > 0 || !formaPagoId || !fechaEntrega || !metodoDespacho || !confirmadoOC || (ocInternacional && (!monedaOcId || !(tcNumero(tipoCambioOc) > 0))) || !puedeEmitirOC(p) || ((!!p.posibleDuplicadoObuma || ocRealDuplica(p)) && !confirmadoPeseADuplicado)}>
                             Crear en Obuma

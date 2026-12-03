@@ -55,7 +55,7 @@ export interface FacturacionActa {
 }
 
 export interface Asignacion {
-  negocioId: number; licitacionCodigo: string; ganadoAt: string; vencimientoAsignacionAt: string;
+  negocioId: number; licitacionCodigo: string; ganadoAt: string; vencimientoAsignacionAt: string; postuladaAt: string | null;
   urgente: boolean; asignadoA: number | null; asignadoNombre: string | null; asignadoAt: string | null; asignadoPor: number | null;
   coencargados: Array<{ id: number; nombre: string | null }>;
   resumen: ResumenCompras | null;

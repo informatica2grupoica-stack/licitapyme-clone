@@ -20,6 +20,7 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { notificarEncargadosCompras, notificarJefesVentas } from '@/app/lib/compras-avisos';
+import { listarAprobacionesLinea } from '@/app/lib/compras-aprobacion-lineas';
 import { productosConCompraRapidaAprobada, listarComprasRapidas, type CompraRapida } from '@/app/lib/compras-compra-rapida';
 import { obtenerAsignacion, listarProductosCompra, sincronizarTareaAprobacion } from '@/app/lib/compras';
 import { obtenerOrigenCompra, calcularCostoAterrizado } from '@/app/lib/compras-importacion';
@@ -707,8 +708,10 @@ export async function crearSku(negocioId: number, productoId: number, datos: Dat
   const aprobacionCompra = await leerAprobacion(negocioId, 'COMPRA');
   if (!aprobacionCompra || !['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(aprobacionCompra.estado)) {
     // EXCEPCIÓN (compra rápida, migration-151): un producto con compra rápida aprobada por el jefe de ventas salta la Compuerta 1.
-    if (!(await productosConCompraRapidaAprobada(negocioId)).has(productoId)) {
-      throw new Error('El SKU se crea después de aprobada la Compuerta 1 (Aprobación de compra) — spec §7.1 — o con la compra rápida de ese producto aprobada.');
+    // EXCEPCIÓN (por cotización, 3-dic): el jefe de ventas aprobó ese producto uno a uno.
+    const aprobadoSolo = (await listarAprobacionesLinea(negocioId)).lineas.some(l => l.productoId === productoId && l.estado === 'APROBADA');
+    if (!aprobadoSolo && !(await productosConCompraRapidaAprobada(negocioId)).has(productoId)) {
+      throw new Error('El SKU se crea después de aprobada la compra (o el producto) por el jefe de ventas — spec §7.1 — o con la compra rápida de ese producto aprobada.');
     }
   }
   const productos = await listarProductosCompra(negocioId);

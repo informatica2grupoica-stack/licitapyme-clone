@@ -10,7 +10,10 @@
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
-import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado } from '@/app/lib/compras-aprobaciones';
+import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
+import { motivoNoEmitirPorCotizacion, type CotizacionDeItem } from '@/app/lib/compras-oc-cotizacion-core';
+import { numerosDeCotizacion } from '@/app/lib/compras-vinculos-core';
+import { seleccionDesdeClave } from '@/app/lib/compras-auditor';
 import { marcarHitoReparto, obtenerReparto } from '@/app/lib/compras-reparto';
 import { listarAprobacionesLinea } from '@/app/lib/compras-aprobacion-lineas';
 import { listarProductosCompra, sincronizarTareaOcProveedores } from '@/app/lib/compras';
@@ -56,6 +59,8 @@ export interface ItemOrdenCompra {
   lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>;
   /** Solo sin OC: las líneas repartidas de la cotización no calzan con la cantidad a comprar; así no se puede emitir. */
   avisoCantidad?: string;
+  /** La cotización de donde sale este producto en la compra elegida (para «Por cotización»). null = no se pudo identificar. */
+  cotizacion?: CotizacionDeItem | null;
 }
 export interface ProveedorOrdenCompra {
   proveedorNombre: string; proveedorId: number | null; proveedorRut: string | null;
@@ -158,15 +163,21 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
 
   const productoIds = cubiertos.map(p => p.productoId);
   const codigoLicP = licitacionDeNegocio(negocioId);
-  const [[skuRows], [cotRows], [ocRows], aprob, todasObuma, compuertas] = await Promise.all([
+  const [[skuRows], [cotRows], [precioRows], [ocRows], aprob, todasObuma, compuertas] = await Promise.all([
     pool.query(
       `SELECT producto_id, obuma_producto_id, obuma_codigo_comercial FROM compras_sku
         WHERE negocio_id = ? AND producto_id IN (${productoIds.map(() => '?').join(',')})`,
       [negocioId, ...productoIds],
     ) as any,
     pool.query(
-      `SELECT proveedor_nombre, proveedor_id, proveedor_rut, origen, flete_monto, incluye_flete, moneda, tipo_cambio_usado FROM compras_cotizacion WHERE negocio_id = ?`,
+      `SELECT id, proveedor_nombre, proveedor_id, proveedor_rut, origen, flete_monto, incluye_flete, moneda, tipo_cambio_usado FROM compras_cotizacion WHERE negocio_id = ?`,
       [negocioId],
+    ) as any,
+    // Precio de cada cotización por producto: identifica la cotización cuando la compra elegida no la guardó (escenarios clásicos).
+    pool.query(
+      `SELECT i.cotizacion_id, i.producto_id, i.precio_unitario, c.proveedor_nombre FROM compras_cotizacion_item i JOIN compras_cotizacion c ON c.id = i.cotizacion_id
+        WHERE c.negocio_id = ? AND i.producto_id IN (${productoIds.map(() => '?').join(',')})`,
+      [negocioId, ...productoIds],
     ) as any,
     pool.query(
       `SELECT proveedor_nombre, proveedor_rut, obuma_compra_oc_id, obuma_folio, total_neto, items_json, creado_por_nombre, DATE_FORMAT(fecha_oc, '%Y-%m-%d') AS fecha_oc
@@ -252,6 +263,24 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
   const rapidasAprobadas = new Set(rapidas.filter(c => c.estado === 'APROBADA').map(c => c.productoId));
   const rapidasSinAprobar = new Map(rapidas.filter(c => c.estado !== 'APROBADA').map(c => [c.productoId, c.estado]));
 
+  // De qué cotización sale cada producto: la compra elegida lo dice en su clave («producto:cotización»); si no, la del mismo proveedor y precio.
+  const elegidas = seleccionDesdeClave(detalle?.clave);
+  const numeroDe = numerosDeCotizacion(cotRows as any[]);
+  const cotPorId = new Map<number, any>((cotRows as any[]).map(c => [Number(c.id), c]));
+  const cotizacionDe = (productoId: number, proveedor: string, precio: number): CotizacionDeItem | null => {
+    if (rapidasAprobadas.has(productoId)) return null;
+    const id = elegidas[productoId] ?? (precioRows as any[]).find(r => Number(r.producto_id) === productoId
+      && nombreComparable(r.proveedor_nombre) === nombreComparable(proveedor) && Math.abs(Number(r.precio_unitario) - precio) < 0.01)?.cotizacion_id;
+    const c = id != null ? cotPorId.get(Number(id)) : null;
+    if (!c) return null;
+    const extranjera = !!c.moneda && c.moneda !== 'CLP';
+    return {
+      id: Number(c.id), numero: numeroDe.get(Number(c.id)) ?? 0,
+      moneda: extranjera ? c.moneda : null, tipoCambio: extranjera && Number(c.tipo_cambio_usado) > 0 ? Number(c.tipo_cambio_usado) : null,
+      flete: c.origen === 'directa' && Number(c.flete_monto) > 0 && !Number(c.incluye_flete) ? Number(c.flete_monto) : null,
+    };
+  };
+
   const grupos = new Map<string, ProveedorOrdenCompra>();
   for (const p of cubiertos) {
     const nombre = p.proveedor as string;
@@ -276,6 +305,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       precioUnitario: p.precioUnitario as number, subtotal,
       obumaProductoId: sku?.obumaProductoId ?? null, obumaCodigoComercial: sku?.obumaCodigoComercial ?? null,
       compraRapida: rapidasAprobadas.has(p.productoId),
+      cotizacion: cotizacionDe(p.productoId, nombre, p.precioUnitario as number),
       // Una compra rápida solo entra en la OC cuando el jefe de ventas la aprobó (o ratificó); pendiente o rechazada, no.
       aprobado: rapidasSinAprobar.has(p.productoId) ? false : ((!hayDecisiones && compraAprobada) || estadoPorProducto.get(p.productoId) === 'APROBADA' || rapidasAprobadas.has(p.productoId)),
       estadoLinea: rapidasAprobadas.has(p.productoId) ? 'APROBADA' : rapidasSinAprobar.get(p.productoId) === 'RECHAZADA' ? 'RECHAZADA' : rapidasSinAprobar.has(p.productoId) ? 'SIN_DECIDIR' : hayDecisiones ? ((estadoPorProducto.get(p.productoId) as 'APROBADA' | 'RECHAZADA' | undefined) ?? 'SIN_DECIDIR') : null,
@@ -601,6 +631,8 @@ export async function crearOrdenCompraParaProveedor(
     concepto?: 'inventario' | 'gasto' | 'activo';
     /** OC internacional: moneda de Obuma (ID de pg-monedas) y tipo de cambio (CLP por 1 unidad). Los montos de Licitank (pesos) se convierten. */
     internacional?: boolean; monedaId?: string | null; tipoCambio?: number | null;
+    /** Orden de UNA cotización: puede salir antes de aprobar la compra completa si sus productos están aprobados y el margen proyectado cumple. */
+    porCotizacion?: boolean;
   },
   actorId: number, actorNombre: string | null,
 ): Promise<{ obumaCompraOcId: string; folio: string | null; total: number; monedaCodigo: string; totalMoneda: number; advertencia: string | null }> {
@@ -618,7 +650,7 @@ export async function crearOrdenCompraParaProveedor(
         ? 'Falta aprobar la Compuerta 2 (Aprobación de margen) — control de gasto: no se emite dinero real sin las dos compuertas.'
         : null;
   const rapidasAprobadas = errorCompuertas ? await productosConCompraRapidaAprobada(negocioId) : new Set<number>();
-  if (errorCompuertas && rapidasAprobadas.size === 0) throw new Error(errorCompuertas);
+  if (errorCompuertas && !opciones.porCotizacion && rapidasAprobadas.size === 0) throw new Error(errorCompuertas);
 
   const grupos = await proveedoresParaOrdenCompra(negocioId);
   // Un proveedor puede tener su OC ya emitida y otra tarjeta con lo que le falta: se emite sobre la que está pendiente.
@@ -674,7 +706,15 @@ export async function crearOrdenCompraParaProveedor(
   const { compras: rapidasOC } = await listarComprasRapidas(negocioId).catch(() => ({ compras: [] as CompraRapida[] }));
   if (rapidasOC.some(c => c.estado !== 'APROBADA' && itemsOrden.some(it => it.productoId === c.productoId)))
     throw new Error('Hay compras rápidas que el jefe de ventas todavía no aprueba: desmárcalas de la orden.');
-  if (errorCompuertas && !itemsOrden.every(it => rapidasAprobadas.has(it.productoId))) throw new Error(`${errorCompuertas} Solo las compras rápidas aprobadas por el jefe de ventas se pueden emitir antes: marca solo esos productos.`);
+  if (opciones.porCotizacion) {
+    const compraAprobada = ['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(compra?.estado ?? '');
+    const motivo = motivoNoEmitirPorCotizacion(itemsOrden, {
+      compraAprobada, margenEstado: margen?.estado ?? null, minimo: MARGEN_MINIMO_PCT,
+      margen: errorCompuertas ? await calcularMargenPrevisto(negocioId) : null,
+    });
+    // Con las dos compuertas aprobadas solo queda exigir que la orden sea de una sola cotización.
+    if (motivo) throw new Error(motivo);
+  } else if (errorCompuertas && !itemsOrden.every(it => rapidasAprobadas.has(it.productoId))) throw new Error(`${errorCompuertas} Solo las compras rápidas aprobadas por el jefe de ventas se pueden emitir antes: marca solo esos productos.`);
 
   const licitacionCodigo = await licitacionDeNegocio(negocioId);
   const fecha = ahoraChileSQL().slice(0, 10);
@@ -744,7 +784,7 @@ export async function crearOrdenCompraParaProveedor(
       : cargas.size > 0 && itemsOrden.every(it => cargas.has(it.productoId))
       ? { concepto: 'gasto' }   // probado con la OC 4082: queda «gasto»; la cuenta de cabecera (oc_concepto_gasto) Obuma la ignora por API, queda la del producto
       : { concepto: 'inventario' }),
-    observacion: `Compra para licitación ${licitacionCodigo || negocioId}`,
+    observacion: `Compra para licitación ${licitacionCodigo || negocioId}${opciones.porCotizacion ? itemsOrden.filter(it => it.cotizacion && !it.compraRapida).slice(0, 1).map(it => ` · Cotización ${it.cotizacion!.numero} (#${it.cotizacion!.id})`).join('') : ''}`,
     centroCostoId: centroCosto?.id ?? null,
     centroCostoCodigo: centroCosto ? ((await centrosDeCostoCompleto().catch(() => [])).find(c => c.id === centroCosto.id)?.codigo || null) : null,
     items: lineasOrden.flatMap(it => {

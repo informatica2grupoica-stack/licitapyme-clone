@@ -3,17 +3,28 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-03 — Fecha de postulación en Compras (sin commit ni desplegar)
+Pedido del dueño: que cada licitación en Compras diga cuándo se postuló. Sale de `negocios.postulada_en` (migration-76) en la lista, las tarjetas del calendario/urgentes, la cabecera de la ficha y el Excel. Sin registro (anterior a la migración 76) no se muestra nada; no se inventa. tsc ok; sin ver en pantalla (sin sesión y sin túnel a la BD). La vista Gantt y «por avances» no la muestran.
+
 ## 2026-12-03 — Ofertas más ordenadas: número de cotización, cantidad cotizada y descuento (sin commit ni desplegar)
 Pedido del dueño: ver si tiene descuento y la cantidad sin buscar, siempre en el mismo orden, y enumerar las cotizaciones. En cada oferta de «Compara y elige» va una línea fija «Cantidad cotizada N de M · Descuento …»; «Cotización 3 · #420» (número por orden de subida dentro del negocio; si se borra una, corren) también en «Por proveedor» y en la lista de cotizaciones, que dice el descuento. «Sin descuento general» no informa descuentos por línea (la lectura ya los deja dentro del precio). tsc y 444 pruebas; visto con datos de ejemplo.
 En la 3489-29 ninguna de las 26 cotizaciones tiene descuento general guardado.
 **3-dic: el dueño pidió borrar y que él las carga.** Borradas las 26 del negocio 751 desde Chrome (0 quedan; cada una con copia «Deshacer», `auditor_evento` 4484-4509; respaldo fresco en `scripts/scratch/respaldo-751-2026-12-03-antes-de-borrar/`). Tras borrar, 56 productos siguen con estado «Cotizando» sin cotizaciones (el borrado solo devuelve el estado en compras directas). El sitio respondió muy lento 1-2 min después y se recuperó (causa no confirmada). **Pendiente:** el dueño sube los archivos; medir y comparar; reponer el agregado a mano de la tijera Mayo ($173,57).
+
+## 2026-12-03 — Aprobación y OC «Por cotización» (opción además de «Por proveedor»; sin commit ni desplegar)
+Pedido y OK del dueño («hagámoslo así»). Selector «Agrupar» en «Aprobación y SKU» y en «Órdenes»; «Por proveedor» sigue por defecto (regla del 2-dic) y no cambia.
+- **Regla:** el encargado manda una cotización a aprobar; el jefe de ventas aprueba o rechaza sus productos mirando el margen proyectado de TODO el proyecto (lo elegido a precio de cotización, el resto a costeo). Con eso + SKU sale la OC de esa cotización sin esperar la compra completa. Si el margen proyectado queda bajo 20 %, no se puede calcular o está rechazado, hay que aprobar la compuerta de margen aparte (con motivo). El servidor lo exige (`compras-oc-cotizacion-core.ts`, `porCotizacion`).
+- **Cambio que vale en los dos modos:** un producto aprobado uno a uno ya puede crear su SKU (antes: solo compra aprobada o compra rápida).
+- Una OC por cotización, con su flete y moneda, y «Cotización N (#id)» en la observación de Obuma; sin «Agregar a la OC» de otra. Compras rápidas siguen por tienda. Sin migración: la cotización sale de la `clave` de la compra elegida (o proveedor + precio). El envío queda en `historial_eventos` (COMPRAS_COTIZACION_ENVIADA).
+- Editar o borrar una cotización sigue borrando TODAS las aprobaciones por producto (regla anterior).
+- tsc y 452 pruebas; visto con datos inventados a 1366 y 800, claro. **Sin probar** con datos reales, ni emitir (Obuma real), ni oscuro. La 3489-29 aún no puede emitir: falta vincular su proyecto de Obuma, elegir la compra, aprobar y crear SKU.
 
 ## 2026-12-03 — Revisión de cotizaciones cargadas («Por revisar»)
 Pedido del dueño: al cargar (son hasta decenas de archivos) avisar y corregir en el momento, sin borrar y volver a subir.
 - `compras-revision-cotizacion-core.ts` (puro, sobre lo ya guardado) + `RevisionCotizaciones.tsx`, sobre la lista y en «Cargar varias cotizaciones» al terminar la IA.
 - Avisos: no es cotización (sin productos y sin la palabra cotización/presupuesto/proforma) y repetida → «Eliminar» (con confirmación, nunca solo); línea base sumada dos veces → «Corregir» (base 0, mismos adicionales); total leído menor que un precio y producto sin precio → «Revisar productos»; precio extremo (≥90 % más barato o ≥500 % más caro que lo costeado; con el umbral de la auditoría eran 38 avisos en 25 cotizaciones).
 - Lectura nueva: `baseDeCotizacionPorUnidad` ya reconoce la línea base repartida entre los adicionales (caso #560).
-- Sobre el respaldo de 3489-29 (25 cotizaciones): 18 avisos (`scripts/scratch/_revisar751.mts`). Visto con datos de muestra a 1366 y 800, claro; sin ver en licitank.cl ni en oscuro. Falta commit y despliegue; no se corrigió ningún dato.
+- Sobre el respaldo de 3489-29 (25 cotizaciones): 18 avisos (`scripts/scratch/_revisar751.mts`). Visto con datos de muestra a 1366 y 800, claro; sin ver en licitank.cl ni en oscuro. Commit y despliegue hechos 2026-12-03; visto en licitank.cl (negocio 751): 18 avisos, igual que el respaldo. Con OK del dueño se pulsó «Corregir» en #560 (taponamiento nasal: $537.746 → $306.405 por set; quedan 17). Por confirmar: el documento trae 1 pieza de cada una y se piden 3 sets (si cotiza un solo set, serían $919.215). Repuesto también el agregado a mano de la tijera Mayo en #547 (set curación $1.849 + $173,57 = $2.022,57, igual que antes de borrar).
 - Pendiente: el pareo en sí no cambió (espéculo→cánula solo se avisa). Carga masiva: máximo 30 archivos por tanda.
 
 ## 2026-12-03 — 3489-29: revisión tras volver a subir las cotizaciones (solo lectura, nada corregido)

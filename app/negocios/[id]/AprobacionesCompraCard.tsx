@@ -235,6 +235,9 @@ function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar
   );
 }
 
+import { AprobacionPorCotizacion } from './AprobacionPorCotizacion';
+import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
+
 export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' }: { negocioId: number; puedeOperar: boolean; parte?: 'todo' | 'aprobaciones' | 'sku' }) {
   const toast = useToast();
   const { recargar: recargarCompartido } = useCompras();
@@ -249,6 +252,9 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
   const [skus, setSkus] = useState<Sku[]>([]);
   // Productos con compra rápida aprobada por el jefe de ventas: pueden crear SKU aunque la compra completa no esté aprobada.
   const [rapidasOk, setRapidasOk] = useState<number[]>([]);
+  // Productos aprobados uno a uno (o por cotización): también pueden crear su SKU antes de aprobar la compra completa.
+  const [lineasOk, setLineasOk] = useState<number[]>([]);
+  const [agrupar, setAgrupar] = useAgrupar(negocioId);
   const [productos, setProductos] = useState<Producto[]>([]);
   const [loading, setLoading] = useState(true);
   // Si no se pudieron leer las aprobaciones NO se pintan las compuertas (con valores por defecto parecerían «sin proponer» y el botón re-propondría y borraría lo aprobado).
@@ -317,9 +323,10 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
     try {
       // allSettled: si falla UNA lectura (SKU, productos) las compuertas igual se pintan con lo que sí llegó. Antes un solo fallo dejaba
       // las compuertas en blanco («0 de 2 · Enviar al jefe de ventas») aunque en la BD ya estuvieran aprobadas.
-      const [rA, rS, rP, rR] = await Promise.allSettled([
+      const [rA, rS, rP, rR, rL] = await Promise.allSettled([
         fetchJsonReintento<any>(`/api/compras/${negocioId}/aprobaciones`), fetchJsonReintento<any>(`/api/compras/${negocioId}/sku`), fetchJsonReintento<any>(`/api/compras/${negocioId}/productos`),
         fetchJsonReintento<any>(`/api/compras/${negocioId}/compra-rapida`),
+        fetchJsonReintento<any>(`/api/compras/${negocioId}/aprobaciones/linea`),
       ]);
       if (miCarga !== cargaActual.current) return;
       const dA = rA.status === 'fulfilled' ? rA.value : null;
@@ -332,6 +339,7 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       }
       if (rS.status === 'fulfilled' && rS.value.success) setSkus(rS.value.skus || []);
       if (rR.status === 'fulfilled' && rR.value.success) setRapidasOk((rR.value.compras || []).filter((c: any) => c.estado === 'APROBADA').map((c: any) => c.productoId));
+      if (rL.status === 'fulfilled' && rL.value.success) setLineasOk((rL.value.lineas || []).filter((l: any) => l.estado === 'APROBADA').map((l: any) => l.productoId));
       if (rP.status === 'fulfilled' && rP.value.success) setProductos((rP.value.productos || []).filter((p: any) => !['RENUNCIADO', 'NO_ADJUDICADA'].includes(p.subestado)));
       if (rA.status === 'rejected') toast.error('No se pudieron cargar las aprobaciones', String((rA.reason as Error)?.message || rA.reason));
     } finally {
@@ -613,8 +621,9 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
   }
 
   const compraAprobada = compra && ['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(compra.estado);
-  // Sin la compra completa aprobada, solo los productos con compra rápida aprobada pueden crear SKU.
-  const productosSku = compraAprobada ? productos : productos.filter(p => rapidasOk.includes(p.id));
+  // Sin la compra completa aprobada, solo los productos ya aprobados (uno a uno o con compra rápida) pueden crear SKU.
+  const productosSku = compraAprobada ? productos : productos.filter(p => rapidasOk.includes(p.id) || lineasOk.includes(p.id));
+  const haySku = !!compraAprobada || productosSku.length > 0;
   // §10.5: la propuesta queda como un snapshot congelado — si después se elige otro escenario, ese
   // snapshot no se actualiza solo (invalidarAprobacionesCompras solo cambia el estado). Se compara
   // contra el escenario elegido EN VIVO para avisar en vez de dejar el número viejo sin marcar.
@@ -625,10 +634,17 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
   return (
     <div className="space-y-3">
       {parte !== 'sku' && (<>
+      <SelectorAgrupar id="aprobacion" valor={agrupar} onCambio={setAgrupar} />
+      {agrupar === 'cotizacion' ? (
+        <AprobacionPorCotizacion negocioId={negocioId} puedeOperar={puedeOperar} onCambio={cargar}
+          refresco={`${compra?.estado}|${margen?.estado}|${margen?.propuestoAt}|${skus.length}`}
+          onCrearSku={(id) => { setColaSku(null); setFormSkuProducto(id); setFormSku(formSkuVacio); cargarSubcategorias(); }} />
+      ) : (<>
       <TablaAprobacionCompra negocioId={negocioId} refresco={`${compra?.estado}|${compra?.propuestoAt}|${margen?.estado}|${margen?.propuestoAt}`}
         esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar} compraEstado={compra?.estado ?? null} onAprobarCompra={() => resolver('COMPRA', 'APROBAR', null)}
         onRapidaCambio={cargar} />
-      {(() => {
+      </>)}
+      {agrupar === 'proveedor' && (() => {
         const ok = (a: typeof compra) => !!a && ['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(a.estado);
         const n = Number(ok(compra)) + Number(ok(margen));
         return (
@@ -638,8 +654,8 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
           </div>
         );
       })()}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-        <BloqueCompuerta
+      <div className={`grid grid-cols-1 gap-2.5 ${agrupar === 'proveedor' ? 'sm:grid-cols-2' : ''}`}>
+        {agrupar === 'proveedor' && <BloqueCompuerta
           tipo="COMPRA" titulo="1 · Aprobar la compra (a quién y cuánto se compra)" elegido={{ por: escenarioElegidoActual?.elegidoPorNombre ?? null, at: escenarioElegidoActual?.elegidoAt ?? null }} aprobacion={compra} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
           onProponer={(motivo) => proponer('COMPRA', motivo)} onRetirar={() => resolver('COMPRA', 'RETIRAR', null, 'Propuesta retirada')} onResolver={(d, c) => resolver('COMPRA', d, c)} puedeDeshacer={puedeDeshacer} onDeshacer={(c) => resolver('COMPRA', 'DESHACER', c)}
           requiereMotivo={!!presupuestoActual?.excede || validacionesPendientes.length > 0}
@@ -672,9 +688,9 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
               </div>
             )}
           </>}
-        />
+        />}
         <BloqueCompuerta
-          tipo="MARGEN" titulo="2 · Aprobar el margen (la ganancia del proyecto)" aprobacion={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
+          tipo="MARGEN" titulo={agrupar === 'proveedor' ? '2 · Aprobar el margen (la ganancia del proyecto)' : 'Aprobar el margen aparte (solo si el proyectado no llega al mínimo)'} aprobacion={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
           onProponer={(motivo) => proponer('MARGEN', motivo)} onRetirar={() => resolver('MARGEN', 'RETIRAR', null, 'Propuesta retirada')} onResolver={(d, c) => resolver('MARGEN', d, c)} puedeDeshacer={puedeDeshacer} onDeshacer={(c) => resolver('MARGEN', 'DESHACER', c)}
           requiereMotivo={margenActual?.margenPct != null && margenActual.margenPct < 20} motivoLabel="¿Por qué se aprueba con margen bajo el 20%?"
           detalleAprobar={<DetalleCompuerta negocioId={negocioId} tipo="MARGEN" refresco={`${margen?.estado}|${margen?.propuestoAt}`} />}
@@ -692,18 +708,18 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
           ) : <span>Sin datos suficientes para calcular margen todavía.</span>}
         />
       </div>
-      {compra && <CargarCompraAlCosteo negocioId={negocioId} costoTotal={escenarioElegidoActual?.costoTotal ?? null} refresco={`${compra.estado}|${compra.propuestoAt}`} puedeOperar={puedeOperar} onCargado={cargar} />}
-      {!compra && !margen && (
+      {agrupar === 'proveedor' && compra && <CargarCompraAlCosteo negocioId={negocioId} costoTotal={escenarioElegidoActual?.costoTotal ?? null} refresco={`${compra.estado}|${compra.propuestoAt}`} puedeOperar={puedeOperar} onCargado={cargar} />}
+      {agrupar === 'proveedor' && !compra && !margen && (
         <p className="text-[10.5px] text-zinc-400 px-0.5">
           El control de gasto compara automáticamente lo costeado al ofertar y el margen mínimo (20%) contra lo que de verdad se va a comprar — la orden de compra en Obuma no se habilita hasta que ambos hitos queden aprobados.
         </p>
       )}
 
       </>)}
-      {parte === 'sku' && !compraAprobada && rapidasOk.length === 0 && (
+      {parte === 'sku' && !haySku && (
         <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">El SKU se crea cuando la jefatura aprueba la compra (paso «Aprobación y SKU»). Todavía no está aprobada.</p>
       )}
-      {parte !== 'aprobaciones' && (compraAprobada || rapidasOk.length > 0) && (
+      {parte !== 'aprobaciones' && haySku && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-linea dark:border-slate-800 shadow-tarjeta overflow-hidden">
           {(() => {
             const hechos = skus.filter(s => productosSku.some(p => p.id === s.productoId)).length;
@@ -715,7 +731,7 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                 <span className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 flex-shrink-0"><Tag size={18} /></span>
                 <div className="flex-1 min-w-[220px]">
                   <p className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-100">Crear el SKU de cada producto</p>
-                  <p className="text-xs text-tinta-3 mt-0.5">{compraAprobada ? 'La compra ya está aprobada. Crea el SKU de un producto desde su fila, o todos seguidos.' : 'La compra completa aún no está aprobada: acá solo están los productos con compra rápida aprobada por el jefe de ventas.'}</p>
+                  <p className="text-xs text-tinta-3 mt-0.5">{compraAprobada ? 'La compra ya está aprobada. Crea el SKU de un producto desde su fila, o todos seguidos.' : 'La compra completa aún no está aprobada: acá solo están los productos que el jefe de ventas ya aprobó (uno a uno, por cotización o con compra rápida).'}</p>
                 </div>
                 <div className="w-44" aria-label={`${hechos} de ${total} SKU creados`}>
                   <p className="text-xs text-tinta-3"><b className="text-[15px] font-semibold tabular-nums text-tinta dark:text-slate-100">{hechos}</b> de {total} creados</p>

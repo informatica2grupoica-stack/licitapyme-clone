@@ -1014,6 +1014,8 @@ export interface OrdenCompraCliente {
 export interface AsignacionCompras {
   negocioId: number; licitacionCodigo: string;
   ganadoAt: string; vencimientoAsignacionAt: string; urgente: boolean;
+  /** Cuándo se postuló en Negocios (negocios.postulada_en, migration-76). null = sin registro. */
+  postuladaAt: string | null;
   asignadoA: number | null; asignadoNombre: string | null; asignadoAt: string | null; asignadoPor: number | null;
   /** Otros encargados del negocio (migration-142): mismo acceso operativo que el principal. Vacío si la tabla aún no existe. */
   coencargados: Array<{ id: number; nombre: string | null }>;
@@ -1078,7 +1080,8 @@ export async function obtenerAsignacion(negocioId: number): Promise<AsignacionCo
             DATE_FORMAT(ca.oc_emitida_at, '%Y-%m-%d') AS oc_emitida_at,
             DATE_FORMAT(ca.oc_aceptada_at, '%Y-%m-%d') AS oc_aceptada_at,
             DATE_FORMAT(ca.oc_actualizada_at, '%Y-%m-%d %H:%i:%s') AS oc_actualizada_at,
-            u.nombre AS asignado_nombre
+            u.nombre AS asignado_nombre,
+            (SELECT DATE_FORMAT(n.postulada_en, '%Y-%m-%d %H:%i:%s') FROM negocios n WHERE n.id = ca.negocio_id) AS postulada_en
        FROM compras_asignacion ca LEFT JOIN usuarios u ON u.id = ca.asignado_a
       WHERE ca.negocio_id = ? LIMIT 1`,
     [negocioId],
@@ -1152,6 +1155,7 @@ export async function obtenerAsignacion(negocioId: number): Promise<AsignacionCo
     precompra,
     negocioId: r.negocio_id, licitacionCodigo: r.licitacion_codigo,
     ganadoAt: r.ganado_at, vencimientoAsignacionAt: r.vencimiento_asignacion_at, urgente: !!r.urgente,
+    postuladaAt: r.postulada_en ?? null,
     asignadoA: r.asignado_a, asignadoNombre: r.asignado_nombre, asignadoAt: r.asignado_at, asignadoPor: r.asignado_por,
     coencargados,
     resumen,
@@ -1214,6 +1218,8 @@ export interface ComprasFila {
   // usuario, 15-sep-2026: en el calendario de Compras quiere ver también a ese "asistente", no solo
   // al encargado de Compras que la ejecuta después de ganada (que puede ser otra persona).
   postuladoPorNombre: string | null;
+  // Cuándo se postuló (negocios.postulada_en). null = sin registro.
+  postuladaAt: string | null;
   // Días para aceptar la OC según ESTAS bases (§5.2) — parseado del texto libre del resumen
   // ejecutivo (`resumen.plazoAceptacionOC`, ej. "2 días — según las bases..."). null si el informe
   // nunca lo identificó; la carta Gantt usa entonces el tope legal (5 días corridos) como estimado.
@@ -1252,7 +1258,7 @@ export async function listarAsignacionesCompras(): Promise<ComprasFila[]> {
             n.licitacion_nombre, COALESCE(NULLIF(n.licitacion_organismo, ''), lc.organismo,
               (SELECT o.comprador_organismo FROM ordenes_compra o WHERE o.licitacion_codigo = n.licitacion_codigo AND o.comprador_organismo <> '' LIMIT 1)) AS licitacion_organismo,
             COALESCE(NULLIF(n.licitacion_region, ''), lc.region) AS licitacion_region, u.nombre AS asignado_nombre,
-            up.nombre AS postulado_por_nombre, n.empresa_id AS empresa_id, em.razon_social AS empresa_nombre,
+            up.nombre AS postulado_por_nombre, DATE_FORMAT(n.postulada_en, '%Y-%m-%d %H:%i:%s') AS postulada_en, n.empresa_id AS empresa_id, em.razon_social AS empresa_nombre,
             (SELECT COUNT(*) FROM compras_tarea t WHERE t.negocio_id = ca.negocio_id AND ${sinTareasRetiradas('t.catalogo_clave')}) AS tareas_total,
             (SELECT COUNT(*) FROM compras_factura_venta fv WHERE fv.negocio_id = ca.negocio_id) AS facturas_venta,
             (SELECT COUNT(*) FROM compras_tarea t WHERE t.negocio_id = ca.negocio_id AND t.estado = 'HECHA' AND ${sinTareasRetiradas('t.catalogo_clave')}) AS tareas_hechas,
@@ -1354,6 +1360,7 @@ export async function listarAsignacionesCompras(): Promise<ComprasFila[]> {
       plazoEntregaDias,
       fielCumplimiento,
       postuladoPorNombre: r.postulado_por_nombre ?? null,
+      postuladaAt: r.postulada_en ?? null,
       plazoAceptacionOCDias,
       hitoInicioPlazo,
       tareasGantt: tareasPorNegocio.get(r.negocio_id) || [],
