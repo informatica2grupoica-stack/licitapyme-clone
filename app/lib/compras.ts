@@ -2893,6 +2893,8 @@ export async function aplicarAdjudicacionPorLinea(negocioId: number): Promise<Re
   const precioActa: Record<number, number> = {};
   for (const p of productos) {
     if (p.productoPadreId != null || p.esServicio || p.correlativo == null) continue;
+    // Varios productos en la misma línea (acta global): el monto del acta es del conjunto, no el precio de cada uno (727202-72-LP26).
+    if (productos.some(o => o.id !== p.id && o.productoPadreId == null && !o.esServicio && o.correlativo === p.correlativo)) continue;
     const l = lineasCosteo.find(x => Number(x.correlativo) === Number(p.correlativo));
     if (l?.esNuestra && Number(l.montoUnitario) > 0 && Number(l.cantidad) === Number(p.cantidad)) precioActa[p.id] = Number(l.montoUnitario);
   }
