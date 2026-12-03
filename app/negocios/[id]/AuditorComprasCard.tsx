@@ -19,6 +19,7 @@ import { SetsPorArmar } from './SetsPorArmar';
 import { MatrizPrecios, cotizacionesReemplazadas, ESTILO_VEREDICTO, ETIQUETA_ALERTA, type SeleccionCelda } from './MatrizPrecios';
 import { compararPrecioConCosteo, vaIncluidoEnOtro } from '@/app/lib/compras-precio-vs-costeo';
 import { CotizacionesMasivas } from './CotizacionesMasivas';
+import { RevisionCotizaciones } from './RevisionCotizaciones';
 import { ProveedorFichaModal, type ProveedorRef } from './ProveedorFichaModal';
 import { CompraDirectaPanel,type InicialDirecta } from './CompraDirectaPanel';
 import { ListaCotizaciones, agregarLineaComoAdicional } from './ListaCotizaciones';
@@ -1260,6 +1261,9 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
         )}
         {puedeOperar && cotizaciones.length > 0 && <PorDecidirPareo negocioId={negocioId} onCambio={async () => { await cargar(); recargarCompartido(); }} />}
         {puedeOperar && cotizaciones.length > 0 && <EquivalenciasPareo negocioId={negocioId} />}
+        {puedeOperar && <div className="px-4 py-2 empty:hidden"><RevisionCotizaciones negocioId={negocioId} cotizaciones={cotizaciones} productos={productos}
+          onCambio={async () => { await cargar(); recargarCompartido(); }}
+          onAsignar={(id) => { const c = cotizaciones.find(x => x.id === id); if (c) { abrirAsignacion(c); setTimeout(() => document.getElementById(`cotizacion-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150); } }} /></div>}
         <ListaCotizaciones negocioId={negocioId} onCambio={async () => { await cargar(); recargarCompartido(); }} cotizaciones={cotizaciones} productos={productos} origenLabel={ORIGEN_LABEL} puedeOperar={puedeOperar} homologandoId={homologando}
           avisosPorCotizacion={Object.fromEntries(cotizaciones.map(c => [c.id, auditorias.filter(a => a.cotizacionId === c.id).reduce((n, a) => n + a.revisiones.filter(r => r.resultado === 'NO_CUMPLE' && r.criterio !== 'Precio vs. lo costeado').length, 0)]))}
           onAsignar={(id) => { const c = cotizaciones.find(x => x.id === id); if (c) { abrirAsignacion(c); setTimeout(() => document.getElementById(`cotizacion-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150); } }}

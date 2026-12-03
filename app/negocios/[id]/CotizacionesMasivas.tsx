@@ -10,11 +10,14 @@
 // puede identificar el proveedor NO se registra (se avisa), en vez de guardar una cotización a ciegas.
 import { useState, useRef, useCallback } from 'react';
 import { useToast } from '@/app/components/ui/toast';
+import { RevisionCotizaciones } from './RevisionCotizaciones';
+import type { CotizacionARevisar } from '@/app/lib/compras-revision-cotizacion-core';
 import { IconLoader2 as Loader2, IconUpload as Upload, IconCircleCheck as CheckCircle2, IconAlertTriangle as AlertTriangle, IconClock as Clock } from '@tabler/icons-react';
 
 interface ProductoLite { id: number; descripcion: string }
 interface ItemCot { productoId: number; precioUnitario: number | null; cumple: string }
-interface CotServidor { id: number; proveedorNombre: string; precioUnitarioClp: number | null; homologadaAt: string | null; items: ItemCot[]; notas?: string | null }
+type ItemServidor = CotizacionARevisar['items'][number] & ItemCot;
+type CotServidor = Omit<CotizacionARevisar, 'items'> & { precioUnitarioClp: number | null; homologadaAt: string | null; items: ItemServidor[]; notas?: string | null };
 
 type Estado = 'espera' | 'leyendo' | 'registrada' | 'sin_proveedor' | 'error';
 interface Fila { key: string; file: File; estado: Estado; mensaje?: string; cotizacionId?: number }
@@ -137,6 +140,12 @@ export function CotizacionesMasivas({ negocioId, productos, onTerminado }: {
     void procesar(aceptados);
   };
 
+  const recargar = async () => {
+    const d = await fetch(`/api/compras/${negocioId}/cotizaciones`).then(r => r.json()).catch(() => ({}));
+    if (d.success) setCotizaciones(new Map<number, CotServidor>((d.cotizaciones as CotServidor[]).map(c => [c.id, c])));
+    await onTerminado();
+  };
+
   const nombreProducto = (id: number) => productos.find(p => p.id === id)?.descripcion || `#${id}`;
   const registradas = filas.filter(f => f.estado === 'registrada').length;
 
@@ -162,6 +171,9 @@ export function CotizacionesMasivas({ negocioId, productos, onTerminado }: {
             {procesando ? <span className="inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" /> Leyendo y registrando… {registradas} de {filas.length}</span>
               : <>{registradas} de {filas.length} registrada(s){esperandoIA && <span className="inline-flex items-center gap-1 text-teal-600"> · <Loader2 size={11} className="animate-spin" /> la IA está asignando productos…</span>}</>}
           </p>
+          {/* Lo que hay que revisar de ESTA tanda, apenas la IA termina de asignar. */}
+          {!procesando && !esperandoIA && <RevisionCotizaciones negocioId={negocioId} cotizaciones={[...cotizaciones.values()]} productos={productos}
+            soloIds={filas.flatMap(f => f.cotizacionId != null ? [f.cotizacionId] : [])} onCambio={recargar} />}
           {filas.map(f => {
             const cot = f.cotizacionId != null ? cotizaciones.get(f.cotizacionId) : undefined;
             return (

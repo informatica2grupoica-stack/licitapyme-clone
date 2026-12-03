@@ -44,9 +44,20 @@ export function cotizacionEsPorUnidad(raw: unknown, cantidadProducto: number | n
 /** En una cotización de un KIT el precio de cabecera es el de UNA pieza (la primera: 9.900 del alicate) y esa pieza ya está entre los
  *  componentes: no puede contar dos veces. El kit queda con base $0 y TODAS sus piezas como componentes (así se lee «qué trae el set»,
  *  sin una pieza disfrazada de «producto solo»; 3789-30-LE26, pedido del dueño 16-nov-2026). Sin pieza de igual precio, no cambia nada. */
-export function baseDeCotizacionPorUnidad(adicionales: AdicionalEntrada[], precioBase: number | null): { base: number | null; adicionales: AdicionalEntrada[] } {
+export function baseDeCotizacionPorUnidad(adicionales: AdicionalEntrada[], precioBase: number | null, preciosDeLineas: number[] = []): { base: number | null; adicionales: AdicionalEntrada[] } {
   if (precioBase == null) return { base: precioBase, adicionales };
-  return adicionales.some(a => Math.abs(a.precioUnitario - precioBase) <= 1) ? { base: 0, adicionales } : { base: precioBase, adicionales };
+  return adicionales.some(a => Math.abs(a.precioUnitario - precioBase) <= 1) || baseRepartidaTambien(adicionales, precioBase, preciosDeLineas)
+    ? { base: 0, adicionales } : { base: precioBase, adicionales };
+}
+
+/** La línea del precio base está ADEMÁS entre los adicionales, repartida («1 × $231.341 repartido en 3 u»): su precio por unidad ya no
+ *  es el de la línea y la comparación simple no la veía (3489-29-LP26 #560: Killian cobrado dos veces, $537.746 en vez de $306.405).
+ *  Si el documento tiene más líneas con ese precio que las repartidas, la del precio base es otra pieza y no se toca. */
+export function baseRepartidaTambien(adicionales: Array<{ concepto: string }>, precioBase: number, preciosDeLineas: number[]): boolean {
+  if (!(precioBase > 0)) return false;
+  const igual = (n: number) => Math.abs(n - precioBase) <= 1;
+  const repartidas = adicionales.filter(a => { const m = /× \$([\d.]+) repartido en/.exec(a.concepto); return m != null && igual(numeroEsCl(m[1])); }).length;
+  return repartidas > 0 && preciosDeLineas.filter(igual).length <= repartidas;
 }
 
 /** Limpia lo que devolvió la IA y lo deja como adicionales por unidad del producto, con el precio en NETO.

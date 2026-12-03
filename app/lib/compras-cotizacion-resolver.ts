@@ -281,7 +281,7 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     // propia en el documento, el precio de cabecera es el de la primera pieza y esa pieza además venía como adicional (salía $113.765 = $5.181
     // de «producto solo» + los 15 componentes). Esa pieza pasa a ser la base con su cantidad por set; si ninguna coincide, no cambia nada.
     if (!esIncluido && (cotizacionEsPorUnidad(adicCorregidos, cantProducto) || (adic.length > 0 && !lineaDelProducto(producto.descripcion, lineasDelDoc)))) {
-      const k = baseDeCotizacionPorUnidad(adic, precioClp);
+      const k = baseDeCotizacionPorUnidad(adic, precioClp, lineasDelDoc.flatMap(l => l.precioUnitario != null ? [aNetoClp(l.precioUnitario)] : []));
       adic = k.adicionales; precioClp = k.base;
     }
     // El equipo ya pasó esta cotización a NETO (botón «con IVA») aunque las notas no lo digan: si el precio que tenía es justo el nuevo ÷ 1,19, se respeta.
