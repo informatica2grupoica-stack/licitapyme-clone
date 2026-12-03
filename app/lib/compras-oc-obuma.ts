@@ -50,6 +50,8 @@ export interface ItemOrdenCompra {
   foliosOc?: string[];
   /** Precio neto unitario y subtotal de la línea tal como están en la OC de Obuma (solo en tarjetas con OC). Manda sobre la cotización: lo que vale es la OC. */
   precioOc?: number; subtotalOc?: number;
+  /** Solo sin OC: las líneas con que saldrá en la orden cuando parte de las unidades tiene otro precio (talla 45). */
+  lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>;
 }
 export interface ProveedorOrdenCompra {
   proveedorNombre: string; proveedorId: number | null; proveedorRut: string | null;
@@ -410,6 +412,12 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     }));
   }
 
+  // La pantalla de «Crear OC» muestra las mismas líneas que se van a emitir (la OC las vuelve a calcular al emitir).
+  for (const g of lista) {
+    if (g.yaCreada) continue;
+    const partidas = await partirEnTramos(negocioId, g.items).catch(() => g.items);
+    g.items = g.items.map(it => { const l = partidas.filter(x => x.productoId === it.productoId); return l.length > 1 ? { ...it, lineasReales: l.map(({ descripcion, cantidad, precioUnitario, subtotal }) => ({ descripcion, cantidad, precioUnitario, subtotal })) } : it; });
+  }
   return lista;
 }
 
@@ -822,7 +830,7 @@ export async function crearOrdenCompraParaProveedor(
 
 /** Los productos cotizados con parte de las unidades a otro precio (talla 45 de 1191688-50-LE26) salen en la OC en sus líneas reales.
  *  La cotización se reconoce por el precio por unidad aprobado; si ninguna calza exacto, el producto va en una sola línea. */
-async function partirEnTramos<T extends { productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>(negocioId: number, items: T[]): Promise<T[]> {
+async function partirEnTramos<T extends { lineasReales?: unknown; productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>(negocioId: number, items: T[]): Promise<T[]> {
   if (!items.length) return items;
   const [rows] = await pool.query(
     `SELECT i.cotizacion_id, i.producto_id, i.precio_base, i.precio_unitario FROM compras_cotizacion_item i JOIN compras_cotizacion c ON c.id = i.cotizacion_id
@@ -833,7 +841,7 @@ async function partirEnTramos<T extends { productoId: number; descripcion: strin
     for (const r of rows as any[]) {
       if (Number(r.producto_id) !== it.productoId || Math.abs(Number(r.precio_unitario) - it.precioUnitario) >= 0.01) continue;
       const lineas = lineasPorTramo(it, r.precio_base != null ? Number(r.precio_base) : null, adicionales.get(`${r.cotizacion_id}:${it.productoId}`) ?? []);
-      if (lineas) return lineas.map(l => ({ ...it, descripcion: l.tramo ? `${it.descripcion} - ${l.tramo}` : it.descripcion, cantidad: l.cantidad, precioUnitario: l.precioUnitario, subtotal: Math.round(l.cantidad * l.precioUnitario) }));
+      if (lineas) return lineas.map(l => ({ ...it, lineasReales: undefined, descripcion: l.tramo ? `${it.descripcion} - ${l.tramo}` : it.descripcion, cantidad: l.cantidad, precioUnitario: l.precioUnitario, subtotal: Math.round(l.cantidad * l.precioUnitario) }));
     }
     return [it];
   });
