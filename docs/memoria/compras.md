@@ -3,9 +3,17 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-04 — Fichas y cotizaciones vuelven a Kimi primero, GLM-5.2 de respaldo (sin commit ni desplegar)
+## 2026-12-04 — Subcategoría de Obuma al crear SKU: análisis de factibilidad (sin código)
+**Pregunta del dueño:** identificar cada ítem y darle subcategoría (categoría siempre «Mercado Publico»; flete = SKU 101).
+**Hoy:** el formulario del SKU ya pide categoría y subcategoría a mano (paso 4) y arma el código `60`+subcategoría+correlativo; no hay sugerencia. Todo SKU creado desde LICITANK sale como producto (`producto_tipo` 0), también un flete.
+**Obuma en vivo (solo lectura, ~4 llamadas):** 30 subcategorías en Mercado Publico (13255); 1.427 productos, 893 en FERRETERIA (hay televisores, sillas, camillas), 111 sin subcategoría válida. SKU 101 «TRANSPORTE» (tipo servicio, sub SERVICIOS 26438); también 102 flete internacional, 103 asesorías, 612643810 FLETE.
+**Medido sin IA (parecido de nombres contra el catálogo, dejando uno fuera):** 70 % de coincidencia (poner siempre FERRETERIA da 68 %); con voto claro (48 % de los casos) 90 %; fuera de FERRETERIA solo 157/423. El historial no sirve solo como verdad.
+**Propuesta, esperando decisión:** (1) flete reutiliza el 101 y no crea producto; (2) sugerir subcategoría dentro de la llamada de IA que ya lee la cotización (`extraerCamposSku`), con una definición corta por subcategoría, y la persona confirma; (3) aparte, ordenar el catálogo (con OK). Para otras empresas: categoría, prefijo y SKU de flete deben ser configuración por cliente.
+
+## 2026-12-04 — Fichas y cotizaciones vuelven a Kimi primero, GLM-5.2 de respaldo (commit `cbb12ed9`, desplegado el 4-dic)
 **Decisión del dueño** (hay saldo: US$128,64 el 4-dic): reemplaza «GLM-5.2 primero» del 25-nov. Constante `KIMI_CON_RESPALDO_GLM` (`gemini.ts`; se quitó `respaldoKimi`): lectura de cotizaciones, homologación, pareo global, clasificar características, comparar fichas (`MOTOR_FICHAS`, Compras y Comercial) y producto de referencia. Cotizaciones (lectura, homologación, pareo) con razonamiento `low`; fichas y referencia con el de siempre (`high`). Topes 180 s + 100 s de respaldo (pareo 420 + 180). No se tocó: «Comparar» de Compras (ya era Kimi → GLM-5.2 → DeepSeek), Auditor, `auditor-compras.ts`, entrega-lectura, aprobaciones, anexos ni viabilidad.
 **Verificado:** tsc; 2307 pruebas; llamada real con datos inventados (kimi-k3 local: ficha 10 s, veredictos correctos; cotización corta 4 s). No probado con cotizaciones ni fichas reales, pantallas ni VPS.
+**VPS (4-dic):** corría `kimi-k2.6` (su `.env` solo traía `KIMI_TEXT_MODEL=kimi-k3`, que ya no se lee). Con OK del dueño se agregó `KIMI_MODELO=kimi-k3` y se recreó solo la app (sin análisis en curso); copia previa en `~/env-licitapyme.bak-20261204`. Verificado: app sana, licitank.cl 200, llamada mínima a K3 desde el contenedor (2,8 s); misma cuenta Kimi, saldo US$128,54. Afecta también al Auditor y a «Comparar».
 **Pendiente:** el modelo lo fija `KIMI_MODELO` (en local `kimi-k3`; el 1-dic no estaba en el VPS, que quedaría en K2.6, y poner la variable cambia también el Auditor); medir tiempos y calidad en cotizaciones reales.
 
 ## 2026-12-04 — Pagos de OC desde el correo: reenvío por filtro de Gmail probado (sin código)
