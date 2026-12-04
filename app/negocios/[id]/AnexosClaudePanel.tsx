@@ -9,10 +9,11 @@ import { useConfirm } from '@/app/components/ui/confirm';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { LogoClaude } from './LogoClaude';
 import { MemoriaClaude, type NotaClaude } from './MemoriaClaude';
+import { GuiaClaude, type EmpresaClaude } from './GuiaClaude';
 import { useToast } from '@/app/components/ui/toast';
 import { IconAlertTriangle, IconCopy, IconExternalLink, IconFileText, IconListCheck, IconBook, IconFilePencil, IconRefresh } from '@tabler/icons-react';
 
-interface Info { codigo: string; tieneEmpresa: boolean; borradores: { nombre: string; url: string }[]; notas: NotaClaude[] }
+interface Info { codigo: string; tieneEmpresa: boolean; empresa: EmpresaClaude | null; borradores: { nombre: string; url: string }[]; notas: NotaClaude[] }
 
 // Solo pedidos que las herramientas del conector (app/lib/anexos-claude-mcp.ts) pueden cumplir.
 const EJEMPLOS = [
@@ -119,6 +120,8 @@ export function AnexosClaudePanel({ negocioId }: { negocioId: number }) {
           </div>
         </div>
       </div>
+
+      {info.empresa && <GuiaClaude negocioId={negocioId} empresa={info.empresa} recargar={() => leer().then(d => d && setInfo(d))} />}
 
       <MemoriaClaude negocioId={negocioId} notas={info.notas} tieneEmpresa={info.tieneEmpresa}
         recargar={() => leer().then(d => d && setInfo(d))} />

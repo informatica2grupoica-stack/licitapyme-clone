@@ -1,6 +1,7 @@
 // app/api/negocios/[id]/anexos-claude/route.ts
 // GET → lo que muestra Pre-postulación sobre los anexos hechos con Claude: código a pedirle, borradores y memoria.
 // POST {texto, alcance} agrega una nota · PATCH {id} aprueba una propuesta de Claude · DELETE ?id= la quita.
+// PUT {guia} guarda la guía de llenado de la empresa que postula.
 import { NextRequest, NextResponse } from 'next/server';
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
@@ -8,6 +9,7 @@ import { getAuthedUser, puedeVerLicitacion, tienePermiso } from '@/app/lib/api-a
 import { CLIENTE_ICA } from '@/app/lib/tenant';
 import { borradoresDeClaude } from '@/app/lib/anexos-claude';
 import { notasDe, crearNota, aprobarNota, borrarNota } from '@/app/lib/claude-notas';
+import { documentosDeEmpresa, guiaDe, guardarGuia } from '@/app/lib/claude-empresa';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,8 +40,12 @@ async function entrar(req: NextRequest, ctx: Ctx) {
 export async function GET(req: NextRequest, ctx: Ctx) {
   const e = await entrar(req, ctx);
   if (e instanceof NextResponse) return e;
+  const { clienteId, empresaId } = e.donde;
+  const empresa = empresaId
+    ? { guia: await guiaDe(clienteId, empresaId), documentos: (await documentosDeEmpresa(clienteId, empresaId)).length }
+    : null;
   return NextResponse.json({
-    codigo: e.donde.codigo, tieneEmpresa: !!e.donde.empresaId,
+    codigo: e.donde.codigo, tieneEmpresa: !!empresaId, empresa,
     borradores: await borradoresDeClaude(e.donde.codigo), notas: await notasDe(e.donde),
   });
 }
@@ -49,6 +55,15 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   if (e instanceof NextResponse) return e;
   const cuerpo = await req.json().catch(() => null);
   const motivo = await crearNota(e.donde, e.usuarioId, cuerpo?.texto, cuerpo?.alcance, false);
+  return motivo ? error(motivo, 400) : NextResponse.json({ ok: true });
+}
+
+export async function PUT(req: NextRequest, ctx: Ctx) {
+  const e = await entrar(req, ctx);
+  if (e instanceof NextResponse) return e;
+  if (!e.donde.empresaId) return error('Falta elegir la empresa que postula.', 400);
+  const cuerpo = await req.json().catch(() => null);
+  const motivo = await guardarGuia(e.donde.clienteId, e.donde.empresaId, e.usuarioId, cuerpo?.guia);
   return motivo ? error(motivo, 400) : NextResponse.json({ ok: true });
 }
 

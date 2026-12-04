@@ -10,8 +10,14 @@ import { anexosWord, verAnexo, guardarBorrador, textoBasesCompleto, type Negocio
 import type { Propuesta } from '@/app/lib/anexos-claude-core';
 import type { UsuarioConector } from '@/app/lib/claude-conexion';
 import { notasParaClaude, crearNota } from '@/app/lib/claude-notas';
+import { documentosDeEmpresa, textoDeDocumento, guiaDe } from '@/app/lib/claude-empresa';
 
 const TROZO_BASES = 80_000;
+/** Un texto largo, en trozos: Claude pide el siguiente con "sigue_desde". */
+const trozo = (texto: string, desde: unknown) => {
+  const i = Math.max(0, Number(desde) || 0);
+  return { largo_total: texto.length, sigue_desde: i + TROZO_BASES < texto.length ? i + TROZO_BASES : null, texto: texto.slice(i, i + TROZO_BASES) };
+};
 const ETAPAS_EN_PREPARACION = ['ASIGNADO', 'EN_PROCESO', 'ANEXOS', 'ANEXO_LISTO', 'VISADO'];
 
 async function negocioDe(u: UsuarioConector, codigo: unknown) {
@@ -62,17 +68,39 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'listar_anexos', title: 'Listar anexos',
-      description: 'Anexos Word de una licitación, empresa que postula y notas del equipo.',
+      description: 'Anexos Word de una licitación, empresa que postula (con su guía de llenado y sus documentos) y notas del equipo.',
       inputSchema: { type: 'object', properties: { codigo: CODIGO }, required: ['codigo'] },
       annotations: { readOnlyHint: true },
       ejecutar: async ({ codigo }) => {
         const n = await negocioDe(u, codigo);
         const anexos = await anexosWord(n.licitacion_codigo);
+        const [guia, documentos] = n.empresa_id
+          ? await Promise.all([guiaDe(u.clienteId, n.empresa_id), documentosDeEmpresa(u.clienteId, n.empresa_id)]) : ['', []];
         return JSON.stringify({
           licitacion: n.licitacion_nombre, empresa_que_postula: n.razon_social ?? 'sin elegir',
           anexos: anexos.map(a => ({ documento_id: String(a.id), nombre: a.nombre })),
+          guia_de_llenado: guia || null,
+          documentos_de_la_empresa: documentos.map(d => ({ documento_id: String(d.id), tipo: d.tipo, titulo: d.titulo, descripcion: d.descripcion, tiene_archivo: !!d.url })),
           notas_del_equipo: await notasParaClaude(dondeNota(u, n)),
         });
+      },
+    },
+    {
+      name: 'leer_documento_empresa', title: 'Leer un documento de la empresa',
+      description: `Texto de un documento de la empresa que postula (certificado, programa de integridad, experiencia), en trozos de ${TROZO_BASES} caracteres.`,
+      inputSchema: {
+        type: 'object',
+        properties: { codigo: CODIGO, documento_id: texto('documento_id de documentos_de_la_empresa'), desde: { type: 'integer', minimum: 0 } },
+        required: ['codigo', 'documento_id'],
+      },
+      annotations: { readOnlyHint: true },
+      ejecutar: async ({ codigo, documento_id, desde }) => {
+        const n = await negocioListo(u, codigo);
+        const d = (await documentosDeEmpresa(u.clienteId, n.empresaId)).find(x => String(x.id) === String(documento_id));
+        if (!d) throw new AvisoMcp('Ese documento no es de la empresa que postula a esta licitación.');
+        const contenido = await textoDeDocumento(d);
+        if (!contenido) throw new AvisoMcp(`No se pudo leer el texto de «${d.titulo}» (puede ser una imagen o no tener archivo). Pídele a la persona que lo revise.`);
+        return JSON.stringify({ titulo: d.titulo, ...trozo(contenido, desde) });
       },
     },
     {
@@ -91,10 +119,9 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
         const n = await negocioDe(u, codigo);
         const bases = await textoBasesCompleto(n.licitacion_codigo);
         if (!bases) throw new AvisoMcp('Esta licitación no tiene texto de bases leído en LICITANK.');
-        const i = Math.max(0, Number(desde) || 0);
         return JSON.stringify({
-          ...(i === 0 && { notas_del_equipo: await notasParaClaude(dondeNota(u, n)) }),
-          largo_total: bases.length, sigue_desde: i + TROZO_BASES < bases.length ? i + TROZO_BASES : null, texto: bases.slice(i, i + TROZO_BASES),
+          ...(!Number(desde) && { notas_del_equipo: await notasParaClaude(dondeNota(u, n)) }),
+          ...trozo(bases, desde),
         });
       },
     },

@@ -63,3 +63,9 @@ test('proyecto de claude.ai: solo se acepta el enlace de un proyecto', async () 
   assert.equal(idDeProyecto(`https://otro.cl/project/${id}`), null);
   assert.equal(idDeProyecto('https://claude.ai/project/abc&q=x'), null);
 });
+
+test('documentos de la empresa: los bancarios no salen hacia Claude', async () => {
+  const { esDocumentoBancario } = await import('../anexos-claude-core');
+  for (const n of ['Certificado bancario', 'certificado_Banco_Estado.pdf', 'Datos cuenta corriente']) assert.equal(esDocumentoBancario(n), true, n);
+  for (const n of ['Programa de Integridad', 'Certificado ChileProveedores', 'Experiencia banca municipal']) assert.equal(esDocumentoBancario(n), false, n);
+});

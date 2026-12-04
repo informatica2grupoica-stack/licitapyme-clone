@@ -4,7 +4,14 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
-## 2026-12-04 — «Abrir en Claude» abre dentro del proyecto de cada persona (en código; sin commit ni desplegar, sin probar contra una base)
+## 2026-12-04 — Claude lee documentos de la empresa y una guía de llenado (paso 4; en código, sin commit ni desplegar, sin probar contra una base)
+- **Hecho:** `listar_anexos` entrega `guia_de_llenado` y `documentos_de_la_empresa`; herramienta nueva `leer_documento_empresa` (Word, Excel, PDF; los escaneados pasan por el OCR del servidor; imágenes sueltas no). La guía se escribe en Pre-postulación › Anexos con tu Claude (tabla `claude_guia`, `app/lib/claude-empresa.ts`, `GuiaClaude.tsx`).
+- **Reglas:** documentos con nombre bancario no salen hacia Claude (se filtran por título y nombre de archivo, no por contenido). Los documentos aún NO son fuente para escribir casillas (paso 5).
+- **Antes de desplegar:** `scripts/aplicar-migration-220.mjs --produccion`; sin la tabla el panel de Claude no aparece. Después, actualizar el conector en claude.ai para ver la herramienta nueva.
+- **Visto** solo como vista temporal con datos de muestra (~900 px, claro y ventana de la guía en oscuro).
+- **Multiempresa:** guía con `cliente_id`; documentos filtrados por la empresa del negocio y su cliente; conector sigue solo para Grupo ICA.
+
+## 2026-12-04 — «Abrir en Claude» abre dentro del proyecto de cada persona (desplegado; el campo se ve en producción)
 - **Hecho:** en «Mi conexión» se pega el enlace del proyecto de claude.ai; se guarda por persona (`claude_conexion.proyecto_id`) y el botón abre `claude.ai/new?q=…&project=<id>`. Comprobado en claude.ai que así llega el pedido escrito dentro del proyecto (parámetro no documentado: puede cambiar). El dueño creó su proyecto «MCP LICITANK».
 - **Antes de desplegar:** `scripts/aplicar-migration-219.mjs --produccion`; sin la columna, el estado de conexión y «Mi conexión» fallan.
 - **Visto** solo como vista temporal con datos de muestra.
