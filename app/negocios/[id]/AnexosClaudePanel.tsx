@@ -15,8 +15,8 @@ interface Info { codigo: string; tieneEmpresa: boolean; borradores: { nombre: st
 
 // Solo pedidos que las herramientas del conector (app/lib/anexos-claude-mcp.ts) pueden cumplir.
 const EJEMPLOS = [
-  { valor: 'crear', titulo: 'Crear anexos', detalle: 'Llena los Word y deja borradores para revisar.', Icono: IconFilePencil,
-    pedido: (c: string) => `Crea los anexos de la licitación ${c} en LICITANK, uno por uno, y al final dime qué quedó en blanco y qué tengo que decidir yo.` },
+  { valor: 'crear', titulo: 'Crear anexos', detalle: 'Todos los Word de una vez, con firma si quieres.', Icono: IconFilePencil,
+    pedido: (c: string) => `Crea todos los anexos de la licitación ${c} en LICITANK. Antes de empezar pregúntame si van con firma y timbre. Al final dime qué decidiste tú, qué quedó en blanco y qué tengo que revisar.` },
   { valor: 'riesgos', titulo: 'Buscar riesgos', detalle: 'Qué nos podría dejar fuera, citando las bases.', Icono: IconAlertTriangle,
     pedido: (c: string) => `Revisa los anexos de la licitación ${c} en LICITANK contra sus bases y dime qué nos podría dejar inadmisibles, citando las bases. No guardes nada.` },
   { valor: 'falta', titulo: 'Qué falta', detalle: 'Datos pendientes y decisiones que son tuyas.', Icono: IconListCheck,

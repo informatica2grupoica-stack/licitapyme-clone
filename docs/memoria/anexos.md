@@ -4,7 +4,16 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
-## 2026-12-04 — La guía y la memoria viven en el proyecto de claude.ai, no en LICITANK (en código; sin commit ni desplegar)
+## 2026-12-04 — Claude llena todo: SÍ/NO, integridad, declaraciones y firma con timbre (paso 5; en código, sin commit ni desplegar)
+El dueño: lo que más importa es generar todos los anexos de una vez, con firma sí o no y timbre si lo pide. La generación antigua no se toca (no se cambió ningún archivo del motor).
+- **Hecho:** `ver_anexo` entrega casillas para marcar con sus opciones y los lugares de firma. `guardar_borrador` pide `firmar`; si es true estampa la firma principal y el timbre donde la leyenda lo pide (modo «firmar en Word», flotante). «Todos de una vez» es Claude recorriendo los anexos; no hay herramienta por lote.
+- **Reglas:** dato = cita literal (ficha, costeo, Auditor, bases, documento de la empresa) o respuesta de la persona. SÍ/NO, declaraciones y opciones: Claude decide con sustento y quedan listadas para revisar. «Cumple» solo desde un requisito cumplido del Auditor o la persona. Montos nunca. Casillas de terceros nunca. La fuente «persona» no se puede comprobar: queda registrada en la actividad.
+- **Probado:** tests; generación con firma sobre 18 anexos Word locales (imágenes puestas en los que pedían firma; uno ya venía mal formado) y marca de opción más firma en un Word de prueba. Sin probar contra base, R2 ni desde claude.ai; sin mirar cómo queda la firma en Word.
+- **Al desplegar:** sin migraciones. Actualizar el conector en claude.ai y las instrucciones del proyecto con `docs/claude-proyecto-instrucciones.md`.
+- **Pendiente:** documentos nuevos guardados en Word, adjuntar certificados existentes, anexos Excel/PDF por Claude, verificación por anexo en pantalla, subir la oferta al portal.
+- **Multiempresa:** documentos citados filtrados por `cliente_id` y empresa del negocio; firma y timbre salen de la ficha de esa empresa.
+
+## 2026-12-04 — La guía y la memoria viven en el proyecto de claude.ai, no en LICITANK (desplegado)
 El dueño vio en LICITANK las secciones de guía y memoria y pidió que eso esté en su proyecto «MCP LICITANK». Reemplaza lo decidido el mismo día (guardar guía y notas en LICITANK).
 - **Hecho:** quitadas las secciones «Lo que Claude sabe de la empresa» y «Memoria de Claude», `proponer_nota`, `claude-notas.ts`. Las tablas `claude_notas` y `claude_guia` quedan en la base sin uso (no se borraron). Nueva `listar_empresas` (ficha sin banco, qué firma/timbre/logo hay, documentos); `leer_documento_empresa` va por empresa. Datos, documentos, firmas y logos siguen una sola vez en LICITANK.
 - **Guía:** `docs/claude-proyecto-instrucciones.md`, ya guardada en las instrucciones del proyecto en claude.ai. Si cambia una regla del conector, actualizar ambas.

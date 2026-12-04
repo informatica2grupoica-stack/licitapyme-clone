@@ -34,7 +34,7 @@ async function negocioDe(u: UsuarioConector, codigo: unknown) {
 async function negocioListo(u: UsuarioConector, codigo: unknown): Promise<NegocioAnexo> {
   const n = await negocioDe(u, codigo);
   if (!n.empresa_id) throw new AvisoMcp('Falta elegir en LICITANK la empresa que postula a esta licitación.');
-  return { id: n.id, codigo: n.licitacion_codigo, empresaId: n.empresa_id, estadoPipeline: n.estado_pipeline };
+  return { id: n.id, clienteId: u.clienteId, codigo: n.licitacion_codigo, empresaId: n.empresa_id, estadoPipeline: n.estado_pipeline };
 }
 
 const texto = (descripcion: string) => ({ type: 'string', description: descripcion });
@@ -103,7 +103,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'ver_anexo', title: 'Ver un anexo',
-      description: 'Pasa un anexo por el motor de LICITANK y entrega las casillas que quedaron en blanco, su texto y las fuentes (ficha, costeo, Auditor).',
+      description: 'Pasa un anexo por el motor de LICITANK y entrega las casillas que quedaron en blanco (también las para marcar, con sus opciones), dónde se firma, su texto y las fuentes (ficha, costeo, Auditor).',
       inputSchema: { type: 'object', properties: { codigo: CODIGO, documento_id: DOCUMENTO }, required: ['codigo', 'documento_id'] },
       annotations: { readOnlyHint: true },
       ejecutar: async ({ codigo, documento_id }) => JSON.stringify(await verAnexo(await negocioListo(u, codigo), String(documento_id))),
@@ -122,36 +122,39 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'guardar_borrador', title: 'Guardar borrador de un anexo',
-      description: 'Genera el anexo con el motor más tus respuestas y lo guarda en LICITANK como borrador nuevo (no pisa nada). Cada respuesta debe copiar el valor de una cita literal de su fuente. "respuestas" puede ir vacío.',
+      description: 'Genera el anexo con el motor más tus respuestas, con firma y timbre si "firmar" es true, y lo guarda en LICITANK como borrador nuevo (no pisa nada; parte siempre del original, así que manda todas las respuestas). "respuestas" puede ir vacío.',
       inputSchema: {
         type: 'object',
         properties: {
           codigo: CODIGO, documento_id: DOCUMENTO,
+          firmar: { type: 'boolean', description: 'true si la persona quiere el anexo con la firma de la empresa y el timbre donde lo pida' },
           respuestas: {
             type: 'array',
             items: {
               type: 'object', required: ['id', 'valor', 'fuente', 'cita'],
               properties: {
-                id: texto('id de la casilla, tal como lo entrega ver_anexo'), valor: texto('Lo que se escribe'),
-                fuente: { type: 'string', enum: ['ficha', 'costeo', 'auditor', 'bases'] }, cita: texto('Fragmento literal de la fuente que contiene el valor'),
+                id: texto('id de la casilla, tal como lo entrega ver_anexo'), valor: texto('Lo que se escribe; en casillas para marcar, el id de la opción'),
+                fuente: { type: 'string', enum: ['ficha', 'costeo', 'auditor', 'bases', 'documento', 'persona', 'decision'] },
+                cita: texto('Fragmento literal de la fuente; en "persona", lo que respondió; en "decision", el sustento'),
+                documento_id: texto('Solo con fuente "documento": documento_id de listar_empresas'),
               },
             },
           },
         },
-        required: ['codigo', 'documento_id', 'respuestas'],
+        required: ['codigo', 'documento_id', 'respuestas', 'firmar'],
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
-      ejecutar: async ({ codigo, documento_id, respuestas }) => {
+      ejecutar: async ({ codigo, documento_id, respuestas, firmar }) => {
         const n = await negocioListo(u, codigo);
         if (await yaCongelado(n.id, u.rol)) throw new AvisoMcp('Este negocio ya se postuló: no se pueden crear más anexos.');
         const lista = (Array.isArray(respuestas) ? respuestas : []).filter(
           (r): r is Propuesta => !!r && typeof r.id === 'string' && typeof r.valor === 'string',
         );
-        const r = await guardarBorrador(n, String(documento_id), lista, u.id);
+        const r = await guardarBorrador(n, String(documento_id), lista, firmar === true, u.id);
         registrarActividad({
           usuarioId: u.id, accion: 'anexo_relleno', entidadTipo: 'licitacion', entidadId: n.codigo,
-          descripcion: `Creó con su Claude el borrador "${r.borrador.nombre}" (${r.casillas_llenas} casillas, ${r.escritas_por_ti.length} propuestas por Claude)`,
-          metadata: { licitacion_codigo: n.codigo, de_claude: r.escritas_por_ti },
+          descripcion: `Creó con su Claude el borrador "${r.borrador.nombre}" (${r.casillas_llenas} casillas, ${r.escritas_por_ti.length} propuestas por Claude, ${r.decididas_por_ti_para_revisar.length} decididas por Claude). ${r.firma}`,
+          metadata: { licitacion_codigo: n.codigo, de_claude: r.escritas_por_ti, firmar: firmar === true },
         });
         return JSON.stringify(r);
       },

@@ -1,24 +1,26 @@
 // app/lib/anexos-claude.ts
 // Anexos hechos con Claude (conector MCP): el motor rellena, Claude propone lo que quedó en blanco y se guarda un
-// BORRADOR. Reglas de lo que se acepta en anexos-claude-core.ts.
+// BORRADOR, firmado y timbrado si la persona lo pide. Reglas de lo que se acepta en anexos-claude-core.ts.
+// La generación de la pantalla de Pre-postulación no pasa por acá.
 // Multiempresa: hoy solo Grupo ICA; anexos aún lee tablas sin cliente_id.
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { cargarDocumentoYEmpresa, obtenerItemsCosteoParaAnexo, obtenerTextoBasesParaAnexo, obtenerDatosAuditorParaAnexo, obtenerExperienciaOcParaAnexo } from '@/app/lib/anexos-datos';
 import { analizarAnexoParaUI, generarAnexoFinal } from '@/app/lib/anexos-rellenar';
-import { abrirDocx, verificarXmlBienFormado } from '@/app/lib/anexos-docx';
+import { abrirDocx, guardarDocx, normalizarParaIds, verificarXmlBienFormado } from '@/app/lib/anexos-docx';
 import { clasificarAnexo, textoPlanoDeXml } from '@/app/lib/anexos-dividir';
 import { verificarTotalContraCosteo } from '@/app/lib/anexos-total-costeo';
 import { candadoDelNegocio } from '@/app/lib/auditor-prepostulacion';
 import { normalizarEstado } from '@/app/lib/pipeline';
 import { AvisoMcp } from '@/app/lib/mcp-protocolo';
-import { recolectarPendientes, filtrarPropuestas, construirFuentes, type Propuesta } from '@/app/lib/anexos-claude-core';
+import { documentosDeEmpresa, textoDeDocumento } from '@/app/lib/claude-empresa';
+import { recolectarPendientes, filtrarPropuestas, construirFuentes, respuestasDeFirma, type Propuesta } from '@/app/lib/anexos-claude-core';
 
 const CONTENT_TYPE_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const CAJA_BORRADORES = 'Borradores Claude';
 
-export interface NegocioAnexo { id: number; codigo: string; empresaId: number; estadoPipeline: string | null }
+export interface NegocioAnexo { id: number; clienteId: number; codigo: string; empresaId: number; estadoPipeline: string | null }
 
 export async function anexosWord(codigo: string): Promise<{ id: number; nombre: string }[]> {
   const [rows] = await pool.query<RowDataPacket[]>(
@@ -56,7 +58,7 @@ async function prepararAnexo(n: NegocioAnexo, documentoId: string) {
   if (!(await anexosWord(n.codigo)).some(d => String(d.id) === documentoId)) {
     throw new AvisoMcp('Ese documento no es un anexo Word de esta licitación.');
   }
-  const [{ bufferOriginal, nombreOriginal, empresa }, costeo, basesMotor, auditor, experiencia, bases] = await Promise.all([
+  const [{ bufferOriginal: descargado, nombreOriginal, empresa }, costeo, basesMotor, auditor, experiencia, bases] = await Promise.all([
     cargarDocumentoYEmpresa(n.codigo, documentoId, String(n.empresaId)),
     obtenerItemsCosteoParaAnexo(n.codigo),
     obtenerTextoBasesParaAnexo(n.codigo),
@@ -64,7 +66,10 @@ async function prepararAnexo(n: NegocioAnexo, documentoId: string) {
     obtenerExperienciaOcParaAnexo(n.empresaId),
     textoBasesCompleto(n.codigo),
   ]);
-  const texto = textoPlanoDeXml((await abrirDocx(bufferOriginal)).xml);
+  const { zip, xml } = await abrirDocx(descargado);
+  const texto = textoPlanoDeXml(xml);
+  // Las casillas para marcar se identifican por el id del párrafo: se fija acá para que analizar y generar vean el mismo.
+  const bufferOriginal = await guardarDocx(zip, normalizarParaIds(xml).xml);
 
   // El mismo candado de la pantalla: sin certificado de admisibilidad no salen económico ni técnico.
   // «sin_clasificar» también se frena: puede ser cualquiera de los dos.
@@ -85,20 +90,35 @@ async function prepararAnexo(n: NegocioAnexo, documentoId: string) {
 
 export async function verAnexo(n: NegocioAnexo, documentoId: string) {
   const a = await prepararAnexo(n, documentoId);
+  const { firma } = a.analisis;
   return {
     anexo: a.nombreOriginal,
     casillas_en_blanco: a.pendientes,
-    decisiones_de_la_persona: a.analisis.gruposCheckbox.map(g => g.contexto.slice(0, 140)),
+    firma: {
+      lugares: firma.lugares.map(l => ({ lugar: l.contexto.slice(0, 140), con_firmar_se_estampa: l.porDefecto })),
+      la_empresa_tiene_firma: firma.disponible, la_empresa_tiene_timbre: firma.timbreDisponible,
+    },
     fuentes: { ficha: a.fuentes.ficha, costeo: a.fuentes.costeo, auditor: a.fuentes.auditor },
     texto_del_anexo: a.texto.slice(0, 60_000),
   };
 }
 
-export async function guardarBorrador(n: NegocioAnexo, documentoId: string, respuestas: Propuesta[], usuarioId: number) {
+/** Texto de los documentos de la empresa que Claude citó, para comprobar las citas. */
+async function documentosCitados(n: NegocioAnexo, respuestas: Propuesta[]): Promise<Record<string, string>> {
+  const pedidos = new Set(respuestas.filter(r => r.fuente === 'documento').map(r => String(r.documento_id)));
+  if (!pedidos.size) return {};
+  const docs = (await documentosDeEmpresa(n.clienteId, n.empresaId)).filter(d => pedidos.has(String(d.id)));
+  return Object.fromEntries(await Promise.all(docs.map(async d => [String(d.id), (await textoDeDocumento(d)) ?? ''] as const)));
+}
+
+export async function guardarBorrador(n: NegocioAnexo, documentoId: string, respuestas: Propuesta[], firmar: boolean, usuarioId: number) {
   const a = await prepararAnexo(n, documentoId);
-  const { aceptadas, rechazadas } = filtrarPropuestas(respuestas, a.pendientes, a.fuentes);
+  const { aceptadas, rechazadas } = filtrarPropuestas(respuestas, a.pendientes, { ...a.fuentes, documentos: await documentosCitados(n, respuestas) });
+  const { lugares } = a.analisis.firma;
   const resultado = await generarAnexoFinal(
-    a.bufferOriginal, a.empresa, Object.fromEntries(aceptadas.map(x => [x.id, x.valor])), a.costeo, a.basesMotor, a.auditor, a.experiencia,
+    a.bufferOriginal, a.empresa,
+    { ...Object.fromEntries(aceptadas.map(x => [x.id, x.valor])), ...(firmar ? respuestasDeFirma(lugares) : {}) },
+    a.costeo, a.basesMotor, a.auditor, a.experiencia,
   );
   if (!resultado.integridad.parrafosIguales) throw new AvisoMcp('El documento generado no calza con el original. No se guardó.');
   const xml = verificarXmlBienFormado((await abrirDocx(resultado.buffer)).xml);
@@ -117,12 +137,22 @@ export async function guardarBorrador(n: NegocioAnexo, documentoId: string, resp
     [n.codigo, nombre, url, resultado.buffer.length, CONTENT_TYPE_DOCX, CAJA_BORRADORES, usuarioId],
   );
 
+  const estampados = firmar ? lugares.filter(l => l.porDefecto !== 'ninguna').length : 0;
+  const avisos = [...resultado.avisos];
+  if (!firmar && resultado.firmaRequerida) avisos.push('El borrador va sin firma.');
+  if (firmar && !lugares.length) avisos.push('No se detectó dónde firmar en este anexo: revisa si pide firma.');
+  if (firmar && estampados < lugares.length) avisos.push('Quedaron lugares de firma sin estampar porque la empresa no tiene la imagen cargada.');
+  if (firmar && !a.empresa.timbre_url && a.analisis.firma.timbreDetectado) avisos.push('El anexo pide timbre y la empresa no lo tiene cargado.');
+
+  const escritas = aceptadas.map(x => ({ casilla: x.etiqueta, valor: x.opcion ?? x.valor, fuente: x.fuente, cita: x.cita }));
   return {
     borrador: { nombre, url },
+    firma: firmar ? `Se pidió firmado: ${estampados} de ${lugares.length} lugar(es) estampados.` : 'Sin firma.',
     casillas_llenas: resultado.completados,
-    escritas_por_ti: aceptadas.map(x => ({ casilla: x.etiqueta, valor: x.valor, fuente: x.fuente })),
+    escritas_por_ti: escritas,
+    decididas_por_ti_para_revisar: escritas.filter(x => x.fuente === 'decision'),
     rechazadas,
     casillas_en_blanco: a.pendientes.filter(p => !aceptadas.some(x => x.id === p.id)).map(p => p.etiqueta.slice(0, 140)),
-    avisos: [...resultado.avisos, ...(resultado.firmaRequerida ? ['El borrador va sin firma: para firmarlo se genera con «Generar» en Pre-postulación.'] : [])],
+    avisos,
   };
 }

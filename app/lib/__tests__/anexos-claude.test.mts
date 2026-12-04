@@ -40,6 +40,35 @@ test('Claude: el plazo entra desde el Auditor y el valor debe estar en la cita',
   assert.equal(inventado.rechazadas[0].motivo, 'El valor no está copiado de la cita');
 });
 
+test('Claude: SÍ/NO y declaraciones con sustento; «cumple», montos y datos inventados no', () => {
+  const lista: Pendiente[] = [
+    { id: 'celda:1', etiqueta: '¿Cuenta con programa de integridad?', categoria: 'decision_del_usuario' },
+    { id: 'checkbox:AA', etiqueta: 'Persona', categoria: 'decision_del_usuario', opciones: [{ id: 'P1', etiqueta: 'Natural' }, { id: 'P2', etiqueta: 'Jurídica' }] },
+    { id: 'celda:5', etiqueta: '¿Cumple?' },
+    { id: 'celda:3', etiqueta: 'Precio unitario neto' },
+    { id: 'celda:7', etiqueta: 'Teléfono', categoria: 'perfil_contacto' },
+    { id: 'celda:8', etiqueta: 'Código de ética', categoria: 'decision_del_usuario' },
+  ];
+  const { aceptadas, rechazadas } = filtrarPropuestas([
+    { id: 'celda:1', valor: 'SI', fuente: 'decision', cita: 'La empresa tiene cargado el documento Programa de Integridad' },
+    { id: 'checkbox:AA', valor: 'Jurídica', fuente: 'decision', cita: 'La ficha dice que la razón social es una SpA' },
+    { id: 'celda:5', valor: 'SI', fuente: 'decision', cita: 'Me parece que el producto sirve para lo pedido' },
+    { id: 'celda:3', valor: '999', fuente: 'decision', cita: 'Estimo que este precio es competitivo' },
+    { id: 'celda:7', valor: '+56 9 1111 1111', fuente: 'decision', cita: 'Supongo que este es el teléfono de la empresa' },
+    { id: 'celda:8', valor: 'Código de Ética 2025', fuente: 'documento', documento_id: '9', cita: 'aprobado el Código de Ética 2025 por el directorio' },
+  ], lista, { ...fuentes, documentos: { '9': 'Se deja constancia de haber aprobado el Código de Ética 2025 por el directorio.' } });
+  assert.deepEqual(aceptadas.map(a => [a.id, a.valor]), [['celda:1', 'SI'], ['checkbox:AA', 'P2'], ['celda:8', 'Código de Ética 2025']]);
+  assert.equal(rechazadas.length, 3);
+});
+
+test('Claude: lo que respondió la persona entra, y la firma sale solo si se pide', async () => {
+  const { respuestasDeFirma } = await import('../anexos-claude-core');
+  const r = filtrarPropuestas([{ id: 'celda:5', valor: 'Cumple', fuente: 'persona', cita: 'sí cumple' }], pendientes, fuentes);
+  assert.equal(r.aceptadas.length, 1);
+  assert.deepEqual(respuestasDeFirma([{ id: 'firma:4', porDefecto: 'ambas' }]), { 'firma:4': 'ambas', firmaEnWord: '1' });
+  assert.deepEqual(respuestasDeFirma([]), {});
+});
+
 test('Claude: junta casillas sueltas, rayas y celdas de tabla sin repetir', () => {
   const p = recolectarPendientes({
     pendientesCelda: [{ id: 'celda:1', etiqueta: 'Giro' }],
