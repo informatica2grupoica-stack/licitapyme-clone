@@ -54,3 +54,12 @@ test('Claude: no salen cuentas bancarias ni imágenes de firma', () => {
   const f = construirFuentes({ razon_social: 'X', banco_numero: '123456', firma_url: 'https://x' } as unknown as Parameters<typeof construirFuentes>[0], [], { lineasTecnicas: [], itemsComerciales: [] }, '');
   assert.equal(f.ficha, 'razon_social: X');
 });
+
+test('proyecto de claude.ai: solo se acepta el enlace de un proyecto', async () => {
+  const { idDeProyecto } = await import('../anexos-claude-core');
+  const id = '01a2425a-5f03-73b1-aef2-446b14831c58';
+  assert.equal(idDeProyecto(` https://claude.ai/project/${id} `), id);
+  assert.equal(idDeProyecto(`https://claude.ai/chat/${id}`), null);
+  assert.equal(idDeProyecto(`https://otro.cl/project/${id}`), null);
+  assert.equal(idDeProyecto('https://claude.ai/project/abc&q=x'), null);
+});

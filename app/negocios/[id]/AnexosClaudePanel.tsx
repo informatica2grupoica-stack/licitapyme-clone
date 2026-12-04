@@ -31,7 +31,7 @@ export function AnexosClaudePanel({ negocioId }: { negocioId: number }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [conectar, setConectar] = useState(false);
   const [ejemplo, setEjemplo] = useState<(typeof EJEMPLOS)[number]['valor']>('crear');
-  const [conexion, setConexion] = useState<{ usadaEn: string | null } | null | undefined>(undefined);
+  const [conexion, setConexion] = useState<{ usadaEn: string | null; proyecto: string | null } | null | undefined>(undefined);
 
   const leer = useCallback(
     () => fetch(`/api/negocios/${negocioId}/anexos-claude`).then(r => (r.ok ? r.json() as Promise<Info> : null)).catch(() => null),
@@ -57,7 +57,8 @@ export function AnexosClaudePanel({ negocioId }: { negocioId: number }) {
   // Se copia además de abrir: si claude.ai no trae el pedido escrito, basta con pegarlo.
   const abrir = () => {
     navigator.clipboard.writeText(pedido).catch(() => {});
-    window.open(`https://claude.ai/new?q=${encodeURIComponent(pedido)}`, '_blank', 'noopener,noreferrer,popup,width=720,height=900');
+    const proyecto = conexion?.proyecto ? `&project=${conexion.proyecto}` : '';
+    window.open(`https://claude.ai/new?q=${encodeURIComponent(pedido)}${proyecto}`, '_blank', 'noopener,noreferrer,popup,width=720,height=900');
   };
 
   const estado = conexion === undefined ? null
@@ -107,7 +108,7 @@ export function AnexosClaudePanel({ negocioId }: { negocioId: number }) {
           <p className="px-4 pt-3.5 text-sm text-tinta dark:text-slate-100">{pedido}</p>
           <div className="px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
             <p className={`text-xs ${info.tieneEmpresa ? 'text-tinta-2 dark:text-slate-400' : 'text-alerta'}`}>
-              {info.tieneEmpresa ? 'Se abre en una ventana aparte. Tú lo envías.' : 'Elige primero la empresa que postula.'}
+              {!info.tieneEmpresa ? 'Elige primero la empresa que postula.' : conexion?.proyecto ? 'Se abre en tu proyecto de Claude, en una ventana aparte. Tú lo envías.' : 'Se abre en una ventana aparte. Tú lo envías.'}
             </p>
             <div className="flex gap-2">
               <Boton variante="fantasma" icono={<IconCopy size={16} stroke={1.75} />} onClick={() => copiar(pedido)}>Copiar</Boton>
@@ -158,19 +159,20 @@ function Copiable({ valor, copiar }: { valor: string; copiar: (t: string) => voi
 function ModalConectar({ onClose, copiar }: { onClose: () => void; copiar: (t: string) => void }) {
   const toast = useToast();
   const confirmar = useConfirm();
-  const [conexion, setConexion] = useState<{ final: string; usadaEn: string | null } | null | undefined>(undefined);
+  const [conexion, setConexion] = useState<{ final: string; usadaEn: string | null; proyecto: string | null } | null | undefined>(undefined);
   const [clave, setClave] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
+  const [enlace, setEnlace] = useState('');
   const url = `${window.location.origin}/api/mcp`;
 
-  const pedir = async (method: 'GET' | 'POST' | 'DELETE') => {
-    const res = await fetch('/api/perfil/claude', { method });
+  const pedir = async (method: 'GET' | 'POST' | 'PATCH' | 'DELETE', body?: object) => {
+    const res = await fetch('/api/perfil/claude', { method, body: body && JSON.stringify(body) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || 'No se pudo completar la acción.');
     return data;
   };
   useEffect(() => {
-    pedir('GET').then(d => setConexion(d.conexion), e => { setConexion(null); toast.error('No se pudo revisar la conexión', e.message); });
+    pedir('GET').then(d => { setConexion(d.conexion); if (d.conexion?.proyecto) setEnlace(`https://claude.ai/project/${d.conexion.proyecto}`); }, e => { setConexion(null); toast.error('No se pudo revisar la conexión', e.message); });
   }, [toast]);
 
   const crear = async () => {
@@ -179,7 +181,7 @@ function ModalConectar({ onClose, copiar }: { onClose: () => void; copiar: (t: s
     try {
       const d = await pedir('POST');
       setClave(d.clave);
-      setConexion({ final: d.clave.slice(-4), usadaEn: null });
+      setConexion({ final: d.clave.slice(-4), usadaEn: null, proyecto: conexion?.proyecto ?? null });
     } catch (e) { toast.error('No se pudo crear la clave', (e as Error).message); }
     finally { setOcupado(false); }
   };
@@ -188,6 +190,16 @@ function ModalConectar({ onClose, copiar }: { onClose: () => void; copiar: (t: s
     setOcupado(true);
     try { await pedir('DELETE'); setConexion(null); setClave(null); }
     catch (e) { toast.error('No se pudo desconectar', (e as Error).message); }
+    finally { setOcupado(false); }
+  };
+
+  const guardarEnlace = async () => {
+    setOcupado(true);
+    try {
+      const { proyecto } = await pedir('PATCH', { enlace });
+      setConexion(c => c && { ...c, proyecto });
+      toast.success(proyecto ? 'Proyecto guardado' : 'Proyecto quitado');
+    } catch (e) { toast.error('No se pudo guardar el proyecto', (e as Error).message); }
     finally { setOcupado(false); }
   };
 
@@ -205,6 +217,16 @@ function ModalConectar({ onClose, copiar }: { onClose: () => void; copiar: (t: s
         </li>
         <li>En claude.ai entra a Customize → Connectors → Add → Add custom connector, ponle de nombre LICITANK y esta dirección:<Copiable valor={url} copiar={copiar} /></li>
         <li>En «Request headers» agrega uno llamado <code className="font-mono text-xs">x-api-key</code> con tu clave como valor.</li>
+        {conexion && (
+          <li>
+            <label htmlFor="proyecto-claude">Enlace de tu proyecto en claude.ai <span className="text-tinta-3">(opcional)</span></label>
+            <div className="mt-1 flex gap-2">
+              <input id="proyecto-claude" value={enlace} onChange={e => setEnlace(e.target.value)} placeholder="https://claude.ai/project/…"
+                className="min-w-0 flex-1 h-9 rounded-lg border border-linea bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-marca/60 dark:bg-slate-900 dark:border-slate-700" />
+              <Boton variante="secundario" tamano="sm" onClick={guardarEnlace} disabled={ocupado}>Guardar</Boton>
+            </div>
+          </li>
+        )}
         <li>En la licitación elige un pedido y pulsa «Abrir en Claude».</li>
       </ol>
     </Modal>

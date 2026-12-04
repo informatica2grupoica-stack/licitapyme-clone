@@ -4,7 +4,19 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
-## 2026-12-04 — Memoria de Claude en LICITANK (en código; sin commit, sin desplegar, sin probar contra una base)
+## 2026-12-04 — «Abrir en Claude» abre dentro del proyecto de cada persona (en código; sin commit ni desplegar, sin probar contra una base)
+- **Hecho:** en «Mi conexión» se pega el enlace del proyecto de claude.ai; se guarda por persona (`claude_conexion.proyecto_id`) y el botón abre `claude.ai/new?q=…&project=<id>`. Comprobado en claude.ai que así llega el pedido escrito dentro del proyecto (parámetro no documentado: puede cambiar). El dueño creó su proyecto «MCP LICITANK».
+- **Antes de desplegar:** `scripts/aplicar-migration-219.mjs --produccion`; sin la columna, el estado de conexión y «Mi conexión» fallan.
+- **Visto** solo como vista temporal con datos de muestra.
+- **Multiempresa:** el enlace es de cada usuario, nada escrito en el código.
+
+## 2026-12-04 — Decisiones del dueño: el camino de Claude es aparte y llena todo (sin programar el llenado)
+- **La forma de siempre no se toca:** el motor, «Generar» y Programa de Integridad manual siguen igual. Claude es un segundo camino, totalmente aparte, para anexos y documentos.
+- **Claude llena todo** lo que pida la licitación: también integridad, SÍ/NO, declaraciones y documentos nuevos; adjunta certificados que ya estén guardados (no crea los de terceros). Se le advirtió que un SÍ/NO mal marcado compromete a la empresa.
+- **Propuesta explicada, a construir paso a paso:** documentos, anexos de ejemplo y guía de llenado guardados en LICITANK por empresa (no en Drive); precios desde el costeo, «cumple» técnico desde el Auditor; dato que no exista se pregunta; cada borrador indica qué decidió Claude y de dónde; un solo proyecto en claude.ai con su enlace en LICITANK; correcciones subidas → Claude propone notas.
+- **Orden:** 1) desplegar memoria (hecho), 2) proyecto en claude.ai (dueño), 3) subir certificados y programa de integridad en Empresas (dueño), 4) Claude lee documentos y guía, 5) llenado completo, 6) enlace, correcciones, ejemplos, certificados y eliminar borradores desde el panel.
+
+## 2026-12-04 — Memoria de Claude en LICITANK (desplegada; vista en producción sin notas; agregar y proponer sin probar)
 El dueño preguntó cómo «aprende» Claude de lo que se hace en las licitaciones; eligió guardar la memoria en LICITANK (no un proyecto de claude.ai por licitación).
 - **Hecho:** notas por licitación o por empresa que postula (tabla `claude_notas`, `app/lib/claude-notas.ts`). En Pre-postulación › Anexos con tu Claude se agregan, aprueban y quitan (`MemoriaClaude.tsx`). Claude las recibe en `listar_anexos` y `leer_bases`, y propone con `proponer_nota`.
 - **Reglas:** lo que propone Claude no se usa hasta que una persona lo aprueba; una nota nunca es fuente para llenar casillas. Aprueba o quita cualquiera con permiso «Anexos» que vea la licitación, también las de toda la empresa.

@@ -12,9 +12,13 @@ const huella = (clave: string) => createHash('sha256').update(clave).digest('hex
 
 export interface UsuarioConector { id: number; rol: 'admin' | 'usuario' | 'externo'; clienteId: number }
 
-export async function estadoConexion(usuarioId: number): Promise<{ final: string; usadaEn: string | null } | null> {
-  const [rows] = await pool.query<RowDataPacket[]>('SELECT final, usada_en FROM claude_conexion WHERE usuario_id = ? LIMIT 1', [usuarioId]);
-  return rows[0] ? { final: rows[0].final, usadaEn: rows[0].usada_en } : null;
+export async function estadoConexion(usuarioId: number): Promise<{ final: string; usadaEn: string | null; proyecto: string | null } | null> {
+  const [rows] = await pool.query<RowDataPacket[]>('SELECT final, usada_en, proyecto_id FROM claude_conexion WHERE usuario_id = ? LIMIT 1', [usuarioId]);
+  return rows[0] ? { final: rows[0].final, usadaEn: rows[0].usada_en, proyecto: rows[0].proyecto_id } : null;
+}
+
+export async function guardarProyecto(usuarioId: number, proyectoId: string | null): Promise<void> {
+  await pool.query('UPDATE claude_conexion SET proyecto_id = ? WHERE usuario_id = ?', [proyectoId, usuarioId]);
 }
 
 /** Crea (o reemplaza) la clave. Se devuelve una sola vez. */
