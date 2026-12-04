@@ -4,7 +4,15 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
-## 2026-12-04 — Claude lee documentos de la empresa y una guía de llenado (paso 4; en código, sin commit ni desplegar, sin probar contra una base)
+## 2026-12-04 — La guía y la memoria viven en el proyecto de claude.ai, no en LICITANK (en código; sin commit ni desplegar)
+El dueño vio en LICITANK las secciones de guía y memoria y pidió que eso esté en su proyecto «MCP LICITANK». Reemplaza lo decidido el mismo día (guardar guía y notas en LICITANK).
+- **Hecho:** quitadas las secciones «Lo que Claude sabe de la empresa» y «Memoria de Claude», `proponer_nota`, `claude-notas.ts`. Las tablas `claude_notas` y `claude_guia` quedan en la base sin uso (no se borraron). Nueva `listar_empresas` (ficha sin banco, qué firma/timbre/logo hay, documentos); `leer_documento_empresa` va por empresa. Datos, documentos, firmas y logos siguen una sola vez en LICITANK.
+- **Guía:** `docs/claude-proyecto-instrucciones.md`, ya guardada en las instrucciones del proyecto en claude.ai. Si cambia una regla del conector, actualizar ambas.
+- **Pendiente:** paso 5 (llenado completo con SÍ/NO e integridad, documentos como fuente), firma/timbre/logo puestos por LICITANK en el borrador, documentos nuevos guardados en Word.
+- **Sin probar** contra una base ni desde claude.ai.
+- **Multiempresa:** empresas y documentos filtrados por `cliente_id`; la guía no tiene datos escritos en el código.
+
+## 2026-12-04 — Claude lee documentos de la empresa y una guía de llenado (paso 4; desplegado y panel visto en producción; lectura por Claude sin probar, la empresa de 2446-330-LE26 tiene 0 documentos)
 - **Hecho:** `listar_anexos` entrega `guia_de_llenado` y `documentos_de_la_empresa`; herramienta nueva `leer_documento_empresa` (Word, Excel, PDF; los escaneados pasan por el OCR del servidor; imágenes sueltas no). La guía se escribe en Pre-postulación › Anexos con tu Claude (tabla `claude_guia`, `app/lib/claude-empresa.ts`, `GuiaClaude.tsx`).
 - **Reglas:** documentos con nombre bancario no salen hacia Claude (se filtran por título y nombre de archivo, no por contenido). Los documentos aún NO son fuente para escribir casillas (paso 5).
 - **Antes de desplegar:** `scripts/aplicar-migration-220.mjs --produccion`; sin la tabla el panel de Claude no aparece. Después, actualizar el conector en claude.ai para ver la herramienta nueva.

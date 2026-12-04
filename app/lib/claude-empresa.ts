@@ -1,11 +1,10 @@
 // app/lib/claude-empresa.ts
-// Lo que Claude sabe de la empresa que postula: su guía de llenado (migration-220) y sus documentos guardados en Empresas.
+// Lo que Claude ve de las empresas que postulan: su ficha, qué firma/timbre/logo tienen y los documentos guardados en Empresas.
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { descargarYExtraerTexto } from '@/app/lib/document-extraction';
-import { esDocumentoBancario } from '@/app/lib/anexos-claude-core';
+import { esDocumentoBancario, fichaEnTexto } from '@/app/lib/anexos-claude-core';
 
-export const LARGO_GUIA = 20_000;
 export interface DocumentoEmpresa { id: number; tipo: string; titulo: string; descripcion: string | null; nombre: string | null; url: string | null }
 
 /** Los documentos de la empresa, sin los bancarios (nunca salen hacia Claude). */
@@ -26,24 +25,20 @@ export async function textoDeDocumento(d: DocumentoEmpresa): Promise<string | nu
   return r?.texto?.trim() || null;
 }
 
-export async function guiaDe(clienteId: number, empresaId: number): Promise<string> {
+/** Las empresas del cliente con su ficha. Sin datos bancarios; de firma, timbre y logo solo se dice si están cargados. */
+export async function empresasParaClaude(clienteId: number) {
   const [rows] = await pool.query<RowDataPacket[]>(
-    'SELECT texto FROM claude_guia WHERE cliente_id = ? AND empresa_id = ? LIMIT 1', [clienteId, empresaId],
+    `SELECT e.id, e.razon_social, e.rut, e.direccion, e.region, e.giro, e.tipo_persona_juridica, e.fecha_sociedad, e.fecha_escritura,
+            e.notaria, e.numero_repertorio, e.fojas_numero_anio, e.representante_nombre, e.representante_rut, e.representante_cargo,
+            e.representante_profesion, e.email1, e.telefono1,
+            (e.logo_url IS NOT NULL) AS logo, (e.timbre_url IS NOT NULL) AS timbre,
+            (e.firma_url IS NOT NULL OR EXISTS (SELECT 1 FROM empresa_firmas f WHERE f.empresa_id = e.id)) AS firma
+       FROM empresas e WHERE e.cliente_id = ? AND e.activo = TRUE ORDER BY e.razon_social`,
+    [clienteId],
   );
-  return rows[0]?.texto ?? '';
-}
-
-/** Devuelve el motivo si no se pudo guardar, o null. Una guía vacía se borra. */
-export async function guardarGuia(clienteId: number, empresaId: number, usuarioId: number, texto: unknown): Promise<string | null> {
-  const limpio = String(texto ?? '').trim();
-  if (limpio.length > LARGO_GUIA) return `La guía puede tener hasta ${LARGO_GUIA.toLocaleString('es-CL')} caracteres.`;
-  if (!limpio) await pool.query('DELETE FROM claude_guia WHERE cliente_id = ? AND empresa_id = ?', [clienteId, empresaId]);
-  else {
-    await pool.query(
-      `INSERT INTO claude_guia (cliente_id, empresa_id, texto, actualizada_por) VALUES (?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE texto = VALUES(texto), actualizada_por = VALUES(actualizada_por)`,
-      [clienteId, empresaId, limpio, usuarioId],
-    );
-  }
-  return null;
+  return Promise.all(rows.map(async ({ id, logo, timbre, firma, ...ficha }) => ({
+    empresa_id: String(id), razon_social: ficha.razon_social as string, ficha: fichaEnTexto(ficha),
+    cargado_en_licitank: { firma: !!firma, timbre: !!timbre, logo: !!logo },
+    documentos: (await documentosDeEmpresa(clienteId, id)).map(d => ({ documento_id: String(d.id), tipo: d.tipo, titulo: d.titulo, descripcion: d.descripcion, tiene_archivo: !!d.url })),
+  })));
 }
