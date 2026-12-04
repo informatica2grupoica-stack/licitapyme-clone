@@ -1,5 +1,15 @@
 # Investigación de competencia — 2026-11-23
 
+## 2026-12-04 — Onslov (Chile): anexos y MCP con Claude
+
+Fuente: sus 2 videos ([demo 1:48](https://www.youtube.com/watch?v=PGGcF1V6OtM), [pitch 90 s](https://www.youtube.com/watch?v=HSk6ymUiDOI)) y [onslov.com](https://onslov.com) (solo eslogan + «Partnered with Oracle»). Son afirmaciones suyas, no probadas. Sin precios publicados.
+- Anexos: «Mandar a Procesos» lee las bases y trae los anexos → pasos Bases/Anexos/Precios/Revisión/Presentada → «Llenar anexos» (ejemplo: 4 XLSX de especificaciones + 3 DOCX), estado por anexo Por llenar → Escribiendo → Verificando → Verificado; visor con 3 chequeos (datos = ficha, productos y precios = Pricing, formato del comprador sin cambios).
+- MCP: conector personalizado en Claude o ChatGPT, «más de 80 herramientas» (`mis_oportunidades`, `lectura_de_bases`, `plantilla_del_anexo`, `escribir_anexo`, `especialista_en_precio`, `prever_rivales`, `simular_apertura`, `ventas_de_proveedor`…), «solo lectura salvo lo que tú apruebas».
+- Además: precio con probabilidad de ganar, carga la oferta en el portal (falta Clave Única), predice ganador en la apertura (60 % vs 53 % «el más barato»), OC y factura.
+- Decisión del dueño (2026-12-04): MCP propio para usar su cuenta de claude.ai, sin API de pago. Programado (ver `memoria/anexos.md`).
+- MCP propio, diseño propuesto (conversado, sin aprobar): `/api/mcp` (Streamable HTTP) sobre `analizarAnexoParaUI`/`generarAnexoFinal`; clave personal por cabecera (Claude admite cabeceras fijas; OAuth después); fase 1 solo lectura (listar/ver anexo, leer bases), fase 2 borradores que no pisan lo corregido a mano, fase 3 otras empresas. El servidor rechaza SÍ/NO, «cumple» y montos escritos por Claude.
+- Multiempresa: las funciones de anexos buscan por código sin `cliente_id`; la fase 1 sería solo Grupo ICA, y los datos pasan a la cuenta de Claude de cada usuario (revisar privacidad).
+
 Fuente: webs y planes de cada empresa (sin verificar por terceros). Revisadas ~30 plataformas.
 
 ## Quiénes son (con link)

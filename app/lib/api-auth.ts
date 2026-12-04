@@ -80,7 +80,11 @@ export async function esExterno(req: NextRequest): Promise<boolean> {
  */
 export async function puedeVerLicitacion(req: NextRequest, codigo: string): Promise<boolean> {
   const u = await getAuthedUser(req);
-  if (!u) return false;
+  return !!u && usuarioPuedeVerLicitacion(u, codigo);
+}
+
+/** El mismo guard para quien entra sin cookie de sesión (conector MCP). El usuario ya tiene que venir verificado contra la BD. */
+export async function usuarioPuedeVerLicitacion(u: Pick<UsuarioSession, 'id' | 'rol' | 'clienteId'>, codigo: string): Promise<boolean> {
   if (u.rol === 'admin') return true;
   const p = await permisosDeUsuario(u.id, u.rol);
   if (p.ver_otros_negocios) return true;

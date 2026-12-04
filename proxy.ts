@@ -27,6 +27,7 @@ const RUTAS_PUBLICAS = [
   '/api/auth/me',
   '/api/auth/logout',
   '/api/cron/',          // cron job protegido con su propio secret
+  '/api/mcp',            // conector de Claude: sin cookie, la clave personal se valida dentro de la ruta
   '/api/admin/prefiltro', // prefiltro masivo protegido con CRON_SECRET
 ];
 

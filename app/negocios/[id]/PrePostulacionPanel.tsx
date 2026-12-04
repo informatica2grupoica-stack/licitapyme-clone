@@ -19,6 +19,7 @@ import type { ItemPrePost, CausalCertificado } from '@/app/lib/auditor-prepostul
 import { materiaLegible } from '@/app/lib/auditor-prepostulacion-core';
 import { pedirJson, ultimoJson } from '@/app/lib/pedir-json';
 import { DatosEmpresaBoton } from '@/app/components/DatosEmpresaBoton';
+import { AnexosClaudePanel } from './AnexosClaudePanel';
 
 type Dato = PrePostulacionDTO | { migracionPendiente: true };
 
@@ -173,6 +174,8 @@ export function PrePostulacionPanel({ negocioId, empresaId, onIrAlAuditor, datoI
         })}
       </div>
       </div>
+
+      <AnexosClaudePanel negocioId={negocioId} />
 
       {/* ── Anexos a generar: «Generar anexo» en cada punto; lo generado queda cargado y aparece en la pestaña Postulación ── */}
       {documentosSlot && <div className="space-y-2"><div className="px-1 flex items-start justify-between gap-3 flex-wrap"><div><h3 className="text-[15px] font-semibold tracking-tight text-zinc-900">Anexos a generar</h3><p className="text-xs text-zinc-500">Genera cada anexo aquí: se rellena con los datos de la empresa y la firma. Los PDF listos para subir quedan en la pestaña Postulación.</p></div><DatosEmpresaBoton empresaId={empresaId} /></div>{documentosSlot}</div>}

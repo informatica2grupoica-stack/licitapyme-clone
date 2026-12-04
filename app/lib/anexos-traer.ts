@@ -20,7 +20,7 @@ export interface PuntoAnexo { id: number; titulo: string; estado: string }
 // un archivo suelto que haya que traer.
 const SUBCAT_GENERADAS = new Set(['Anexos Administrativos', 'Anexos Técnicos', 'Anexos Económicos']);
 // Carpetas de Documentos Propios que no son parte de la oferta (subcategorías escritas a mano por el equipo).
-const RE_SUBCAT_AJENA = /cotiz|ficha|experien|comprobante|orden de compra|costeo|acta|resoluc|perdida|comparativo|informe|respaldo/i;
+const RE_SUBCAT_AJENA = /borrador|cotiz|ficha|experien|comprobante|orden de compra|costeo|acta|resoluc|perdida|comparativo|informe|respaldo/i;
 const RE_NOMBRE_AJENO = /^(?:\d+_)?(?:costeo|informe)_/i;
 const RE_EXTENSION = /\.(pdf|docx?|xlsx?)$/i;
 

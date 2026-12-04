@@ -11,7 +11,7 @@ import { getAuthedUser, puedeVerLicitacion, tienePermiso } from '@/app/lib/api-a
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { cargarDocumentoYEmpresa, obtenerItemsCosteoParaAnexo, obtenerTextoBasesParaAnexo, obtenerExperienciaOcParaAnexo, obtenerDatosAuditorParaAnexo } from '@/app/lib/anexos-datos';
 import { generarAnexoFinal } from '@/app/lib/anexos-rellenar';
-import { verificarTotalEconomico, montoDesdeTexto, type VerificacionTotal } from '@/app/lib/auditor-verificacion-total';
+import { verificarTotalContraCosteo } from '@/app/lib/anexos-total-costeo';
 import { abrirDocx, verificarXmlBienFormado } from '@/app/lib/anexos-docx';
 import { dividirPorFormularios, clasificarAnexo, textoPlanoDeXml, CAJA_DOCUMENTOS_PROPIOS_POR_CATEGORIA } from '@/app/lib/anexos-dividir';
 import { registrarActividad } from '@/app/lib/actividad';
@@ -41,38 +41,6 @@ async function subirYRegistrar(codigo: string, nombre: string, buffer: Buffer, u
     [codigo, nombre, url, buffer.length, CONTENT_TYPE_DOCX, subcategoria, usuarioId],
   );
   return url;
-}
-
-/**
- * Compara el TOTAL que quedó escrito en el anexo contra el total neto del costeo VIGENTE de esa
- * licitación. Devuelve null cuando no corresponde verificar: documento sin casilla de total (todos
- * los administrativos) o licitación sin costeo cargado.
- *
- * El total del anexo se toma de la casilla "TOTAL NETO" cuando existe; si el formulario solo trae
- * un total con IVA, se usa el mayor de los escritos y `verificarTotalEconomico` ya contempla que
- * calce con el bruto. Nunca se reconstruye sumando celdas: eso dependería de si la columna es
- * precio unitario o total por línea, y equivocarse ahí sería peor que no verificar.
- */
-async function verificarTotalContraCosteo(
-  codigo: string, totalesEscritos: { etiqueta: string; valor: string; holguraRedondeoIva?: number }[],
-): Promise<VerificacionTotal | null> {
-  if (!totalesEscritos?.length) return null;
-
-  const [rows] = await pool.query(
-    `SELECT c.total_precio_neto FROM checklist_comercial_costeo c
-       JOIN negocios n ON n.id = c.negocio_id
-      WHERE n.licitacion_codigo = ? AND n.activo = TRUE AND c.vigente = 1
-      LIMIT 1`,
-    [codigo],
-  ) as any;
-  const totalCosteoNeto = (rows as any[])[0]?.total_precio_neto;
-  if (totalCosteoNeto == null) return null;
-
-  const neto = totalesEscritos.find(t => /neto/i.test(t.etiqueta) && !/iva/i.test(t.etiqueta));
-  const totalEnAnexo = neto ? montoDesdeTexto(neto.valor) : Math.max(...totalesEscritos.map(t => montoDesdeTexto(t.valor)));
-
-  const holguraConIva = Math.max(0, ...totalesEscritos.map(t => t.holguraRedondeoIva ?? 0));
-  return verificarTotalEconomico({ totalEnAnexo, totalCosteoNeto: Number(totalCosteoNeto), holguraConIva });
 }
 
 export async function POST(request: NextRequest) {

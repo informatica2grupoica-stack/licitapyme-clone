@@ -86,6 +86,7 @@ const REGLAS: Regla[] = [
   { modulo: 'radar',   re: /^\/admin\/etiquetas(\/|$)/ },
   { modulo: 'interno', re: /^\/(admin|memoria|dev-test-firma)(\/|$)/ },
   { modulo: 'interno', re: /^\/api\/(admin|cron|debug|memoria|obuma-compras)(\/|$)/ },
+  { modulo: 'interno', re: /^\/api\/mcp(\/|$)/ },   // conector de Claude: hoy solo Grupo ICA
 
   // ── Módulos que NO se venden en la Fase 1 (más específicos primero) ──
   // La viabilidad de Grupo ICA (motor v4, sus reglas y tablas) es SOLO de ICA. Una empresa-cliente con el módulo usa su propia viabilidad: /api/cv.
@@ -97,6 +98,7 @@ const REGLAS: Regla[] = [
   { modulo: 'ia_chat',    re: /^\/api\/(chat-global|chat-proyecto|chat-seccion)(\/|$)/ },
   { modulo: 'ia_chat',    re: /^\/api\/licitacion\/[^/]+\/chat(\/|$)/ },
   { modulo: 'interno',    re: /^\/api\/negocios\/[^/]+\/auditor\/obuma(\/|$)/ },   // conector con el ERP: solo Grupo ICA
+  { modulo: 'interno',    re: /^\/api\/negocios\/[^/]+\/anexos-claude(\/|$)/ },     // anexos con Claude: clave de IA de Grupo ICA
   { modulo: 'anexos',     re: /^\/api\/negocios\/[^/]+\/prepostulacion(\/|$)/ },    // certificado y candado de anexos: va con Postulación
   { modulo: 'auditor',    re: /^\/api\/negocios\/[^/]+\/auditor(\/|$)/ },
   { modulo: 'costeo',     re: /^\/api\/negocios\/[^/]+\/(comercial|lineas-oferta)(\/|$)/ },
