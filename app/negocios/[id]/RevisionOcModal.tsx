@@ -9,6 +9,7 @@ import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { useToast } from '@/app/components/ui/toast';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { fetchJsonReintento } from '@/app/lib/fetch-reintento';
+import { verificarProveedores, olvidarProveedores } from '@/app/lib/compras-estado-proveedor';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
 import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type CotizacionDeItem, type MargenProyecto } from '@/app/lib/compras-oc-cotizacion-core';
@@ -43,8 +44,8 @@ const aprobado = (e: string | null | undefined) => e === 'APROBADA' || e === 'AP
 const claveDe = (p: ProveedorRevision) => p.clave ?? p.proveedorNombre;
 const nombreCorto = (d: string) => d.split(' - ')[0];
 
-export function RevisionOcModal({ negocioId, puedeOperar, oculta, onCerrar, onEmitida }: {
-  negocioId: number; puedeOperar: boolean;
+export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerrar, onEmitida, onProveedores }: {
+  negocioId: number; puedeOperar: boolean; pasos?: React.ReactNode; onProveedores?: () => void;
   /** Proveedores que no se emiten por Obuma (OC propia del grupo). */
   oculta?: (p: ProveedorRevision) => boolean; onCerrar: () => void; onEmitida: () => void;
 }) {
@@ -67,18 +68,6 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, onCerrar, onEm
   const [crearProv, setCrearProv] = useState<Partial<FormProveedor> | null>(null);
   const ocupado = useRef(false);   // confirmando o emitiendo: Escape no cierra la revisión
 
-  const verificar = useCallback(async (lista: ProveedorRevision[]) => {
-    setEstados(Object.fromEntries(lista.map(p => [p.proveedorNombre, p.proveedorRut ? 'cargando' : p.proveedorObumaId ? 'existe' : 'sin_rut'])));
-    // De a cuatro: con muchos proveedores no se le pega a Obuma todo de golpe.
-    const conRut = [...new Map(lista.filter(p => p.proveedorRut).map(p => [p.proveedorNombre, p])).values()];
-    for (let i = 0; i < conRut.length; i += 4) {
-      await Promise.all(conRut.slice(i, i + 4).map(async p => {
-        const d = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor?rut=${encodeURIComponent(p.proveedorRut!)}`).then(r => r.json()).catch(() => null);
-        setEstados(x => ({ ...x, [p.proveedorNombre]: d?.success && d.existe ? 'existe' : 'no_existe' }));
-      }));
-    }
-  }, [negocioId]);
-
   const cargar = useCallback(async () => {
     try {
       const [oc, apr, rep, fp]: any[] = await Promise.all([
@@ -93,9 +82,9 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, onCerrar, onEm
         margen: apr.margenActual ?? null, proyectoOk: !!rep.reparto?.carpetaProyectoCreadaAt,
       });
       setError(null);
-      void verificar((oc.proveedores || []).filter((p: ProveedorRevision) => !p.yaCreada));
+      void verificarProveedores(negocioId, (oc.proveedores || []).filter((p: ProveedorRevision) => !p.yaCreada), (n, e) => setEstados(x => ({ ...x, [n]: e })));
     } catch (e: any) { setError(e.message); }
-  }, [negocioId, verificar]);
+  }, [negocioId]);
   useEffect(() => { void cargar(); }, [cargar]);
 
   const compuertasOk = !!datos && datos.compraAprobada && aprobado(datos.margenEstado);
@@ -144,7 +133,7 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, onCerrar, onEm
       const d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo guardar el RUT');
       toast.success(d.existe ? 'Proveedor encontrado en Obuma' : 'RUT guardado: falta crear el proveedor en Obuma', d.existe ? `Se llama «${d.nombre}».` : '');
-      await cargar();
+      olvidarProveedores(); await cargar();
     } catch (e: any) { toast.error('No se pudo guardar el RUT', e.message); } finally { setGuardandoRut(null); }
   };
 
@@ -189,6 +178,7 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, onCerrar, onEm
   };
 
   const conOrden = separadas.length - pendientes.length;
+  const sinProveedor = new Set(ordenes.filter(o => ['sin_rut', 'no_existe'].includes(estados[o.p.proveedorNombre])).map(o => o.p.proveedorNombre)).size;
   return (
     <>
       <Modal open onClose={() => { if (!ocupado.current && !crearProv) onCerrar(); }} sinCerrar={!!emitiendo} size="xl" title="Revisar las órdenes de compra"
@@ -202,6 +192,8 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, onCerrar, onEm
           </Boton>
         </>}>
         <div className="@container space-y-3" data-testid="revision-oc">
+          {pasos && <fieldset disabled={!!emitiendo} className="min-w-0">{pasos}</fieldset>}
+          {onProveedores && sinProveedor > 0 && !emitiendo && <p className="text-[13px] text-alerta">{sinProveedor === 1 ? '1 proveedor todavía no está en Obuma.' : `${sinProveedor} proveedores todavía no están en Obuma.`} <button type="button" className="font-medium text-marca" onClick={onProveedores}>Crearlos con la ficha leída de su cotización</button></p>}
           {error && <p className="text-[13px] text-urgente">{error} <button type="button" onClick={() => void cargar()} className="font-medium text-marca underline">Reintentar</button></p>}
           {!datos && !error && <p className="flex items-center justify-center gap-2 py-10 text-[13px] text-tinta-2"><Loader2 size={16} className="animate-spin" /> Armando las órdenes y leyendo Obuma…</p>}
           {resultados.length > 0 && (
@@ -327,7 +319,7 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, onCerrar, onEm
           </>)}
         </div>
       </Modal>
-      {crearProv && <CrearProveedorObumaModal negocioId={negocioId} inicial={crearProv} onCerrar={() => setCrearProv(null)} onCreado={() => { setCrearProv(null); void cargar(); }} />}
+      {crearProv && <CrearProveedorObumaModal negocioId={negocioId} inicial={crearProv} onCerrar={() => setCrearProv(null)} onCreado={() => { setCrearProv(null); olvidarProveedores(); void cargar(); }} />}
     </>
   );
 }

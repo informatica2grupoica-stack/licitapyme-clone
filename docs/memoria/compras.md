@@ -3,6 +3,17 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-04 — Compra asistida: paso «Proveedores por crear» y los pasos en una sola pantalla (en código; probada en Docker con creación simulada; sin commit ni despliegue)
+**Decisión del dueño** («Sí, ármalo»): después de la aprobación, SKU → proveedores que no están en Obuma → órdenes, con asistencia y sin crear nada solo.
+- `CompraAsistida.tsx` pone la barra de pasos (Proyecto, SKU, Proveedores, Órdenes, con lo que falta) sobre las tres revisiones. No obliga a terminar un paso: cada orden se libera con sus SKU y su proveedor. El proyecto de Obuma no se crea desde Licitank: el paso 1 lleva a vincularlo.
+- Se abre con «Revisar las OC», el aviso de órdenes listas y la revisión de SKU. Desde «Aprobación y SKU», los pasos Proveedores y Órdenes saltan a la pestaña Compra (ahí se sabe qué va por OC propia).
+- Proveedores (`RevisionProveedoresModal`, `compras-proveedor-propuesta*.ts`): ficha leída de la cotización (IA; PDF y fotos), **solo lo que está escrito**; manda la ficha guardada. Se excluyen los datos propios (RUT, nombres, dominios). Muestra el documento al lado.
+- Antes de crear: RUT válido, razón social, contacto, teléfono y correo; si hay nombres parecidos en Obuma, «Usar este» o «Ninguno es el mismo». El servidor no crea un RUT que ya está en Obuma.
+- Cuenta bancaria: solo se guarda si la persona confirma que la revisó contra el documento. La API de Obuma no la guarda: queda en Licitank y se completa a mano en Obuma.
+- 751 (Docker): 8 proveedores por crear. Las 3 cotizaciones en foto no traen datos (la de Carestino es una captura de tienda web): se escriben a mano. Probado: crear 3 (uno sin RUT, uno con cuenta); datos restaurados.
+- Sin probar: crear contra Obuma real; el botón «Usar este» en el navegador.
+- Multiempresa: la lectura toma los datos propios de `empresas` y `usuarios`; Obuma y la llave de IA siguen siendo una sola cuenta (`.env`), igual que el resto de Compras (Compras no está activable para otros clientes).
+
 ## 2026-12-04 — Pantalla «Revisar las OC» (en código; probada en Docker con emisión simulada; sin commit ni despliegue)
 **Decisión del dueño** («Sí, ármala»): las OC llegan armadas, pero nada se emite sin revisarlas, marcarlas y confirmar. Enviar al proveedor sigue aparte.
 - `RevisionOcModal.tsx`: botón «Revisar las OC» en Órdenes y facturas; aviso «Hay órdenes listas, revisémoslas» en Aprobación y SKU cuando todo lo aprobado ya tiene SKU y queda algo sin OC.

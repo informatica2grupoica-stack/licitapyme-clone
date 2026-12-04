@@ -39,7 +39,7 @@ function falta(f: FilaPropuestaSku, e: Edicion, yaExiste: boolean, ia: 'pendient
   return '';
 }
 
-export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false, onCerrar, onCreado }: { negocioId: number; puedeOperar: boolean; soloAprobados?: boolean; onCerrar: () => void; onCreado: () => void }) {
+export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false, pasos, onCerrar, onCreado }: { negocioId: number; puedeOperar: boolean; soloAprobados?: boolean; pasos?: React.ReactNode; onCerrar: () => void; onCreado: () => void }) {
   const toast = useToast();
   const clave = `sku-revision-${negocioId}`;
   const [datos, setDatos] = useState<Guardado | null>(null);
@@ -242,6 +242,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
         </Boton>
       </>}>
       <div className="space-y-3" data-testid="revision-sku">
+        {pasos && <fieldset disabled={!!creando} className="min-w-0">{pasos}</fieldset>}
         {cargando && <p className="flex items-center gap-2 text-[13px] text-tinta-2 py-8 justify-center"><Loader2 size={16} className="animate-spin" /> Leyendo Obuma y las cotizaciones… con muchos productos puede tardar un par de minutos.</p>}
         {error && !cargando && <p className="text-[13px] text-urgente">{error} <button type="button" className="underline font-semibold" onClick={proponer}>Reintentar</button></p>}
         {datos && !cargando && <>

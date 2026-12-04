@@ -4,12 +4,23 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
-## 2026-12-04 — «Anexos con tu Claude» rediseñado con el logo de Claude (en código; sin commit ni desplegar)
+## 2026-12-04 — Memoria de Claude en LICITANK (en código; sin commit, sin desplegar, sin probar contra una base)
+El dueño preguntó cómo «aprende» Claude de lo que se hace en las licitaciones; eligió guardar la memoria en LICITANK (no un proyecto de claude.ai por licitación).
+- **Hecho:** notas por licitación o por empresa que postula (tabla `claude_notas`, `app/lib/claude-notas.ts`). En Pre-postulación › Anexos con tu Claude se agregan, aprueban y quitan (`MemoriaClaude.tsx`). Claude las recibe en `listar_anexos` y `leer_bases`, y propone con `proponer_nota`.
+- **Reglas:** lo que propone Claude no se usa hasta que una persona lo aprueba; una nota nunca es fuente para llenar casillas. Aprueba o quita cualquiera con permiso «Anexos» que vea la licitación, también las de toda la empresa.
+- **Antes de desplegar:** aplicar `scripts/aplicar-migration-218.mjs --produccion`; sin la tabla el panel entero no aparece. Después de desplegar, en claude.ai puede hacer falta actualizar el conector para ver la herramienta nueva.
+- **Visto** solo como vista temporal con datos de muestra (~900 px claro y ~500 px oscuro).
+- **Multiempresa:** la tabla separa por `cliente_id`; el conector sigue solo para Grupo ICA.
+- **Pendiente:** firma y logo en los borradores; que Claude vea etapa y cierre del negocio.
+
+## 2026-12-04 — «Anexos con tu Claude» rediseñado con el logo de Claude (desplegado y visto en producción)
+**Producción, 4-dic (en Chrome, 2446-330-LE26, 1568 px, claro):** panel y ventana «Mi conexión» se ven, estado «Claude conectado», la elección de tarjeta cambia el pedido, «Abrir en Claude» arma `claude.ai/new?q=…` (la apertura se interceptó; esa dirección se abrió aparte y trae el pedido escrito). No se envió. Hay 1 borrador de Claude (Formulario N° 1), sin revisar su contenido.
+**En vivo:** el dueño envió «Buscar riesgos»; Claude usó el conector, citó las bases, y no creó borradores nuevos. Las citas no se cotejaron contra los documentos. **Pendiente:** `listar_anexos` no entrega etapa ni cierre, así que Claude advirtió «ya no se puede postular» en un negocio que figura POSTULADA.
 El dueño pidió el panel «bonito», mostrando qué se hace con Claude y con su logo.
 - **Hecho:** cuatro tarjetas elegibles (Crear anexos, Buscar riesgos, Qué falta, Resumir las bases), pedido a la vista, «Abrir en Claude», estado de la conexión (Sin conectar / Clave creada, sin usar / Claude conectado) y borradores. Logo en `app/negocios/[id]/LogoClaude.tsx`: dibujo propio parecido al destello de Claude (#D97757), no es el archivo oficial.
 - **Visto en navegador** solo como vista temporal con datos de muestra (la pantalla real pide login): ~900 y ~500 px de panel, claro y oscuro. Falta verlo en producción tras desplegar.
 
-## 2026-12-04 — «Anexos con tu Claude»: ejemplos y botón «Abrir en Claude» (en código; sin commit ni desplegar, pantalla sin ver)
+## 2026-12-04 — «Anexos con tu Claude»: ejemplos y botón «Abrir en Claude» (reemplazado por el rediseño de arriba)
 El dueño conectó su claude.ai (plan Pro) en producción y el primer pedido sobre 2446-330-LE26 «salió bien» (su reporte). Pidió algo como la sección «Lo que le puedes pedir» de Onslov, con el chat dentro de LICITANK: claude.ai no se puede incrustar ni usar la suscripción dentro del sistema.
 - **Hecho:** cuatro pedidos de ejemplo (Crear anexos, Riesgos, Qué falta, Resumen de bases), «Abrir en Claude» abre `claude.ai/new?q=…` en una ventana aparte y además copia el pedido; la lista de borradores se refresca al volver a la pestaña. Probado en Chrome que claude.ai trae el pedido escrito (muestra su aviso de precaución y no lo envía solo).
 - **Pendiente / ideas sin aprobar:** conectar iniciando sesión (OAuth) en vez de clave; herramientas de ventas y órdenes de compra; botón propio «Llenar anexos» dentro de LICITANK con GLM o Claude por API.

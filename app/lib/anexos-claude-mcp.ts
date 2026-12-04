@@ -9,6 +9,7 @@ import { AvisoMcp, type Herramienta } from '@/app/lib/mcp-protocolo';
 import { anexosWord, verAnexo, guardarBorrador, textoBasesCompleto, type NegocioAnexo } from '@/app/lib/anexos-claude';
 import type { Propuesta } from '@/app/lib/anexos-claude-core';
 import type { UsuarioConector } from '@/app/lib/claude-conexion';
+import { notasParaClaude, crearNota } from '@/app/lib/claude-notas';
 
 const TROZO_BASES = 80_000;
 const ETAPAS_EN_PREPARACION = ['ASIGNADO', 'EN_PROCESO', 'ANEXOS', 'ANEXO_LISTO', 'VISADO'];
@@ -30,6 +31,8 @@ async function negocioListo(u: UsuarioConector, codigo: unknown): Promise<Negoci
   if (!n.empresa_id) throw new AvisoMcp('Falta elegir en LICITANK la empresa que postula a esta licitación.');
   return { id: n.id, codigo: n.licitacion_codigo, empresaId: n.empresa_id, estadoPipeline: n.estado_pipeline };
 }
+
+const dondeNota = (u: UsuarioConector, n: RowDataPacket) => ({ clienteId: u.clienteId, codigo: n.licitacion_codigo, empresaId: n.empresa_id });
 
 const texto = (descripcion: string) => ({ type: 'string', description: descripcion });
 const CODIGO = texto('Código de la licitación, p. ej. 2981-334-LE26');
@@ -59,7 +62,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'listar_anexos', title: 'Listar anexos',
-      description: 'Anexos Word de una licitación y empresa que postula.',
+      description: 'Anexos Word de una licitación, empresa que postula y notas del equipo.',
       inputSchema: { type: 'object', properties: { codigo: CODIGO }, required: ['codigo'] },
       annotations: { readOnlyHint: true },
       ejecutar: async ({ codigo }) => {
@@ -68,6 +71,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
         return JSON.stringify({
           licitacion: n.licitacion_nombre, empresa_que_postula: n.razon_social ?? 'sin elegir',
           anexos: anexos.map(a => ({ documento_id: String(a.id), nombre: a.nombre })),
+          notas_del_equipo: await notasParaClaude(dondeNota(u, n)),
         });
       },
     },
@@ -88,7 +92,28 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
         const bases = await textoBasesCompleto(n.licitacion_codigo);
         if (!bases) throw new AvisoMcp('Esta licitación no tiene texto de bases leído en LICITANK.');
         const i = Math.max(0, Number(desde) || 0);
-        return JSON.stringify({ largo_total: bases.length, sigue_desde: i + TROZO_BASES < bases.length ? i + TROZO_BASES : null, texto: bases.slice(i, i + TROZO_BASES) });
+        return JSON.stringify({
+          ...(i === 0 && { notas_del_equipo: await notasParaClaude(dondeNota(u, n)) }),
+          largo_total: bases.length, sigue_desde: i + TROZO_BASES < bases.length ? i + TROZO_BASES : null, texto: bases.slice(i, i + TROZO_BASES),
+        });
+      },
+    },
+    {
+      name: 'proponer_nota', title: 'Proponer una nota para recordar',
+      description: 'Propone una nota corta para las próximas veces (una corrección de la persona o algo aprendido). Queda pendiente hasta que alguien la apruebe en LICITANK.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          codigo: CODIGO, texto: texto('La nota, en una o dos frases'),
+          alcance: { type: 'string', enum: ['licitacion', 'empresa'], description: 'Solo esta licitación, o todas las de la empresa que postula' },
+        },
+        required: ['codigo', 'texto', 'alcance'],
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      ejecutar: async ({ codigo, texto: nota, alcance }) => {
+        const motivo = await crearNota(dondeNota(u, await negocioDe(u, codigo)), u.id, nota, alcance, true);
+        if (motivo) throw new AvisoMcp(motivo);
+        return 'Nota propuesta. No se usará hasta que una persona la apruebe en LICITANK (Pre-postulación › Anexos con tu Claude).';
       },
     },
     {

@@ -2,6 +2,9 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-04 — Compra asistida: barra de pasos (`CompraAsistida`) y «Proveedores por crear» (`RevisionProveedoresModal`)
+Con el kit. Vistas en Chrome a ancho completo (claro y oscuro) y con el panel angostado a ~760 px; el dueño aún no las aprueba.
+
 ## 2026-12-04 — «Revisar las OC» (`RevisionOcModal`), nueva
 Hecha con el kit. Vista en Chrome a ancho completo (claro y oscuro) y con el panel angostado a ~760 px; el dueño aún no la aprueba.
 

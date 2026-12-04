@@ -115,7 +115,12 @@ export async function proveedorPorId(id: string | number): Promise<ObumaProveedo
   return r.data?.[0] || null;
 }
 
+// Proveedores «creados» en simulación (OBUMA_SIMULAR): para poder seguir el flujo hasta la orden de compra sin escribir en Obuma.
+const proveedoresSimulados: ObumaProveedor[] = [];
 export async function proveedorPorRut(rut: string): Promise<ObumaProveedor | null> {
+  const plano = (r: string) => r.replace(/[^0-9kK]/g, '').toUpperCase();
+  const simulado = proveedoresSimulados.find(p => plano(p.proveedor_rut) === plano(rut));
+  if (simulado) return simulado;
   const r = await llamar<ObumaListado<ObumaProveedor>>(BASE_V1, `/proveedores.findByRut.json/${encodeURIComponent(rut)}`);
   return r.data?.[0] || null;
 }
@@ -1276,7 +1281,12 @@ export async function crearProveedorObuma(datos: DatosCrearProveedorObuma): Prom
   if (datos.plazoPago) payload.proveedor_plazodepago = datos.plazoPago;
   if (datos.permitirDteSinOc) payload.proveedor_permitir_dte_sin_referencia = '1';
 
-  if (simularEscritura()) { console.warn('[obuma][SIMULADO] proveedores.create', JSON.stringify(payload).slice(0, 500)); return { proveedorId: `SIM${Date.now()}`, noGuardados: [] }; }
+  if (simularEscritura()) {
+    console.warn('[obuma][SIMULADO] proveedores.create', JSON.stringify(payload).slice(0, 500));
+    const proveedorId = `SIM${Date.now()}`;
+    proveedoresSimulados.push({ ...payload, proveedor_id: proveedorId } as unknown as ObumaProveedor);
+    return { proveedorId, noGuardados: [] };
+  }
   const json = await llamarPost<any>(BASE_V1, '/proveedores.create.json', payload);
   const detalle: string = json.result?.result_detail || json.result_detail || '';
   const proveedorId = json.data?.proveedor_id || json.proveedor_id || detalle.match(/proveedor_id\s*:\s*(\d+)/i)?.[1];

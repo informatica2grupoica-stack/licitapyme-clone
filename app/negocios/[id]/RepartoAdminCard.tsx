@@ -23,7 +23,7 @@ import { OrdenCompraVisor } from './OrdenCompraVisor';
 import { ModificarOcObumaModal } from './ModificarOcObumaModal';
 import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
 import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
-import { RevisionOcModal } from './RevisionOcModal';
+import { CompraAsistida, type PasoCompra } from './CompraAsistida';
 import { idsPorDefecto, repiteOcDeObuma } from '@/app/lib/compras-oc-revision-core';
 import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type CotizacionDeItem, type MargenProyecto } from '@/app/lib/compras-oc-cotizacion-core';
 import { IconClipboardList as ClipboardList, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconFileText as FileText, IconBolt as Zap, IconTruck as Truck, IconPaperclip as Paperclip, IconX as X } from '@tabler/icons-react';
@@ -189,13 +189,14 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // esta OC directo en Obuma) — segunda casilla, solo aparece cuando hay un posible duplicado real.
   const [confirmadoPeseADuplicado, setConfirmadoPeseADuplicado] = useState(false);
   const [creandoOC, setCreandoOC] = useState<string | null>(null);
-  const [revisandoOc, setRevisandoOc] = useState(false);
-  // Se llega con ?oc=revisar desde el aviso «Hay órdenes listas» (Aprobación y SKU): abre la revisión y limpia la dirección.
+  const [revisandoOc, setRevisandoOc] = useState<PasoCompra | null>(null);
+  // Se llega con ?oc=revisar (u ?oc=proveedores) desde «Aprobación y SKU»: abre la compra asistida en ese paso y limpia la dirección.
   useEffect(() => {
     if (parte === 'hitos') return;
     const url = new URL(window.location.href);
-    if (url.searchParams.get('oc') !== 'revisar') return;
-    setRevisandoOc(true);
+    const pedido = url.searchParams.get('oc');
+    if (pedido !== 'revisar' && pedido !== 'proveedores') return;
+    setRevisandoOc(pedido === 'revisar' ? 'oc' : 'proveedores');
     url.searchParams.delete('oc');
     window.history.replaceState(window.history.state, '', url);
   }, [parte]);
@@ -691,7 +692,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       {ocDocAbierta && <OrdenCompraVisor negocioId={negocioId} folio={ocDocAbierta} onCerrar={() => setOcDocAbierta(null)} />}
       {facturaAbierta && <FacturaVisor negocioId={negocioId} dteId={facturaAbierta} onCerrar={() => setFacturaAbierta(null)} />}
       {parte !== 'hitos' && !proyectoOk && tarjetaProyecto}
-      {revisandoOc && <RevisionOcModal negocioId={Number(negocioId)} puedeOperar={puedeOperar} onCerrar={() => setRevisandoOc(false)} onEmitida={() => { void cargar(); recargarCompartido(); }}
+      {revisandoOc && <CompraAsistida negocioId={Number(negocioId)} puedeOperar={puedeOperar} inicial={revisandoOc} onCerrar={() => setRevisandoOc(null)} onCambio={() => { void cargar(); recargarCompartido(); }}
         oculta={x => esProveedorOcultado(x, ocultarProveedor) || (ocultarProductos.length > 0 && x.items.length > 0 && x.items.every(i => ocultarProductos.includes(i.productoId)))} />}
       {parte === 'oc' && proveedoresOC.length === 0 && (
         <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">Todavía no hay una forma de comprar elegida: las órdenes de compra salen del escenario elegido en «Costeo y auditoría».</p>
@@ -705,7 +706,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
               <span className="ml-1 text-xs font-semibold tabular-nums text-slate-500">{proveedoresOC.filter(p => p.yaCreada || p.ocRealObuma).length} de {proveedoresOC.length} emitidas</span>
             </p>
             {puedeOperar && proveedoresOC.some(p => !p.yaCreada && !p.ocRealObuma) && (
-              <Boton variante="primario" tamano="sm" className="float-right ml-3" onClick={() => setRevisandoOc(true)} data-testid="oc-revisar-todas">Revisar las OC</Boton>
+              <Boton variante="primario" tamano="sm" className="float-right ml-3" onClick={() => setRevisandoOc('oc')} data-testid="oc-revisar-todas">Revisar las OC</Boton>
             )}
             <p className="text-[12.5px] text-slate-500 mt-0.5">{porCot ? 'Una orden por cotización, con los productos que el jefe de ventas aprobó.' : 'Una orden por proveedor, con lo que le compramos.'} Para emitirla, el proveedor tiene que existir en Obuma: si no está, lo creas aquí mismo. La orden se crea de verdad en Obuma.</p>
           </div>

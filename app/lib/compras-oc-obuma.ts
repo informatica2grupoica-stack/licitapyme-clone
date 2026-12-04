@@ -642,6 +642,9 @@ export function datosProveedorDesdeBody(body: any): DatosCrearProveedorObuma {
 /** Crea el proveedor en Obuma — escritura real, disparada SOLO por una acción explícita de la
  *  persona en el modal (nunca desde `crearOrdenCompraParaProveedor`). */
 export async function crearProveedorEnObumaExplicito(datos: DatosCrearProveedorObuma): Promise<{ proveedorId: string; noGuardados: string[] }> {
+  // Última barrera contra duplicados: un RUT ya registrado no se crea otra vez (el genérico de extranjeros sí lo comparten varios).
+  const ya = esRutGenericoExtranjero(datos.rut) ? null : await proveedorPorRut(datos.rut);
+  if (ya) throw new Error(`Ya existe en Obuma un proveedor con el RUT ${datos.rut}: «${ya.proveedor_razon_social}». Usa ese.`);
   return crearProveedorObuma(datos);
 }
 

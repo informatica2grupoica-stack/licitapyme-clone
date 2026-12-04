@@ -13,7 +13,7 @@ import { DetalleCompuerta } from './DetalleCompuerta';
 import { CargarCompraAlCosteo } from './ArmarCompra';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Modal } from '@/app/components/ui/Modal';
-import { RevisionSkuModal } from './RevisionSkuModal';
+import { CompraAsistida } from './CompraAsistida';
 import { irAFase } from '@/app/compras/[negocioId]/comprasNavegacion';
 import type { Hallazgo } from '@/app/lib/compras-subcategoria-core';
 import { IconShieldCheck as ShieldCheck, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconCircleX as XCircle, IconEdit as Edit3, IconAlertTriangle as AlertTriangle, IconTag as Tag, IconPlus as Plus, IconBolt as Zap } from '@tabler/icons-react';
@@ -774,7 +774,13 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       )}
 
       </>)}
-      {revisandoSku && <RevisionSkuModal negocioId={Number(negocioId)} puedeOperar={puedeOperar} soloAprobados={revisandoSku === 'aprobados'} onCerrar={() => setRevisandoSku(false)} onCreado={() => { void cargar(); recargarCompartido(); }} />}
+      {revisandoSku && <CompraAsistida negocioId={Number(negocioId)} puedeOperar={puedeOperar} inicial="sku" soloAprobados={revisandoSku === 'aprobados'} onCerrar={() => setRevisandoSku(false)} onCambio={() => { void cargar(); recargarCompartido(); }}
+        onIrACompra={paso => {
+          setRevisandoSku(false);
+          const url = new URL(window.location.href); url.searchParams.set('oc', paso === 'oc' ? 'revisar' : 'proveedores');
+          window.history.replaceState(window.history.state, '', url);
+          irAFase('compra');
+        }} />}
       {parte === 'sku' && !haySku && (
         <div className="bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 flex items-center gap-3 flex-wrap">
           <p className="text-[12.5px] text-zinc-500 flex-1 min-w-[220px]">El SKU se crea cuando la jefatura aprueba la compra (paso «Aprobación y SKU»). Todavía no está aprobada.</p>

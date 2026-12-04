@@ -1,30 +1,66 @@
 // app/api/negocios/[id]/anexos-claude/route.ts
-// GET → lo que muestra Pre-postulación sobre los anexos hechos con Claude: código a pedirle y borradores guardados.
+// GET → lo que muestra Pre-postulación sobre los anexos hechos con Claude: código a pedirle, borradores y memoria.
+// POST {texto, alcance} agrega una nota · PATCH {id} aprueba una propuesta de Claude · DELETE ?id= la quita.
 import { NextRequest, NextResponse } from 'next/server';
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { getAuthedUser, puedeVerLicitacion, tienePermiso } from '@/app/lib/api-auth';
 import { CLIENTE_ICA } from '@/app/lib/tenant';
 import { borradoresDeClaude } from '@/app/lib/anexos-claude';
+import { notasDe, crearNota, aprobarNota, borrarNota } from '@/app/lib/claude-notas';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+type Ctx = { params: Promise<{ id: string }> };
+const error = (mensaje: string, status: number) => NextResponse.json({ error: mensaje }, { status });
+
+async function entrar(req: NextRequest, ctx: Ctx) {
   const usuario = await getAuthedUser(req);
-  if (!usuario) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
+  if (!usuario) return error('No autenticado', 401);
   // Solo Grupo ICA: las funciones de anexos todavía no separan por cliente.
-  if (usuario.clienteId !== CLIENTE_ICA) return NextResponse.json({ error: 'No disponible' }, { status: 404 });
+  if (usuario.clienteId !== CLIENTE_ICA) return error('No disponible', 404);
   const [rows] = await pool.query<RowDataPacket[]>(
     'SELECT licitacion_codigo, empresa_id FROM negocios WHERE id = ? AND cliente_id = ? AND activo = TRUE LIMIT 1',
     [Number((await ctx.params).id), usuario.clienteId],
   );
   const negocio = rows[0];
-  if (!negocio) return NextResponse.json({ error: 'Negocio no encontrado' }, { status: 404 });
+  if (!negocio) return error('Negocio no encontrado', 404);
   if (!(await puedeVerLicitacion(req, negocio.licitacion_codigo)) || !(await tienePermiso(req, 'anexos'))) {
-    return NextResponse.json({ error: 'Requiere el permiso «Anexos».' }, { status: 403 });
+    return error('Requiere el permiso «Anexos».', 403);
   }
+  return {
+    usuarioId: usuario.id,
+    donde: { clienteId: usuario.clienteId, codigo: negocio.licitacion_codigo as string, empresaId: negocio.empresa_id as number | null },
+  };
+}
+
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const e = await entrar(req, ctx);
+  if (e instanceof NextResponse) return e;
   return NextResponse.json({
-    codigo: negocio.licitacion_codigo, tieneEmpresa: !!negocio.empresa_id, borradores: await borradoresDeClaude(negocio.licitacion_codigo),
+    codigo: e.donde.codigo, tieneEmpresa: !!e.donde.empresaId,
+    borradores: await borradoresDeClaude(e.donde.codigo), notas: await notasDe(e.donde),
   });
+}
+
+export async function POST(req: NextRequest, ctx: Ctx) {
+  const e = await entrar(req, ctx);
+  if (e instanceof NextResponse) return e;
+  const cuerpo = await req.json().catch(() => null);
+  const motivo = await crearNota(e.donde, e.usuarioId, cuerpo?.texto, cuerpo?.alcance, false);
+  return motivo ? error(motivo, 400) : NextResponse.json({ ok: true });
+}
+
+export async function PATCH(req: NextRequest, ctx: Ctx) {
+  const e = await entrar(req, ctx);
+  if (e instanceof NextResponse) return e;
+  const cuerpo = await req.json().catch(() => null);
+  return (await aprobarNota(e.donde, Number(cuerpo?.id), e.usuarioId)) ? NextResponse.json({ ok: true }) : error('Nota no encontrada', 404);
+}
+
+export async function DELETE(req: NextRequest, ctx: Ctx) {
+  const e = await entrar(req, ctx);
+  if (e instanceof NextResponse) return e;
+  return (await borrarNota(e.donde, Number(req.nextUrl.searchParams.get('id')))) ? NextResponse.json({ ok: true }) : error('Nota no encontrada', 404);
 }
