@@ -17,7 +17,7 @@
 // Este módulo importa crearChatIA (gemini.ts → node:async_hooks, solo Node): NO importar desde
 // Client Components. El código sin IA vive en auditor-tecnico-core.ts (seguro para el navegador)
 // y se re-exporta aquí para no romper a los consumidores existentes de este archivo.
-import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'tecnico');
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -86,7 +86,7 @@ ${caracteristicas.map((c, i) => `${i + 1}. ${c}`).join('\n')}`;
     messages: [{ role: 'system', content: SYS_AGENTE1 }, { role: 'user', content: user }],
     temperature: 0.1, stream: false, max_tokens: 12_000, // el razonamiento de Kimi gasta del mismo presupuesto que el JSON
     response_format: { type: 'json_object' },
-  }, { timeoutMs: 180_000, modeloPreferido: 'glm-5.2', respaldoKimi: true });
+  }, KIMI_CON_RESPALDO_GLM);
 
   const txt = String(completion.choices?.[0]?.message?.content ?? '');
   const parsed: any = parseJsonIA(txt) || {};
@@ -156,7 +156,8 @@ export interface MotorComparacion {
   maxTokens: number;
   loteMax: number;               // tope de características por llamada — ver la nota de abajo
   sinRespaldo?: boolean;         // true → si este modelo falla, error visible: NO cae en silencio a otro modelo
-  respaldoKimi?: boolean;        // true → si GLM falla, un solo respaldo Kimi K3 (ver crearChatIA)
+  respaldoUnico?: string;        // si el modelo falla, un solo respaldo (clave de PROVEEDORES_TEXTO, ver crearChatIA)
+  timeoutMsPrimario?: number;    // tope del primer intento; timeoutMs queda para el respaldo
 }
 export const MOTOR_GLM: MotorComparacion = { modeloPreferido: 'glm-5.2', timeoutMs: 90_000, maxTokens: 6_000, loteMax: MAX_CARACT_POR_LLAMADA };
 // Kimi K3 razona SIEMPRE — no se puede apagar, solo graduar (ver reasoningEffort en gemini.ts) — y
@@ -169,9 +170,8 @@ const MOTOR_KIMI: MotorComparacion = { proveedorPreferido: 'kimi', timeoutMs: 18
  *  la IA, creo que lo hace otro"). Sin respaldo: si Kimi falla se ve el error en vez de que el
  *  veredicto lo dé, sin avisar, DeepSeek/GLM/Gemini — que era justo la duda del usuario. */
 export const MOTOR_KIMI_ESTRICTO: MotorComparacion = { ...MOTOR_KIMI, sinRespaldo: true };
-/** Fichas técnicas de Compras/Comercial (25-nov-2026): GLM-5.2 primero (barato) y, si falla, Kimi K3 como único respaldo (quedan pocos créditos de Kimi).
- *  maxTokens y lote van al tamaño de Kimi porque es el respaldo (razona y gasta del mismo presupuesto). */
-export const MOTOR_FICHAS: MotorComparacion = { modeloPreferido: 'glm-5.2', respaldoKimi: true, timeoutMs: 180_000, maxTokens: 16_000, loteMax: 15 };
+/** Fichas técnicas de Compras/Comercial (4-dic-2026): Kimi primero y, si falla, GLM-5.2 como único respaldo. */
+export const MOTOR_FICHAS: MotorComparacion = { ...MOTOR_KIMI, ...KIMI_CON_RESPALDO_GLM };
 
 /** Lo exigido, con el NÚMERO. Antes solo se mandaba valor_requerido_texto: para "Voltaje (EXACTO V)" la
  *  IA no sabía que se exigía 220, y un modelo estricto (Kimi K3) contestaba "no se entregó el valor
@@ -190,8 +190,8 @@ function textoExigido(c: Pick<CaracteristicaClasificada, 'tipo' | 'valorRequerid
 }
 
 /** Agente 2 (camino B) — dada la ficha técnica del proveedor (texto ya extraído), compara CADA
- *  característica ya clasificada y emite veredicto. Motor por defecto: GLM-5.2 (comportamiento de
- *  siempre). `opciones.motor` permite correr la MISMA comparación con Kimi K3 (ver MOTOR_KIMI) y
+ *  característica ya clasificada y emite veredicto. Motor por defecto: MOTOR_FICHAS (Kimi, con respaldo
+ *  GLM-5.2). `opciones.motor` permite correr la MISMA comparación con otro motor y
  *  `opciones.modeloObjetivo` acota la ficha a UN modelo cuando el documento describe varios (ver
  *  compararFichasMultiModelo) — con un solo modelo se omite y el comportamiento es idéntico al de
  *  siempre. */
@@ -239,7 +239,7 @@ ${fichaTexto.slice(0, 40_000)}`;
     messages: [{ role: 'system', content: SYS_AGENTE2 }, { role: 'user', content: user }],
     temperature: 0.1, stream: false, max_tokens: motor.maxTokens,
     response_format: { type: 'json_object' },
-  }, { timeoutMs: motor.timeoutMs, modeloPreferido: motor.modeloPreferido, proveedorPreferido: motor.proveedorPreferido, sinRespaldo: motor.sinRespaldo });
+  }, { timeoutMs: motor.timeoutMs, modeloPreferido: motor.modeloPreferido, proveedorPreferido: motor.proveedorPreferido, sinRespaldo: motor.sinRespaldo, respaldoUnico: motor.respaldoUnico, timeoutMsPrimario: motor.timeoutMsPrimario });
 
   const txt = String(completion.choices?.[0]?.message?.content ?? '');
   const parsed: any = parseJsonIA(txt) || {};
@@ -324,7 +324,7 @@ ${fichaTexto.slice(0, 60_000)}`;
     messages: [{ role: 'system', content: SYS_IDENTIFICAR_MODELOS }, { role: 'user', content: user }],
     temperature: 0.1, stream: false, max_tokens: 2_000,
     response_format: { type: 'json_object' },
-  }, { timeoutMs: motor.timeoutMs, modeloPreferido: motor.modeloPreferido, proveedorPreferido: motor.proveedorPreferido, sinRespaldo: motor.sinRespaldo });
+  }, { timeoutMs: motor.timeoutMs, modeloPreferido: motor.modeloPreferido, proveedorPreferido: motor.proveedorPreferido, sinRespaldo: motor.sinRespaldo, respaldoUnico: motor.respaldoUnico, timeoutMsPrimario: motor.timeoutMsPrimario });
 
   const txt = String(completion.choices?.[0]?.message?.content ?? '');
   const parsed: any = parseJsonIA(txt) || {};
@@ -478,7 +478,7 @@ export interface ResultadoAuditoriaMultiple {
 
 /** "Auditar con IA" — reemplaza tener que elegir a mano entre "Subir ficha" (una parte a la vez) y
  *  "Varios modelos" (alternativas compitiendo): acá se suben TODAS las fichas juntas y el sistema
- *  decide el modo. Motor por defecto GLM (no hace falta el razonamiento de Kimi para esto — cada
+ *  decide el modo. Motor por defecto: MOTOR_FICHAS (cada
  *  ficha se compara contra el pliego completo con el mismo Agente 2 de siempre). */
 export async function auditarFichasMultiples(
   caracteristicas: Array<Pick<CaracteristicaClasificada, 'descripcion' | 'tipo' | 'valorRequeridoNumero' | 'valorRequeridoNumeroMax' | 'unidadRequerida' | 'valorRequeridoTexto'> & { id: number }>,

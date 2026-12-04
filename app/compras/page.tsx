@@ -1470,7 +1470,8 @@ export default function ComprasPage() {
   const [soloUrgentes, setSoloUrgentes] = useState(false);
   const [soloSinAsignar, setSoloSinAsignar] = useState(false);
   const [soloFielCumplimiento, setSoloFielCumplimiento] = useState(false);
-  const [estado, setEstado] = useState<EstadoCompra>('abiertas');
+  // Pestaña de estado: null = automática (Abiertas si hay alguna; si no, En proceso). Solo se recuerda la que se elige a mano.
+  const [estadoElegido, setEstadoElegido] = useState<EstadoCompra | null>(null);
   const [obumaCierre, setObumaCierre] = useState<Record<number, ObumaDeCerrada> | null>(null);
   const toast = useToast();
   const [exportando, setExportando] = useState(false);
@@ -1507,7 +1508,7 @@ export default function ComprasPage() {
         if (typeof f.soloUrgentes === 'boolean') setSoloUrgentes(f.soloUrgentes);
         if (typeof f.soloSinAsignar === 'boolean') setSoloSinAsignar(f.soloSinAsignar);
         if (typeof f.soloFielCumplimiento === 'boolean') setSoloFielCumplimiento(f.soloFielCumplimiento);
-        if (['abiertas', 'en_proceso', 'entregadas', 'cerradas', 'pagadas', 'canceladas', 'todas'].includes(f.estado)) setEstado(f.estado);
+        if (['abiertas', 'en_proceso', 'entregadas', 'cerradas', 'pagadas', 'canceladas', 'todas'].includes(f.estadoElegido)) setEstadoElegido(f.estadoElegido);
         if (typeof f.fechaDesde === 'string') setFechaDesde(f.fechaDesde);
         if (typeof f.fechaHasta === 'string') setFechaHasta(f.fechaHasta);
         if (f.orden === 'reciente' || f.orden === 'antiguo' || f.orden === 'monto_desc' || f.orden === 'monto_asc') setOrden(f.orden);
@@ -1525,24 +1526,29 @@ export default function ComprasPage() {
     try {
       sessionStorage.setItem(SS_COMPRAS_FILTROS, JSON.stringify({
         q, fAsignado, fOrganismo, fEmpresa, fRegion, fPostulador, fOC, montoMin, montoMax, plazoMin, plazoMax, soloTareasVencidas,
-        soloUrgentes, soloSinAsignar, soloFielCumplimiento, estado, fechaDesde, fechaHasta, orden, vista, mesesVista, ambito,
+        soloUrgentes, soloSinAsignar, soloFielCumplimiento, estadoElegido, fechaDesde, fechaHasta, orden, vista, mesesVista, ambito,
       }));
     } catch { /* cuota llena */ }
   }, [hidratado, q, fAsignado, fOrganismo, fEmpresa, fRegion, fPostulador, fOC, montoMin, montoMax, plazoMin, plazoMax, soloTareasVencidas,
-      soloUrgentes, soloSinAsignar, soloFielCumplimiento, estado, fechaDesde, fechaHasta, orden, vista, mesesVista, ambito]);
+      soloUrgentes, soloSinAsignar, soloFielCumplimiento, estadoElegido, fechaDesde, fechaHasta, orden, vista, mesesVista, ambito]);
 
-  // Datos de Obuma de lo cerrado/cancelado: se piden una sola vez, cuando se abre una pestaña que no es «Abiertas».
-  useEffect(() => {
-    if (estado === 'abiertas' || estado === 'en_proceso' || estado === 'entregadas' || obumaCierre) return;
-    let vivo = true;
-    fetch('/api/compras/cerradas').then(r => r.json()).then(d => { if (vivo) setObumaCierre(d?.obuma ?? {}); }).catch(() => { if (vivo) setObumaCierre({}); });
-    return () => { vivo = false; };
-  }, [estado, obumaCierre]);
   const nPorEstado = useMemo(() => {
     const n = { abiertas: 0, en_proceso: 0, entregadas: 0, cerradas: 0, pagadas: 0, canceladas: 0, todas: 0 };
     for (const f of negocios) { if (f.precompra) continue; n[estadoDeCompra(f)]++; n.todas++; }
     return n;
   }, [negocios]);
+  const estadoPredeterminado: EstadoCompra = nPorEstado.abiertas > 0 ? 'abiertas' : 'en_proceso';
+  const estado = estadoElegido ?? estadoPredeterminado;
+  // Con texto en el buscador se busca en todas las pestañas (incluidas pre-compras).
+  const buscando = q.trim() !== '';
+  const ambitoVista = buscando ? 'ganadas' : ambito;
+  // Datos de Obuma de lo cerrado/cancelado: se piden una sola vez, cuando se busca o se abre una pestaña con compras cerradas.
+  useEffect(() => {
+    if (obumaCierre || (!buscando && (estado === 'abiertas' || estado === 'en_proceso' || estado === 'entregadas'))) return;
+    let vivo = true;
+    fetch('/api/compras/cerradas').then(r => r.json()).then(d => { if (vivo) setObumaCierre(d?.obuma ?? {}); }).catch(() => { if (vivo) setObumaCierre({}); });
+    return () => { vivo = false; };
+  }, [estado, buscando, obumaCierre]);
   const nGanadas = nPorEstado.abiertas + nPorEstado.en_proceso + nPorEstado.entregadas;   // todo lo que sigue vivo (aún no pagada ni cancelada)
   const nPrecompras = useMemo(() => negocios.filter(f => f.precompra && !f.cierreLegado).length, [negocios]);
   const hayFiltro = fAsignado.length > 0 || fOrganismo.length > 0 || fEmpresa.length > 0 || fRegion.length > 0 || fPostulador.length > 0 || fOC !== 'todos'
@@ -1630,7 +1636,7 @@ export default function ComprasPage() {
     const nPlazoMin = plazoMin ? Number(plazoMin) : null;
     const nPlazoMax = plazoMax ? Number(plazoMax) : null;
     const arr = negocios.filter(f => {
-      if ((ambito === 'precompras') !== !!f.precompra) return false;
+      if (!qn && (ambito === 'precompras') !== !!f.precompra) return false;
       if (qn) {
         const hay = [f.licitacionNombre, f.licitacionCodigo, f.licitacionOrganismo, f.asignadoNombre]
           .filter(Boolean).some(v => String(v).toLowerCase().includes(qn));
@@ -1652,7 +1658,8 @@ export default function ComprasPage() {
       if (soloSinAsignar && f.asignadoA != null) return false;
       if (soloFielCumplimiento && !f.fielCumplimiento) return false;
       // Pestañas Abiertas / Cerradas / Canceladas / Todas (11-nov-2026): lo cerrado o cancelado no compite con el trabajo activo.
-      if (ambito === 'precompras' || ambito === 'avances') { if (f.cierreLegado) return false; }
+      if (qn) { /* la búsqueda no se limita a la pestaña */ }
+      else if (ambito === 'precompras' || ambito === 'avances') { if (f.cierreLegado) return false; }
       else if (estado !== 'todas' && estadoDeCompra(f) !== estado) return false;
       const dia = f.ganadoAt.slice(0, 10);
       if (fechaDesde && dia < fechaDesde) return false;
@@ -1683,7 +1690,7 @@ export default function ComprasPage() {
     try {
       const XLSX = await import('xlsx');
       // Mismo orden que se ve: en Gantt manda la pestaña activa (por plazo / desde las últimas ganadas / fases).
-      const enGantt = ambito === 'ganadas' && !soloUrgentes && vista === 'gantt';
+      const enGantt = ambitoVista === 'ganadas' && !soloUrgentes && vista === 'gantt';
       const lista = enGantt ? ordenarSegunModoGantt(filtrados, modoGantt) : filtrados;
       const fmtD = (d: dayjs.Dayjs | null | undefined) => (d ? d.format('DD-MM-YYYY') : '');
       const filas = lista.map(f => {
@@ -1718,7 +1725,7 @@ export default function ComprasPage() {
       const ws = hojaDeFilas(XLSX, filas);
       ws['!cols'] = [{ wch: 16 }, { wch: 52 }, { wch: 16 }, { wch: 24 }, { wch: 26 }, { wch: 14 }, { wch: 14 }, { wch: 22 }, { wch: 9 }, { wch: 10 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 12 }, { wch: 15 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 16 }, { wch: 15 }, { wch: 9 }, { wch: 20 }, { wch: 12 }];
       const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, ambito === 'precompras' ? 'Pre-compras' : 'Compras');
+      XLSX.utils.book_append_sheet(wb, ws, ambitoVista === 'precompras' ? 'Pre-compras' : 'Compras');
       XLSX.writeFile(wb, `compras-${dayjs().format('DD-MM-YYYY')}.xlsx`);
       toast.success(`Exportados ${filas.length} negocio(s)`, 'Se descargó el Excel con los filtros actuales.');
     } catch (e: any) {
@@ -1751,7 +1758,8 @@ export default function ComprasPage() {
             <h1 className="text-[22px] font-semibold tracking-tight leading-tight text-tinta dark:text-slate-50">Compras</h1>
             <p className="mt-1 text-sm text-tinta-2 dark:text-slate-400">
               {negocios.length === 0 ? (loading ? 'Cargando negocios…' : 'Sin negocios ganados todavía')
-                : hayFiltro || q || estado !== 'abiertas' ? `${filtrados.length} negocio(s)`
+                : buscando ? `${filtrados.length} resultado(s) en todas las pestañas`
+                : hayFiltro || estadoElegido ? `${filtrados.length} negocio(s)`
                 : `${nGanadas} negocio(s) abierto(s)${nPrecompras > 0 ? ` · ${nPrecompras} pre-compra(s)` : ''}`}
             </p>
           </div>
@@ -1821,10 +1829,10 @@ export default function ComprasPage() {
               { key: 'precompras', label: 'Pre-compras (POSIBLE ADJ)', n: nPrecompras, clase: 'border-slate-600 text-tinta dark:text-slate-200' },
               { key: 'avances', label: 'Licitaciones por avances', n: nGanadas, clase: 'border-teal-600 text-teal-700' },
             ] as const).map(t => {
-              const activa = t.key === 'precompras' ? ambito === 'precompras' : t.key === 'avances' ? ambito === 'avances' : ambito === 'ganadas' && estado === t.key;
+              const activa = buscando ? false : t.key === 'precompras' ? ambito === 'precompras' : t.key === 'avances' ? ambito === 'avances' : ambito === 'ganadas' && estado === t.key;
               return (
               <button key={t.key} role="tab" aria-selected={activa}
-                onClick={() => { if (t.key === 'precompras') setAmbito('precompras'); else if (t.key === 'avances') setAmbito('avances'); else { setAmbito('ganadas'); setEstado(t.key); } }}
+                onClick={() => { setQ(''); if (t.key === 'precompras') setAmbito('precompras'); else if (t.key === 'avances') setAmbito('avances'); else { setAmbito('ganadas'); setEstadoElegido(t.key === estadoPredeterminado ? null : t.key); } }}
                 className={`inline-flex items-center gap-2 text-[13px] font-semibold px-3.5 py-2 -mb-px border-b-2 transition-colors ${
                   activa ? t.clase : 'border-transparent text-tinta-2 dark:text-slate-400 hover:text-tinta'
                 }`}>
@@ -1951,7 +1959,7 @@ export default function ComprasPage() {
           </div>
         )}
 
-        {!loading && ultimaUrgente && ambito === 'ganadas' && (
+        {!loading && ultimaUrgente && !buscando && ambito === 'ganadas' && (
           <Link href={`/compras/${ultimaUrgente.negocioId}`} data-testid="ultima-urgente"
             className="flex items-center gap-3 flex-wrap rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100/70 px-4 py-2.5 transition-colors">
             <AlertTriangle size={18} className="text-rose-600 flex-shrink-0" />
@@ -1969,13 +1977,13 @@ export default function ComprasPage() {
         ) : negocios.length === 0 ? (
           <Vacio icono={<ShoppingCart size={28} stroke={1.75} />} titulo="Todavía no hay ningún negocio ganado" texto="Cuando Mercado Público confirme que ganamos, aparece acá para asignar encargado." />
         ) : filtrados.length === 0 ? (
-          <Vacio icono={<Search size={28} stroke={1.75} />} titulo={ambito === 'precompras' && nPrecompras === 0 ? 'No hay pre-compras abiertas' : 'Sin resultados'} texto={ambito === 'precompras' && nPrecompras === 0 ? 'Se abren solas cuando una licitación pasa a POSIBLE ADJ.' : 'Ningún negocio coincide con la búsqueda o los filtros.'} />
-        ) : ambito === 'avances' ? (
+          <Vacio icono={<Search size={28} stroke={1.75} />} titulo={ambitoVista === 'precompras' && nPrecompras === 0 ? 'No hay pre-compras abiertas' : 'Sin resultados'} texto={ambitoVista === 'precompras' && nPrecompras === 0 ? 'Se abren solas cuando una licitación pasa a POSIBLE ADJ.' : 'Ningún negocio coincide con la búsqueda o los filtros.'} />
+        ) : ambitoVista === 'avances' ? (
           <VistaAvancesCompras negocios={filtrados} />
         ) : soloUrgentes ? (
           <VistaUrgentesCompras negocios={filtrados} />
         ) : vista === 'gantt' ? (
-          <VistaGanttCompras negocios={filtrados} ultimaUrgenteId={ambito === 'ganadas' ? (ultimaUrgente?.negocioId ?? null) : null} modo={modoGantt} setModo={setModoGantt} />
+          <VistaGanttCompras negocios={filtrados} ultimaUrgenteId={ambitoVista === 'ganadas' ? (ultimaUrgente?.negocioId ?? null) : null} modo={modoGantt} setModo={setModoGantt} />
         ) : vista === 'mes' ? (
           <VistaMensualCompras negocios={filtrados} onAbrirDia={setDiaSel} mesesVista={mesesVista} />
         ) : (

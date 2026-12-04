@@ -28,7 +28,7 @@ import { filasDeCotizacion, programarAuditoria } from '@/app/lib/auditor-compras
 import { adicionalesDeCotizaciones, recalcularPreciosDeCotizacion, cargarFleteAProductos, type AdicionalFila } from '@/app/lib/compras-adicionales';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
-import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -787,8 +787,8 @@ export async function homologarCotizacionIA(cotizacionId: number): Promise<{ ite
       const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
         temperature: 0, stream: false, max_tokens: 14_000, // el razonamiento de Kimi gasta del mismo presupuesto que el JSON
-        response_format: { type: 'json_object' },
-      }, { timeoutMs: 180_000, modeloPreferido: 'glm-5.2', respaldoKimi: true }));
+        response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
+      } as any, KIMI_CON_RESPALDO_GLM));
       return { content: String(completion.choices?.[0]?.message?.content ?? ''), finishReason: completion.choices?.[0]?.finish_reason ?? null };
     },
   });

@@ -13,7 +13,7 @@
 // inventa (feedback_datos_reales_nunca_inventados: "un default también desactiva los gates").
 import { ocrImagenConGlmOcr, extraerTextoPdfPorUrlConGlmOcr } from '@/app/lib/zai-ocr';
 import { ocrPdfLocalTesseract, ocrImagenLocalTesseract } from '@/app/lib/tesseract-ocr';
-import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -321,8 +321,8 @@ export async function extraerDatosCotizacionDeDocumento(
     const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
       messages: [{ role: 'system', content: sistema }, { role: 'user', content: texto.slice(0, 12_000) }],
       temperature: 0, stream: false, max_tokens: 10_000, // el razonamiento de Kimi gasta del mismo presupuesto que el JSON
-      response_format: { type: 'json_object' },
-    }, { timeoutMs: 180_000, modeloPreferido: 'glm-5.2', respaldoKimi: true }));
+      response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
+    } as any, KIMI_CON_RESPALDO_GLM));
 
     const parsed: any = parseJsonIA(String(completion.choices?.[0]?.message?.content ?? '')) || {};
     // Number(null) es 0 y "consultar precio" volvía como $0 (auditoría 07-oct-2026): un 0 es "sin precio", no un precio.

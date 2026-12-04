@@ -7,7 +7,7 @@
 // Corre solo a pedido y solo en proyectos asignados (lo exige la ruta). Rotulado "Referencia para buscar":
 // no cambia la ficha ni lo que se oferta.
 import { fetchSeguro } from '@/app/lib/url-segura';
-import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 import { parseJsonIA } from '@/app/lib/json-ia';
 const crearChatIA = conModuloIA('costeo', crearChatIABase);
@@ -102,7 +102,7 @@ async function llamarIAJson(system: string, user: string, maxTokens: number): Pr
     stream: false,
     max_tokens: Math.max(maxTokens, 12_000), // el razonamiento de Kimi gasta del mismo presupuesto que el JSON
     response_format: { type: 'json_object' },
-  }, { timeoutMs: 180_000, modeloPreferido: 'glm-5.2', respaldoKimi: true });
+  }, KIMI_CON_RESPALDO_GLM);
   return parseJsonIA(String(completion.choices?.[0]?.message?.content ?? '')) || {};
 }
 

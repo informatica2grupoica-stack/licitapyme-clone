@@ -3,7 +3,7 @@
 // Corre SOLO después de leer una cotización (programarPareoGlobal, con espera para juntar varias subidas seguidas) y a mano con el botón
 // «Corregir pareo» (corregirPareo). Lo que una persona ya tocó, o un producto que ya avanzó (aprobado, comprado…), NO se mueve.
 import pool from '@/app/lib/db';
-import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 import { conCupo } from '@/app/lib/cupo-ia';
 import { listarProductosCompra } from '@/app/lib/compras';
@@ -41,10 +41,10 @@ async function ejecutar(negocioId: number, actor?: { id: number; nombre: string 
     llamarIA: async (system, user) => {
       const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
       const salida = (c: any) => ({ content: String(c.choices?.[0]?.message?.content ?? ''), finishReason: c.choices?.[0]?.finish_reason ?? null });
-      // 25-nov-2026 (pedido del dueño): el pareo va con Kimi (rápido, sin razonar); si falla, un respaldo GLM-4.7. Sin Gemini.
+      // 4-dic-2026 (pedido del dueño): el pareo va con Kimi; si falla, un respaldo GLM-5.2. Sin Gemini.
       const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
-        messages, temperature: 0, stream: false, max_tokens: 24_000, response_format: { type: 'json_object' },
-      }, { timeoutMs: 420_000, modeloPreferido: 'glm-5.2', respaldoKimi: true }));
+        messages, temperature: 0, stream: false, max_tokens: 24_000, response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
+      } as any, { ...KIMI_CON_RESPALDO_GLM, timeoutMsPrimario: 420_000, timeoutMs: 180_000 }));
       return salida(completion);
     },
   });

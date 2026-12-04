@@ -186,6 +186,8 @@ const PROVEEDORES_TEXTO: Record<string, ProveedorTexto> = {
   // Variables NUEVAS a propósito (KIMI_MODELO / KIMI_MODELO_RAPIDO): la vieja KIMI_TEXT_MODEL sigue en los .env de los servidores.
   kimi:        { baseURL: 'https://api.moonshot.ai/v1', keyEnv: 'KIMI_API_KEY', model: process.env.KIMI_MODELO || 'kimi-k2.6', sinThinking: false, reasoningEffort: process.env.KIMI_REASONING_EFFORT || 'high', kimi: true },
   kimi_rapido: { baseURL: 'https://api.moonshot.ai/v1', keyEnv: 'KIMI_API_KEY', model: process.env.KIMI_MODELO_RAPIDO || 'kimi-k2.6', sinThinking: true, kimi: true },
+  // Respaldo fijo de las fichas y cotizaciones cuando Kimi falla (ver KIMI_CON_RESPALDO_GLM).
+  zai_glm52:   { baseURL: 'https://api.z.ai/api/paas/v4', keyEnv: 'ZAI_API_KEY', model: 'glm-5.2', sinThinking: true },
 };
 export const IA_TEXT_PROVIDER = (process.env.IA_TEXT_PROVIDER ?? 'zai').toLowerCase();
 
@@ -563,6 +565,10 @@ async function intentarCadena(chain: ProveedorTexto[], params: any, reqOpts: any
 // para no romper el caller — mejor GLM que un error de "proveedor sin key" en una función que no
 // lo espera. La cadena de respaldo se arma igual a partir de ese proveedor (cfgTextoRespaldos ya
 // sabe deduplicar contra el activo), así que un fallo de Kimi cae a DeepSeek/GLM en vez de morir.
+// FICHAS Y COTIZACIONES (4-dic-2026, pedido del dueño: con saldo recargado, Kimi vuelve al frente): Kimi primero y, si falla,
+// UN solo respaldo GLM-5.2 (nada de DeepSeek ni Gemini). Los dos intentos caben en los 300 s de una petición.
+export const KIMI_CON_RESPALDO_GLM = { proveedorPreferido: 'kimi', respaldoUnico: 'zai_glm52', timeoutMsPrimario: 180_000, timeoutMs: 100_000 };
+
 // CADENA DE LA VIABILIDAD (25-nov-2026, pedido del dueño): todos los GLM de la más barata a la más cara SIN glm-5.2,
 // después Kimi y al final Gemini. DeepSeek NO entra. Se activa con opts.cadenaViabilidad. `add` descarta el activo y repetidos.
 // Orden por precio (entrada/salida por 1M): flashx 0,07/0,40 → air 0,20/1,10 → glm-4.7 0,60/2,20.
@@ -580,7 +586,7 @@ function cfgViabilidadRespaldos(activo: ProveedorTexto): ProveedorTexto[] {
   return chain;
 }
 
-export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeoutMsPrimario?: number; sinRespaldo?: boolean; soloGlm?: boolean; cadenaViabilidad?: boolean;modeloPreferido?: string; proveedorPreferido?: string; deepSeekUltimoRecurso?: boolean; geminiUltimoRecurso?: boolean; deadlineMs?: number; streamIdleMs?: number; streamCapMsPrimario?: number; streamCapMs?: number; respaldoKimi?: boolean; respaldoUnico?: string } = {}) {
+export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeoutMsPrimario?: number; sinRespaldo?: boolean; soloGlm?: boolean; cadenaViabilidad?: boolean;modeloPreferido?: string; proveedorPreferido?: string; deepSeekUltimoRecurso?: boolean; geminiUltimoRecurso?: boolean; deadlineMs?: number; streamIdleMs?: number; streamCapMsPrimario?: number; streamCapMs?: number; respaldoUnico?: string } = {}) {
   // Multiempresa: una empresa-cliente que ya gastó su tope mensual de IA no sigue gastando (Grupo ICA no tiene tope).
   await (await import('@/app/lib/medidor-cliente')).verificarTopeIA();
   const proveedorForzado = opts.proveedorPreferido ? PROVEEDORES_TEXTO[opts.proveedorPreferido] : undefined;
@@ -624,12 +630,6 @@ export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeo
   }
 
   if (opts.cadenaViabilidad && !(opts.sinRespaldo || sinRespaldoGlobal)) respaldos = cfgViabilidadRespaldos(activo);
-
-  // 25-nov-2026 (pedido del dueño; quedan pocos créditos de Kimi): fichas y cotizaciones van con GLM-5.2 y, si falla,
-  // UN solo respaldo Kimi K3 (nada de DeepSeek ni Gemini). Se aplica solo cuando el activo es GLM.
-  if (opts.respaldoKimi && activo.keyEnv === 'ZAI_API_KEY' && !(opts.sinRespaldo || sinRespaldoGlobal)) {
-    respaldos = [PROVEEDORES_TEXTO.kimi].filter((c) => process.env[c.keyEnv]);
-  }
 
   // opts.respaldoUnico: la cadena queda en ese solo proveedor de PROVEEDORES_TEXTO (sin DeepSeek/Gemini automáticos).
   if (opts.respaldoUnico && !(opts.sinRespaldo || sinRespaldoGlobal)) {
