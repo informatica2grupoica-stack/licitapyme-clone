@@ -1,5 +1,9 @@
 # Infraestructura, stack, seguridad y multi-cliente
 
+## 2026-12-04 — El local vuelve al Docker (copia fresca del servidor) para probar SKU sin tocar el VPS
+**Pedido del dueño** (reemplaza «usar solo la BD del VPS» del 23-nov): `.env.development.local` activo otra vez (3308). Copia hecha el 4-dic (179 tablas, sin `documentos_cache` ni `*_captura`; `compras_gasto`, `compras_proveedor` y `licitaciones_cache` recreadas por columnas faltantes). Respaldo del Docker anterior: `scripts/scratch/respaldo-docker-antes/`.
+Ese archivo ahora apaga lo externo: `OBUMA_MODO=pruebas` + `OBUMA_SIMULAR=1` (SKU y OC simulados, quedan solo en el Docker), sin SMTP, WhatsApp, escritura en R2, Redis ni clave web de Obuma. IA sigue real. Volver a la base real: renombrar a `.env.development.local.off` y reiniciar.
+
 
 
 

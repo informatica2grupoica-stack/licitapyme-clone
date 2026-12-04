@@ -60,6 +60,14 @@ export async function resolverLineas(
            resuelto_por_nombre = VALUES(resuelto_por_nombre), resuelto_at = VALUES(resuelto_at)`,
         [negocioId, productoId, estado, decision === 'RECHAZAR' ? comentario!.trim() : (comentario?.trim() || null), userId, nombre, ahora]);
     }
+    // Aprobado: ya se puede crear su SKU. Campana y aviso en pantalla (sin correo: el jefe aprueba de a uno).
+    if (decision === 'APROBAR') {
+      const productos = await listarProductosCompra(negocioId).catch(() => []);
+      const que = ids.length === 1 ? `el producto «${productos.find(p => p.id === ids[0])?.descripcion?.split(' - ')[0] || `#${ids[0]}`}»` : `${ids.length} productos`;
+      await notificarEncargadosCompras(negocioId, 'COMPRAS_APROB_PRODUCTO_APROBADA',
+        `${nombre || 'El jefe de ventas'} aprobó ${que} de la compra. Ya puedes crear ${ids.length === 1 ? 'su SKU' : 'sus SKU'}: revísalos antes.`, { id: userId, nombre },
+        undefined, `/compras/${negocioId}?fase=aprobacion&sku=revisar`);
+    }
     if (decision === 'RECHAZAR') {
       const productos = await listarProductosCompra(negocioId).catch(() => []);
       const nombres = productoIds.map(id => productos.find(p => p.id === id)?.descripcion?.split(' - ')[0] || `producto #${id}`).join(', ');

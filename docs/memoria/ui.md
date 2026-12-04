@@ -2,6 +2,9 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-04 — «Revisar las OC» (`RevisionOcModal`), nueva
+Hecha con el kit. Vista en Chrome a ancho completo (claro y oscuro) y con el panel angostado a ~760 px; el dueño aún no la aprueba.
+
 ## 2026-11-30 — Guía de despacho (Compras → Gestionar documentos) en modal con licitank-ui
 - `GuiaDespachoObumaCard.tsx`. Visto en el local, claro y oscuro a ancho de escritorio; falta ~800 px y aprobación del dueño.
 

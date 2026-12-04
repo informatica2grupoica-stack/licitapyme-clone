@@ -1,0 +1,65 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { skuFijoDeServicio, indexar, parecidos, votoClaro, lineasCotizadas, leerRespuestaIA, nombreObuma, verificarNombre, codigoQueTocaria, candidatos, leerMismoArticulo, nombreDeLicitacion, coincidencias } from '../compras-subcategoria-core';
+
+test('el flete reutiliza el SKU de Obuma; un producto que dice transporte no', () => {
+  assert.equal(skuFijoDeServicio({ esServicio: true, servicioTipo: 'FLETE', descripcion: 'Flete Santiago - Temuco' }), '101');
+  assert.equal(skuFijoDeServicio({ esServicio: true, servicioTipo: null, descripcion: 'Flete internacional' }), '102');
+  assert.equal(skuFijoDeServicio({ esServicio: true, servicioTipo: 'ADICIONAL', descripcion: 'Grúa' }), null);
+  assert.equal(skuFijoDeServicio({ esServicio: false, servicioTipo: null, descripcion: 'CARRO DE TRANSPORTE' }), null);
+});
+
+test('la subcategoría por parecidos solo se propone con voto claro', () => {
+  const cat = ['SILLA COMEDOR', 'SILLA OFICINA', 'SILLA PLEGABLE'].map((nombre, i) => ({ id: String(i), nombre, codigo: String(i), subcategoriaId: 'MOB' }));
+  const indice = indexar([...cat, { id: '9', nombre: 'TALADRO PERCUTOR', codigo: '9', subcategoriaId: 'FER' }]);
+  assert.equal(votoClaro(parecidos('Silla de espera', indice), new Set(['MOB', 'FER'])), 'MOB');
+  assert.equal(votoClaro(parecidos('Taladro inalámbrico', indice), new Set(['MOB', 'FER'])), null);
+});
+
+test('la línea cotizada es la que tiene el precio base asignado', () => {
+  const doc = 'LÍNEAS DEL DOCUMENTO:\n1. A1 - Balanza Seca 700 | cantidad 3 UNIDADES | precio unitario 403353 | total 1210059\n2. B - Biombo 3 secciones | cantidad 2 | precio unitario 57143 | total 114286';
+  assert.deepEqual(lineasCotizadas(doc, 403353), ['A1 - Balanza Seca 700']);
+  assert.deepEqual(lineasCotizadas(doc, 5), []);
+});
+
+test('de la IA se descarta la subcategoría inventada y la marca que no está en la cotización', () => {
+  const items = [{ id: 1, licitacion: 'BALANZA', cotizado: ['Balanza mecánica Seca 700'] }, { id: 2, licitacion: 'BIOMBO', cotizado: [] }];
+  const r = leerRespuestaIA({ items: [{ id: 1, subcategoria: '5', tipo: 'Balanza', marca: 'Seca', modelo: '999' }, { id: 2, subcategoria: '77', tipo: 'Biombo' }] }, items, [{ id: '5', nombre: 'INSTRUMENTOS' }]);
+  assert.equal(leerRespuestaIA({ items: [{ id: 1, subcategoria: 'Instrumentos' }] }, items, [{ id: '5', nombre: 'INSTRUMENTOS' }]).get(1)!.subcategoriaId, '5');
+  assert.deepEqual(r.get(1), { subcategoriaId: '5', tipo: 'Balanza', atributo: '', medida: '', marca: 'Seca', modelo: '' });
+  assert.equal(r.get(2)!.subcategoriaId, null);
+  assert.equal(r.get(2)!.tipo, '');
+  assert.equal(nombreObuma(['Balanza Seca', '', 'seca', '700']), 'BALANZA SECA 700');
+});
+
+test('el nombre final se busca en Obuma: igual (sin acentos ni mayúsculas), parecido o no existe', () => {
+  const indice = indexar([{ id: '1', nombre: 'BALANZA MECÁNICA SECA 700', codigo: '6026427203', subcategoriaId: 'INS' }]);
+  assert.equal(verificarNombre('balanza  mecanica seca 700', indice).igual?.codigo, '6026427203');
+  const v = verificarNombre('BALANZA MECANICA SECA 750', indice);
+  assert.equal(v.igual, null);
+  assert.equal(v.similares[0].id, '1');
+  assert.deepEqual(verificarNombre('BIOMBO 3 CUERPOS', indice), { igual: null, similares: [] });
+  assert.equal(codigoQueTocaria('6026427', 204, 2), '6026427206');
+});
+
+test('mismo artículo con otro nombre: entran los de su tipo y los de otros nombres; la IA no puede inventar productos', () => {
+  const nombres = ['PERNO ANCLAJE 3/8X3 3/4', 'PERNOS TIRAFONDO DE 2" X 1/4"', 'BULON HEXAGONAL 1/2', 'SILLA PLEGABLE'];
+  const indice = indexar(nombres.map((nombre, i) => ({ id: String(i), nombre, codigo: 'c' + i, subcategoriaId: 'F' })));
+  const c = candidatos('PERNO DE ANCLAJE 3/8" X 3 3/4"', ['BULON DE ANCLAJE'], indice);
+  assert.deepEqual(c.map(p => p.id).sort(), ['0', '1', '2']);
+  const items = [{ id: 7, nombre: 'x', detalle: '', candidatos: c }, { id: 8, nombre: 'y', detalle: '', candidatos: c }];
+  const r = leerMismoArticulo({ items: [{ id: 7, candidatos: [{ id: '1', veredicto: 'PARECIDO' }, { id: '999', veredicto: 'MISMO' }, { id: '0', veredicto: 'mismo' }] }] }, items);
+  assert.deepEqual(r.get(7)!.map(h => [h.codigo, h.veredicto]), [['c0', 'MISMO'], ['c1', 'PARECIDO']]);
+  assert.equal(r.has(8), false);
+});
+
+test('sin línea cotizada el nombre parte con el de la licitación, sin la ficha', () => {
+  assert.equal(nombreDeLicitacion('Cama  domestica 2 plazas - colchón y base'), 'CAMA DOMESTICA 2 PLAZAS');
+});
+
+test('lo escrito muestra todo lo que hay en Obuma con esas palabras; si nada las tiene todas, lo de su tipo', () => {
+  const indice = indexar(['REFRIGERADOR CLINICO 100 LTS', 'REFRIGERADOR 300 LTS', 'SILLA'].map((nombre, i) => ({ id: String(i), nombre, codigo: String(i), subcategoriaId: 'E' })));
+  assert.deepEqual([coincidencias('REFRIGERADOR', indice).total, coincidencias('REFRIGERADOR', indice).por], [2, 'nombre']);
+  assert.deepEqual([coincidencias('refrigerador domestico', indice).total, coincidencias('refrigerador domestico', indice).por], [2, 'tipo']);
+  assert.equal(coincidencias('BIOMBO', indice).total, 0);
+});

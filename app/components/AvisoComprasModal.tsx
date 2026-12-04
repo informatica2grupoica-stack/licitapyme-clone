@@ -60,6 +60,8 @@ export function AvisoComprasModal() {
   };
   const ir = () => {
     const u = aviso?.url; cerrar(); if (!u) return;
+    // Abrir la revisión de SKU se lee de la dirección al montar: se carga la página completa.
+    if (u.includes('sku=revisar')) { window.location.assign(u); return; }
     // Si ya está en esa misma pantalla de Compras, router.push no cambia de paso: se usa el evento que escucha el stepper.
     const [ruta, query = ''] = u.split('?');
     const q = new URLSearchParams(query);
@@ -95,7 +97,7 @@ export function AvisoComprasModal() {
           <p className="text-[12px] text-zinc-600 mt-1 leading-snug break-words line-clamp-3">{aviso.mensaje}</p>
           {aviso.url && (
             <button onClick={ir} className="mt-2 text-[12px] font-semibold text-teal-600 hover:text-teal-700">
-              {aprobada ? 'Abrir Compras' : incidencia ? 'Ver el producto' : 'Ir a corregir'}
+              {aviso.url.includes('sku=revisar') ? 'Revisar y crear SKU' : aprobada ? 'Abrir Compras' : incidencia ? 'Ver el producto' : 'Ir a corregir'}
             </button>
           )}
         </div>

@@ -8,6 +8,7 @@
 // ya sabe qué proveedor quedó asignado a cada producto — acá se agrupa por proveedor y se arma una
 // orden de compra separada para cada uno, nunca mezclando ítems de proveedores distintos.
 import pool from '@/app/lib/db';
+import { enModoPruebas } from '@/app/lib/obuma-cupo';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
@@ -286,14 +287,20 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     };
   };
 
+  // La tarjeta es del PROVEEDOR (su RUT), aunque las cotizaciones lo escriban distinto: «CIA.LTDA.» / «CIA. LTDA.» (751), o una ya renombrada
+  // como lo llama Obuma al emitir su OC. Con dos tarjetas, la emisión tomaba una y la otra quedaba sin poder emitirse.
+  const rutDeProveedor = (rut: string | null | undefined) => (esRutGenericoExtranjero(rut) ? null : rutNormalizado(rut));
+  const rutPorNombre = new Map<string, string>();
+  for (const [n, f] of fichaPorNombre) { const r = rutDeProveedor(f.rut); if (r) rutPorNombre.set(nombreComparable(n), r); }
   const grupos = new Map<string, ProveedorOrdenCompra>();
   for (const p of cubiertos) {
     const nombre = p.proveedor as string;
     const ficha = fichaPorNombre.get(nombre) || { proveedorId: null, rut: null };
     const extra = ficha.proveedorId != null ? fichaCompleta.get(ficha.proveedorId) : undefined;
     const sku = skuPorProducto.get(p.productoId);
-    if (!grupos.has(nombre)) {
-      grupos.set(nombre, {
+    const claveGrupo = rutPorNombre.get(nombreComparable(nombre)) || nombreComparable(nombre) || nombre;
+    if (!grupos.has(claveGrupo)) {
+      grupos.set(claveGrupo, {
         proveedorNombre: nombre, proveedorId: ficha.proveedorId, proveedorRut: ficha.rut, proveedorObumaId: extra?.obumaProveedorId ?? null,
         proveedorDireccion: extra?.direccion ?? null, proveedorComuna: extra?.comuna ?? null,
         proveedorEmail: extra?.email ?? null, proveedorTelefono: extra?.telefono ?? null,
@@ -303,7 +310,17 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
         yaCreada: null, posibleDuplicadoObuma: null, ocRealObuma: null,
       });
     }
-    const grupo = grupos.get(nombre)!;
+    const grupo = grupos.get(claveGrupo)!;
+    // Lo que una forma de escribirlo no traiga (RUT, ficha, flete, moneda) lo completa la otra.
+    if (!grupo.proveedorRut && ficha.rut) grupo.proveedorRut = ficha.rut;
+    if (grupo.proveedorId == null && ficha.proveedorId != null) Object.assign(grupo, {
+      proveedorId: ficha.proveedorId, proveedorObumaId: extra?.obumaProveedorId ?? null,
+      proveedorDireccion: extra?.direccion ?? null, proveedorComuna: extra?.comuna ?? null, proveedorEmail: extra?.email ?? null,
+      proveedorTelefono: extra?.telefono ?? null, proveedorGiro: extra?.giro ?? null, proveedorContacto: extra?.contacto ?? null,
+    });
+    grupo.fleteSugerido ??= fletePorDirecta.get(nombre) ?? null;
+    grupo.monedaCotizacion ??= monedaPorProveedor.get(nombre)?.moneda ?? null;
+    grupo.tipoCambioCotizacion ??= monedaPorProveedor.get(nombre)?.tipoCambio ?? null;
     const subtotal = p.subtotal ?? 0;
     grupo.items.push({
       productoId: p.productoId, descripcion: p.descripcion, cantidad: p.cantidad ?? 1,
@@ -644,9 +661,13 @@ export async function crearOrdenCompraParaProveedor(
     porCotizacion?: boolean;
     /** Lo que escribe quien emite (p. ej. el N° de cotización del proveedor): reemplaza la observación automática (el código va en la referencia). */
     observacion?: string | null;
+    /** RUT de la tarjeta: identifica al proveedor aunque una OC anterior le haya cambiado el nombre al de Obuma. */
+    proveedorRut?: string | null;
   },
   actorId: number, actorNombre: string | null,
 ): Promise<{ obumaCompraOcId: string; folio: string | null; total: number; monedaCodigo: string; totalMoneda: number; advertencia: string | null }> {
+  // Modo pruebas sobre la base real: no se emite ninguna orden. Con OBUMA_SIMULAR=1 (copia local) se emite una simulada.
+  if (enModoPruebas() && process.env.OBUMA_SIMULAR !== '1') throw new Error('Modo pruebas: no se emite la orden de compra.');
   // Control de gasto (pedido explícito del usuario): dinero de verdad sale recién cuando se crea la
   // OC en Obuma, así que ese es el punto de mayor riesgo — se exigen AMBAS compuertas aprobadas, no
   // solo la de compra. La spec (§11.1) solo pide la Compuerta 1 para arrancar "el proceso documental
@@ -665,7 +686,9 @@ export async function crearOrdenCompraParaProveedor(
 
   const grupos = await proveedoresParaOrdenCompra(negocioId);
   // Un proveedor puede tener su OC ya emitida y otra tarjeta con lo que le falta: se emite sobre la que está pendiente.
-  const mismo = (g: ProveedorOrdenCompra) => g.proveedorNombre === proveedorNombre || nombreComparable(g.proveedorNombre) === nombreComparable(proveedorNombre);
+  const rutPedido = esRutGenericoExtranjero(opciones.proveedorRut) ? null : rutNormalizado(opciones.proveedorRut);
+  const mismo = (g: ProveedorOrdenCompra) => g.proveedorNombre === proveedorNombre || nombreComparable(g.proveedorNombre) === nombreComparable(proveedorNombre)
+    || (!!rutPedido && rutNormalizado(g.proveedorRut) === rutPedido);
   const grupo = grupos.find(g => mismo(g) && !g.yaCreada) ?? grupos.find(mismo);
   if (!grupo) throw new Error('Ese proveedor no tiene ítems en el escenario elegido.');
   if (grupo.yaCreada) throw new Error(`Ya existe una orden de compra para este proveedor en Obuma (folio ${grupo.yaCreada.folio ?? grupo.yaCreada.obumaCompraOcId}).`);

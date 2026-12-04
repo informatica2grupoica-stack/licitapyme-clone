@@ -24,10 +24,12 @@ import { listarAprobacionesLinea } from '@/app/lib/compras-aprobacion-lineas';
 import { productosConCompraRapidaAprobada, listarComprasRapidas, type CompraRapida } from '@/app/lib/compras-compra-rapida';
 import { obtenerAsignacion, listarProductosCompra, sincronizarTareaAprobacion } from '@/app/lib/compras';
 import { obtenerOrigenCompra, calcularCostoAterrizado } from '@/app/lib/compras-importacion';
-import { crearProductoObuma, siguienteSkuMercadoPublico, listarProductosObuma, listarSubcategoriasProductos, OBUMA_CATEGORIA_MERCADO_PUBLICO } from '@/app/lib/obuma';
+import { crearProductoObuma, siguienteSkuMercadoPublico, catalogoObumaCompleto, textoSeguroObuma, listarProductosObuma, listarSubcategoriasProductos, OBUMA_CATEGORIA_MERCADO_PUBLICO } from '@/app/lib/obuma';
 import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
+import { enModoPruebas } from '@/app/lib/obuma-cupo';
+import { skuFijoDeServicio, normalizar, lineasCotizadas } from '@/app/lib/compras-subcategoria-core';
 import { parseJsonIA } from '@/app/lib/json-ia';
 
 async function licitacionDeNegocio(negocioId: number): Promise<string | null> {
@@ -622,14 +624,14 @@ const SYS_SKU_DESDE_COTIZACION = `Lees una cotización de proveedor (texto trans
 - medida: la medida o capacidad principal del producto tal como está escrita (ej. "215 x 96 cm", "1,5 L", "500 W"), si figura.
 Si un dato no está con certeza, usa null — NUNCA inventes ni deduzcas. Responde SOLO JSON: {"tipo":<string|null>,"marca":<string|null>,"modelo":<string|null>,"skuProveedor":<string|null>,"atributo":<string|null>,"medida":<string|null>}`;
 
-async function extraerCamposSku(texto: string, descripcionProducto: string) {
+async function extraerCamposSku(texto: string, descripcionProducto: string, lineas: string[] = []) {
   const vacio = { marca: null, modelo: null, skuProveedor: null, tipo: null, atributo: null, medida: null };
   if (texto.length < 20) return vacio;
   try {
     const completion: any = await crearChatIA({
       messages: [
         { role: 'system', content: SYS_SKU_DESDE_COTIZACION },
-        { role: 'user', content: `PRODUCTO A COMPRAR: ${descripcionProducto}\n\nCOTIZACIÓN:\n${texto.slice(0, 12_000)}` },
+        { role: 'user', content: `PRODUCTO A COMPRAR: ${descripcionProducto}\n\n${lineas.length ? `LÍNEA DE LA COTIZACIÓN ASIGNADA A ESTE PRODUCTO (los datos salen de esta línea y de su detalle):\n${lineas.join('\n')}\n\n` : ''}COTIZACIÓN:\n${texto.slice(0, 12_000)}` },
       ],
       temperature: 0, stream: false, max_tokens: 360, response_format: { type: 'json_object' },
     }, { timeoutMs: 30_000, modeloPreferido: 'glm-4.7', soloGlm: true });
@@ -643,7 +645,9 @@ async function extraerCamposSku(texto: string, descripcionProducto: string) {
     // La medida se compara sin espacios ni signos ("215x96 cm" = "215 x 96 cm") y debe tener algún número.
     const soloAlfanum = (s: string) => s.toLowerCase().replace(/[^a-z0-9áéíóúñ]/g, '');
     const medida = (v: unknown) => (typeof v === 'string' && /\d/.test(v) && soloAlfanum(texto).includes(soloAlfanum(v)) ? v.trim().slice(0, 60) : null);
-    return { marca: literal(p.marca), modelo: literal(p.modelo), skuProveedor: literal(p.skuProveedor), tipo: libre(p.tipo), atributo: libre(p.atributo), medida: medida(p.medida) };
+    // La característica también sale del documento, palabra por palabra (la IA escribió «Esmerillada» donde decía «ESMALTADA»).
+    const escrita = (v: unknown) => (typeof v === 'string' && v.trim() && normalizar(v).split(/[^a-z0-9]+/).every(w => normalizar(texto).includes(w)) ? libre(v) : null);
+    return { marca: literal(p.marca), modelo: literal(p.modelo), skuProveedor: literal(p.skuProveedor), tipo: libre(p.tipo), atributo: escrita(p.atributo), medida: medida(p.medida) };
   } catch (e) {
     console.error('[compras-aprobaciones] extracción de campos SKU falló:', String(e).slice(0, 200));
     return vacio;
@@ -662,7 +666,7 @@ export async function sugerenciaSkuParaProducto(negocioId: number, productoId: n
   const costo = await costoEscenarioParaProducto(negocioId, productoId).catch(() => null);
 
   const [rows] = await pool.query(
-    `SELECT c.proveedor_nombre, c.descripcion_libre, c.texto_documento, c.archivo_url, c.archivo_nombre
+    `SELECT c.proveedor_nombre, c.descripcion_libre, c.texto_documento, c.archivo_url, c.archivo_nombre, ci.precio_base
        FROM compras_cotizacion_item ci
        JOIN compras_cotizacion c ON c.id = ci.cotizacion_id
       WHERE ci.producto_id = ? AND c.negocio_id = ?
@@ -682,7 +686,9 @@ export async function sugerenciaSkuParaProducto(negocioId: number, productoId: n
   }
   const textoLimpio = limpiarTextoOcr(r.texto_documento) || limpiarTextoOcr(r.descripcion_libre);
   const producto = (await listarProductosCompra(negocioId)).find(p => p.id === productoId);
-  const campos = await extraerCamposSku(textoLimpio, producto?.descripcion || '');
+  // La línea de ESTE producto se reconoce por su precio base: así no se leen los datos de otra, aunque la cotización sea larga.
+  const lineas = lineasCotizadas(r.descripcion_libre, r.precio_base == null ? null : Number(r.precio_base));
+  const campos = await extraerCamposSku(textoLimpio, producto?.descripcion || '', lineas);
   const motivo = textoLimpio.length < 20
     ? 'La cotización no tiene texto legible (¿PDF escaneado sin OCR?), no se pudo leer Marca/Modelo — escríbelos a mano.'
     : (!campos.marca && !campos.modelo)
@@ -705,6 +711,8 @@ export async function sugerenciaSkuParaProducto(negocioId: number, productoId: n
  *  real leído ACÁ, se rechaza: mejor que el usuario vuelva a confirmar con el número correcto que
  *  mandar un costo que ya cambió sin que se diera cuenta. */
 export async function crearSku(negocioId: number, productoId: number, datos: DatosSku, actorId: number, actorNombre: string | null): Promise<number> {
+  // Modo pruebas sobre la base real: no se guarda ningún SKU. Con OBUMA_SIMULAR=1 (copia local) se guarda uno simulado.
+  if (enModoPruebas() && process.env.OBUMA_SIMULAR !== '1') throw new Error('Modo pruebas: puedes revisar y editar, pero no se crea ningún SKU.');
   const aprobacionCompra = await leerAprobacion(negocioId, 'COMPRA');
   if (!aprobacionCompra || !['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(aprobacionCompra.estado)) {
     // EXCEPCIÓN (compra rápida, migration-151): un producto con compra rápida aprobada por el jefe de ventas salta la Compuerta 1.
@@ -758,6 +766,10 @@ export async function crearSku(negocioId: number, productoId: number, datos: Dat
       categoriaId = datos.obumaCategoriaId.trim();
     }
     const nombreObuma = datos.nombreObuma.trim();
+    // Última barrera contra duplicados, venga de donde venga la creación: si en Obuma ya hay uno con este nombre, se usa ese.
+    const nombreFinal = normalizar(textoSeguroObuma(nombreObuma).slice(0, 200));
+    const mismo = (await catalogoObumaCompleto()).find(p => normalizar(String(p.producto_nombre || '')) === nombreFinal);
+    if (mismo) throw new Error(`Ya existe en Obuma con ese nombre: SKU ${mismo.producto_codigo_comercial} · ${mismo.producto_nombre}. Usa ese en vez de crear otro.`);
     const codigoSugerido = await siguienteSkuMercadoPublico(datos.obumaSubcategoriaId.trim());
     const { productoId: idCreado, codigoComercial } = await crearProductoObuma({
       nombre: nombreObuma, descripcion: datos.descripcionObuma?.trim() || null, codigoComercial: codigoSugerido, subcategoriaId: datos.obumaSubcategoriaId.trim(), categoriaId,
@@ -785,7 +797,8 @@ export async function crearSku(negocioId: number, productoId: number, datos: Dat
   // Mismo producto de Obuma (o mismo SKU) que OTRO producto de este negocio: casi siempre es un error de «usar uno existente».
   // 979: los Filtros quedaron con el producto del Limpiador y la OC 4038 salió con dos líneas del mismo código (hubo que anularla).
   // Puede ser legítimo (el mismo artículo en dos líneas de la licitación), por eso se pide confirmar en vez de bloquear.
-  if (!datos.crearEnObuma && !datos.permitirRepetido) {
+  // El SKU de flete es el mismo para todos los fletes: repetirlo no es un error.
+  if (!datos.crearEnObuma && !datos.permitirRepetido && skuPropioFinal !== skuFijoDeServicio(producto)) {
     const [rep] = await pool.query(
       `SELECT s.producto_id, s.sku_propio, p.descripcion FROM compras_sku s LEFT JOIN compras_producto p ON p.id = s.producto_id
         WHERE s.negocio_id = ? AND s.producto_id <> ? AND (s.sku_propio = ? OR (? IS NOT NULL AND s.obuma_producto_id = ?)) LIMIT 1`,

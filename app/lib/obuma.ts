@@ -448,10 +448,12 @@ export function listarProductosObuma(params: {
 // satelital"). Por eso acá SIEMPRE se pagina hasta agotar el catálogo, nunca se confía en un
 // filtro de servidor que no filtra.
 let cacheCatalogo: { en: number; datos: ObumaProducto[] } | null = null;
+// Productos «creados» en simulación: cuentan para el correlativo, o todos los SKU de prueba saldrían con el mismo código.
+const simulados: ObumaProducto[] = [];
 const CACHE_CATALOGO_MS = 60_000; // suficiente para cubrir un flujo de creación de SKU completo sin recargar cuota de más
 
-async function catalogoObumaCompleto(forzar = false): Promise<ObumaProducto[]> {
-  if (!forzar && cacheCatalogo && Date.now() - cacheCatalogo.en < CACHE_CATALOGO_MS) return cacheCatalogo.datos;
+export async function catalogoObumaCompleto(forzar = false): Promise<ObumaProducto[]> {
+  if (!forzar && cacheCatalogo && Date.now() - cacheCatalogo.en < CACHE_CATALOGO_MS) return [...simulados, ...cacheCatalogo.datos];
   const todos: ObumaProducto[] = [];
   let pagina = 1;
   for (; pagina <= 10; pagina++) { // tope de seguridad — nunca debería llegar a 10 páginas de 1000
@@ -462,7 +464,7 @@ async function catalogoObumaCompleto(forzar = false): Promise<ObumaProducto[]> {
     if (pagina >= totalPaginas || lote.length === 0) break;
   }
   cacheCatalogo = { en: Date.now(), datos: todos };
-  return todos;
+  return [...simulados, ...todos];
 }
 
 function normalizarTexto(s: string): string {
@@ -474,15 +476,19 @@ function normalizarTexto(s: string): string {
  *  COMPLETO (ver catalogoObumaCompleto — el filtro de servidor no funciona, así que no hay atajo
  *  más barato sin arriesgar una colisión). */
 export async function siguienteSkuMercadoPublico(subcategoriaId: string): Promise<string> {
+  const { prefijo, numero } = proximoCorrelativo(await catalogoObumaCompleto(), subcategoriaId);
+  return `${prefijo}${String(numero).padStart(3, '0')}`;
+}
+
+/** Próximo correlativo libre de una subcategoría según el catálogo dado (sirve para crear y para mostrar cómo quedaría). */
+export function proximoCorrelativo(catalogo: ObumaProducto[], subcategoriaId: string): { prefijo: string; numero: number } {
   const prefijo = `${PREFIJO_SKU_MERCADO_PUBLICO}${subcategoriaId}`;
-  const catalogo = await catalogoObumaCompleto();
   const usados = catalogo
     .map(p => String(p.producto_codigo_comercial))
     .filter(s => s.startsWith(prefijo))
     .map(s => parseInt(s.slice(prefijo.length), 10) || 0);
   const maximo = usados.length ? Math.max(...usados) : 0;
-  const siguiente = maximo < CORRELATIVO_INICIAL ? CORRELATIVO_INICIAL : maximo + 1;
-  return `${prefijo}${String(siguiente).padStart(3, '0')}`;
+  return { prefijo, numero: maximo < CORRELATIVO_INICIAL ? CORRELATIVO_INICIAL : maximo + 1 };
 }
 
 /** Catálogo con el precio de venta neto de lista, para armar notas de venta (por código comercial o por nombre). */
@@ -597,7 +603,12 @@ export async function crearProductoObuma(datos: DatosCrearProductoObuma): Promis
     sucursal_id: '1',
   };
   // Solo QA local: OBUMA_SIMULAR=1 no escribe en Obuma, registra lo que habría mandado.
-  if (simularEscritura()) { console.warn('[obuma][SIMULADO] productos.create', JSON.stringify(payload).slice(0, 500)); return { productoId: `SIM${Date.now()}`, codigoComercial: datos.codigoComercial }; }
+  if (simularEscritura()) {
+    console.warn('[obuma][SIMULADO] productos.create', JSON.stringify(payload).slice(0, 500));
+    const productoId = `SIM${Date.now()}`;
+    simulados.push({ producto_id: productoId, producto_codigo_comercial: datos.codigoComercial, producto_nombre: payload.producto_nombre, producto_categoria: payload.producto_categoria, producto_subcategoria: payload.producto_subcategoria });
+    return { productoId, codigoComercial: datos.codigoComercial };
+  }
   let json: any;
   try {
     json = await llamarPost<any>(BASE_V1, '/productos.create.json', payload);

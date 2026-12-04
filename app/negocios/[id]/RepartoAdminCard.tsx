@@ -23,6 +23,8 @@ import { OrdenCompraVisor } from './OrdenCompraVisor';
 import { ModificarOcObumaModal } from './ModificarOcObumaModal';
 import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
 import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
+import { RevisionOcModal } from './RevisionOcModal';
+import { idsPorDefecto, repiteOcDeObuma } from '@/app/lib/compras-oc-revision-core';
 import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type CotizacionDeItem, type MargenProyecto } from '@/app/lib/compras-oc-cotizacion-core';
 import { IconClipboardList as ClipboardList, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconFileText as FileText, IconBolt as Zap, IconTruck as Truck, IconPaperclip as Paperclip, IconX as X } from '@tabler/icons-react';
 
@@ -187,6 +189,16 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // esta OC directo en Obuma) — segunda casilla, solo aparece cuando hay un posible duplicado real.
   const [confirmadoPeseADuplicado, setConfirmadoPeseADuplicado] = useState(false);
   const [creandoOC, setCreandoOC] = useState<string | null>(null);
+  const [revisandoOc, setRevisandoOc] = useState(false);
+  // Se llega con ?oc=revisar desde el aviso «Hay órdenes listas» (Aprobación y SKU): abre la revisión y limpia la dirección.
+  useEffect(() => {
+    if (parte === 'hitos') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('oc') !== 'revisar') return;
+    setRevisandoOc(true);
+    url.searchParams.delete('oc');
+    window.history.replaceState(window.history.state, '', url);
+  }, [parte]);
   // Productos marcados para cada orden (por proveedor). Si el proveedor no está aquí, se usan los aprobados.
   const [seleccion, setSeleccion] = useState<Record<string, number[]>>({});
 
@@ -585,7 +597,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const compuertasOk = compraOk && margenAprobado;
   // Con una OC ya hecha en Obuma que solo cubre parte de los productos, por defecto se marca lo que le falta (enOcObuma === false).
   const rutComp = (v: string | null | undefined) => String(v || '').replace(/[^0-9kK]/g, '').toUpperCase();
-  const idsSel = (p: ProveedorOC): number[] => seleccion[claveDe(p)] ?? p.items.filter(it => it.aprobado !== false && it.estadoLinea !== 'RECHAZADA' && (compuertasOk || it.compraRapida || (esDeCotizacion(p) && it.estadoLinea === 'APROBADA')) && !(p.ocRealObuma && p.items.some(x => x.enOcObuma === false) && it.enOcObuma !== false)).map(it => it.productoId);
+  const idsSel = (p: ProveedorOC): number[] => seleccion[claveDe(p)] ?? idsPorDefecto(p, { compuertasOk, deCotizacion: esDeCotizacion(p) });
   // ¿Se puede emitir esta orden? Con las dos compuertas, siempre; si no, solo si TODO lo marcado es compra rápida aprobada.
   // Además hace falta el proyecto de Obuma vinculado (dueño, 30-nov-2026): así toda OC nace en su proyecto (el servidor también lo exige).
   const proyectoOk = !!reparto.carpetaProyectoCreadaAt;
@@ -604,7 +616,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     return [...porSku].filter(([, ids]) => ids.size > 1).map(([sku]) => sku);
   };
   // ¿Lo marcado repite algo que la OC de Obuma ya trae? Si solo va lo que a esa OC le falta, no es duplicado.
-  const ocRealDuplica = (p: ProveedorOC) => !!p.ocRealObuma && !(idsSel(p).length > 0 && idsSel(p).every(id => p.items.find(it => it.productoId === id)?.enOcObuma === false));
+  const ocRealDuplica = (p: ProveedorOC) => repiteOcDeObuma(p, idsSel(p));
   const subtotalSel = (p: ProveedorOC) => p.items.filter(it => idsSel(p).includes(it.productoId)).reduce((s, it) => s + it.subtotal, 0);
   // Las OC de un proveedor (la hecha en Obuma y/o la emitida desde Licitank), para mostrarlas rotuladas.
   const ocsDe = (p: ProveedorOC) => [
@@ -679,6 +691,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       {ocDocAbierta && <OrdenCompraVisor negocioId={negocioId} folio={ocDocAbierta} onCerrar={() => setOcDocAbierta(null)} />}
       {facturaAbierta && <FacturaVisor negocioId={negocioId} dteId={facturaAbierta} onCerrar={() => setFacturaAbierta(null)} />}
       {parte !== 'hitos' && !proyectoOk && tarjetaProyecto}
+      {revisandoOc && <RevisionOcModal negocioId={Number(negocioId)} puedeOperar={puedeOperar} onCerrar={() => setRevisandoOc(false)} onEmitida={() => { void cargar(); recargarCompartido(); }}
+        oculta={x => esProveedorOcultado(x, ocultarProveedor) || (ocultarProductos.length > 0 && x.items.length > 0 && x.items.every(i => ocultarProductos.includes(i.productoId)))} />}
       {parte === 'oc' && proveedoresOC.length === 0 && (
         <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">Todavía no hay una forma de comprar elegida: las órdenes de compra salen del escenario elegido en «Costeo y auditoría».</p>
       )}
@@ -690,6 +704,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
               <FileText size={15} /> Órdenes de compra a proveedores
               <span className="ml-1 text-xs font-semibold tabular-nums text-slate-500">{proveedoresOC.filter(p => p.yaCreada || p.ocRealObuma).length} de {proveedoresOC.length} emitidas</span>
             </p>
+            {puedeOperar && proveedoresOC.some(p => !p.yaCreada && !p.ocRealObuma) && (
+              <Boton variante="primario" tamano="sm" className="float-right ml-3" onClick={() => setRevisandoOc(true)} data-testid="oc-revisar-todas">Revisar las OC</Boton>
+            )}
             <p className="text-[12.5px] text-slate-500 mt-0.5">{porCot ? 'Una orden por cotización, con los productos que el jefe de ventas aprobó.' : 'Una orden por proveedor, con lo que le compramos.'} Para emitirla, el proveedor tiene que existir en Obuma: si no está, lo creas aquí mismo. La orden se crea de verdad en Obuma.</p>
           </div>
           {!porCot && !compuertasOk && proveedoresOC.some(pv => pv.items.some(it => it.compraRapida)) && (

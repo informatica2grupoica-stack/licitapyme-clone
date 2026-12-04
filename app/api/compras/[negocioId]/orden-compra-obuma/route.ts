@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { proveedoresParaOrdenCompra, crearOrdenCompraParaProveedor, marcarCompradosConOc } from '@/app/lib/compras-oc-obuma';
 import { revisarMargenAprobado } from '@/app/lib/compras-aprobaciones';
+import { sugerenciasOc } from '@/app/lib/compras-oc-sugerencias';
 import { obtenerReparto } from '@/app/lib/compras-reparto';
 import { puedeOperarCompras } from '@/app/api/compras/[negocioId]/route';
 import { parsearMontoCL } from '@/app/lib/numeros';
@@ -73,7 +74,9 @@ export async function GET(request: NextRequest, { params }: Params) {
     await revisarMargenAprobado(id).catch(e => console.warn('[compras/orden-compra-obuma] revisar margen:', String(e).slice(0, 150)));
     // Lista para el selector del formulario de la OC (solo activos, los más nuevos primero).
     const centrosCosto = centros.filter(c => c.activo).sort((a, b) => Number(b.id) - Number(a.id)).map(c => ({ id: c.id, nombre: c.nombre }));
-    return NextResponse.json({ success: true, proveedores, centroCosto, centrosCosto, monedas, tiposCambioHoy });
+    // «Revisar las OC» pide además la forma de pago y el despacho con que se le ha comprado a cada proveedor.
+    const sugeridos = request.nextUrl.searchParams.has('revision') ? await sugerenciasOc(proveedores).catch(() => ({})) : undefined;
+    return NextResponse.json({ success: true, proveedores, centroCosto, centrosCosto, monedas, tiposCambioHoy, sugeridos });
   } catch (error: any) {
     console.error('[compras/orden-compra-obuma][GET]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudieron cargar las órdenes de compra.') }, { status: 500 });
@@ -116,6 +119,7 @@ async function __POST(request: NextRequest, { params }: Params) {
       concepto: ['inventario', 'gasto', 'activo'].includes(body.concepto) ? body.concepto : undefined,
       internacional: !!body.internacional,
       porCotizacion: body.porCotizacion === true,
+      proveedorRut: String(body.proveedorRut ?? '').trim() || null,
       observacion: String(body.observacion ?? '').trim().slice(0, 500) || null,
       monedaId: body.internacional ? String(body.monedaId ?? '').trim() || null : null,
       // Tipo de cambio con decimales («943,52» o «943.52»).

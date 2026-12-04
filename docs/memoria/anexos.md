@@ -4,7 +4,18 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-04 — «Anexos con tu Claude» rediseñado con el logo de Claude (en código; sin commit ni desplegar)
+El dueño pidió el panel «bonito», mostrando qué se hace con Claude y con su logo.
+- **Hecho:** cuatro tarjetas elegibles (Crear anexos, Buscar riesgos, Qué falta, Resumir las bases), pedido a la vista, «Abrir en Claude», estado de la conexión (Sin conectar / Clave creada, sin usar / Claude conectado) y borradores. Logo en `app/negocios/[id]/LogoClaude.tsx`: dibujo propio parecido al destello de Claude (#D97757), no es el archivo oficial.
+- **Visto en navegador** solo como vista temporal con datos de muestra (la pantalla real pide login): ~900 y ~500 px de panel, claro y oscuro. Falta verlo en producción tras desplegar.
+
+## 2026-12-04 — «Anexos con tu Claude»: ejemplos y botón «Abrir en Claude» (en código; sin commit ni desplegar, pantalla sin ver)
+El dueño conectó su claude.ai (plan Pro) en producción y el primer pedido sobre 2446-330-LE26 «salió bien» (su reporte). Pidió algo como la sección «Lo que le puedes pedir» de Onslov, con el chat dentro de LICITANK: claude.ai no se puede incrustar ni usar la suscripción dentro del sistema.
+- **Hecho:** cuatro pedidos de ejemplo (Crear anexos, Riesgos, Qué falta, Resumen de bases), «Abrir en Claude» abre `claude.ai/new?q=…` en una ventana aparte y además copia el pedido; la lista de borradores se refresca al volver a la pestaña. Probado en Chrome que claude.ai trae el pedido escrito (muestra su aviso de precaución y no lo envía solo).
+- **Pendiente / ideas sin aprobar:** conectar iniciando sesión (OAuth) en vez de clave; herramientas de ventas y órdenes de compra; botón propio «Llenar anexos» dentro de LICITANK con GLM o Claude por API.
+
 ## 2026-12-04 — Conector de Claude (MCP) para anexos (en código y probada la lectura en Docker local; sin commit, sin desplegar, sin ver en pantalla)
+**Producción, 4-dic (revisado en Chrome):** desplegado en licitank.cl; `/api/mcp` responde 401 sin clave y 405 a GET; el panel y la ventana se ven. El 500 de `GET /api/perfil/claude` era la tabla faltante: el dueño aplicó migration-217 en producción y la ventana ya abre sin error. Pendiente: crear la clave, conectar claude.ai y guardar el primer borrador (ese día ninguna de las 27 licitaciones en preparación y vigentes tenía empresa elegida).
 Pedido del dueño: crear los anexos **con su cuenta de claude.ai**, no con API de pago. La primera versión del día (botón con `@anthropic-ai/sdk` y `ANTHROPIC_API_KEY`) se retiró entera, librería incluida.
 - **Cómo funciona:** cada persona crea su clave en Pre-postulación › «Conectar mi Claude» y agrega en claude.ai un conector personalizado con `<dominio>/api/mcp` y la cabecera `x-api-key`. Herramientas: listar_licitaciones, listar_anexos, ver_anexo, leer_bases (completas, en trozos), guardar_borrador (`BORRADOR_CLAUDE_<fecha>_…`, caja «Borradores Claude»: no pisa nada y va sin firma).
 - **Regla:** Claude propone y `anexos-claude-core.ts` decide: el valor debe estar copiado en una cita literal de la fuente. Nunca montos, SÍ/NO, «cumple», catálogo, observaciones ni firmas; plazo y garantía solo desde el Auditor; datos de la empresa solo desde la ficha; de las bases solo datos de la licitación. Respeta candado, congelamiento, permiso «Anexos», visibilidad de la licitación y cruce del total con el costeo.

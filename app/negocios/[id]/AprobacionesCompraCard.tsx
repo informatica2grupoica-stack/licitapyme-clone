@@ -13,6 +13,9 @@ import { DetalleCompuerta } from './DetalleCompuerta';
 import { CargarCompraAlCosteo } from './ArmarCompra';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Modal } from '@/app/components/ui/Modal';
+import { RevisionSkuModal } from './RevisionSkuModal';
+import { irAFase } from '@/app/compras/[negocioId]/comprasNavegacion';
+import type { Hallazgo } from '@/app/lib/compras-subcategoria-core';
 import { IconShieldCheck as ShieldCheck, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconCircleX as XCircle, IconEdit as Edit3, IconAlertTriangle as AlertTriangle, IconTag as Tag, IconPlus as Plus, IconBolt as Zap } from '@tabler/icons-react';
 
 type Estado = 'PENDIENTE' | 'APROBADA' | 'APROBADA_CON_MODIFICACION' | 'RECHAZADA';
@@ -48,9 +51,10 @@ const fmtCLP = (n: number | null) => n == null ? '—' : new Intl.NumberFormat('
 const OBUMA_CATEGORIA_MERCADO_PUBLICO_UI = '13255';
 
 // Aviso bajo un dato del nombre del SKU: verde si se leyó de la cotización, ámbar si falta y hay que completarlo a mano.
-function AvisoCampoSku({ valor, leido, cotizacionLeida }: { valor: string; leido: boolean; cotizacionLeida: boolean }) {
+function AvisoCampoSku({ valor, leido, cotizacionLeida, leyendo }: { valor: string; leido: boolean; cotizacionLeida: boolean; leyendo: boolean }) {
+  if (leyendo && !valor.trim()) return <span className="flex items-center gap-1 text-[11px] text-zinc-500 mt-0.5"><Loader2 size={11} className="animate-spin" /> Leyendo la cotización…</span>;
   if (valor.trim()) return leido ? <span className="block text-[11px] font-semibold text-emerald-700 mt-0.5">✔ Leído de la cotización</span> : null;
-  return <span className="block text-[11px] font-semibold text-amber-700 mt-0.5">⚠ {cotizacionLeida ? 'No aparece en la cotización' : 'No hay cotización de la que leerlo'}: complétalo a mano.</span>;
+  return <span className="block text-[11px] font-semibold text-amber-700 mt-0.5">⚠ {cotizacionLeida ? 'No aparece en la cotización' : 'No se leyó ninguna cotización'}: complétalo a mano.</span>;
 }
 
 function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar, onProponer, onRetirar, onResolver, resumen, detalleAprobar, requiereMotivo, motivoLabel, desactualizada, puedeDeshacer, onDeshacer, elegido }: {
@@ -260,6 +264,18 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
   // Si no se pudieron leer las aprobaciones NO se pintan las compuertas (con valores por defecto parecerían «sin proponer» y el botón re-propondría y borraría lo aprobado).
   const [errorAprobaciones, setErrorAprobaciones] = useState<string | null>(null);
   const [formSkuProducto, setFormSkuProducto] = useState<number | null>(null);
+  // 'aprobados' = se abrió desde el aviso de «aprobado, creemos los SKU».
+  const [revisandoSku, setRevisandoSku] = useState<false | 'todos' | 'aprobados'>(false);
+  // Se llega con ?sku=revisar desde el aviso de la aprobación: se abre la revisión y se limpia la dirección.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('sku') !== 'revisar') return;
+    setRevisandoSku('aprobados');
+    url.searchParams.delete('sku');
+    window.history.replaceState(window.history.state, '', url);
+  }, []);
+  const [subSugerida, setSubSugerida] = useState<string | null>(null);
+  const [avisoOcCerrado, setAvisoOcCerrado] = useState(false);
   // «Crear todos seguidos»: ids de productos que faltan; al guardar uno se abre el formulario del siguiente.
   const [colaSku, setColaSku] = useState<number[] | null>(null);
   // El nombre que se manda a Obuma se arma en vivo con Tipo (obligatorio) + Atributo (opcional) +
@@ -281,6 +297,8 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
   const [skuPreview, setSkuPreview] = useState<{ estado: 'idle' | 'cargando' | 'listo' | 'error'; codigo: string | null }>({ estado: 'idle', codigo: null });
   const [duplicados, setDuplicados] = useState<{ estado: 'idle' | 'cargando' | 'listo'; productos: ObumaCoincidencia[] }>({ estado: 'idle', productos: [] });
   const [confirmarPeseADuplicado, setConfirmarPeseADuplicado] = useState(false);
+  // Lo que encontró la IA con OTRO nombre, para el nombre que se buscó (`hallazgos` null = no respondió).
+  const [iaSku, setIaSku] = useState<{ nombre: string; hallazgos: Hallazgo[] | null } | null>(null);
   // Pedido explícito: "debo de verificarlo antes que lo mandes por si tiene modificaciones" — el
   // costo viene del escenario elegido y puede haber cambiado desde que se abrió el formulario, así
   // que se muestra ACÁ (mismo dato que después vuelve a comprobar el backend) y hay que confirmarlo
@@ -399,6 +417,27 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
     return () => { cancelado = true; clearTimeout(t); };
   }, [formSku.crearEnObuma, formSku.obTipo]);
 
+  // La lista de arriba busca por el tipo escrito; además la IA busca el nombre completo escrito de otra forma (perno / bulón).
+  useEffect(() => {
+    setConfirmarPeseADuplicado(false);
+    if (!formSku.crearEnObuma || !formSkuProducto || formSku.obTipo.trim().length < 3) return;
+    let cancelado = false;
+    const t = setTimeout(() => {
+      const detalle = productos.find(p => p.id === formSkuProducto)?.descripcion ?? '';
+      fetch(`/api/compras/${negocioId}/sku/propuesta`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mismo: [{ productoId: formSkuProducto, nombre: nombreObumaPreview, detalle }] }) })
+        .then(r => r.json())
+        .then(d => { if (!cancelado) setIaSku({ nombre: nombreObumaPreview, hallazgos: d.success ? d.hallazgos[formSkuProducto] ?? null : null }); })
+        .catch(() => { if (!cancelado) setIaSku({ nombre: nombreObumaPreview, hallazgos: null }); });
+    }, 2000);
+    return () => { cancelado = true; clearTimeout(t); };
+  }, [formSku.crearEnObuma, formSkuProducto, nombreObumaPreview, negocioId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const iaLista = iaSku?.nombre === nombreObumaPreview ? iaSku : null;
+  const dudasIA = (iaLista?.hallazgos ?? []).filter(h => h.veredicto !== 'PARECIDO');
+  const hayDudas = duplicados.productos.length > 0 || (!!iaLista && (!iaLista.hallazgos || dudasIA.length > 0));
+  // Antes de crear: las dos búsquedas terminadas y, si dejaron dudas, confirmadas a mano.
+  const faltaDuplicado = sugerenciaSku.estado === 'cargando' ? 'que termine de leer la cotización (marca, modelo y medidas)' : !nombreObumaPreview ? '' : duplicados.estado !== 'listo' || !iaLista ? 'que termine la búsqueda de duplicados (paso 2)'
+    : hayDudas && !confirmarPeseADuplicado ? 'usar uno existente o marcar que ninguno es (paso 2)' : '';
+
   // Costo que se va a mandar a Obuma — se pide apenas se marca "Crear también en Obuma", ANTES de
   // que el usuario pueda guardar. Se vuelve a pedir (y a exigir confirmación de nuevo) si cambia de
   // producto, por si el escenario se editó entremedio.
@@ -457,6 +496,25 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       .catch(() => { if (!cancelado) setSugerenciaSku({ estado: 'idle' }); });
     return () => { cancelado = true; };
   }, [formSkuProducto, negocioId]);
+
+  // Subcategoría propuesta para el producto del formulario (y SKU de flete ya existente). Solo prellena lo vacío: la persona la cambia.
+  useEffect(() => {
+    setSubSugerida(null);
+    if (!formSkuProducto) return;
+    let cancelado = false;
+    fetch(`/api/compras/${negocioId}/sku/propuesta`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productoId: formSkuProducto }) })
+      .then(r => r.json())
+      .then(d => {
+        const f = d?.success ? d.filas?.[0] : null;
+        if (cancelado || !f) return;
+        if (f.fijo) { usarProductoExistente({ id: f.fijo.obumaProductoId, nombre: f.fijo.nombre, codigoComercial: f.fijo.codigo, categoriaId: '', subcategoriaId: '' }); return; }
+        if (!f.subcategoriaId) return;
+        setSubSugerida(f.subcategoriaId);
+        setFormSku(x => (x.obumaSubcategoriaId || x.obumaCategoriaId !== OBUMA_CATEGORIA_MERCADO_PUBLICO_UI ? x : { ...x, obumaSubcategoriaId: f.subcategoriaId }));
+      })
+      .catch(() => { /* sin propuesta: se elige a mano */ });
+    return () => { cancelado = true; };
+  }, [formSkuProducto, negocioId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const proponer = async (tipo: Tipo, motivo?: string | null) => {
     try {
@@ -521,8 +579,8 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       toast.error('Falta el nombre del producto', 'Completa el Tipo (y Marca/Modelo si aplica) — es lo que se está cotizando, no la línea de la licitación.');
       return;
     }
-    if (formSku.crearEnObuma && duplicados.productos.length > 0 && !confirmarPeseADuplicado) {
-      toast.error('Hay productos parecidos en Obuma', 'Revisa la lista de abajo — si ninguno es este, marca "Crear de todas formas" para continuar.');
+    if (formSku.crearEnObuma && faltaDuplicado) {
+      toast.error('Falta revisar duplicados', `Falta ${faltaDuplicado}.`);
       return;
     }
     if (formSku.crearEnObuma && costoUsar == null) {
@@ -716,8 +774,12 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       )}
 
       </>)}
+      {revisandoSku && <RevisionSkuModal negocioId={Number(negocioId)} puedeOperar={puedeOperar} soloAprobados={revisandoSku === 'aprobados'} onCerrar={() => setRevisandoSku(false)} onCreado={() => { void cargar(); recargarCompartido(); }} />}
       {parte === 'sku' && !haySku && (
-        <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">El SKU se crea cuando la jefatura aprueba la compra (paso «Aprobación y SKU»). Todavía no está aprobada.</p>
+        <div className="bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 flex items-center gap-3 flex-wrap">
+          <p className="text-[12.5px] text-zinc-500 flex-1 min-w-[220px]">El SKU se crea cuando la jefatura aprueba la compra (paso «Aprobación y SKU»). Todavía no está aprobada.</p>
+          {puedeOperar && productos.length > 0 && <Boton tamano="sm" onClick={() => setRevisandoSku('todos')}>Adelantar la revisión de SKU</Boton>}
+        </div>
       )}
       {parte !== 'aprobaciones' && haySku && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-linea dark:border-slate-800 shadow-tarjeta overflow-hidden">
@@ -743,6 +805,9 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                   <Boton variante="primario" onClick={() => { setColaSku(faltan); setFormSkuProducto(faltan[0]); setFormSku(formSkuVacio); cargarSubcategorias(); }}>
                     Crear los {faltan.length} que faltan, uno tras otro
                   </Boton>
+                )}
+                {puedeOperar && formSkuProducto == null && productos.some(p => !skus.some(s => s.productoId === p.id && s.obumaProductoId)) && (
+                  <Boton onClick={() => setRevisandoSku('todos')}>Revisar todos en una lista</Boton>
                 )}
                 {colaSku && formSkuProducto != null && <span className="text-xs font-medium text-marca">Quedan {colaSku.length} por crear</span>}
               </div>
@@ -879,14 +944,14 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                 footer={<>
                   {formSku.crearEnObuma && <span className="mr-auto text-xs text-amber-700 dark:text-amber-400">
                               {!nombreObumaPreview ? 'Falta: el tipo de producto (paso 1)'
-                                : duplicados.productos.length > 0 && !confirmarPeseADuplicado ? 'Falta: usar uno existente o marcar que ninguno es (paso 2)'
+                                : faltaDuplicado ? `Falta: ${faltaDuplicado}`
                                 : !formSku.obumaSubcategoriaId ? 'Falta: la subcategoría (paso 4)'
                                 : formSku.paraVenta && !(Number(formSku.precioVenta.replace(/[^\d]/g, '')) > 0) ? 'Falta: el precio de venta (paso 5)'
                                 : costoUsar == null ? 'Falta: el precio de costo (paso 5)'
                                 : !costoConfirmado ? 'Falta: confirmar el costo (paso 6)' : ''}
                             </span>}
                   <Boton variante="fantasma" onClick={cerrar}>Cancelar</Boton>
-                  <Boton variante="primario" onClick={crearSku} disabled={(!formSku.crearEnObuma && !formSku.skuPropio.trim()) || guardandoSku || (formSku.crearEnObuma && (!formSku.obumaSubcategoriaId || !nombreObumaPreview || (duplicados.productos.length > 0 && !confirmarPeseADuplicado) || costoUsar == null || !costoConfirmado || (formSku.paraVenta && !(Number(formSku.precioVenta.replace(/[^\d]/g, '')) > 0))))}>
+                  <Boton variante="primario" onClick={crearSku} disabled={(!formSku.crearEnObuma && !formSku.skuPropio.trim()) || guardandoSku || (formSku.crearEnObuma && (!formSku.obumaSubcategoriaId || !nombreObumaPreview || !!faltaDuplicado || costoUsar == null || !costoConfirmado || (formSku.paraVenta && !(Number(formSku.precioVenta.replace(/[^\d]/g, '')) > 0))))}>
                     {guardandoSku ? <Loader2 size={14} className="animate-spin" /> : formSku.crearEnObuma ? 'Crear el SKU en Obuma' : 'Guardar SKU'}
                   </Boton>
                 </>}>
@@ -940,7 +1005,7 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                               {duplicados.estado === 'idle' && <p className="text-[12px] text-zinc-400">Escribe el tipo de producto (paso 1) y busco en Obuma todas sus variantes.</p>}
                               {duplicados.estado === 'cargando' && <p className="text-[12px] text-zinc-500 flex items-center gap-1.5"><Loader2 size={13} className="animate-spin" /> Buscando en Obuma todo lo que se parece a «{formSku.obTipo.trim()}»…</p>}
                               {duplicados.estado === 'listo' && duplicados.productos.length === 0 && (
-                                <p className="text-[12.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">✔ No hay nada parecido a «{formSku.obTipo.trim()}» en Obuma: puedes crear uno nuevo.</p>
+                                <p className="text-[12.5px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">✔ No hay ningún nombre con «{formSku.obTipo.trim()}» en Obuma.</p>
                               )}
                               {duplicados.estado === 'listo' && duplicados.productos.length > 0 && (
                                 <div className="border border-amber-200 bg-amber-50/60 rounded-lg overflow-hidden">
@@ -956,11 +1021,29 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                                       </li>
                                     ))}
                                   </ul>
-                                  <label className="px-3 py-2 flex items-center gap-2 text-[12px] text-amber-900 bg-amber-50/80 border-t border-amber-100 cursor-pointer">
-                                    <input type="checkbox" checked={confirmarPeseADuplicado} onChange={e => setConfirmarPeseADuplicado(e.target.checked)} className="accent-amber-600" />
-                                    Ninguno de estos es lo que estoy comprando: crear uno nuevo
-                                  </label>
                                 </div>
+                              )}
+                              {duplicados.estado === 'listo' && (!iaLista ? (
+                                <p className="text-[12px] text-zinc-500 flex items-center gap-1.5"><Loader2 size={13} className="animate-spin" /> La IA está buscando si ya existe con otro nombre…</p>
+                              ) : !iaLista.hallazgos ? (
+                                <p className="text-[12.5px] text-amber-800">La IA no respondió: busca tú si está con otro nombre.</p>
+                              ) : iaLista.hallazgos.length === 0 ? (
+                                <p className="text-[12.5px] text-emerald-700">La IA tampoco lo encontró con otro nombre.</p>
+                              ) : (
+                                <ul className="space-y-1">
+                                  {iaLista.hallazgos.map(h => (
+                                    <li key={h.id} className={`text-[12.5px] ${h.veredicto === 'MISMO' ? 'text-red-700 font-medium' : h.veredicto === 'POSIBLE' ? 'text-amber-800' : 'text-zinc-500'}`}>
+                                      {h.veredicto === 'MISMO' ? 'La IA dice que es el mismo' : h.veredicto === 'POSIBLE' ? 'Podría ser el mismo' : 'Mismo tipo, pero distinto'}: {h.codigo} · {h.nombre}{h.por ? ` — ${h.por}` : ''}{' '}
+                                      <button type="button" onClick={() => usarProductoExistente({ id: h.id, nombre: h.nombre, codigoComercial: h.codigo, categoriaId: '', subcategoriaId: '' })} className="font-semibold underline">Usar este</button>
+                                    </li>
+                                  ))}
+                                </ul>
+                              ))}
+                              {duplicados.estado === 'listo' && hayDudas && (
+                                <label className="flex items-center gap-2 text-[12px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 cursor-pointer">
+                                  <input type="checkbox" checked={confirmarPeseADuplicado} onChange={e => setConfirmarPeseADuplicado(e.target.checked)} className="accent-amber-600" />
+                                  Ninguno de estos es lo que estoy comprando: crear uno nuevo
+                                </label>
                               )}
                             </section>
 
@@ -972,17 +1055,17 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                                 <label className="text-[11.5px] font-semibold text-zinc-600">Marca
                                   <input value={formSku.marca} onChange={e => setFormSku(f => ({ ...f, marca: e.target.value }))} placeholder="Ej: CIC"
                                     className={`mt-0.5 w-full text-[13px] font-normal text-zinc-900 border rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500 ${formSku.marca.trim() ? 'border-zinc-200' : 'border-amber-300 bg-amber-50/40'}`} />
-                                  <AvisoCampoSku valor={formSku.marca} leido={leidos.marca} cotizacionLeida={sugerenciaSku.estado === 'listo'} />
+                                  <AvisoCampoSku valor={formSku.marca} leido={leidos.marca} cotizacionLeida={sugerenciaSku.estado === 'listo'} leyendo={sugerenciaSku.estado === 'cargando'} />
                                 </label>
                                 <label className="text-[11.5px] font-semibold text-zinc-600">Modelo
                                   <input value={formSku.modelo} onChange={e => setFormSku(f => ({ ...f, modelo: e.target.value }))} placeholder="Ej: Med Home 8"
                                     className={`mt-0.5 w-full text-[13px] font-normal text-zinc-900 border rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500 ${formSku.modelo.trim() ? 'border-zinc-200' : 'border-amber-300 bg-amber-50/40'}`} />
-                                  <AvisoCampoSku valor={formSku.modelo} leido={leidos.modelo} cotizacionLeida={sugerenciaSku.estado === 'listo'} />
+                                  <AvisoCampoSku valor={formSku.modelo} leido={leidos.modelo} cotizacionLeida={sugerenciaSku.estado === 'listo'} leyendo={sugerenciaSku.estado === 'cargando'} />
                                 </label>
                                 <label className="text-[11.5px] font-semibold text-zinc-600">Medidas
                                   <input value={formSku.medidas} onChange={e => setFormSku(f => ({ ...f, medidas: e.target.value }))} placeholder="Ej: 215 x 96 cm"
                                     className={`mt-0.5 w-full text-[13px] font-normal text-zinc-900 border rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500 ${formSku.medidas.trim() ? 'border-zinc-200' : 'border-amber-300 bg-amber-50/40'}`} />
-                                  <AvisoCampoSku valor={formSku.medidas} leido={leidos.medida} cotizacionLeida={sugerenciaSku.estado === 'listo'} />
+                                  <AvisoCampoSku valor={formSku.medidas} leido={leidos.medida} cotizacionLeida={sugerenciaSku.estado === 'listo'} leyendo={sugerenciaSku.estado === 'cargando'} />
                                 </label>
                               </div>
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
@@ -1027,6 +1110,9 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                               </div>
                               {!cargandoSubcategorias && !errorSubcats && subcategorias.length > 0 && subcategorias.filter(sc => sc.categoriaId === formSku.obumaCategoriaId).length === 0 && (
                                 <p className="text-[12px] text-amber-700">Esa categoría no tiene subcategorías en Obuma: elige otra.</p>
+                              )}
+                              {subSugerida && formSku.obumaSubcategoriaId === subSugerida && (
+                                <p className="text-[12px] text-zinc-500">Subcategoría propuesta por el sistema: revísala y cámbiala si no corresponde.</p>
                               )}
                               {formSku.obumaSubcategoriaId && (
                                 <p className="text-[12px] text-teal-700 font-semibold flex items-center gap-1">
@@ -1138,6 +1224,37 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
           })()}
         </div>
       )}
+
+      {/* Aviso fijo al pie de la pantalla (el contenedor del paso recorta un «sticky»): apenas se aprueba algo, la lista de SKU quedaba muy abajo y no se veía (dueño, 4-dic). */}
+      {(() => {
+        const n = productosSku.filter(p => !skus.some(s => s.productoId === p.id)).length;
+        if (!puedeOperar || revisandoSku || formSkuProducto != null) return null;
+        // Con todos los SKU creados: lo que sigue sin orden de compra (un producto con OC ya pasó a «Comprado»).
+        const sinOc = productosSku.filter(p => ['', 'PENDIENTE', 'COTIZANDO'].includes(p.subestado)).length;
+        if (!n) return !sinOc || avisoOcCerrado ? null : (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(660px,calc(100vw-10rem))] z-30 flex items-center gap-3 flex-wrap rounded-xl border border-linea bg-white dark:bg-slate-900 dark:border-slate-700 shadow-flotante px-4 py-3" role="status" data-testid="aviso-ordenes-listas">
+            <div className="flex-1 min-w-[220px]">
+              <p className="text-[14px] font-semibold text-tinta dark:text-slate-50">Hay órdenes listas, revisémoslas</p>
+              <p className="text-xs text-tinta-2 dark:text-slate-300">{sinOc === 1 ? '1 producto con SKU sigue sin orden de compra.' : `${sinOc} productos con SKU siguen sin orden de compra.`} Nada se emite sin que lo marques.</p>
+            </div>
+            <Boton variante="fantasma" onClick={() => setAvisoOcCerrado(true)}>Ahora no</Boton>
+            <Boton variante="primario" onClick={() => {
+              const url = new URL(window.location.href); url.searchParams.set('oc', 'revisar');
+              window.history.replaceState(window.history.state, '', url);
+              irAFase('compra');
+            }}>Revisar las OC</Boton>
+          </div>
+        );
+        return (
+          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 w-[min(660px,calc(100vw-10rem))] z-30 flex items-center gap-3 flex-wrap rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950 dark:border-emerald-800 shadow-flotante px-4 py-3" role="status" data-testid="aviso-crear-sku">
+            <div className="flex-1 min-w-[220px]">
+              <p className="text-[14px] font-semibold text-emerald-900 dark:text-emerald-100">{n === 1 ? '1 producto aprobado sin SKU' : `${n} productos aprobados sin SKU`}: ¿los creamos?</p>
+              <p className="text-xs text-emerald-800 dark:text-emerald-300">Primero ves cómo quedaría cada uno y si ya existe en Obuma. Nada se crea sin que lo marques.</p>
+            </div>
+            <Boton variante="primario" onClick={() => setRevisandoSku('aprobados')}>Revisar y crear</Boton>
+          </div>
+        );
+      })()}
     </div>
   );
 }

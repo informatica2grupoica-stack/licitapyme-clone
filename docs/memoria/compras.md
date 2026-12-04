@@ -3,6 +3,65 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-04 — Pantalla «Revisar las OC» (en código; probada en Docker con emisión simulada; sin commit ni despliegue)
+**Decisión del dueño** («Sí, ármala»): las OC llegan armadas, pero nada se emite sin revisarlas, marcarlas y confirmar. Enviar al proveedor sigue aparte.
+- `RevisionOcModal.tsx`: botón «Revisar las OC» en Órdenes y facturas; aviso «Hay órdenes listas, revisémoslas» en Aprobación y SKU cuando todo lo aprobado ya tiene SKU y queda algo sin OC.
+- Llega lleno: forma de pago (ficha del proveedor y si no, su última OC en Obuma), despacho (el de su última OC; no se guarda en Licitank, sale de `obuma_compras.raw_json`), flete y moneda de la cotización, centro de costo detectado. La fecha de entrega la pone la persona (una para todas).
+- Sin las dos aprobaciones se arma una orden por cotización; reglas en `compras-oc-revision-core.ts` (las usa también `RepartoAdminCard`).
+- Corregido: la tarjeta de OC se agrupa por RUT (antes por el texto del nombre). «CIA.LTDA.» / «CIA. LTDA.», o una cotización renombrada como en Obuma tras la primera OC, dejaban la segunda sin poder emitirse.
+- 751 (Docker): 18 órdenes por cotización; 3 proveedores sin RUT y varios que «no están en Obuma»; el proyecto de Obuma no está vinculado. Los datos de prueba se borraron.
+- Pendiente: probar contra Obuma real una OC desde esta pantalla antes de darla por buena.
+
+## 2026-12-04 — SKU de a uno: marca, modelo y medidas salen de la cotización (en código; visto en local; sin commit)
+**Regla del dueño:** si el producto cotizado tiene marca, modelo y medidas, van en el SKU.
+- El aviso «No hay cotización de la que leerlo» salía mientras todavía leía: ahora dice «Leyendo la cotización…» y no deja crear hasta terminar.
+- La lectura recibe la línea asignada al producto (por precio base). La característica solo se acepta si está escrita en el documento (escribió «Esmerillada» por «ESMALTADA»).
+- Visto en 751: camilla → Cromometal; DEA → iAED-7; escalera → TONSTEEL. Biombo: «BM - B3SEC» quedó como código del proveedor, no como modelo (varía según la lectura).
+
+## 2026-12-04 — SKU: todas las verificaciones antes de crear, y usar el que ya existe (en código; visto en local; sin commit)
+**Regla del dueño:** antes de crear un SKU debe tener todas las verificaciones para no duplicar; si ya hay algo igual, usar ese. Recién después se ve la OC.
+- Servidor (`crearSku`): si en Obuma ya hay uno con el mismo nombre, no crea (probado: 400).
+- Lista: no se puede marcar sin la revisión de la IA; MISMO, POSIBLE, parecido fuerte o IA sin respuesta exigen «Usar este» o confirmar que ninguno es. De dos filas con el mismo nombre solo se crea la primera. Reutilizar un SKU de otra línea pide confirmar (antes fallaba sin opción).
+- Formulario de a uno: ahora también busca con la IA y bloquea hasta terminar y resolver dudas.
+- Probado en Docker 751: 3 vinculados a SKU existentes (dos al mismo) y después borrados; quedan 6 de los 58 aprobados con dudas por decidir.
+- Limitación: el servidor solo exige el nombre exacto; la revisión de la IA la exige la pantalla.
+
+## 2026-12-04 — SKU: al editar el nombre se ve que busca y qué hay en Obuma (en código; visto en local; sin commit)
+**Pedido del dueño:** al editar (REFRIGERADOR DOMESTICO → REFRIGERADOR) no se notaba que verificara; quería lo del SKU de a uno («Buscando en Obuma…» y la lista).
+- Cada fila: «Buscando en Obuma «nombre»…» y luego los productos que tienen todas las palabras (si ninguno, la primera), máx. 20, con «Usar este» (`coincidencias`). Abierta al editar el nombre.
+- Busca palabras completas. «REFRIGERADOR» no está en el catálogo grabado (solo CONGELADOR «…DE REFRIGERACION» y FRIGOBAR): no avisa de sinónimos ni equipos parecidos; los otros nombres por IA son solo para lo aprobado.
+
+## 2026-12-04 — SKU sin línea cotizada: nombre y costo desde licitación/costeo, y «Seleccionar todo» (en código; visto en local; sin commit)
+**Pedido del dueño:** «por qué dice que falta nombre si está en las cotizaciones / costeo» y poder seleccionar todo.
+- En 751 hay 30 productos sin ninguna cotización en Compras: ahora el nombre parte con el de la licitación y el costo con el costeado neto (aviso en la fila). Lo mismo para 4 cotizados cuya línea no se ubica.
+- «Seleccionar todo» marca las filas completas del filtro (se pueden crear solo las aprobadas: 58). Visto: 87 de 88 completas; «SILLA COMEDOR» ya existe en Obuma con ese nombre.
+- Sigue sin aviso de costo mayor que la venta.
+
+## 2026-12-04 — SKU: ¿ya existe con OTRO nombre? (IA) y ensayo con 58 aprobados (en código; sin commit ni desplegar)
+**Pedido del dueño:** un mismo perno puede estar con distinto nombre; verificar eso. Después: aprobar en el Docker todo lo cotizado y ver los SKU.
+- Revisión de SKU: para lo aprobado, la IA (glm-4.7) da otros nombres, se juntan candidatos del catálogo (`candidatos`) y dice MISMO (hay que «Usar este» o «No es el mismo») / POSIBLE / PARECIDO (otra medida). `POST sku/propuesta {mismo}`, tandas de 4.
+- Probado con el catálogo real: «BULON COCHE 1/4x4 1/2» = PERNO COCHE 602642339; «perno de expansión 3/8x3 3/4» = los DOS «perno de anclaje» (6026423149 y 6026423704, Obuma ya tiene duplicados; también tornillo volcanita 402005/AFT00024 y TRANSPORTE 100/101).
+- 3489-29 en Docker: se eligió la compra de menor precio y se aprobaron 58 productos (por API local). Informe `scripts/scratch/sku-751-aprobados.md`: 9 «podría ser», 4 sin nombre, 4 con costo mayor que la venta; ojo pareos errados que no avisan (#4 bandeja→tijera, #31 mesa Pasteur→camilla). Ningún SKU creado.
+- Visto en Chrome tras reiniciar el local: 58 aprobados, 54 completos (4 sin nombre), IA revisó los 54: 0 «mismo», 6 «podría ser»; códigos correlativos. Agregado: aviso si la compra elegida cambió de proveedor respecto de la cotización usada para el nombre (1: otoscopio mural). Ningún SKU creado.
+- **Pendiente:** el dueño crea SKU de prueba (simulado); la revisión no avisa «costo mayor que la venta» (4 casos); commit y despliegue.
+
+## 2026-12-04 — SKU: aviso al aprobar y verificación de duplicados (en código; visto en local, 751; sin commit ni desplegar)
+**Pedido del dueño:** «aprobé un ítem y no me generó el SKU ni me lo lanzó»: al aprobar debe avisar «creemos los SKU», mostrar cómo quedarían y verificar que no existan en Obuma.
+- Causa: aprobar por producto solo hacía aparecer la lista de SKU muy abajo, sin aviso ni notificación.
+- Ahora: aviso fijo al pie «N productos aprobados sin SKU» → «Revisar y crear» (abre la revisión en «Aprobados»); al aprobar por producto llega campana + aviso en pantalla (sin correo) con enlace `?fase=aprobacion&sku=revisar`.
+- La revisión busca el **nombre final** en todo Obuma (`POST sku/propuesta {verificar}`, sin IA): mismo nombre = bloquea hasta cambiarlo o «Usar este»; muestra el SKU con que quedaría. Se vuelve a verificar antes de crear. Aprobación y costo se releen (lo guardado en el navegador quedaba viejo).
+- Visto en Chrome local: producto 589 DIAPASON → «DIAPASON C128», INSTRUMENTOS, SKU 6026427209, no existe; con «TRANSPORTE» avisa que ya existe (Obuma tiene dos: 100 y 101). **Sin probar:** la notificación al aprobar (no se aprobó nada) y la creación (el dueño la prueba; el local es simulado).
+- La primera propuesta pide los 88 productos aunque haya 1 aprobado (~1 min).
+
+## 2026-12-04 — SKU: subcategoría propuesta y «Revisar todos en una lista» (en código; sin commit, sin desplegar, pantalla sin ver)
+**Pedido del dueño:** armarlo y probarlo con 3489-29-LP26 en el local antes de subir. El asistente de compras edita la subcategoría y revisa antes de crear; nada se crea solo.
+- `compras-subcategoria-core.ts` + `compras-sku-propuesta.ts` + `POST sku/propuesta` (solo lee; IA glm-4.7 en tandas de 22, ~US$0,015 por 88 productos). Pantalla `RevisionSkuModal.tsx` (lo editado queda en el navegador). El formulario de un SKU prellena la subcategoría.
+- Nombre solo desde la línea cotizada (la del precio base); marca, modelo y medida tienen que estar escritos ahí. Sin línea, el nombre lo escribe la persona.
+- Flete (servicio) reutiliza el SKU 101 (102 si dice internacional) sin aviso de SKU repetido. Los códigos están como constantes (solo ICA tiene Obuma).
+- **`OBUMA_MODO=pruebas` ahora bloquea crear SKU y emitir OC** (el local usa la base real).
+- Ensayo 3489-29 con la copia del 3-dic (sin la base): 88 productos, 57 con cotización, línea ubicada en 53, 2 posibles duplicados (sillas de comedor y de visita). Subcategorías de la IA por revisar (camilla de rescate → DEPORTES, riñón → MOBILIARIO). El nombre deja a la vista pareos malos: bandeja → tijera Iris, espéculo nasal → cánula, mesa Pasteur → camilla.
+- **Pendiente:** el dueño abre el túnel 3307 y mira la pantalla en localhost:3000; probar crear 1 SKU real antes de la tanda; commit y despliegue. Multiempresa: Obuma, categoría 13255 y SKU 101/102 siguen siendo de ICA.
+
 ## 2026-12-04 — Subcategoría de Obuma al crear SKU: análisis de factibilidad (sin código)
 **Pregunta del dueño:** identificar cada ítem y darle subcategoría (categoría siempre «Mercado Publico»; flete = SKU 101).
 **Hoy:** el formulario del SKU ya pide categoría y subcategoría a mano (paso 4) y arma el código `60`+subcategoría+correlativo; no hay sugerencia. Todo SKU creado desde LICITANK sale como producto (`producto_tipo` 0), también un flete.
