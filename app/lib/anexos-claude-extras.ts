@@ -12,18 +12,21 @@ const RE_RAYA_AL_INICIO = /^[\s\-•]*_{2,}(?!_)\s*\S/;
 const RE_PIDE_ID = /[(<[]\s*(?:debe\s+)?(?:indicar|ingresar|anotar|se[ñn]alar)\s+(?:el\s+)?(?:n[°º]\s*)?id\b[^)>\]]*[)>\]]/i;
 const RE_DIA_SIN_LLENAR = /\bX{2}\s+d[ií]as?(?=\s+del\s+mes)/; // se va con el «días»: «a 17 del mes de…»
 const RE_SI_NO_RESPONDIDO = /(?<=(?:^|[\s_:])(?:S[IÍií]|NO|No)_*)\s*\(\s*S[IÍií]\s*\/\s*N[Oo]\s*\)/;
-const RE_SIN_LLENAR = /\(\s*debe\s+indicar[^)]*\)|\bX{2,}\b|<[^<>]{3,60}>/i;
+const RE_SIN_LLENAR = /\(\s*debe\s+indicar[^)]*\)|\bX{2,}\b|<[^<>]{3,60}>|\(\s*s[ií]\s*\/\s*no\s*\)/i;
+
+// El `(?<!\/)` deja fuera los párrafos vacíos autocerrados, que si no se tragan el siguiente.
+export const RE_PARRAFO = /<w:p\b[^>]*?w14:paraId="([0-9A-Fa-f]+)"[^>]*(?<!\/)>[\s\S]*?<\/w:p>/g;
+const RE_T = /(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g;
+const decodificar = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const codificar = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+export const textoDeParrafoXml = (parrafo: string) => [...parrafo.matchAll(RE_T)].map(t => decodificar(t[2])).join('');
+export const parrafoPorId = (xml: string, paraId: string) =>
+  xml.match(new RegExp(`<w:p\\b[^>]*?w14:paraId="${paraId}"[^>]*(?<!\\/)>[\\s\\S]*?<\\/w:p>`));
 
 /** Cambia un tramo del texto de un párrafo aunque venga partido en varios runs; el formato de cada run se conserva. */
-function reemplazarEnParrafo(xml: string, paraId: string, re: RegExp, valor: string): string {
-  const pm = xml.match(new RegExp(`<w:p\\b[^>]*w14:paraId="${paraId}"[^>]*>[\\s\\S]*?<\\/w:p>`));
+export function reemplazarTramo(xml: string, paraId: string, desde: number, hasta: number, valor: string): string {
+  const pm = parrafoPorId(xml, paraId);
   if (!pm) return xml;
-  const RE_T = /(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g;
-  const decodificar = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
-  const codificar = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const m = [...pm[0].matchAll(RE_T)].map(t => decodificar(t[2])).join('').match(re);
-  if (!m) return xml;
-  const desde = m.index!, hasta = desde + m[0].length;
   let pos = 0;
   const nuevo = pm[0].replace(RE_T, (todo, a: string, cuerpo: string, c: string) => {
     const t = decodificar(cuerpo);
@@ -34,6 +37,12 @@ function reemplazarEnParrafo(xml: string, paraId: string, re: RegExp, valor: str
     return `${a.includes('xml:space') ? a : a.replace('<w:t', '<w:t xml:space="preserve"')}${codificar(parte)}${c}`;
   });
   return xml.slice(0, pm.index) + nuevo + xml.slice(pm.index! + pm[0].length);
+}
+
+function reemplazarEnParrafo(xml: string, paraId: string, re: RegExp, valor: string): string {
+  const pm = parrafoPorId(xml, paraId);
+  const m = pm && textoDeParrafoXml(pm[0]).match(re);
+  return m ? reemplazarTramo(xml, paraId, m.index!, m.index! + m[0].length, valor) : xml;
 }
 
 /** Lo que se completa sin preguntar: el ID donde el documento lo pide, el día de la fecha y el «(SI/NO)» sobrante. */

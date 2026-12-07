@@ -4,6 +4,15 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-07 — Claude edita todo el anexo, se revisa y aprende en LICITANK (pedido del dueño; sin commit, sin desplegar)
+- **Decidido:** aprender es fundamental y se guarda en LICITANK (tabla `claude_notas`, ya creada), no solo en el proyecto de claude.ai: reemplaza lo del 2026-12-04. Claude guarda la regla al ser corregido, sin pedir permiso, y avisa; `olvidar_regla` la borra.
+- **Decidido:** una sola tanda de preguntas y genera todos de una vez; reemplaza «uno a uno y espera visto bueno».
+- **Hecho:** `ver_anexo` entrega el documento como «id|texto»; `guardar_borrador` acepta `correcciones` y `aprendido` y devuelve `como_quedo` para que Claude se revise. Reglas en `claude-notas.ts`, ediciones en `anexos-claude-corregir.ts`. Protegidos: montos, RUT que no esté en la ficha, fórmulas e itemizado.
+- **Probado:** tests y el Word E real. **Sin probar** contra la base ni desde claude.ai; pantalla para ver las reglas no hay (se piden por chat).
+- **Falta:** desplegar, pegar en el proyecto `docs/claude-proyecto-instrucciones.md` + la hoja de empresas, y refrescar el conector.
+- **Pendiente aparte:** `listarParrafos` se traga el párrafo que sigue a un `<w:p/>` autocerrado.
+- **Multiempresa:** reglas filtradas por `cliente_id`; el conector sigue solo para Grupo ICA.
+
 ## 2026-12-07 — Correcciones del dueño a los borradores de Claude (sin commit, sin desplegar)
 - **Reglas:** el día se escribe «a 17 del mes de…» (el marcador «XX días» se va entero); respondido el SÍ/NO, el «(SI/NO)» se borra; lo escrito en un Excel tiene que leerse entero.
 - El correo y las descripciones sí estaban en el Excel, pero la fila era de una línea: ahora crece, y un texto largo baja a letra 10.
@@ -578,3 +587,13 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
 - En la muestra de 73 no quedan cortes mal conocidos (revisado el inicio y fin de cada archivo). OJO: las reglas se ajustaron con esos mismos
   documentos; no mide documentos nuevos. Banco de 400: cambian 41, sin retrocesos vistos.
 - Pendiente: probar con documentos que no se hayan usado para ajustar, y desplegar.
+
+### 7-dic-2026 — Separador probado con 40 documentos nuevos: 32 bien, 8 mal
+- 40 `.docx` de `ANEXOS_OFERENTE` que no se usaron para ajustar las reglas (40+ líneas). Se juzgó leyendo los textos, sin abrir en Word y sin IA.
+  No se tocó el código después de medir.
+- Mal (id de `documentos_cache`):
+  - Sin aviso, la separación automática guardaría archivos malos (4): 16083 (la lista inicial de formularios se corta en trozos), 17321
+    (Formulario 2 pegado al 1), 17282 (la nota bajo la firma queda como anexo aparte), 9365 (un anexo partido en dos).
+  - Con aviso `duda`, no se guarda solo (3): 10333 (lista de anexos cortada), 31753 (declaraciones sin separar), 11299 (trozo «EMPRESA»).
+  - No separa (1): 18631 (declaraciones sin «Anexo/Formulario» ni número).
+- Pendiente: corregir esos casos (decisión del dueño) y desplegar. Para volver a medir hay que usar otros documentos.

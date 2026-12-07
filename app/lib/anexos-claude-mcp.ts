@@ -8,6 +8,8 @@ import { registrarActividad } from '@/app/lib/actividad';
 import { AvisoMcp, type Herramienta } from '@/app/lib/mcp-protocolo';
 import { anexosDeLicitacion, verAnexo, guardarBorrador, textoBasesCompleto, type NegocioAnexo } from '@/app/lib/anexos-claude';
 import type { Propuesta } from '@/app/lib/anexos-claude-core';
+import type { Correccion } from '@/app/lib/anexos-claude-corregir';
+import { reglasPara, guardarReglas, olvidarRegla } from '@/app/lib/claude-notas';
 import type { UsuarioConector } from '@/app/lib/claude-conexion';
 import { documentosDeEmpresa, textoDeDocumento, empresasParaClaude } from '@/app/lib/claude-empresa';
 
@@ -40,6 +42,13 @@ async function negocioListo(u: UsuarioConector, codigo: unknown): Promise<Negoci
 const texto = (descripcion: string) => ({ type: 'string', description: descripcion });
 const CODIGO = texto('Código de la licitación, p. ej. 2981-334-LE26');
 const DOCUMENTO = texto('documento_id que entrega listar_anexos');
+const REGLA = {
+  type: 'object', required: ['regla', 'solo_esta_empresa'],
+  properties: {
+    regla: texto('Una frase que sirva para otras licitaciones, sin precios ni datos de esta oferta'),
+    solo_esta_empresa: { type: 'boolean', description: 'true si es un dato de la empresa que postula; false si es cómo se llena cualquier anexo' },
+  },
+};
 
 export function herramientasDe(u: UsuarioConector): Herramienta[] {
   return [
@@ -65,7 +74,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'listar_anexos', title: 'Listar anexos',
-      description: 'Anexos Word y Excel de una licitación y empresa que postula.',
+      description: 'Anexos Word y Excel de una licitación, la empresa que postula y las reglas aprendidas que hay que aplicar al llenarlos.',
       inputSchema: { type: 'object', properties: { codigo: CODIGO }, required: ['codigo'] },
       annotations: { readOnlyHint: true },
       ejecutar: async ({ codigo }) => {
@@ -74,6 +83,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
         return JSON.stringify({
           licitacion: n.licitacion_nombre, empresa_que_postula: n.razon_social ?? 'sin elegir', empresa_id: n.empresa_id ? String(n.empresa_id) : null,
           anexos: anexos.map(a => ({ documento_id: String(a.id), nombre: a.nombre })),
+          reglas_aprendidas: await reglasPara(u.clienteId, n.empresa_id),
         });
       },
     },
@@ -103,7 +113,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'ver_anexo', title: 'Ver un anexo',
-      description: 'Pasa un anexo por el motor de LICITANK y entrega las casillas que quedaron en blanco (también las para marcar, con sus opciones), dónde se firma, su texto y las fuentes (ficha, costeo, Auditor).',
+      description: 'Pasa un anexo por el motor de LICITANK y entrega las casillas que quedaron en blanco (también las para marcar, con sus opciones), dónde se firma, el documento ya llenado como «id|texto» (para corregir cualquier parte) y las fuentes (ficha, costeo, Auditor).',
       inputSchema: { type: 'object', properties: { codigo: CODIGO, documento_id: DOCUMENTO }, required: ['codigo', 'documento_id'] },
       annotations: { readOnlyHint: true },
       ejecutar: async ({ codigo, documento_id }) => JSON.stringify(await verAnexo(await negocioListo(u, codigo), String(documento_id))),
@@ -122,7 +132,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'guardar_borrador', title: 'Guardar borrador de un anexo',
-      description: 'Genera el anexo con el motor más tus respuestas, con firma y timbre si "firmar" es true, y lo guarda en LICITANK como borrador nuevo (no pisa nada; parte siempre del original, así que manda todas las respuestas). "respuestas" puede ir vacío.',
+      description: 'Genera el anexo con el motor más tus respuestas, con firma y timbre si "firmar" es true, y lo guarda en LICITANK como borrador nuevo (no pisa nada; parte siempre del original, así que manda todas las respuestas y correcciones). Devuelve "como_quedo" y los avisos: revísalos y, si algo está mal, corrígelo y vuelve a guardar.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -140,23 +150,55 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
               },
             },
           },
+          correcciones: {
+            type: 'array', description: 'Cambios a cualquier párrafo o celda que no sea una casilla en blanco',
+            items: {
+              type: 'object', required: ['id', 'texto'],
+              properties: { id: texto('id de «documento» en ver_anexo (párrafo de Word o celda de Excel)'), texto: texto('Cómo queda el párrafo o la celda completos') },
+            },
+          },
+          aprendido: { type: 'array', items: REGLA, description: 'Lo que aprendiste haciendo este anexo (correcciones y respuestas de la persona) y aún no está en reglas_aprendidas. Vacío si nada.' },
         },
-        required: ['codigo', 'documento_id', 'respuestas', 'firmar'],
+        required: ['codigo', 'documento_id', 'respuestas', 'firmar', 'aprendido'],
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
-      ejecutar: async ({ codigo, documento_id, respuestas, firmar }) => {
+      ejecutar: async ({ codigo, documento_id, respuestas, correcciones, firmar, aprendido }) => {
         const n = await negocioListo(u, codigo);
         if (await yaCongelado(n.id, u.rol)) throw new AvisoMcp('Este negocio ya se postuló: no se pueden crear más anexos.');
         const lista = (Array.isArray(respuestas) ? respuestas : []).filter(
           (r): r is Propuesta => !!r && typeof r.id === 'string' && typeof r.valor === 'string',
         );
-        const r = await guardarBorrador(n, String(documento_id), lista, firmar === true, u.id);
+        const cambios = (Array.isArray(correcciones) ? correcciones : []).filter(
+          (c): c is Correccion => !!c && typeof c.id === 'string' && typeof c.texto === 'string',
+        );
+        const r = await guardarBorrador(n, String(documento_id), lista, cambios, firmar === true, u.id);
+        const aprendidas = await guardarReglas(u.clienteId, n.empresaId, u.id, Array.isArray(aprendido) ? aprendido : []);
         registrarActividad({
           usuarioId: u.id, accion: 'anexo_relleno', entidadTipo: 'licitacion', entidadId: n.codigo,
           descripcion: `Creó con su Claude el borrador "${r.borrador.nombre}" (${r.casillas_llenas} casillas, ${r.escritas_por_ti.length} propuestas por Claude, ${r.decididas_por_ti_para_revisar.length} decididas por Claude). ${r.firma}`,
-          metadata: { licitacion_codigo: n.codigo, de_claude: r.escritas_por_ti, firmar: firmar === true },
+          metadata: { licitacion_codigo: n.codigo, de_claude: r.escritas_por_ti, correcciones: cambios, aprendidas, firmar: firmar === true },
         });
-        return JSON.stringify(r);
+        return JSON.stringify({ ...r, reglas_guardadas: aprendidas });
+      },
+    },
+    {
+      name: 'guardar_regla', title: 'Aprender una regla',
+      description: 'Guarda en LICITANK algo que aprendiste y debe aplicarse en los próximos anexos: una corrección o una respuesta de la persona. Úsala apenas te corrija, aunque no guardes un borrador.',
+      inputSchema: { type: 'object', properties: { codigo: CODIGO, reglas: { type: 'array', items: REGLA } }, required: ['codigo', 'reglas'] },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      ejecutar: async ({ codigo, reglas }) => {
+        const n = await negocioDe(u, codigo);
+        return JSON.stringify({ reglas_guardadas: await guardarReglas(u.clienteId, n.empresa_id, u.id, Array.isArray(reglas) ? reglas : []) });
+      },
+    },
+    {
+      name: 'olvidar_regla', title: 'Olvidar una regla',
+      description: 'Borra una regla aprendida que la persona diga que está mal o ya no vale.',
+      inputSchema: { type: 'object', properties: { regla_id: texto('regla_id de reglas_aprendidas') }, required: ['regla_id'] },
+      annotations: { readOnlyHint: false, destructiveHint: true },
+      ejecutar: async ({ regla_id }) => {
+        if (!(await olvidarRegla(u.clienteId, Number(regla_id) || 0))) throw new AvisoMcp('No encontré esa regla.');
+        return JSON.stringify({ olvidada: true });
       },
     },
   ];

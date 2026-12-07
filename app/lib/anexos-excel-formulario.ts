@@ -55,13 +55,12 @@ export function analizarFormularioExcel(wb: ExcelJS.Workbook, empresa: Datos): F
 
   for (let r = 1; r <= ws.rowCount; r++) {
     const vistas = new Set<string>();
-    const textos: string[] = [];
     for (let c = 1; c <= Math.min(ws.columnCount, MAX_COL); c++) {
       const celda = ws.getCell(r, c);
       const t = textoCelda(celda.master.value);
       if (!t || vistas.has(celda.master.address)) continue;
       vistas.add(celda.master.address);
-      textos.push(t);
+      lineas.push(`${celda.master.address}|${t}`);
       if (r >= tabla.filaFinTabla && RE_FIRMA.test(t)) { firma = { fila: r, texto: t }; continue; }
       if (r >= filaEncabezado) continue;
       const campos = DATOS_EMPRESA.find(d => d.re.test(t))?.campos;
@@ -72,7 +71,6 @@ export function analizarFormularioExcel(wb: ExcelJS.Workbook, empresa: Datos): F
       if (valor) datos.push({ celda: destino.address, valor });
       else pendientes.push({ id: `celda:${destino.address}`, etiqueta: t, ...(campos ? { categoria: 'perfil_empresa' } : {}) });
     }
-    if (textos.length) lineas.push(textos.join(' | '));
   }
 
   for (let c = 1; c <= Math.min(ws.columnCount, MAX_COL); c++) {

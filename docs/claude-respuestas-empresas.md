@@ -7,7 +7,8 @@ después de revisarlo el dueño. Es solo de Grupo ICA: cada cliente tendría la 
 
 ## Lo que ya sabemos de cada empresa
 
-Usa estas respuestas solo para la empresa que postula. Propónlas diciendo de qué licitación salieron y
+Si `reglas_aprendidas` todavía no trae alguna de estas respuestas para la empresa que postula, guárdala con
+`guardar_regla` (solo de esta empresa). Usa estas respuestas solo para la empresa que postula. Propónlas diciendo de qué licitación salieron y
 espera el visto bueno antes de guardar. En `guardar_borrador` van con fuente "persona" cuando la persona
 las confirme. Si el anexo pregunta algo que no está aquí, pregúntalo.
 
