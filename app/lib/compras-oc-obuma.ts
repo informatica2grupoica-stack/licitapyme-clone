@@ -9,6 +9,7 @@
 // orden de compra separada para cada uno, nunca mezclando ítems de proveedores distintos.
 import pool from '@/app/lib/db';
 import { enModoPruebas } from '@/app/lib/obuma-cupo';
+import { conCandado } from '@/app/lib/candado-bd';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
@@ -23,7 +24,7 @@ import { listarProductosCompra, sincronizarTareaOcProveedores } from '@/app/lib/
 import { productosConCompraRapidaAprobada, listarComprasRapidas, type CompraRapida } from '@/app/lib/compras-compra-rapida';
 import {
   crearOrdenCompraObuma, descripcionesProductosObuma, modificarOrdenCompraObuma, leerOcObuma, type CambiosOcObuma, proveedorPorId, listarFormasPago, centrosDeCostoCompleto, proveedorPorRut, crearProveedorObuma, proveedoresObumaCompleto, buscarCentroCostoPorLicitacion, folioProyectoPorLicitacion,
-  listarComprasOc, listarComprasOcItems, mapaFormasPagoCompleto, listarMonedasExtranjerasObuma, type ObumaFormaPago, type DatosCrearProveedorObuma,
+  listarComprasOc, listarComprasOcItems, mapaFormasPagoCompleto, listarMonedasExtranjerasObuma, OcRepetidaError, type ObumaFormaPago, type DatosCrearProveedorObuma,
 } from '@/app/lib/obuma';
 import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
 import { comprasObumaDeLicitacion, netoDeCompra, sincronizarComprasObuma, type FacturaObuma } from '@/app/lib/obuma-compras';
@@ -652,7 +653,18 @@ export async function crearProveedorEnObumaExplicito(datos: DatosCrearProveedorO
  *  real — nunca se llama sin que un humano lo haya pedido explícitamente). Se habilita con el
  *  mismo criterio que el SKU: recién con la Compuerta 1 (compra) aprobada, porque antes de eso no
  *  hay compra real que emitir. */
-export async function crearOrdenCompraParaProveedor(
+export async function crearOrdenCompraParaProveedor(...args: Parameters<typeof emitirOrdenCompra>): ReturnType<typeof emitirOrdenCompra> {
+  // De a una por negocio: dos envíos a la vez pasaban ambos las revisiones y salían DOS órdenes reales.
+  return conCandado(`oc-obuma-${args[0]}`, 'Ya se está creando una orden de compra de este negocio. Espera unos segundos y revisa antes de intentar de nuevo.', () => emitirOrdenCompra(...args));
+}
+
+/** Que Obuma no conteste no es lo mismo que «el proveedor no está»: decirlo así invitaba a crearlo repetido. */
+const sinConsultarProveedor = (e: unknown): never => {
+  console.error('[compras-oc] no se pudo consultar el proveedor en Obuma:', String(e).slice(0, 200));
+  throw new Error('No se pudo consultar el proveedor en Obuma. Vuelve a intentar en un momento.');
+};
+
+async function emitirOrdenCompra(
   negocioId: number, proveedorNombre: string,
   opciones: {
     formaPagoId: string; incluirFlete: boolean; fleteMonto: number | null; confirmarPeseADuplicado?: boolean; productoIds?: number[]; centroCostoId?: string; fechaEntrega: string; metodoDespacho: string;
@@ -732,7 +744,11 @@ export async function crearOrdenCompraParaProveedor(
   const marcados = opciones.productoIds?.length ? new Set(opciones.productoIds) : null;
   if (marcados) {
     const desconocidos = [...marcados].filter(id => !grupo.items.some(it => it.productoId === id));
-    if (desconocidos.length) throw new Error('Hay productos marcados que no son de este proveedor en la compra elegida.');
+    if (desconocidos.length) {
+      // Reintentar una orden ya emitida cae aquí: sus productos ya están en la tarjeta de esa OC.
+      const oc = grupos.find(g => mismo(g) && g.yaCreada && g.items.some(it => desconocidos.includes(it.productoId)))?.yaCreada;
+      throw new Error(oc ? `Esos productos ya están en la orden de compra ${oc.folio ?? oc.obumaCompraOcId} de este proveedor: no se crea otra.` : 'Hay productos marcados que no son de este proveedor en la compra elegida.');
+    }
   }
   const itemsOrden = grupo.items.filter(it => (marcados ? marcados.has(it.productoId) : it.aprobado !== false) && it.estadoLinea !== 'RECHAZADA');
   if (itemsOrden.length === 0) throw new Error('No hay productos para esta orden: marca al menos uno (los rechazados no se pueden incluir).');
@@ -766,15 +782,15 @@ export async function crearOrdenCompraParaProveedor(
   const rutGenerico = esRutGenericoExtranjero(grupo.proveedorRut);
   let obumaIdExtranjero = grupo.proveedorObumaId;
   if (rutGenerico && !obumaIdExtranjero) {
-    const igual = (await proveedoresObumaCompleto().catch(() => [])).filter(p => esRutGenericoExtranjero(p.proveedor_rut) && nombreComparable(p.proveedor_razon_social) === nombreComparable(grupo.proveedorNombre));
+    const igual = (await proveedoresObumaCompleto().catch(sinConsultarProveedor)).filter(p => esRutGenericoExtranjero(p.proveedor_rut) && nombreComparable(p.proveedor_razon_social) === nombreComparable(grupo.proveedorNombre));
     if (igual.length === 1) obumaIdExtranjero = String(igual[0].proveedor_id);
     else throw new Error(igual.length > 1
       ? `Hay ${igual.length} proveedores «${grupo.proveedorNombre}» en Obuma con el RUT genérico: enlaza el correcto en Proveedores antes de emitir la orden.`
       : `«${grupo.proveedorNombre}» no está en Obuma con el RUT genérico 55.555.555-5: créalo primero en Obuma (o enlázalo en Proveedores) para emitir la orden.`);
   }
-  if (grupo.proveedorRut?.trim() && !rutGenerico) ficha = await verificarProveedorEnObuma(grupo.proveedorRut);
+  if (grupo.proveedorRut?.trim() && !rutGenerico) ficha = await verificarProveedorEnObuma(grupo.proveedorRut).catch(sinConsultarProveedor);
   else if (obumaIdExtranjero) {
-    const p = await proveedorPorId(obumaIdExtranjero).catch(() => null);
+    const p = await proveedorPorId(obumaIdExtranjero).catch(sinConsultarProveedor);
     ficha = p ? {
       proveedorId: p.proveedor_id, rut: p.proveedor_rut || '', razonSocial: p.proveedor_razon_social,
       direccion: p.proveedor_direccion || null, comuna: p.proveedor_comuna || null,
@@ -805,7 +821,13 @@ export async function crearOrdenCompraParaProveedor(
       throw new Error(`La carga de combustible «${it.descripcion}» suma ${calcularCarga(carga).costo} (neto + impuesto) pero la compra aprobada dice ${Math.round(it.precioUnitario * it.cantidad)}: corrígela antes de emitir la OC.`);
   }
   const lineasOrden = await partirEnTramos(negocioId, itemsOrden, true);
+  // Si la persona ya confirmó que es otra compra, o la orden cubre solo lo que la de Obuma no trae, no se vuelve a frenar.
+  const revisarRepetida = opciones.confirmarPeseADuplicado || soloLoQueFalta ? undefined : {
+    proveedorObumaId: String(ficha.proveedorId),
+    ocsRegistradas: new Set<string>(((await pool.query(`SELECT obuma_compra_oc_id FROM compras_orden_compra_obuma`))[0] as any[]).map(r => String(r.obuma_compra_oc_id))),
+  };
   const creada = await crearOrdenCompraObuma({
+    revisarRepetida,
     proveedorRut: ficha.rut || null, proveedorRazonSocial: ficha.razonSocial,
     proveedorDireccion: ficha.direccion, proveedorComuna: ficha.comuna,
     proveedorEmail: ficha.email, proveedorTelefono: ficha.telefono,
@@ -844,6 +866,10 @@ export async function crearOrdenCompraParaProveedor(
     fleteMonto: opciones.incluirFlete && opciones.fleteMonto != null ? aMonedaOc(opciones.fleteMonto) : null,
     fechaEntrega: opciones.fechaEntrega, metodoDespacho: opciones.metodoDespacho,
     internacional, monedaId: moneda?.id ?? null, tipoCambio: internacional ? tc : null,
+  }).catch(async e => {
+    // La orden que ya está en Obuma se trae a Licitank, para que la tarjeta la muestre y deje confirmar si de verdad es otra compra.
+    if (e instanceof OcRepetidaError && licitacionCodigo) await sincronizarComprasObuma({ paginas: 1, soloCodigo: licitacionCodigo, pantalla: true }).catch(() => {});
+    throw e;
   });
   // En Licitank (margen, pagos, «Sin emitir»/emitida) todo se mide en pesos: la OC internacional se guarda con su equivalente en CLP.
   const subtotalClp = internacional ? Math.round(creada.subtotalNeto * tc) : creada.subtotalNeto;

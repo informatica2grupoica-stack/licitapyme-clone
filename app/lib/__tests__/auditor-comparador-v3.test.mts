@@ -135,7 +135,8 @@ test('resumen: la más barata que CUMPLE gana; sin CUMPLE, la más barata con FA
 test('preguntas: un párrafo con saludo se separa en sus frases «¿…?»; y si el modelo dice "sin ficha técnica" la única pregunta es pedir la ficha', () => {
   const r = parsearSalidaV3({ ...salida([{ n: 1, estado: 'CUMPLE', cita: 'Brillo 4.000 lúmenes ANSI' }, { n: 3, estado: 'FALTA_DATO' }, { n: 4, estado: 'FALTA_DATO' }], {}), mensajes_proveedor: [{ proveedor: 'PC Factory',
     mensaje: 'Hola, respecto a la cotización 100.084.222: ¿tiene puerto USB el proyector BenQ MX560C? Además, ¿trae altavoz integrado? Gracias.' }] }, REQ, [op(1)]).get(1)!;
-  assert.deepEqual(r.preguntas, ['¿Tiene puerto USB el proyector BenQ MX560C?', '¿Trae altavoz integrado?']);
+  // Lo que el modelo preguntó va primero; lo que sigue pendiente y nadie preguntó se agrega (tope 3).
+  assert.deepEqual(r.preguntas, ['¿Tiene puerto USB el proyector BenQ MX560C?', '¿Trae altavoz integrado?', '¿Nos confirman por escrito que cumple: resolución 1024x768?']);
   const sf = parsearSalidaV3({ ...salida([{ n: 1, estado: 'SOBRECUMPLE', dato_ofertado: '4.000 lúmenes', cita: '' }, { n: 2, estado: 'FALTA_DATO' }], { notas: ['sin ficha técnica: la cotización solo indica 4.000 lúmenes'] }),
     mensajes_proveedor: [{ proveedor: 'PC Factory', mensaje: '¿Tiene USB? ¿Tiene HDMI?' }] }, REQ, [op(1, { docs: [{ texto: 'Proyector BenQ MX560C 4.000 lúmenes', tipo: 'cotizacion_formal' }] })]).get(1)!;
   assert.equal(sf.sinFicha, true);

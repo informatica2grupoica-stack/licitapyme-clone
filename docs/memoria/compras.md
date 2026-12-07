@@ -3,6 +3,42 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-07 — SKU: los nombres casi iguales también se frenan (en código; probado en Docker simulado; sin commit ni despliegue)
+**Regla:** mismo nombre = igual sin mirar mayúsculas, tildes, espacios ni signos (`claveNombre` en `compras-subcategoria-core.ts`), respetando medidas (1,5≠15, 1/2≠12, 5%≠5). No cubre plurales, sinónimos ni palabras en otro orden: eso queda para la revisión con IA.
+**Verificado:** tsc, 2.352 pruebas, creación y verificación en el navegador local. En la foto del catálogo real (1.659) no junta ningún producto que antes se viera distinto.
+**Pendiente:** rendimiento de la propuesta de SKU (67 s) y lo largo de las listas.
+**Multiempresa:** regla común, sin datos de empresa.
+
+## 2026-12-07 — Avisos de SKU y OC que confundían (en código; probado en Docker simulado; sin commit ni despliegue)
+**Reglas:** que Obuma no conteste NO es «no está». El proveedor queda «No se pudo consultar» con «Consultar de nuevo» (no ofrece crearlo). Si Obuma no responde al crear un SKU, se dice que pudo quedar creado (ya no «caracteres raros»). Reintentar una OC emitida dice en qué OC están esos productos.
+**Verificado:** tsc, 2.349 pruebas, reintento de OC y consulta de proveedor fallida (forzada) en el navegador local. Obuma responde `data: null` sin error cuando el RUT no existe.
+**Multiempresa:** sin cambios de datos ni de cuentas.
+
+## 2026-12-07 — Arreglados los 4 fallos que duplicaban o cruzaban SKU y OC (en código; probado en Docker simulado; sin commit ni despliegue)
+**Reglas:**
+- Una OC a la vez por negocio y un SKU a la vez por empresa (candado MySQL, `candado-bd.ts`); el segundo envío de OC se rechaza, el de SKU hace fila.
+- Antes de emitir se lee Obuma (últimos 7 días): si hay una OC con igual proveedor, referencia y total que Licitank no tiene registrada, no se emite y se sincroniza. No frena si la persona ya confirmó «es otra compra» o si la orden cubre solo lo que falta. Si no se puede consultar, no se emite.
+- Si Obuma no responde al emitir, se avisa que pudo quedar creada. Si la creó y no se puede releer, igual se registra (sin folio).
+- «producto existe» solo se acepta si el nombre es el mismo; si es otro, error y se reintenta (no se enlaza).
+**Verificado:** tsc, 2.348 pruebas (`obuma-sin-duplicados.test.mts`), Docker 751: 4 SKU simultáneos con códigos distintos, 2 OC simultáneas = 1, doble clic = 1 confirmación.
+**Sin probar:** OC real en Obuma (no se sabe qué responde `comprasOc.create`).
+**Pendiente:** rendimiento del QA de abajo (los puntos 5 y 6 ya están, ver arriba). Si el freno de OC salta y la tarjeta no muestra la casilla para confirmar (proveedor sin cruzar en la copia local), hay que resolverlo en Obuma.
+**Multiempresa:** candado de SKU con `CLIENTE_ICA` y el de OC por negocio; Obuma sigue siendo una sola cuenta (ICA).
+
+## 2026-12-07 — QA de SKU automático y creación de OC (el estado de ese momento, antes del arreglo)
+**Comportamiento real de Obuma (probado):** `productos.create` con un código que ya existe responde `result: 0` + «producto existe. producto_id:N»: no crea, no pisa datos y no da error. `api-test1.obuma.cl` muestra los mismos datos que producción: no sirve para probar escrituras.
+**Fallos, por gravedad:**
+1. Dos POST simultáneos a `orden-compra-obuma` emiten DOS OC (Docker 751, simulado). La segunda queda como tarjeta sin productos y sin aviso. No hay candado y la UNIQUE se quitó (migration-196).
+2. SKU cruzado: dos creaciones a la vez en la misma subcategoría piden el mismo código y la segunda queda enlazada al producto de la primera (`crearProductoObuma` acepta «producto existe»). Reproducido con Obuma falso.
+3. `obuma.ts` (~991): la expresión del ID de la OC perdió las barras invertidas. Si Obuma crea la OC y Licitank falla después, no queda registro y reintentar puede crear otra (la emisión no consulta Obuma antes).
+4. «Crear N SKU marcados» no se deshabilita mientras verifica: doble clic = dos confirmaciones y dos envíos.
+5. El servidor solo frena el nombre idéntico («TRANSPORTE.» pasa).
+6. Mensajes que confunden: reintento de OC ya emitida dice «productos que no son de este proveedor»; un timeout de Obuma dice «revisa caracteres raros»; (por código) si falla la consulta del proveedor sale «no está en Obuma».
+**Rendimiento (local, modo desarrollo, 751):** propuesta de SKU 67 s (tandas de 22 y 11 de la IA fallan con «respuesta sin productos»), luego IA ~6-8 s cada 4 productos; lista de 54 filas ≈ 10.800 px; «Revisar las OC» 20 s, 18 órdenes, 0 listas. Clave repetida en `ModalidadRetiroCard.tsx` (nombre del proveedor).
+**Catálogo real:** 1.659 productos, 0 códigos repetidos, 5 grupos de nombres idénticos.
+**Verificado:** tsc, 2.342 pruebas, navegador local simulado, web de Obuma. Scripts: `scripts/scratch/qa-*.mts`. Datos locales restaurados; queda el usuario `qa.compras@licitank.test` en el Docker.
+**Pendiente:** (1-4 ya corregidos, ver arriba); desactivar en Obuma el producto de prueba `QA-LICITANK-1` (id 1132982); OC real sin probar.
+
 ## 2026-12-04 — Compra asistida: paso «Proveedores por crear» y los pasos en una sola pantalla (en código; probada en Docker con creación simulada; sin commit ni despliegue)
 **Decisión del dueño** («Sí, ármalo»): después de la aprobación, SKU → proveedores que no están en Obuma → órdenes, con asistencia y sin crear nada solo.
 - `CompraAsistida.tsx` pone la barra de pasos (Proyecto, SKU, Proveedores, Órdenes, con lo que falta) sobre las tres revisiones. No obliga a terminar un paso: cada orden se libera con sus SKU y su proveedor. El proyecto de Obuma no se crea desde Licitank: el paso 1 lleva a vincularlo.

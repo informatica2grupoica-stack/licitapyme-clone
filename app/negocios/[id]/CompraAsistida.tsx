@@ -42,6 +42,7 @@ export function CompraAsistida({ negocioId, puedeOperar, inicial, soloAprobados,
   const sinSku = proveedores?.flatMap(p => p.items).filter(i => i.aprobado !== false && i.estadoLinea !== 'RECHAZADA' && !i.obumaProductoId && !i.obumaCodigoComercial).length;
   const verificando = Object.values(estados).includes('cargando');
   const porCrear = proveedores && !verificando ? proveedores.filter(p => ['sin_rut', 'no_existe'].includes(estados[p.proveedorNombre])).length : undefined;
+  const sinConsultar = proveedores?.filter(p => estados[p.proveedorNombre] === 'error').length ?? 0;
   const lista: Array<[PasoCompra, string, number | undefined, string]> = [
     ['sku', 'SKU', sinSku, 'sin crear'], ['proveedores', 'Proveedores', porCrear, 'por crear'], ['oc', 'Órdenes', proveedores?.length, 'proveedores por comprar'],
   ];
@@ -56,7 +57,7 @@ export function CompraAsistida({ negocioId, puedeOperar, inicial, soloAprobados,
         <button key={k} type="button" onClick={() => (onIrACompra && k !== 'sku' ? onIrACompra(k) : setPaso(k))} aria-current={paso === k ? 'step' : undefined}
           className={`rounded-lg px-3 py-1.5 text-left focus-visible:ring-2 focus-visible:ring-marca/60 ${paso === k ? 'bg-marca-suave dark:bg-slate-800' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}>
           <span className={`block text-[13px] font-medium ${paso === k ? 'text-marca' : 'text-tinta dark:text-slate-100'}`}>{i + 2}. {titulo}</span>
-          <span className="block text-[11px] tabular-nums text-tinta-2 dark:text-slate-400">{n === undefined ? 'revisando…' : n === 0 ? 'al día' : `${n} ${que}`}</span>
+          <span className="block text-[11px] tabular-nums text-tinta-2 dark:text-slate-400">{n === undefined ? 'revisando…' : k === 'proveedores' && n === 0 && sinConsultar ? `${sinConsultar} sin consultar` : n === 0 ? 'al día' : `${n} ${que}`}</span>
         </button>
       ))}
     </nav>

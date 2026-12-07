@@ -28,6 +28,7 @@
 
 import { leerConCupo, enModoPruebas } from '@/app/lib/obuma-cupo';
 import { totalesOc } from '@/app/lib/compras-combustible-core';
+import { claveNombre } from '@/app/lib/compras-subcategoria-core';
 
 const BASE_V1 = process.env.OBUMA_API_URL || 'https://api.obuma.cl/v1.0';
 const BASE_V2 = BASE_V1.replace(/\/v1\.0\/?$/, '/v2.0');
@@ -389,6 +390,9 @@ export const OBUMA_CATEGORIA_MERCADO_PUBLICO = '13255';
 const PREFIJO_SKU_MERCADO_PUBLICO = '60';
 const CORRELATIVO_INICIAL = 203; // mismo piso que ya usa grupoica-intranet para esta cuenta
 
+/** Corte, demora o caída del servidor: no se sabe si Obuma alcanzó a escribir. Un rechazo explícito no cuenta. */
+const sinRespuesta = (e: any) => e instanceof TypeError || /^(Timeout|Abort)Error$/.test(String(e?.name)) || /respuesta no-JSON \(HTTP 5/.test(String(e?.message));
+
 async function llamarPost<T = any>(base: string, path: string, payload: Record<string, unknown>): Promise<T> {
   if (enModoPruebas()) throw new Error('Modo pruebas: no se escribe en Obuma.');
   if (!TOKEN) throw new Error('Obuma no está conectado: falta la configuración de acceso. Avisa al administrador.');
@@ -618,8 +622,10 @@ export async function crearProductoObuma(datos: DatosCrearProductoObuma): Promis
   try {
     json = await llamarPost<any>(BASE_V1, '/productos.create.json', payload);
   } catch (e) {
+    cacheCatalogo = null;   // pudo quedar creado aunque no llegara la respuesta: el reintento tiene que verlo
     // El detalle de Obuma puede traer texto de SQL (lo tapa mensajeSeguro y el usuario solo veía «No se pudo crear el SKU»).
     console.error('[obuma] productos.create.json falló:', String(e).slice(0, 400), '| nombre:', payload.producto_nombre);
+    if (sinRespuesta(e)) throw new Error('Obuma no respondió: el producto puede haber quedado creado. Vuelve a intentar: antes de crear se revisa el catálogo y, si ya está, te muestra su SKU.');
     throw new Error('Obuma rechazó crear el producto. Revisa que el nombre no tenga caracteres raros (apóstrofes, barras) y vuelve a intentar; si sigue igual, avísale al equipo técnico.');
   }
   // Verificado en vivo (10-sep-2026): la respuesta REAL de productos.create.json no trae
@@ -630,6 +636,15 @@ export async function crearProductoObuma(datos: DatosCrearProductoObuma): Promis
   const detalle: string = json.result?.result_detail || json.result_detail || '';
   const productoId = json.data?.producto_id || json.producto_id || detalle.match(/producto_id\s*:\s*(\d+)/i)?.[1];
   if (!productoId) throw new Error(`Obuma no devolvió el ID del producto creado: ${JSON.stringify(json).slice(0, 300)}`);
+
+  // Código ya usado: Obuma responde result 0 «producto existe. producto_id:N», sin crear nada (probado 7-dic-2026). Solo vale si es el
+  // mismo producto (reintento tras perder la respuesta); si es otro, enlazarlo dejaría un SKU cruzado.
+  if (/producto existe/i.test(detalle)) {
+    cacheCatalogo = null;
+    const existente = String((await listarProductosObuma({ id: String(productoId) })).data?.[0]?.producto_nombre ?? '');
+    if (claveNombre(existente) !== claveNombre(payload.producto_nombre))
+      throw new Error(`El código ${datos.codigoComercial} ya es de «${existente.slice(0, 80)}» en Obuma. No se creó nada: vuelve a intentar.`);
+  }
 
   // Se invalida el caché del catálogo: si se crea otro SKU en la subcategoría justo después, el
   // próximo correlativo debe contar este producto recién creado, no una foto de hace hasta 60s.
@@ -894,7 +909,12 @@ export interface DatosCrearOrdenCompra {
   fechaEntrega?: string | null;
   /** Método de despacho: texto tal cual del selector de Obuma (ver METODOS_DESPACHO_OBUMA). */
   metodoDespacho?: string | null;
+  /** Si viene, antes de emitir se busca en Obuma una orden igual (referencia, total y proveedor) de la última semana que Licitank no tenga registrada. */
+  revisarRepetida?: { proveedorObumaId: string; ocsRegistradas: Set<string> };
 }
+
+/** En Obuma ya hay una orden igual que Licitank no tiene registrada: no se emite otra. */
+export class OcRepetidaError extends Error {}
 
 /** Crea la Orden de Compra DE VERDAD en Obuma (escritura real contra el ERP de producción — nunca
  *  se llama sin que un humano lo haya pedido explícitamente, mismo criterio que crearProductoObuma).
@@ -982,13 +1002,30 @@ export async function crearOrdenCompraObuma(
   // Obuma lo calcula como la SUMA de cantidades (4003: 1 línea de 85 → 85; 3998: 2 líneas → 8).
   doc.oc_cantidad_items = String(itemsPayload.reduce((s, it) => s + Number(it.cantidad), 0));
 
+  // Se mira Obuma justo antes de emitir: un intento anterior pudo crearla aunque Licitank no recibiera la respuesta.
+  if (datos.revisarRepetida) {
+    const { proveedorObumaId, ocsRegistradas } = datos.revisarRepetida;
+    const hace7 = new Date(Date.parse(datos.fecha) - 7 * 86_400_000).toISOString().slice(0, 10);
+    const previas = await listarComprasOc({ fecha_desde: hace7, fecha_hasta: datos.fecha, limit: 200 }).catch(e => {
+      console.error('[obuma] no se pudo revisar si la OC ya existe:', String(e).slice(0, 200));
+      throw new Error('No se pudo consultar Obuma para ver si esta orden ya existe, así que no se emitió. Vuelve a intentar.');
+    });
+    const igual = (previas.data || []).find(o => String(o.rel_proveedor_id) === proveedorObumaId && String(o.compra_oc_referencia || '') === datos.referencia
+      && Math.round(Number(o.compra_oc_total)) === Math.round(total) && !/anulad/i.test(String(o.compra_oc_estado || '')) && !ocsRegistradas.has(String(o.compra_oc_id)));
+    if (igual) throw new OcRepetidaError(`En Obuma ya está la OC ${igual.compra_oc_folio || igual.compra_oc_id} de este proveedor, con la misma referencia y total. No se creó otra: revísala en Obuma.`);
+  }
+
   if (simularEscritura()) { console.warn('[obuma][SIMULADO] comprasOc.create', JSON.stringify(doc).slice(0, 800)); return { compraOcId: `SIM${Date.now()}`, folio: `SIM-${Date.now() % 100000}`, subtotalNeto, iva, total }; }
-  const json = await llamarPost<any>(BASE_V1, '/comprasOc.create.json', { docs: [doc] });
+  const json = await llamarPost<any>(BASE_V1, '/comprasOc.create.json', { docs: [doc] }).catch(e => {
+    if (!sinRespuesta(e)) throw e;
+    console.error('[obuma][comprasOc.create] sin respuesta:', String(e).slice(0, 200));
+    throw new Error('Obuma no respondió: la orden puede haber quedado creada. Revísala en Obuma antes de reintentar.');
+  });
   // Mismo patrón que productos.create.json: la respuesta no siempre trae el ID en un campo
   // predecible — se busca en las formas conocidas antes de rendirse.
   const detalle: string = json.result?.result_detail || json.result_detail || '';
   let compraOcId = json.data?.[0]?.compra_oc_id || json.data?.compra_oc_id || json.compra_oc_id
-    || detalle.match(/compra_oc_ids*:s*(d+)/i)?.[1];
+    || detalle.match(/compra_oc_id\s*:\s*(\d+)/i)?.[1];
   // Caso real (16-oct-2026, OC 3988): Obuma SÍ creó la orden pero la respuesta no trajo el ID en ninguna forma conocida. En vez de fallar
   // (y dejar una OC real que Licitank no conoce), se busca la orden recién creada: misma fecha, misma referencia y el mismo total.
   if (!compraOcId) {
@@ -1005,12 +1042,12 @@ export async function crearOrdenCompraObuma(
   }
   if (!compraOcId) throw new Error(`Obuma no devolvió el ID de la orden de compra creada. Respuesta: ${JSON.stringify(json.result ?? json.data ?? json).slice(0, 900)} · (resto: ${JSON.stringify(Object.fromEntries(Object.entries(json).filter(([k]) => !/^(company_id|endpoint|data-|endpoint-rate)/.test(k)))).slice(0, 600)})`);
 
-  const verificada = await compraOcPorId(String(compraOcId));
-  if (!verificada) throw new Error(`Obuma creó la orden de compra ${compraOcId} pero no se pudo releer para confirmarla.`);
+  // La orden ya existe: si no se puede releer, igual se registra (sin folio). Fallar aquí la dejaba fuera de Licitank y se emitía otra.
+  const verificada = await compraOcPorId(String(compraOcId)).catch(() => null);
 
   return {
     compraOcId: String(compraOcId),
-    folio: verificada.compra_oc_folio ? String(verificada.compra_oc_folio) : null,
+    folio: verificada?.compra_oc_folio ? String(verificada.compra_oc_folio) : null,
     subtotalNeto, iva, total,
   };
 }

@@ -243,6 +243,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     try {
       const r = await post(negocioId, { accion: 'agregar_link', filaId, url });
       if (r.estadoLink === 'ya_registrado') toast.success('Ese link ya estaba registrado en esta línea');
+      else if (r.estadoLink === 'ficha_agregada') toast.success('El link era una ficha técnica: quedó como ficha de la opción');
       else if (r.opcionId == null) toast.error('No se agregó el link', r.error || 'La página no se pudo leer.');
       else if (r.error) toast.error('Link agregado, pero no se pudo leer el precio', r.error);
       else toast.success('Link agregado como opción de tanteo', 'El precio es el de la web: cuando tengas la cotización del proveedor, súbela y reemplaza este dato.');
@@ -1391,7 +1392,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           );
         })()}
       </Modal>
-      <Modal open={fichaPorResolver !== null} onClose={() => setFichaPorResolver(null)} title={fichaPorResolver?.res.estado === 'linea_distinta' ? 'La ficha no parece de esta línea' : fichaPorResolver?.res.estado === 'producto_distinto' ? (fichaPorResolver.res.parecido ? '¿Es el mismo producto?' : 'La ficha es de otro producto') : 'Elige el producto de la ficha'} size="md"
+      <Modal open={fichaPorResolver !== null} onClose={() => setFichaPorResolver(null)} title={fichaPorResolver?.res.estado === 'linea_distinta' ? 'La ficha no parece de esta línea' : fichaPorResolver?.res.estado === 'producto_distinto' ? (fichaPorResolver.res.parecido || !fichaPorResolver.res.modelo ? '¿Es el mismo producto?' : 'La ficha es de otro producto') : 'Elige el producto de la ficha'} size="md"
         footer={<button onClick={() => setFichaPorResolver(null)} className="px-4 py-2 text-[13px] font-semibold text-zinc-600 hover:text-zinc-900">Cancelar</button>}>
         {fichaPorResolver?.res.estado === 'linea_distinta' ? (
           <div className="space-y-3 text-[13px] text-zinc-700">
@@ -1406,6 +1407,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           <div className="space-y-3 text-[13px] text-zinc-700">
             {fichaPorResolver.res.parecido
               ? <p>La ficha «{fichaPorResolver.nombre}» es del modelo <b>{[fichaPorResolver.res.marca, fichaPorResolver.res.modelo].filter(Boolean).join(' ')}</b> y esta opción está como <b>{fichaPorResolver.res.modeloOpcion}</b>. Se diferencian en una sola letra o número: <b>probablemente es el mismo producto</b> y la cotización o la ficha tiene un error de tipeo. Si lo es, úsala igual.</p>
+              : !fichaPorResolver.res.modelo
+              ? <p>La ficha «{fichaPorResolver.nombre}» no imprime el modelo (dice solo <b>{fichaPorResolver.res.marca || 'la marca'}</b>) y esta opción es <b>{fichaPorResolver.res.modeloOpcion || 'otro producto'}</b>. No se puede confirmar sola: si la bajaste de la página de ese producto, úsala igual.</p>
               : <p>«{fichaPorResolver.nombre}» corresponde a <b>{[fichaPorResolver.res.marca, fichaPorResolver.res.modelo].filter(Boolean).join(' ') || 'otro producto'}</b>, no a <b>{fichaPorResolver.res.modeloOpcion || 'el de esta opción'}</b>. Todavía no se comparó contra ella.</p>}
             <div className="flex flex-wrap gap-2">
               {fichaPorResolver.res.parecido && <button onClick={() => resolverFicha({ forzar: true })} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[13.5px] font-semibold hover:bg-emerald-700">Sí, es el mismo: usar la ficha</button>}
@@ -2071,12 +2074,13 @@ function BuscarFichaLink({ negocioId, opcionId, ocupado, onTraer }: { negocioId:
 
 /** Lo que suma la cotización a UNA opción (26-oct-2026, horno Unox de 1414396-26-LP26): el producto solo, los complementos ya sumados (accesorios,
  *  instalación, envío) con «quitar», lo que la misma cotización trae y aún no se suma, y un cargo a mano. El servidor calcula los montos. */
-function ComplementosOpcion({ o, editable, ocupado, onAccion }: { o: OpcionDTO; editable: boolean; ocupado: boolean;
-  onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void }) {
+function ComplementosOpcion({ o, editable, ocupado, onAccion, hermanas = [] }: { o: OpcionDTO; editable: boolean; ocupado: boolean;
+  onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void; hermanas?: OpcionDTO[] }) {
   const [manual, setManual] = useState<{ nombre: string; monto: string; unidades: string; motivo: string } | null>(null);
   const comps = o.complementos ?? [], sug = o.sugerenciasComplemento ?? [];
   if (!comps.length && !sug.length && !editable) return null;
   if (!comps.length && !sug.length && !o.producto) return null;
+  const etiquetaHermana = (h: OpcionDTO) => [h.marca, h.modelo].filter(Boolean).join(' ') || h.producto?.nombre || `Opción ${h.id}`;
   const total = (o.precioBase ?? 0) + comps.reduce((s, c) => s + c.porUnidad, 0);
   const montoManual = Number((manual?.monto || '').replace(/\./g, '').replace(',', '.'));
   return (
@@ -2109,6 +2113,20 @@ function ComplementosOpcion({ o, editable, ocupado, onAccion }: { o: OpcionDTO; 
                 onClick={() => onAccion(o.id, 'poner_complemento', { clave: s.clave }, `Sumado: ${s.nombre}`)}
                 className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2 py-1 text-xs text-teal-800 hover:bg-teal-50 disabled:opacity-50">
                 ＋ {s.nombre.length > 38 ? s.nombre.slice(0, 36) + '…' : s.nombre} <b className="tabular-nums">{fmtCLP(s.porUnidad)}</b>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {editable && hermanas.length > 0 && o.producto?.precio != null && (
+        <div className="mt-2">
+          <p className="text-xs text-slate-500">¿Esta línea se arma con varias piezas (no son alternativas)? Suma la pieza a esta opción:</p>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {hermanas.map(h => (
+              <button key={h.id} disabled={ocupado} title="Su costo se suma al de esta opción y deja de competir en la línea. «Quitar» la devuelve."
+                onClick={() => onAccion(o.id, 'unir_pieza', { piezaId: h.id }, `Pieza sumada: ${etiquetaHermana(h)}`)}
+                className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2 py-1 text-xs text-teal-800 hover:bg-teal-50 disabled:opacity-50">
+                ＋ {etiquetaHermana(h).slice(0, 36)} <b className="tabular-nums">{fmtCLP(h.verificacion?.costoNetoUnitario ?? null)}</b>
               </button>
             ))}
           </div>
@@ -2664,7 +2682,8 @@ function CuadroTecnico({ negocioId, linea, vista = 'todo', onIrAFicha, onVerific
           const notas = [...(r?.notas || []).slice(0, 3), ...(r?.alertas.filter(a => a.nivel !== 'info').slice(0, 1).map(a => a.texto) || [])];
           const ancha = tarjetas.length === 1;
           const precioPendiente = c == null && o.producto?.precio != null;
-          const nadaFalta = !precioPendiente && !bloqueos.length && !notas.length && !(r && (k.falta || k.no || k.complementadas));
+          const sinComparar = !r && (o.tecnico?.requisitosTotal ?? 0) > 0;   // «lista para firmar» solo si ya se comparó contra los requisitos
+          const nadaFalta = !sinComparar && !precioPendiente && !bloqueos.length && !notas.length && !(r && (k.falta || k.no || k.complementadas));
           const rotulo = 'text-xs text-slate-600';
           return (
             <div key={o.id} className="@container rounded-xl border border-zinc-200 bg-white shadow-sm">
@@ -2704,7 +2723,8 @@ function CuadroTecnico({ negocioId, linea, vista = 'todo', onIrAFicha, onVerific
                     );
                   })()}
                   <ConversionMoneda p={o.producto} plano />
-                  <ComplementosOpcion o={o} editable={editable(o) && o.estado !== 'definitiva'} ocupado={ocupado === o.id} onAccion={onAccion} />
+                  <ComplementosOpcion o={o} editable={editable(o) && o.estado !== 'definitiva'} ocupado={ocupado === o.id} onAccion={onAccion}
+                    hermanas={tarjetas.filter(x => x.id !== o.id && x.estado !== 'descartada' && x.estado !== 'definitiva' && x.verificacion?.costoNetoUnitario != null)} />
                   <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
                     <div>
                       <dt className={rotulo}>Técnico</dt>

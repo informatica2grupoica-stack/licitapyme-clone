@@ -14,6 +14,12 @@ export function skuFijoDeServicio(p: { esServicio: boolean; servicioTipo: string
 
 export const normalizar = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
+/** «El mismo nombre» para no crear dos veces un producto: ignora mayúsculas, tildes, espacios y signos («TRANSPORTE.», «100ML»),
+ *  pero no junta medidas distintas: 1,5 no es 15, 1/2 no es 12, y 5% no es 5. */
+export const claveNombre = (s: string) => (normalizar(s)
+  .replace(/(\p{N}),(?=\p{N})/gu, '$1.').replace(/(\p{N})\s*([/-])\s*(?=\p{N})/gu, '$1$2')
+  .match(/\p{N}+(?:[./-]\p{N}+)*|\p{L}+|[%+]/gu) ?? []).join(' ');
+
 const VACIAS = new Set(['con', 'para', 'por', 'del', 'los', 'las', 'una', 'tipo', 'marca', 'modelo', 'color', 'unidad', 'set']);
 export const palabras = (s: string) => [...new Set(normalizar(s).split(/[^a-z0-9]+/).filter(w => w.length > 2 && !VACIAS.has(w)).map(w => w.replace(/(es|s)$/, '')))];
 
@@ -43,9 +49,9 @@ export function parecidos(nombre: string, indice: { filas: Indice; frecuencia: M
 
 /** Verificación de duplicado sobre el nombre FINAL (el que se va a crear): `igual` = ya hay un producto con ese mismo nombre. */
 export function verificarNombre(nombre: string, indice: { filas: Indice; frecuencia: Map<string, number> }): { igual: ProductoCatalogo | null; similares: Parecido[] } {
-  const buscado = normalizar(nombre);
+  const buscado = claveNombre(nombre);
   if (!buscado) return { igual: null, similares: [] };
-  const igual = indice.filas.find(f => normalizar(f.p.nombre) === buscado)?.p ?? null;
+  const igual = indice.filas.find(f => claveNombre(f.p.nombre) === buscado)?.p ?? null;
   return { igual, similares: parecidos(nombre, indice, 3).filter(x => x.id !== igual?.id) };
 }
 

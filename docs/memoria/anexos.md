@@ -4,7 +4,13 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
-## 2026-12-04 — Claude llena todo: SÍ/NO, integridad, declaraciones y firma con timbre (paso 5; en código, sin commit ni desplegar)
+## 2026-12-04 — Revisión en producción del llenado con Claude (desplegado; sin generar ningún borrador todavía)
+- **Comprobado:** `ver_anexo` en 2446-330-LE26 ya entrega los lugares de firma.
+- **Hecho:** instrucciones del proyecto «MCP LICITANK» actualizadas en claude.ai con `docs/claude-proyecto-instrucciones.md` (con OK del dueño; comprobado reabriéndolas).
+- **Falta para generar:** las 8 licitaciones vigentes revisadas no tienen empresa elegida (el conector no abre sus anexos); Comercial MP e Inversiones Claro no tienen certificados ni experiencia cargados (tampoco el programa de integridad); Comercial MP sin notaría, repertorio ni fojas.
+- **Por mirar en el primer borrador:** en FORMULARIO N°3 de 2446-330-LE26 el párrafo con «XXXX» aparece como una sola casilla.
+
+## 2026-12-04 — Claude llena todo: SÍ/NO, integridad, declaraciones y firma con timbre (paso 5; desplegado)
 El dueño: lo que más importa es generar todos los anexos de una vez, con firma sí o no y timbre si lo pide. La generación antigua no se toca (no se cambió ningún archivo del motor).
 - **Hecho:** `ver_anexo` entrega casillas para marcar con sus opciones y los lugares de firma. `guardar_borrador` pide `firmar`; si es true estampa la firma principal y el timbre donde la leyenda lo pide (modo «firmar en Word», flotante). «Todos de una vez» es Claude recorriendo los anexos; no hay herramienta por lote.
 - **Reglas:** dato = cita literal (ficha, costeo, Auditor, bases, documento de la empresa) o respuesta de la persona. SÍ/NO, declaraciones y opciones: Claude decide con sustento y quedan listadas para revisar. «Cumple» solo desde un requisito cumplido del Auditor o la persona. Montos nunca. Casillas de terceros nunca. La fuente «persona» no se puede comprobar: queda registrada en la actividad.

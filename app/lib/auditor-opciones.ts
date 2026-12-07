@@ -30,7 +30,7 @@ import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
 import {
-  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance,
+  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre,
   type ProductoNormalizado, type ResultadoVerificacion, type Emparejamiento,
 } from '@/app/lib/auditor-opciones-core';
 
@@ -871,11 +871,16 @@ export async function solicitarAprobacion(negocioId: number, licitacionCodigo: s
   const o = await opcionDe(negocioId, opcionId);
   if (o.estado !== 'definitiva') throw new Error('Solo se solicita aprobación de una opción definitiva (firmada).');
   // PASADA FINAL automática (spec §11.2): revisita el link que sostiene el costo y compara contra la captura anterior.
-  const cambios = await revisitarLinkDeOpcion(negocioId, opcionId, actor);
   // Segunda pasada de ROJOS (decisión CA 1-oct-2026): los requisitos inadmisibles declarados CUMPLE se releen en el documento original antes de aprobar.
   // Si un CUMPLE no se sostiene, cae a «falta dato» y la solicitud no avanza (ESP §11.2).
+  // Las dos revisiones son independientes (una visita la web, la otra relee los documentos guardados): van EN PARALELO (7-dic-2026: firmar tardaba la suma de ambas).
   const rojos = await rojosPendientesDeSegundaPasada(negocioId, opcionId);
-  if (rojos.length) { try { await segundaPasadaRojosV3({ negocioId, opcionId, actor }); } catch (e) { throw new Error(`No se pudo hacer la segunda pasada de los requisitos inadmisibles (${rojos.length}): ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`); } }
+  const [cambios] = await Promise.all([
+    revisitarLinkDeOpcion(negocioId, opcionId, actor),
+    rojos.length
+      ? segundaPasadaRojosV3({ negocioId, opcionId, actor }).catch(e => { throw new Error(`No se pudo hacer la segunda pasada de los requisitos inadmisibles (${rojos.length}): ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`); })
+      : Promise.resolve(null),
+  ]);
   // El comparador técnico v3.0 no tiene segunda pasada (decisión CA 30-09-2026: etapa ágil). Lo técnico se revalida con lo que hay en el cuadro.
   const actual = await verificacionActual(negocioId, licitacionCodigo, opcionId);
   const v = actual.verificacion;
@@ -988,7 +993,7 @@ export async function agregarFichaAOpcion(params: {
       else if (coinciden.length > 1) return { estado: 'elegir_producto', extraccionId, opcionId: opcion.id, productos: coinciden.map(p => ({ idx: p.idx, nombre: p.nombre })), motivo: 'Hay más de un producto que calza con la opción: elige el que corresponde.' };
       else if (productos.length === 1) {
         const c = coincidenciaIdentidad(idOpcion, productos[0]);
-        if (c === 'distinto' && !forzar) {
+        if (c === 'distinto' && !forzar && !fichaCitaElModeloEnElNombre(nombre, { modelo: opcion.modelo, sku: opcion.sku_proveedor }, productos[0])) {
           await evento(negocioId, opcion.id, 'producto_cambiado', 'sistema', `La ficha "${nombre}" es de ${productos[0].marca} ${productos[0].modelo}; la opción es ${opcion.marca || ''} ${opcion.modelo || ''}. No se usó contra la opción.`);
           return { estado: 'producto_distinto', extraccionId, opcionId: opcion.id, productoIdx: productos[0].idx, marca: productos[0].marca, modelo: productos[0].modelo, modeloOpcion: [opcion.marca, opcion.modelo].filter(Boolean).join(' '), parecido: modelosParecidos(idOpcion, productos[0]) };
         }
@@ -1102,6 +1107,43 @@ export async function quitarComplemento(negocioId: number, opcionId: number, cla
   const o = await opcionDe(negocioId, opcionId);
   if (ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado)) throw new Error('La opción ya está firmada, en aprobación, aprobada o descartada: quítale la firma (o restáurala) antes de cambiar su costo.');
   await evento(negocioId, opcionId, 'complemento', 'asistente', JSON.stringify({ accion: 'quitar', clave: String(clave).slice(0, 40), por: actor.nombre, at: ahoraChileSQL() }));
+  // Una pieza de conjunto (clave «o:<id>») vuelve a ser opción propia de la línea.
+  const m = /^o:(\d+)$/.exec(String(clave));
+  if (m) {
+    await restaurarOpcion(negocioId, Number(m[1])).catch(() => { /* ya no existe o ya estaba viva */ });
+    await pool.query(`DELETE FROM auditor_verificacion_tecnica WHERE opcion_id = ?`, [opcionId]);   // la comparación incluía los documentos de la pieza
+  }
+}
+
+/** CONJUNTO (7-dic-2026, 1434-38-LE26 línea 2.3: mueble + carro + cilindro, un link por pieza): una línea que se arma con varias piezas
+ *  NO es una competencia entre opciones. La opción `piezaId` pasa a ser un complemento de la opción `principalId` (su costo neto por unidad se
+ *  suma al de la principal, en la base de IVA de esta) y queda descartada con su motivo. Todo lo demás (costo verificado, margen, firma, anexos)
+ *  sigue usando el complemento, que ya existía. «Quitar» el complemento devuelve la pieza a la línea como opción propia. */
+export async function unirOpcionComoPieza(negocioId: number, licitacionCodigo: string, principalId: number, piezaId: number, actor: Actor): Promise<{ nombre: string; porUnidad: number }> {
+  if (principalId === piezaId) throw new Error('Elige otra opción de la línea como pieza.');
+  const [p, q] = [await opcionDe(negocioId, principalId), await opcionDe(negocioId, piezaId)];
+  if (p.fila_id !== q.fila_id) throw new Error('La pieza y la opción principal tienen que ser de la misma línea.');
+  for (const [o, que] of [[p, 'La opción principal'], [q, 'La pieza']] as const)
+    if (ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado)) throw new Error(`${que} ya está firmada, en aprobación, aprobada o descartada: quítale la firma (o restáurala) antes de unirlas.`);
+  const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
+  const dtos = panel.lineas.flatMap(l => l.opciones);
+  const dp = dtos.find(x => x.id === principalId), dq = dtos.find(x => x.id === piezaId);
+  const neto = dq?.verificacion?.costoNetoUnitario;
+  if (!dp?.producto || dp.producto.precio == null) throw new Error('La opción principal todavía no tiene un precio legible: sube su cotización o ingresa el precio antes de sumarle piezas.');
+  if (neto == null || !(neto > 0)) throw new Error('La pieza no tiene un precio verificado: corrige su precio o su IVA antes de sumarla.');
+  const porUnidad = Math.round(dp.producto.iva === 'incluido' ? neto * 1.19 : neto);   // el complemento comparte la base de IVA de la principal
+  const nombre = ([q.marca, q.modelo].filter(Boolean).join(' ') || dq?.producto?.nombre || 'Pieza').slice(0, 160);
+  const urlPieza = dq?.respaldos.find(r => r.url)?.url || '';
+  const motivo = `pieza del conjunto, opción #${piezaId}${urlPieza ? ` (${hostDe(urlPieza)})` : ''}`;
+  const at = ahoraChileSQL();
+  await evento(negocioId, principalId, 'complemento', 'asistente', JSON.stringify({ accion: 'poner', clave: `o:${piezaId}`, tipo: 'manual', nombre,
+    montoDoc: porUnidad, cantidadDoc: null, porUnidad, detalle: `$${Math.round(neto).toLocaleString('es-CL')} neto · ${motivo}`, por: actor.nombre, at }));
+  // La comparación técnica guardada era solo con los documentos de la principal: ya no vale (ahora cuentan también los de la pieza) y se rehace.
+  await pool.query(`DELETE FROM auditor_verificacion_tecnica WHERE opcion_id = ?`, [principalId]);
+  const razon = `Es una pieza del conjunto de la opción #${principalId} (se suma a su costo, no compite).`;
+  await pool.query(`UPDATE auditor_opcion SET estado = 'descartada', motivo_descarte = ?, actualizado_at = ? WHERE id = ?`, [razon, at, piezaId]);
+  await evento(negocioId, piezaId, 'descartada', 'asistente', `${razon} (${actor.nombre})`);
+  return { nombre, porUnidad };
 }
 
 export async function quitarFichaDeOpcion(negocioId: number, respaldoId: number, actor: Actor, motivo = ''): Promise<{ opcionId: number; filaId: string }> {
@@ -1169,6 +1211,21 @@ export async function agregarLinkALinea(negocioId: number, filaId: string, urlEn
     `SELECT o.id FROM auditor_opcion o JOIN auditor_respaldo r ON r.opcion_id = o.id WHERE o.negocio_id = ? AND o.fila_id = ? AND o.estado <> 'descartada' AND r.url = ? LIMIT 1`, [negocioId, filaId, url]) as any;
   if ((ya as any[]).length) return { opcionId: (ya as any[])[0].id, estadoLink: 'ya_registrado', error: null };
 
+  // Un link que es directamente un PDF o imagen es una FICHA, no una opción: se suma a la opción de la misma tienda (o a la única de la línea).
+  if (esLinkDeArchivo(url)) {
+    try { await comprobarArchivoPublico(url); } catch (e: any) { return { opcionId: null, estadoLink: 'archivo', error: e.message }; }
+    const [ops] = await pool.query(
+      `SELECT o.id, (SELECT r.url FROM auditor_respaldo r WHERE r.opcion_id = o.id AND r.tipo = 'link_web' AND r.url IS NOT NULL ORDER BY r.id DESC LIMIT 1) AS link
+       FROM auditor_opcion o WHERE o.negocio_id = ? AND o.fila_id = ? AND o.estado NOT IN ('descartada','en_aprobacion','aprobada')`, [negocioId, filaId]) as any;
+    const filas = ops as any[];
+    const host = hostDe(url);
+    const mismaTienda = filas.filter(o => o.link && hostDe(o.link) === host);
+    const destino = mismaTienda.length === 1 ? mismaTienda[0] : filas.length === 1 ? filas[0] : null;
+    const nombre = decodeURIComponent(url.split(/[?#]/)[0].split('/').pop() || 'ficha');
+    const res = await agregarFichaAOpcion({ negocioId, opcionId: destino?.id ?? null, filaId, url, nombre, actor });
+    if (res.estado === 'agregada') return { opcionId: res.opcionId, estadoLink: 'ficha_agregada', error: null };
+    return { opcionId: null, estadoLink: 'archivo', error: res.estado === 'error' ? res.error : 'El archivo no se pudo asignar solo a una opción: súbelo como ficha desde la opción que corresponde.' };
+  }
   const [cap] = await visitarLinks([url]);
   const capturaId = await guardarCaptura(negocioId, cap, 'alta');
   if (cap.estado === 'caido' || cap.estado === 'redirige' || cap.estado === 'login') {
@@ -1209,11 +1266,8 @@ export async function buscarFichaEnLink(negocioId: number, opcionId: number): Pr
   cacheFichasLink.set(opcionId, { at: Date.now(), fichas });
   return { link, fichas };
 }
-/** Descarga (lee) la ficha que la persona aceptó y la deja como ficha técnica de la opción. Solo acepta un archivo que la búsqueda ofreció. */
-export async function traerFichaDeLink(negocioId: number, opcionId: number, urlFicha: string, actor: Actor) {
-  const c = cacheFichasLink.get(opcionId);
-  const ofrecida = c && Date.now() - c.at < 10 * 60_000 ? c.fichas.find(f => f.url === urlFicha) : null;
-  if (!ofrecida) throw new Error('Esa ficha no figura en la búsqueda reciente: vuelve a buscar las fichas de la página.');
+/** Comprueba que un link apunta a un PDF o imagen público y de tamaño razonable (lo que el Lector puede leer). Lanza un error con el motivo. */
+async function comprobarArchivoPublico(urlFicha: string): Promise<void> {
   if (!(await urlPublicaSegura(urlFicha))) throw new Error('Esa dirección no se puede descargar desde el servidor.');
   const head = await fetchSeguro(urlFicha, { method: 'GET', headers: { Range: 'bytes=0-0' }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
   if (!head || !head.ok && head.status !== 206) throw new Error('El archivo no se pudo descargar (la página lo rechazó).');
@@ -1221,6 +1275,14 @@ export async function traerFichaDeLink(negocioId: number, opcionId: number, urlF
   const total = Number((head.headers.get('content-range') || '').split('/')[1] || head.headers.get('content-length') || 0);
   if (total > 30 * 1024 * 1024) throw new Error('El archivo pesa más de 30 MB: descárgalo y súbelo a mano.');
   if (!/pdf|image\//.test(tipo) && !/\.(pdf|png|jpe?g|webp)(\?|$)/i.test(urlFicha)) throw new Error('El enlace no es un PDF ni una imagen (la lectura solo admite esos formatos): ábrelo y sube el archivo a mano.');
+}
+
+/** Descarga (lee) la ficha que la persona aceptó y la deja como ficha técnica de la opción. Solo acepta un archivo que la búsqueda ofreció. */
+export async function traerFichaDeLink(negocioId: number, opcionId: number, urlFicha: string, actor: Actor) {
+  const c = cacheFichasLink.get(opcionId);
+  const ofrecida = c && Date.now() - c.at < 10 * 60_000 ? c.fichas.find(f => f.url === urlFicha) : null;
+  if (!ofrecida) throw new Error('Esa ficha no figura en la búsqueda reciente: vuelve a buscar las fichas de la página.');
+  await comprobarArchivoPublico(urlFicha);
   return agregarFichaAOpcion({ negocioId, opcionId, url: urlFicha, nombre: ofrecida.nombre, actor });
 }
 
@@ -1235,7 +1297,8 @@ export async function linksPendientesDelCosteo(negocioId: number, lineasYa?: Lin
     const url = normalizarUrl(raw);
     if (!usados.has(`${l.id}|${url}`)) out.push({ filaId: l.id, item: l.item, url });
   }
-  return out;
+  // Los links que son un PDF/imagen (fichas) van al final: así la opción de su tienda ya existe cuando se traen.
+  return out.sort((a, b) => Number(esLinkDeArchivo(a.url)) - Number(esLinkDeArchivo(b.url)));
 }
 
 /** Pasada final (Prompt 5 §0.2): vuelve a visitar el link que sostiene el costo, guarda una captura nueva, la lee y compara
@@ -1253,6 +1316,13 @@ export async function revisitarLinkDeOpcion(negocioId: number, opcionId: number,
   const cambios: string[] = [];
   if (cap.estado === 'caido' || cap.estado === 'redirige' || cap.estado === 'login') {
     cambios.push(`El link ya no sirve: ${{ caido: 'no carga', redirige: 'redirige a otro producto', login: 'pide iniciar sesión' }[cap.estado]}.`);
+    return cambios;
+  }
+  // Si la página trae EXACTAMENTE el mismo texto que la captura anterior de este respaldo, el precio no pudo cambiar: no se vuelve a llamar a la IA (era lo más lento de firmar).
+  const [previa] = await pool.query(`SELECT hash_texto FROM auditor_captura WHERE respaldo_id = ? AND id < ? AND estado_link NOT IN ('caido','redirige','login') ORDER BY id DESC LIMIT 1`, [r.id, capturaId]) as any;
+  const hashNuevo = createHash('sha256').update(cap.texto || '').digest('hex');
+  if ((previa as any[])[0]?.hash_texto && (previa as any[])[0].hash_texto === hashNuevo && (cap.texto || '').trim().length >= 80) {
+    if (/disponibilidad=(OutOfStock|SoldOut)|PRODUCTO AGOTADO/i.test(cap.texto || '')) cambios.push('El link dice "agotado": valida el stock con el proveedor.');
     return cambios;
   }
   const lectura = await leerYGuardarPaginaWeb({ negocioId, url: r.url, titulo: cap.titulo, texto: cap.texto, modo: 'completo', opcionId, respaldoId: r.id });

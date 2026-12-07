@@ -20,6 +20,6 @@ export async function verificarProveedores(negocioId: number, lista: Prov[], alS
   for (const p of unicos) alSaber(p.proveedorNombre, p.proveedorRut ? 'cargando' : p.proveedorObumaId ? 'existe' : 'sin_rut');
   const conRut = unicos.filter(p => p.proveedorRut);
   for (let i = 0; i < conRut.length; i += 4) {
-    await Promise.all(conRut.slice(i, i + 4).map(async p => alSaber(p.proveedorNombre, await existe(negocioId, p.proveedorRut!).then(x => (x ? 'existe' : 'no_existe') as EstadoProveedor).catch(() => 'no_existe' as EstadoProveedor))));
+    await Promise.all(conRut.slice(i, i + 4).map(async p => alSaber(p.proveedorNombre, await existe(negocioId, p.proveedorRut!).then(x => (x ? 'existe' : 'no_existe') as EstadoProveedor).catch(() => 'error' as EstadoProveedor))));
   }
 }

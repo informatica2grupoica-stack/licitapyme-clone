@@ -64,6 +64,7 @@ export function RevisionProveedoresModal({ negocioId, puedeOperar, oculta, pasos
 
   const faltan = (proveedores ?? []).filter(p => !oculta?.(p) && ['sin_rut', 'no_existe'].includes(estados[p.proveedorNombre]));
   const verificando = Object.values(estados).includes('cargando');
+  const sinConsultar = (proveedores ?? []).filter(p => !oculta?.(p) && estados[p.proveedorNombre] === 'error').length;
 
   // Las cotizaciones se leen de a dos.
   const porLeer = faltan.filter(p => !fichas[p.proveedorNombre] && !errores[p.proveedorNombre]).map(p => p.proveedorNombre);
@@ -172,7 +173,8 @@ export function RevisionProveedoresModal({ negocioId, puedeOperar, oculta, pasos
             {resultados.map((r, i) => <li key={i}><Estado color={r.ok ? '#059669' : '#dc2626'}><b className="font-medium text-tinta dark:text-slate-100">{r.nombre}</b></Estado> <span className={r.ok ? 'text-tinta-2 dark:text-slate-300' : 'text-urgente'}>{r.texto}</span></li>)}
           </ul>
         )}
-        {proveedores && !verificando && !faltan.length && <p className="py-8 text-center text-[13px] text-tinta-2">Todos los proveedores de las órdenes pendientes ya están en Obuma.</p>}
+        {!verificando && sinConsultar > 0 && <p className="text-[13px] text-alerta">{sinConsultar === 1 ? 'No se pudo consultar 1 proveedor en Obuma.' : `No se pudo consultar ${sinConsultar} proveedores en Obuma.`} <button type="button" onClick={() => void cargar()} className="font-medium text-marca underline">Reintentar</button></p>}
+        {proveedores && !verificando && !faltan.length && !sinConsultar && <p className="py-8 text-center text-[13px] text-tinta-2">Todos los proveedores de las órdenes pendientes ya están en Obuma.</p>}
         {faltan.length > 1 && listos.length > 0 && <Boton tamano="sm" onClick={() => setMarcados(listos.map(p => p.proveedorNombre))} disabled={!!creando}>{listos.length === 1 ? 'Marcar el completo' : `Marcar los ${listos.length} completos`}</Boton>}
         {faltan.map(p => {
           const n = p.proveedorNombre, f = fichas[n], frenos = frenosDe(n), listo = !frenos.length, doc = f?.propuesta.documento;

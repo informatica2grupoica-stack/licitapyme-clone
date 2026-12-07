@@ -18,6 +18,7 @@ import { parseJsonIA } from '@/app/lib/json-ia';
 import { MOTOR_KIMI_ESTRICTO, type MotorComparacion } from '@/app/lib/auditor-tecnico';
 import { productosCrudosDeLinea, productoDeInformePorNombre, exigenciasDelNombre } from '@/app/lib/auditor-tecnico-core';
 import { extraccionPorId } from '@/app/lib/auditor-lector';
+import { plegarComplementos } from '@/app/lib/auditor-complementos-core';
 import { agregarCostoAsociado } from '@/app/lib/auditor-lineas';
 import {
   evaluarTecnico, type RequisitoHeredado, type ResultadoTecnico, type SalidaTecnicaCruda, type ItemCrudo, type Criticidad,
@@ -173,7 +174,27 @@ export async function contarRequisitosPorLinea(negocioId: number, licitacionCodi
 // ── Documentos de la opción (lo que leyó el Lector) ──────────────────────────────────────────────
 export interface DocumentoOpcion { etiqueta: string; texto: string; tipo: string; formalidad: string; nombre: string; resumen: string }
 
+/** Prefijo del nombre de los documentos que vienen de una PIEZA de un kit unida a la opción (el comparador avisa al modelo que son piezas de un mismo conjunto). */
+export const PREFIJO_PIEZA_KIT = 'PIEZA DEL KIT: ';
+
+/** Ids de las opciones que se unieron como PIEZAS (complemento «o:<id>» vigente) a la opción `opcionId`. */
+export async function piezasDeKit(opcionId: number): Promise<number[]> {
+  const [evs] = await pool.query(`SELECT detalle FROM auditor_evento WHERE opcion_id = ? AND tipo = 'complemento' ORDER BY id`, [opcionId]) as any;
+  const comps = plegarComplementos((evs as any[]).map(e => { try { return JSON.parse(e.detalle || '{}'); } catch { return {}; } }));
+  return comps.map(c => /^o:(d+)$/.exec(String(c.clave))?.[1]).filter(Boolean).map(Number);
+}
+
+/** Documentos de la opción. Si es un KIT (tiene piezas unidas), suma los de cada pieza: los requisitos se acreditan con cualquiera de ellas. */
 export async function documentosDeOpcion(opcionId: number): Promise<DocumentoOpcion[]> {
+  const propios = await documentosPropiosDeOpcion(opcionId);
+  const out = [...propios];
+  for (const pieza of await piezasDeKit(opcionId)) {
+    for (const d of await documentosPropiosDeOpcion(pieza)) out.push({ ...d, etiqueta: `DOC ${out.length + 1}`, nombre: PREFIJO_PIEZA_KIT + d.nombre });
+  }
+  return out;
+}
+
+async function documentosPropiosDeOpcion(opcionId: number): Promise<DocumentoOpcion[]> {
   const [rs] = await pool.query(`SELECT extraccion_id, tipo, producto_idx FROM auditor_respaldo WHERE opcion_id = ? AND vigente = 1 AND extraccion_id IS NOT NULL ORDER BY id`, [opcionId]) as any;
   const vistos = new Set<number>(), out: DocumentoOpcion[] = [];
   for (const r of rs as any[]) {

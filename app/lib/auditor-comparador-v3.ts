@@ -12,7 +12,7 @@ import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'comparador');
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { MOTOR_KIMI_ESTRICTO } from '@/app/lib/auditor-tecnico';
-import { requisitosDeLinea, documentosDeOpcion, bloqueDocumentos, SYS_L2_TEC, type DocumentoOpcion } from '@/app/lib/auditor-tecnico-v2';
+import { requisitosDeLinea, documentosDeOpcion, bloqueDocumentos, PREFIJO_PIEZA_KIT, SYS_L2_TEC, type DocumentoOpcion } from '@/app/lib/auditor-tecnico-v2';
 import { PROMPT_V3, ESQUEMA_V3 } from '@/app/lib/auditor-comparador-v3-prompts';
 import {
   parsearSalidaV3, construirResultadoTecnico, estadoDeProducto, esExigenciaRoja, cierraSoloEM, type SegundaPasadaCelda,
@@ -114,7 +114,10 @@ export async function verificarLineaV3(params: {
   const bloqueOpciones = conDocs.map(({ o, docs }) => {
     const cab = `=== OPCIÓN P${o.id} · ${[o.marca, o.modelo].filter(Boolean).join(' ') || '(marca y modelo sin identificar)'} · proveedor: ${o.proveedor_razon_social || '-'} ===`;
     const cuerpo = docs.map(d => `[${d.etiqueta}] archivo: "${d.nombre}" · tipo: ${docOrigen(d)}\n${d.resumen ? d.resumen + '\n' : ''}${d.resumen.length >= 400 && d.texto.length > TEXTO_CON_RESUMEN ? 'TEXTO (primeras páginas; las características completas están arriba)' : 'TEXTO COMPLETO'}:\n${d.texto.slice(0, largoTexto(d))}`).join('\n\n');
-    return `${cab}\n${cuerpo}`;
+    const kit = docs.some(d => d.nombre.startsWith(PREFIJO_PIEZA_KIT))
+      ? '\nESTA OPCIÓN ES UN KIT: los documentos marcados «PIEZA DEL KIT» son de las piezas que lo componen (un solo ítem). Un requisito CUMPLE si alguna pieza lo acredita; si ninguna lo acredita es FALTA DATO. No marques una pieza como producto equivocado.'
+      : '';
+    return `${cab}${kit}\n${cuerpo}`;
   }).join('\n\n');
   const user = `FORMATO: JSON
 LÍNEA ${filaId}: ${nombreLinea || ctx.nombreLinea} · ${cantidad ?? '?'} ${unidad}

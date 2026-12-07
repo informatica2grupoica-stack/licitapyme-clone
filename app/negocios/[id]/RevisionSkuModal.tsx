@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { useToast } from '@/app/components/ui/toast';
-import { normalizar, codigoQueTocaria, nombreDeLicitacion, type Hallazgo } from '@/app/lib/compras-subcategoria-core';
+import { normalizar, claveNombre, codigoQueTocaria, nombreDeLicitacion, type Hallazgo } from '@/app/lib/compras-subcategoria-core';
 import type { FilaPropuestaSku, PropuestaSku, VerificacionSku } from '@/app/lib/compras-sku-propuesta';
 import { IconLoader2 as Loader2, IconAlertTriangle as AlertTriangle } from '@tabler/icons-react';
 
@@ -154,16 +154,16 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
   };
   const sub = new Map((datos?.propuesta.subcategorias ?? []).map(s => [s.id, s.nombre]));
   const repetidos = new Map<string, number>();
-  for (const f of filas) { const e = datos!.ediciones[f.productoId]; if (!e.existente && e.nombre.trim()) repetidos.set(normalizar(e.nombre), (repetidos.get(normalizar(e.nombre)) ?? 0) + 1); }
+  for (const f of filas) { const e = datos!.ediciones[f.productoId]; if (!e.existente && e.nombre.trim()) repetidos.set(claveNombre(e.nombre), (repetidos.get(claveNombre(e.nombre)) ?? 0) + 1); }
   // De dos productos con el mismo nombre solo se crea el primero; el otro cambia el nombre o usa después ese SKU.
   const primero = new Map<string, number>();
-  for (const f of filas) { const e = datos!.ediciones[f.productoId], n = normalizar(e.nombre); if (f.puedeCrear && !e.existente && n && !primero.has(n)) primero.set(n, f.productoId); }
-  const repiteA = (f: FilaPropuestaSku) => { const p = primero.get(normalizar(datos!.ediciones[f.productoId].nombre)); return f.puedeCrear && p != null && p !== f.productoId; };
+  for (const f of filas) { const e = datos!.ediciones[f.productoId], n = claveNombre(e.nombre); if (f.puedeCrear && !e.existente && n && !primero.has(n)) primero.set(n, f.productoId); }
+  const repiteA = (f: FilaPropuestaSku) => { const p = primero.get(claveNombre(datos!.ediciones[f.productoId].nombre)); return f.puedeCrear && p != null && p !== f.productoId; };
   const faltaDe = (f: FilaPropuestaSku) => falta(f, datos!.ediciones[f.productoId], !!igualDe(f.productoId), estadoIA(f), repiteA(f));
   const avisoDe = (f: FilaPropuestaSku, e: Edicion) => ({
     igual: igualDe(f.productoId),
     duplicado: parecidoDe(f),
-    repetido: !e.existente && (repetidos.get(normalizar(e.nombre)) ?? 0) > 1,
+    repetido: !e.existente && (repetidos.get(claveNombre(e.nombre)) ?? 0) > 1,
     hallazgos: e.existente || igualDe(f.productoId) ? [] : iaDe(f.productoId)?.hallazgos ?? [],
     proveedorNuevo: (f as { proveedorNuevo?: string | null }).proveedorNuevo ?? null,
     sinLinea: !f.esServicio && !f.cotizacion?.lineas.length,
@@ -187,16 +187,22 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
     if (marcadas.length ? marcadas.includes(f) : f.puedeCrear) usados[e.subcategoriaId] = (usados[e.subcategoriaId] ?? 0) + 1;
   }
 
+  // El botón se bloquea desde el primer clic (antes recién al terminar de verificar: dos clics = dos envíos).
+  const enCurso = useRef(false);
   const crear = async () => {
+    if (enCurso.current) return;
+    enCurso.current = true;
+    setCreando({ hechos: 0, total: marcadas.length });
+    const soltar = () => { enCurso.current = false; setCreando(null); };
     const nuevos = marcadas.filter(f => !datos!.ediciones[f.productoId].existente).length;
     // Se vuelve a mirar Obuma justo antes: alguien pudo crear el mismo producto mientras se revisaba.
     try {
       const v = await verificar(firma); setVer(v);
       const repetidosAhora = marcadas.filter(f => !datos!.ediciones[f.productoId].existente && v.filas[f.productoId]?.igual);
-      if (repetidosAhora.length) { toast.error(`${repetidosAhora.length} ya existen en Obuma`, 'Revisa esas filas antes de crear.'); return; }
-    } catch (x: any) { toast.error('No se pudo verificar contra Obuma', x.message); return; }
-    if (!window.confirm(`Se van a crear ${nuevos} productos nuevos en Obuma y a vincular ${marcadas.length - nuevos} que ya existen.\n\nUn producto creado en Obuma no se borra desde LICITANK. ¿Continuar?`)) return;
-    setErrores({}); setCreando({ hechos: 0, total: marcadas.length });
+      if (repetidosAhora.length) { toast.error(`${repetidosAhora.length} ya existen en Obuma`, 'Revisa esas filas antes de crear.'); return soltar(); }
+    } catch (x: any) { toast.error('No se pudo verificar contra Obuma', x.message); return soltar(); }
+    if (!window.confirm(`Se van a crear ${nuevos} productos nuevos en Obuma y a vincular ${marcadas.length - nuevos} que ya existen.\n\nUn producto creado en Obuma no se borra desde LICITANK. ¿Continuar?`)) return soltar();
+    setErrores({});
     const creados: number[] = []; const fallos: Record<number, string> = {};
     // En serie: cada código nuevo se calcula contando el anterior.
     for (const f of marcadas) {
@@ -221,7 +227,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
       } catch (x: any) { fallos[f.productoId] = x.message; }
       setCreando({ hechos: creados.length + Object.keys(fallos).length, total: marcadas.length });
     }
-    setCreando(null); setErrores(fallos);
+    soltar(); setErrores(fallos);
     setDatos(d => d && ({ ...d, propuesta: { ...d.propuesta, filas: d.propuesta.filas.filter(f => !creados.includes(f.productoId)) } }));
     if (creados.length) { toast.success(`${creados.length} SKU creados`); onCreado(); }
     if (Object.keys(fallos).length) toast.error(`${Object.keys(fallos).length} no se crearon`, 'El motivo está en cada fila.');
@@ -318,7 +324,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
                       )}
                       {a.igual && (
                         <p className="text-xs font-medium text-urgente flex items-start gap-1"><AlertTriangle size={13} className="mt-px flex-shrink-0" />
-                          <span>Ya existe en Obuma con este mismo nombre: {a.igual.codigo} · {a.igual.nombre} <button type="button" disabled={!!creando} className="font-semibold underline" onClick={() => editar(f.productoId, { existente: { obumaProductoId: a.igual!.id, codigo: a.igual!.codigo, nombre: a.igual!.nombre } })}>Usar este</button></span>
+                          <span>Ya existe en Obuma con este nombre: {a.igual.codigo} · {a.igual.nombre} <button type="button" disabled={!!creando} className="font-semibold underline" onClick={() => editar(f.productoId, { existente: { obumaProductoId: a.igual!.id, codigo: a.igual!.codigo, nombre: a.igual!.nombre } })}>Usar este</button></span>
                         </p>
                       )}
                       {verificado && e.nombre.trim() && !a.igual && !a.duplicado && !a.hallazgos.some(h => h.veredicto !== 'PARECIDO') && (

@@ -665,6 +665,44 @@ export function modelosParecidos(a: { marca?: string | null; modelo?: string | n
   return dif + (ma.length - i) + (mb.length - j) <= 1;
 }
 
+/** Un link del costeo que apunta a un ARCHIVO (la ficha en PDF o una imagen), no a la página de un producto. Al traerlo se suma como ficha
+ *  de la opción de esa misma tienda; antes nacía una opción fantasma «Producto sin identificar» (1434-38-LE26, RAC Chile). */
+export const esLinkDeArchivo = (url: string): boolean => /\.(pdf|png|jpe?g|webp)(\?|#|$)/i.test(url);
+
+const RE_FICHA = /ficha|datasheet|data sheet|especificaci|manual|brochure|cat[aá]logo|hoja t[eé]cnica|technical/i;
+const RE_NO_FICHA = /pol[ií]tica|t[eé]rminos|condiciones|devoluci|garant[ií]a|privacidad|reclamos|cambios|despacho|bases|boleta|factura/i;
+const ultimoTramo = (href: string) => { try { return decodeURIComponent(href).split('/').pop() || ''; } catch { return href.split('/').pop() || ''; } };
+/** ¿Este enlace de una página de producto es una ficha técnica descargable? WordPress enlaza el PDF como «/?attachment_id=4112» (redirige al archivo):
+ *  sin reconocerlo, «Buscar ficha en la página del link» decía que la página no ofrecía ninguna (RAC Chile). */
+export function esEnlaceDeFicha(href: string, texto: string): boolean {
+  const esPdf = /\.pdf(\?|#|$)/i.test(href);
+  const pareceFicha = RE_FICHA.test(texto) || RE_FICHA.test(ultimoTramo(href));
+  if (!(esPdf || pareceFicha) || RE_NO_FICHA.test(texto)) return false;
+  return esPdf || /\.(pdf|docx?)/i.test(href) || /download|descarg|file|archivo|media|uploads|assets|attachment_id=\d+/i.test(href);
+}
+
+/** Una ficha que no imprime el modelo (solo la marca y un código interno, como «Cód. 216679») se rechazaba como «de otro producto» aunque el archivo
+ *  se llame «FT-HY1200RV…» y venga del enlace de esa misma página. Solo vale cuando la ficha NO trae modelo propio. */
+export function fichaCitaElModeloEnElNombre(nombreArchivo: string, opcion: { modelo?: string | null; sku?: string | null }, ficha: { modelo?: string | null }): boolean {
+  if (idNorm(ficha.modelo)) return false;
+  const n = idNorm(nombreArchivo);
+  return [opcion.modelo, opcion.sku].map(idNorm).some(x => x.length >= 4 && n.includes(x));
+}
+
+/** Lo que la bases piden que HAGAMOS (despacho, instalación, puesta en marcha, capacitación): ninguna ficha de producto lo demuestra. */
+export function esCompromisoDelOferente(texto: string): boolean {
+  return /^\s*(?:incluye|incluyen|incluir|con|debe incluir)\b[^.]{0,60}\b(despacho|flete|transporte|instalaci[oó]n|puesta en marcha|capacitaci[oó]n|entrega)/i.test(texto);
+}
+
+const palabrasDe = (t: string) => new Set((t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 3));
+/** ¿Alguna de las preguntas ya cubre este requisito? (comparten al menos dos palabras de 3+ letras o cifras: «alimentación», «220», «50»). */
+export function preguntaCubreRequisito(preguntas: string[], requisito: string): boolean {
+  const r = palabrasDe(requisito);
+  return preguntas.some(q => [...palabrasDe(q)].filter(w => r.has(w)).length >= 2);
+}
+/** Pregunta al proveedor sobre un requisito que la ficha no resolvió. */
+export const preguntaDeRequisito = (texto: string): string => `¿Nos confirman por escrito que cumple: ${texto.replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '').slice(0, 220)}?`;
+
 // ── Re-análisis de un documento: ¿qué producto de la lectura nueva es el que ya estaba en una opción? ──
 const nombreNorm = (v: string) => v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/(\d)[.,](\d{3})(?!\d)/g, '$1$2').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean).sort().join(' ');
 /** Devuelve el idx del producto NUEVO que corresponde al VIEJO (mismo nombre, o mismo modelo/SKU con la misma marca), o null si no hay equivalente. */

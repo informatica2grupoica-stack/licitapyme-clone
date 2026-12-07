@@ -259,6 +259,9 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
                       </Boton>
                     </div>
                   )}
+                  {estado === 'error' && (
+                    <Boton tamano="sm" onClick={() => void verificarProveedores(negocioId, [p], (n, e) => setEstados(x => ({ ...x, [n]: e })))}>Consultar de nuevo</Boton>
+                  )}
                   {estado === 'no_existe' && puedeOperar && (
                     <Boton tamano="sm" onClick={() => setCrearProv({ rut: p.proveedorRut || '', razonSocial: p.proveedorNombre, giro: p.proveedorGiro || '', contacto: p.proveedorContacto || '', direccion: p.proveedorDireccion || '', comuna: p.proveedorComuna || '', telefono: p.proveedorTelefono || '', email: p.proveedorEmail || '' })}>
                       Crear proveedor en Obuma

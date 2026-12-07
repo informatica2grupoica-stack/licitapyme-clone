@@ -19,7 +19,7 @@ import { contextoAuditor } from '@/app/lib/auditor-acceso';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
   firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, corregirCostoOpcion, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
-  verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento,
+  verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto,
 } from '@/app/lib/auditor-opciones';
 import { generarPosicionAuditor, ultimaPosicion } from '@/app/lib/auditor-posicion';
@@ -212,6 +212,11 @@ export async function POST(request: NextRequest, { params }: Params) {
         // Suma a la opción un producto/cargo de su misma cotización (el monto sale de la extracción) o un cargo a mano con motivo.
         const m = body.manual ? { nombre: String(body.manual.nombre || ''), monto: Number(body.manual.monto), unidades: Number(body.manual.unidades || 1), motivo: String(body.manual.motivo || '') } : undefined;
         const r = await ponerComplemento(negocio.id, opcionId, String(body.clave || ''), actor, m);
+        return NextResponse.json({ success: true, ...r });
+      }
+      case 'unir_pieza': {
+        // La opción `piezaId` pasa a ser una pieza (complemento) del conjunto de `opcionId`.
+        const r = await unirOpcionComoPieza(negocio.id, negocio.licitacion_codigo, opcionId, Number(body.piezaId), actor);
         return NextResponse.json({ success: true, ...r });
       }
       case 'quitar_complemento': await quitarComplemento(negocio.id, opcionId, String(body.clave || ''), actor); break;

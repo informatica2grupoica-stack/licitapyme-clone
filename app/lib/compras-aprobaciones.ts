@@ -29,7 +29,9 @@ import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
 import { enModoPruebas } from '@/app/lib/obuma-cupo';
-import { skuFijoDeServicio, normalizar, lineasCotizadas } from '@/app/lib/compras-subcategoria-core';
+import { conCandado } from '@/app/lib/candado-bd';
+import { CLIENTE_ICA } from '@/app/lib/tenant';
+import { skuFijoDeServicio, normalizar, claveNombre, lineasCotizadas } from '@/app/lib/compras-subcategoria-core';
 import { parseJsonIA } from '@/app/lib/json-ia';
 
 async function licitacionDeNegocio(negocioId: number): Promise<string | null> {
@@ -710,7 +712,13 @@ export async function sugerenciaSkuParaProducto(negocioId: number, productoId: n
  *  trae `costoEsperado` (lo último que el usuario vio en pantalla) y si no coincide con el costo
  *  real leído ACÁ, se rechaza: mejor que el usuario vuelva a confirmar con el número correcto que
  *  mandar un costo que ya cambió sin que se diera cuenta. */
-export async function crearSku(negocioId: number, productoId: number, datos: DatosSku, actorId: number, actorNombre: string | null): Promise<number> {
+export async function crearSku(...args: Parameters<typeof registrarSku>): Promise<number> {
+  if (!args[2].crearEnObuma) return registrarSku(...args);
+  // De a uno por empresa: dos creaciones a la vez pedían el MISMO código y un producto quedaba enlazado al SKU de otro.
+  return conCandado(`sku-obuma-${CLIENTE_ICA}`, 'Otra persona está creando SKU en este momento. Vuelve a intentar en unos segundos.', () => registrarSku(...args), 30);
+}
+
+async function registrarSku(negocioId: number, productoId: number, datos: DatosSku, actorId: number, actorNombre: string | null): Promise<number> {
   // Modo pruebas sobre la base real: no se guarda ningún SKU. Con OBUMA_SIMULAR=1 (copia local) se guarda uno simulado.
   if (enModoPruebas() && process.env.OBUMA_SIMULAR !== '1') throw new Error('Modo pruebas: puedes revisar y editar, pero no se crea ningún SKU.');
   const aprobacionCompra = await leerAprobacion(negocioId, 'COMPRA');
@@ -767,8 +775,8 @@ export async function crearSku(negocioId: number, productoId: number, datos: Dat
     }
     const nombreObuma = datos.nombreObuma.trim();
     // Última barrera contra duplicados, venga de donde venga la creación: si en Obuma ya hay uno con este nombre, se usa ese.
-    const nombreFinal = normalizar(textoSeguroObuma(nombreObuma).slice(0, 200));
-    const mismo = (await catalogoObumaCompleto()).find(p => normalizar(String(p.producto_nombre || '')) === nombreFinal);
+    const nombreFinal = claveNombre(textoSeguroObuma(nombreObuma).slice(0, 200));
+    const mismo = (await catalogoObumaCompleto(true)).find(p => claveNombre(String(p.producto_nombre || '')) === nombreFinal);
     if (mismo) throw new Error(`Ya existe en Obuma con ese nombre: SKU ${mismo.producto_codigo_comercial} · ${mismo.producto_nombre}. Usa ese en vez de crear otro.`);
     const codigoSugerido = await siguienteSkuMercadoPublico(datos.obumaSubcategoriaId.trim());
     const { productoId: idCreado, codigoComercial } = await crearProductoObuma({

@@ -6,6 +6,7 @@
 // firma, PRE-POSTULACIÓN y el informe) para que nada de lo que funcionaba se rompa.
 import { citaExiste } from '@/app/lib/auditor-compras-core';
 import { mismoProveedor } from '@/app/lib/auditor-proveedor';
+import { esCompromisoDelOferente, preguntaCubreRequisito, preguntaDeRequisito } from '@/app/lib/auditor-opciones-core';
 import type { Criticidad, FilaTecnica, ResultadoTecnico, OrigenTec, VeredictoTec } from '@/app/lib/auditor-tecnico-v2-core';
 
 export type EstadoCeldaV3 = 'CUMPLE' | 'SOBRECUMPLE' | 'NO_CUMPLE' | 'FALTA_DATO';
@@ -157,7 +158,18 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
     const fijas = g.opciones.filter(o => porOpcion.get(o.opcionId)?.sinFicha).map(o => preguntaSinFicha(o.marca, o.modelo));
     const hayFichaFaltante = fijas.length > 0;
     // Si un producto no tiene ficha, la ÚNICA pregunta por ese producto es pedirla: se descartan las preguntas sueltas del modelo sobre él.
-    const todas = [...new Set([...fijas, ...(hayFichaFaltante ? [] : delModelo)])].slice(0, MAX_PREGUNTAS_POR_PROVEEDOR);
+    // Requisitos del producto que siguen en ❓ y que ninguna pregunta del modelo cubre: se pregunta por ellos (un compromiso nuestro —despacho, instalación— no se le pregunta al proveedor).
+    const delRespaldo: string[] = [];
+    if (!hayFichaFaltante) {
+      const yaPreguntadas = [...delModelo];
+      for (const o of g.opciones) for (const c of porOpcion.get(o.opcionId)!.celdas) {
+        const r = requisitos.find(x => x.n === c.n);
+        if (!r || c.estado !== 'FALTA_DATO' || esCompromisoDelOferente(r.texto) || preguntaCubreRequisito(yaPreguntadas, r.texto)) continue;
+        const q = preguntaDeRequisito(r.texto);
+        yaPreguntadas.push(q); delRespaldo.push(q);
+      }
+    }
+    const todas = [...new Set([...fijas, ...(hayFichaFaltante ? [] : [...delModelo, ...delRespaldo])])].slice(0, MAX_PREGUNTAS_POR_PROVEEDOR);
     if (todas.length) porOpcion.get(g.opciones[0].opcionId)!.preguntas = todas;
   }
   return porOpcion;
@@ -165,6 +177,7 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
 
 // ── De la corrida guardada al resultado que consume el resto del sistema ─────────────────────────
 const RUTA_NO_CUMPLE = 'Cambia de producto, o confirma con el proveedor si la ficha estaba desactualizada.';
+const RUTA_COMPROMISO = 'Es un compromiso nuestro (despacho, instalación…), no un dato del producto: confírmalo con el proveedor o el Encargado de Mercado Público.';
 const RUTA_FALTA_DATO = 'Confírmalo con un clic («lo confirmo») si sabes que lo cumple, o pregúntale al proveedor.';
 
 export function estadoEfectivo(c: CeldaV3, confirmada: boolean, rectificada = false): EstadoCeldaV3 {
@@ -205,7 +218,7 @@ export function construirResultadoTecnico(g: GuardadaV3, confirmaciones: Map<num
       origen, habilitacion: 'no', habilitado: false, motivoHabilitacion: null,
       cerrada, motivoPendiente: null, ayuda: null, ayudaIncompleta: false,
       valorCorto: conf ? (c.estado === 'NO_CUMPLE' ? 'corregido a mano' : 'confirmado a mano') : c.datoOfertado, sobrecumple: ef === 'SOBRECUMPLE', rojo,
-      rutaCierre: ef === 'NO_CUMPLE' ? RUTA_NO_CUMPLE : ef === 'FALTA_DATO' ? RUTA_FALTA_DATO : '',
+      rutaCierre: ef === 'NO_CUMPLE' ? RUTA_NO_CUMPLE : ef === 'FALTA_DATO' ? (esCompromisoDelOferente(r.texto) ? RUTA_COMPROMISO : RUTA_FALTA_DATO) : '',
       cambio: '', rectificacion: sp?.estado === 'rectificada' ? sp.texto : '',
       // Un ROJO declarado CUMPLE necesita su segunda pasada (se corre en la pasada final, al solicitar la aprobación) o que el EM lo haya cerrado a mano.
       // Lo demás (❌, ❓, no rojo) no la necesita.
@@ -229,7 +242,7 @@ export function construirResultadoTecnico(g: GuardadaV3, confirmaciones: Map<num
     },
     bloqueos: [
       ...noCumple.map(f => ({ codigo: 'NO_CUMPLE', item: f.n, mensaje: `No cumple: ${f.requeridoTexto}${f.valorCorto ? ` (${f.valorCorto})` : ''}`, salida: RUTA_NO_CUMPLE })),
-      ...falta.map(f => ({ codigo: 'FALTA_DATO', item: f.n, mensaje: `Falta dato: ${f.requeridoTexto}`, salida: RUTA_FALTA_DATO })),
+      ...falta.map(f => ({ codigo: 'FALTA_DATO', item: f.n, mensaje: `Falta dato: ${f.requeridoTexto}`, salida: f.rutaCierre || RUTA_FALTA_DATO })),
     ],
     eventos: [], compromisos: [],
     preguntas: o.preguntas.map(q => ({ n: 0, texto: q, bloquea: true })),

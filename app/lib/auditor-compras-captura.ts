@@ -13,6 +13,7 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { fetchSeguro } from '@/app/lib/url-segura';
 import { abrirProxySeguro, argsConProxy } from '@/app/lib/salida-segura';
+import { esEnlaceDeFicha } from '@/app/lib/auditor-opciones-core';
 
 export type EstadoLink = 'activo' | 'caido' | 'redirige' | 'login' | 'precio_variable_region';
 
@@ -225,8 +226,6 @@ export async function imagenDeCaptura(capturaId: number, negocioId: number): Pro
 
 // ── Fichas técnicas descargables que ofrece una página de producto ─────────────────────────────────
 export interface EnlaceFicha { url: string; texto: string; nombre: string }
-const RE_FICHA = /ficha|datasheet|data sheet|especificaci|manual|brochure|cat[aá]logo|hoja t[eé]cnica|technical/i;
-const RE_NO_FICHA = /pol[ií]tica|t[eé]rminos|condiciones|devoluci|garant[ií]a|privacidad|reclamos|cambios|despacho|bases|boleta|factura/i;
 
 // Guardián compartido (SSRF): vive en url-segura.ts; se re-exporta para no tocar a quien ya lo importa desde aquí.
 export { urlPublicaSegura } from '@/app/lib/url-segura';
@@ -246,10 +245,7 @@ export async function buscarFichasEnPagina(url: string): Promise<EnlaceFicha[]> 
     const vistos = new Set<string>(), out: EnlaceFicha[] = [];
     for (const c of crudos) {
       if (!/^https?:/i.test(c.href)) continue;
-      const esPdf = /\.pdf(\?|#|$)/i.test(c.href);
-      const pareceFicha = RE_FICHA.test(c.texto) || RE_FICHA.test(decodeURIComponent(c.href).split('/').pop() || '');
-      if (!(esPdf || pareceFicha) || RE_NO_FICHA.test(c.texto)) continue;
-      if (!esPdf && !/\.(pdf|docx?)/i.test(c.href) && !/download|descarg|file|archivo|media|uploads|assets/i.test(c.href)) continue;   // un enlace «manual» a otra página no es un archivo
+      if (!esEnlaceDeFicha(c.href, c.texto)) continue;   // un enlace «manual» a otra página no es un archivo
       const clave = c.href.split('#')[0];
       if (vistos.has(clave)) continue; vistos.add(clave);
       const nombre = decodeURIComponent(clave.split('?')[0].split('/').pop() || 'ficha.pdf').slice(0, 120) || 'ficha.pdf';
@@ -258,7 +254,8 @@ export async function buscarFichasEnPagina(url: string): Promise<EnlaceFicha[]> 
     }
     return out;
   } catch (e) {
+    // Antes devolvía [] y la pantalla decía «la página no ofrece una ficha»: un fallo al abrir la página no es lo mismo que no tener ficha.
     console.warn('[auditor-captura] buscar fichas falló:', String((e as Error).message || e).slice(0, 160));
-    return [];
+    throw new Error('No se pudo abrir la página para buscar la ficha. Inténtalo otra vez o sube la ficha a mano.');
   } finally { try { await browser?.close(); } catch { /* */ } }
 }

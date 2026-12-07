@@ -87,7 +87,7 @@ const fmtMoneda = (n: number | null) => n == null ? '—' : n.toLocaleString('es
 // Tipo de cambio escrito a mano: acepta «943,52» o «943.52».
 const tcNumero = (s: string) => Number(s.trim().replace(',', '.'));
 
-type EstadoProveedorObuma = 'idle' | 'cargando' | 'existe' | 'no_existe' | 'sin_rut';
+type EstadoProveedorObuma = 'idle' | 'cargando' | 'existe' | 'no_existe' | 'sin_rut' | 'error';
 
 
 const normNombre = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -292,11 +292,11 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const verificarTodosProveedores = useCallback(async (lista: ProveedorOC[]) => {
     setEstadoProvs(Object.fromEntries(lista.map(p => [p.proveedorNombre, p.proveedorRut ? 'cargando' : p.proveedorObumaId ? 'existe' : 'sin_rut'])) as Record<string, EstadoProveedorObuma>);   // extranjero sin RUT pero vinculado a Obuma: puede emitir
     await Promise.all(lista.filter(p => p.proveedorRut).map(async p => {
-      let e: EstadoProveedorObuma = 'no_existe';
+      let e: EstadoProveedorObuma = 'error';
       try {
         const d = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor?rut=${encodeURIComponent(p.proveedorRut!)}`).then(r => r.json());
-        e = d.success && d.existe ? 'existe' : 'no_existe';
-      } catch { /* queda como «no existe»: se puede reintentar al crear */ }
+        if (d.success) e = d.existe ? 'existe' : 'no_existe';
+      } catch { /* queda «error»: sin respuesta no se sabe si existe */ }
       setEstadoProvs(prev => ({ ...prev, [p.proveedorNombre]: e }));
     }));
   }, [negocioId]);
@@ -324,9 +324,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     try {
       const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor?rut=${encodeURIComponent(rut)}`);
       const data = await res.json();
-      setEstadoProveedorObuma(data.success && data.existe ? 'existe' : 'no_existe');
+      setEstadoProveedorObuma(!data.success ? 'error' : data.existe ? 'existe' : 'no_existe');
     } catch {
-      setEstadoProveedorObuma('no_existe');
+      setEstadoProveedorObuma('error');
     }
   };
 
@@ -818,6 +818,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                     if (!e || e === 'idle') return null;
                     if (e === 'cargando') return <p className="mt-1.5 text-[12px] text-zinc-400 flex items-center gap-1.5"><Loader2 size={12} className="animate-spin" /> Verificando si el proveedor está en Obuma…</p>;
                     if (e === 'existe') return <p className="mt-1.5 text-[12px] font-semibold text-emerald-700 flex items-center gap-1"><CheckCircle2 size={13} /> El proveedor ya está en Obuma. Puedes crear la orden.</p>;
+                    if (e === 'error') return <p className="mt-1.5 text-[12px] text-amber-700">No se pudo consultar el proveedor en Obuma. <button type="button" onClick={() => void verificarTodosProveedores(proveedoresOC.filter(x => !x.yaCreada && !x.ocRealObuma))} className="font-semibold underline">Consultar de nuevo</button></p>;
                     return (
                       <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 flex items-center gap-3 flex-wrap">
                         <p className="flex-1 min-w-[220px] text-[12.5px] text-amber-900">
@@ -1018,6 +1019,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                             </button>
                           </div>
                         </div>
+                      )}
+                      {estadoProveedorObuma === 'error' && (
+                        <p className="text-[11px] text-amber-700">No se pudo consultar el proveedor en Obuma. <button type="button" onClick={() => void verificarProveedor(p.proveedorRut)} className="font-semibold underline">Consultar de nuevo</button></p>
                       )}
                       {estadoProveedorObuma === 'no_existe' && (
                         <div className="bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">

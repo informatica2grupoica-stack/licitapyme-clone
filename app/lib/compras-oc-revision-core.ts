@@ -20,7 +20,7 @@ export function repiteOcDeObuma(p: TarjetaRevision, ids: number[]): boolean {
   return !!p.ocRealObuma && !(ids.length > 0 && ids.every(id => p.items.find(it => it.productoId === id)?.enOcObuma === false));
 }
 
-export type EstadoProveedor = 'cargando' | 'existe' | 'no_existe' | 'sin_rut';
+export type EstadoProveedor = 'cargando' | 'existe' | 'no_existe' | 'sin_rut' | 'error';
 
 export interface DatosOrden {
   formaPagoId: string; fechaEntrega: string; metodoDespacho: string;
@@ -42,6 +42,7 @@ export function frenosOc(p: TarjetaRevision, ids: number[], d: DatosOrden, ctx: 
   if (sinSku) f.push(sinSku === 1 ? 'Falta el SKU de 1 producto' : `Falta el SKU de ${sinSku} productos`);
   if (ctx.proveedor === 'sin_rut') f.push('Falta el RUT del proveedor');
   if (ctx.proveedor === 'no_existe') f.push('El proveedor no está en Obuma');
+  if (ctx.proveedor === 'error') f.push('No se pudo consultar el proveedor en Obuma');
   if (ctx.proveedor === 'cargando') f.push('Buscando el proveedor en Obuma');
   if (marcados.some(it => it.avisoCantidad)) f.push('Hay una cantidad que no cuadra con la cotización');
   if (!d.formaPagoId) f.push('Falta la forma de pago');
