@@ -23,6 +23,7 @@
 // precios del Motor Comercial (anexos-precios-ia.ts) y totales por sección
 // (anexos-totales-seccion.ts) — eso nunca fue "el diccionario", sigue igual.
 import { fetchConTimeout } from '@/app/lib/fetch-timeout';
+import { quitarFondoBlanco } from '@/app/lib/imagen-sin-fondo';
 import {
   normalizarParaIds, unificarRunsDeMarcadores, rellenarCeldaVacia, rellenarRunPorIndice,
   insertarImagenEnParrafo, rellenarFinDeParrafo, reemplazarTextoDeParrafo, verificarParrafos, abrirDocx, guardarDocx,
@@ -778,6 +779,8 @@ export async function descargarFirma(firmaUrl: string): Promise<{ buffer: Buffer
     const res = await fetchConTimeout(firmaUrl);
     if (!res.ok) return null;
     const buffer = Buffer.from(await res.arrayBuffer());
+    const sinFondo = await quitarFondoBlanco(buffer);
+    if (sinFondo) return { buffer: sinFondo, extension: 'png' };
     const contentType = res.headers.get('content-type') || '';
     const extension = /png/i.test(contentType) ? 'png'
       : /jpe?g/i.test(contentType) ? 'jpg'

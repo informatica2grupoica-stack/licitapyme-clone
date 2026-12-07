@@ -4,6 +4,11 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-07 — Firma y timbre se estampan sin fondo blanco (pedido del dueño; sin commit, sin desplegar)
+- **Regla:** `descargarFirma` pasa la imagen por `quitarFondoBlanco` (`imagen-sin-fondo.ts`): si el borde es blanco, el blanco queda transparente (también dentro del timbre). No toca imágenes ya transparentes ni con fondo de color o gris. Vale para el Word y para «firmar PDF», de cualquier empresa; el archivo guardado no cambia.
+- **Probado:** tests y `tsc`; la misma regla sobre la firma y timbre reales de Comercial MP en el navegador. Sin generar un anexo con el cambio.
+- **Fuera:** la vista previa en pantalla, la ficha técnica y los documentos de Compras siguen usando la imagen original.
+
 ## 2026-12-04 — Revisión en producción del llenado con Claude (desplegado; sin generar ningún borrador todavía)
 - **Comprobado:** `ver_anexo` en 2446-330-LE26 ya entrega los lugares de firma.
 - **Hecho:** instrucciones del proyecto «MCP LICITANK» actualizadas en claude.ai con `docs/claude-proyecto-instrucciones.md` (con OK del dueño; comprobado reabriéndolas).

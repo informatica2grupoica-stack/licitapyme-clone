@@ -461,6 +461,8 @@ aprendida. Las reglas aprendidas se inyectan en el prompt (`bloqueReglasAprendid
 
 - La firma se estampa como **imagen** (`firma_url` de la ficha), sobre la línea de firma detectada.
 - El timbre igual (`timbre_url`), si la empresa lo tiene cargado.
+- Ambas se estampan **sin fondo blanco** (`imagen-sin-fondo.ts`, dentro de `descargarFirma`): si el
+  borde de la imagen es blanco, el blanco queda transparente. El archivo guardado no cambia.
 - Si las bases exigen **firma de puño y letra**, se avisa: hay que imprimir, firmar a mano y
   escanear. La firma digital no sirve y el aviso aparece en el checklist del auditor.
 - `keepNext` mantiene la firma y su leyenda en la misma página.

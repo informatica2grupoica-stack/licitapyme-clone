@@ -12,6 +12,14 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
   > Crea los anexos A, B, E y G de la licitación 1434-38-LE26 en LICITANK, con firma y timbre. Solo ofertamos los listados A y B. El mesón mural de la línea 2.1 es de acero inoxidable AISI 430, no 304. El plazo de entrega no puede superar 5 días hábiles; pregúntame cuántos días ofrecemos antes de escribirlo. Al final dime qué decidiste tú, qué quedó en blanco y qué tengo que revisar.
 - Después: revisar los borradores (Pre-postulación → «Borradores de Claude») contra costeo y Auditor. Pendiente fuera de LICITANK: stock Maigas y carro, datos del servicio técnico en la RM, programa de integridad de Comercial MP (Anexo E), respaldos del G.
 
+### Avance 2026-12-07 (tarde)
+- **Regla del dueño:** los anexos se crean con «Anexos con tu Claude» → «Abrir en Claude» (proyecto MCP LICITANK), no llamando al conector desde otra sesión: es el flujo que se está probando.
+- La cuenta «alexis · Pro» de Chrome ya abre el proyecto «MCP LICITANK»; el pedido de A, B, E y G se envió ahí (chat «Anexos licitación 1434-38-LE26»). Quedó esperando que el dueño apriete «Permitir una vez».
+- **Anexos A y B son Excel** (`ANEXO_A_…xlsx`, `ANEXO_B_…xlsx`) y el conector solo ve Word (E, F, G, H): por ese camino no salen. Pendiente.
+- El borrador de Anexo E hecho desde Claude Code se borró con OK del dueño; la caja «Borradores Claude» quedó vacía.
+- **Firma de Comercial MP sale con fondo blanco** (el dueño quiere sin fondo): la principal es un JPEG y el timbre también trae blanco; el motor pega la imagen tal cual. Hay dos PNG transparentes cargados, pero traen nombre (y RUT) escritos. Arreglado en el código (ver anexos.md, 7-dic); **desplegar antes de generar los anexos de 1895**.
+- **Decidido por el dueño (7-dic):** se generan solo A, B, E y G, **después de desplegar**; plazo de entrega ofrecido: **1 día hábil**.
+
 ### Hecho hoy (en el código, SIN commit, SIN desplegar)
 1. Aprobar ya no relee con IA; el link se revisita solo si tiene más de 3 días; grado AISI de la ficha manda sobre la web (detalle más abajo).
 2. **Bandeja del encargado con respaldo desplegable** (maqueta aprobada por el dueño): en Aprobaciones → Opciones del Auditor, cada opción tiene «Ver respaldo» con alertas, precio + captura, ficha(s), requisitos (primero lo confirmado a mano, lo que no cumple y lo complementado) y venta unitaria + margen sobre la venta. Archivos: `app/lib/auditor-bandeja-em-core.ts` (nuevo, puro), `app/aprobaciones/RespaldoOpcion.tsx` (nuevo), `BandejaAuditorEM.tsx`, `auditor-bandeja-em.ts`, test `auditor-bandeja-em-core.test.mts`.
