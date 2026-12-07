@@ -7,13 +7,14 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 Pedido del dueño: QA completo de la creación automática de SKU y OC, sin duplicar en Obuma, simple de usar; se retoma desde otra cuenta.
 
 **En GitHub (commit `04129f4c`):** candados para no duplicar SKU ni OC, no enlazar un SKU al producto de otro, aviso si la OC puede haberse creado sin respuesta, avisos de proveedor claros y freno a nombres casi iguales.
-**En el PC, SIN commit:** propuesta de SKU a ~15 s, revisión de nombres de 155 a 36 s y lista compacta. Archivos: `app/lib/compras-sku-propuesta.ts`, `app/lib/compras-subcategoria-core.ts`, `app/negocios/[id]/RevisionSkuModal.tsx`, `app/lib/__tests__/compras-subcategoria.test.mts` y esta memoria. Los demás cambios sin commit (auditor, aprobaciones) NO son de este trabajo.
-**Estado:** tsc limpio y 2355 pruebas bien. Nada desplegado.
+**En el PC, SIN commit:** propuesta de SKU a ~15 s, revisión de nombres de 155 a 36 s, lista compacta y nombre con varias líneas. Archivos: `app/lib/compras-sku-propuesta.ts`, `app/lib/compras-aprobaciones.ts`, `app/lib/compras-subcategoria-core.ts`, `app/negocios/[id]/RevisionSkuModal.tsx`, `app/lib/__tests__/compras-subcategoria.test.mts` y esta memoria. Los demás cambios sin commit (auditor, aprobaciones) NO son de este trabajo.
+**Estado:** tsc limpio y 2358 pruebas bien. Nada desplegado.
+
+**Nombre con varias líneas al mismo precio (arreglado 2026-12-07, aprobado por el dueño):** se usa la que más palabras comparte con el producto (`laQueCalza`, también al crear de a uno); si empatan o ninguna calza, las tres primeras. «Marcar las completas» se salta toda fila con varias líneas, que sale en «Con aviso» y muestra las otras en el detalle. En el 751 la bandeja ya sale «BANDEJA METALICA 20X10 SOLO» (`scripts/scratch/qa-sku-varias-lineas.mts`). **Visto en pantalla (local, 1366 px):** 7 filas con varias líneas, las 7 con aviso, en «Con aviso» y 0 marcadas por «Marcar las completas» (42 de 88 marcadas; no se creó nada). **Caso que sigue mal:** «SET EXTRACCION IMPLANTE» (751) se propone como «SET INSERCION IMPLANTE» porque su cotización asignada no trae extracción de implante; queda avisado y sin marcar: revisar el pareo. Una revisión guardada en el navegador conserva el nombre viejo hasta «Volver a proponer».
 
 **Pendiente:**
-1. Nombre propuesto equivocado cuando la cotización trae varias líneas: en el 751, «BANDEJA ACERO INOXIDABLE» sale como «TIJERA IRIS RECTA 110 MM» y cuenta como «Lista». Hoy solo se avisa «la cotización trae N líneas: revisa el nombre»; «Marcar las completas» la marca igual. Falta que el dueño decida si se arregla. Medido (Docker local, solo lectura): 45 de 1.033 asignaciones traen varias líneas al mismo precio; en 25 una sola calza por palabras con el producto de la licitación, en 16 hay empate y en 4 ninguna. Propuesto: nombrar con la que calza y que «Marcar las completas» se salte todas las de varias líneas (calzar por palabras también se equivoca: «SET EXTRACCION IMPLANTE» → «Set inserción implante»).
-2. Nunca se emitió una OC real (sin autorización): no se sabe qué responde Obuma al crearla.
-3. El producto de prueba `QA-LICITANK-1` (id 1132982) sigue activo en el Obuma real.
+1. Nunca se emitió una OC real (sin autorización): no se sabe qué responde Obuma al crearla.
+2. El producto de prueba `QA-LICITANK-1` (id 1132982) sigue activo en el Obuma real.
 
 **Cómo probar:** con la BD Docker local (`licitank-dev-db`), no la del VPS (pedido del dueño), y `OBUMA_SIMULAR=1`. Negocio 751, pestaña «Aprobación y SKU» → «Revisar todos en una lista». El catálogo simulado se borra al recompilar el servidor.
 

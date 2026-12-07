@@ -25,6 +25,9 @@ const edicionInicial = (f: FilaPropuestaSku): Edicion => ({
   nombre: f.nombre || nombreDeLicitacion(f.descripcion), subcategoriaId: f.subcategoriaId ?? '', costo: '', venta: f.venta ? String(Math.round(f.venta)) : '', existente: f.fijo, revisado: false,
 });
 
+/** Líneas de la cotización con el precio asignado (lo guardado antes solo trae `lineas`). */
+const alPrecio = (f: FilaPropuestaSku) => f.cotizacion?.mismoPrecio ?? f.cotizacion?.lineas ?? [];
+
 /** Qué le falta a una fila para poder crearse ('' = está completa). */
 function falta(f: FilaPropuestaSku, e: Edicion, yaExiste: boolean, ia: 'pendiente' | 'decidir' | '', repetido: boolean): string {
   if (e.existente) return '';
@@ -173,11 +176,12 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
     hallazgos: e.existente || igualDe(f.productoId) ? [] : iaDe(f.productoId)?.hallazgos ?? [],
     proveedorNuevo: (f as { proveedorNuevo?: string | null }).proveedorNuevo ?? null,
     sinLinea: !f.esServicio && !f.cotizacion?.lineas.length,
+    variasLineas: !e.existente && alPrecio(f).length > 1,
     nombreGenerico: !f.esServicio && !f.cotizacion?.lineas.length && e.nombre.trim() === nombreDeLicitacion(f.descripcion),
   });
   const visibles = filas.filter(f => {
     const e = datos!.ediciones[f.productoId]; const a = avisoDe(f, e);
-    return filtro === 'todos' || (filtro === 'aprobados' ? f.puedeCrear : filtro === 'incompletos' ? !!faltaDe(f) : !!(a.igual || a.duplicado || a.hallazgos.some(h => h.veredicto !== 'PARECIDO') || a.repetido || a.sinLinea || a.proveedorNuevo));
+    return filtro === 'todos' || (filtro === 'aprobados' ? f.puedeCrear : filtro === 'incompletos' ? !!faltaDe(f) : !!(a.igual || a.duplicado || a.hallazgos.some(h => h.veredicto !== 'PARECIDO') || a.repetido || a.sinLinea || a.variasLineas || a.proveedorNuevo));
   });
   const marcadas = filas.filter(f => f.puedeCrear && datos!.ediciones[f.productoId].revisado && !faltaDe(f));
   const completas = filas.filter(f => !faltaDe(f)).length;
@@ -281,7 +285,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
             })()}
             <Boton tamano="sm" disabled={!verificado || !!creando} onClick={() => setDatos(d => d && ({ ...d, ediciones: Object.fromEntries(Object.entries(d.ediciones).map(([id, e]) => {
               const f = visibles.find(x => x.productoId === Number(id)); if (!f || faltaDe(f)) return [id, e];
-              const a = avisoDe(f, e); return [id, a.duplicado || a.repetido || a.proveedorNuevo || a.nombreGenerico || a.hallazgos.some(h => h.veredicto === 'POSIBLE') ? e : { ...e, revisado: true }];
+              const a = avisoDe(f, e); return [id, a.duplicado || a.repetido || a.proveedorNuevo || a.nombreGenerico || a.variasLineas || a.hallazgos.some(h => h.veredicto === 'POSIBLE') ? e : { ...e, revisado: true }];
             })) }))}>Marcar las completas sin aviso de duplicado</Boton>
             <Boton tamano="sm" variante="fantasma" onClick={() => { setTodoAbierto(!todoAbierto); setAbiertas({}); }}>{todoAbierto ? 'Ocultar detalles' : 'Ver todos los detalles'}</Boton>
             <Boton tamano="sm" variante="fantasma" disabled={!!creando} onClick={() => { if (window.confirm('Se descarta lo que editaste y se vuelve a proponer todo. ¿Continuar?')) void proponer(); }}>Volver a proponer</Boton>
@@ -296,7 +300,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
               // Aunque el detalle esté cerrado, la fila dice qué conviene mirar antes de marcarla.
               const ojo = [a.proveedorNuevo && 'cambió el proveedor elegido', a.repetido && 'nombre repetido en la lista', a.duplicado && 'puede que ya exista',
                 a.hallazgos.some(h => h.veredicto === 'POSIBLE') && 'la IA ve uno que podría ser', a.nombreGenerico && 'sin línea cotizada',
-                !e.existente && (f.cotizacion?.lineas.length ?? 0) > 1 && `la cotización trae ${f.cotizacion!.lineas.length} líneas: revisa el nombre`].filter(Boolean).join(' · ');
+                a.variasLineas && `la cotización trae ${alPrecio(f).length} líneas a ese precio: revisa el nombre`].filter(Boolean).join(' · ');
               return (
                 <li key={f.productoId} className="py-2 grid gap-x-4 gap-y-1.5 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,2.4fr)]" data-testid={`revision-fila-${f.productoId}`}>
                   <div className="flex gap-2.5 min-w-0">
@@ -345,7 +349,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
                     {abierta && (
                       <div className="space-y-1.5 border-t border-linea dark:border-slate-800 pt-1.5">
                         {f.cotizacion && <p className="text-xs text-tinta-2 dark:text-slate-300">{f.cotizacion.proveedor} {clp(f.cotizacion.precio)} ({f.cotizacion.elegida ? 'compra elegida' : 'menor precio, sin elegir'})</p>}
-                        {f.cotizacion?.lineas.map(l => <p key={l} className="text-xs text-tinta-2 dark:text-slate-300">Cotizado: {l}</p>)}
+                        {alPrecio(f).map(l => <p key={l} className="text-xs text-tinta-2 dark:text-slate-300">{f.cotizacion!.lineas.includes(l) ? 'Cotizado' : 'También a ese precio'}: {l}</p>)}
                         {a.proveedorNuevo && <p className="text-xs font-medium text-amber-700">La compra elegida ahora es de {a.proveedorNuevo}: este nombre salió de otra cotización. Usa «Volver a proponer» o corrígelo.</p>}
                         {!e.existente && (<>
                       <p className="text-xs text-tinta-3">

@@ -31,7 +31,7 @@ const crearChatIA = conModuloIA('compras', crearChatIABase);
 import { enModoPruebas } from '@/app/lib/obuma-cupo';
 import { conCandado } from '@/app/lib/candado-bd';
 import { CLIENTE_ICA } from '@/app/lib/tenant';
-import { skuFijoDeServicio, normalizar, claveNombre, lineasCotizadas } from '@/app/lib/compras-subcategoria-core';
+import { skuFijoDeServicio, normalizar, claveNombre, lineasCotizadas, laQueCalza } from '@/app/lib/compras-subcategoria-core';
 import { parseJsonIA } from '@/app/lib/json-ia';
 
 async function licitacionDeNegocio(negocioId: number): Promise<string | null> {
@@ -689,7 +689,7 @@ export async function sugerenciaSkuParaProducto(negocioId: number, productoId: n
   const textoLimpio = limpiarTextoOcr(r.texto_documento) || limpiarTextoOcr(r.descripcion_libre);
   const producto = (await listarProductosCompra(negocioId)).find(p => p.id === productoId);
   // La línea de ESTE producto se reconoce por su precio base: así no se leen los datos de otra, aunque la cotización sea larga.
-  const lineas = lineasCotizadas(r.descripcion_libre, r.precio_base == null ? null : Number(r.precio_base));
+  const lineas = laQueCalza(lineasCotizadas(r.descripcion_libre, r.precio_base == null ? null : Number(r.precio_base)), producto?.descripcion || '');
   const campos = await extraerCamposSku(textoLimpio, producto?.descripcion || '', lineas);
   const motivo = textoLimpio.length < 20
     ? 'La cotización no tiene texto legible (¿PDF escaneado sin OCR?), no se pudo leer Marca/Modelo — escríbelos a mano.'

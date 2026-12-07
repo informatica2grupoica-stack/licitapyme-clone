@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skuFijoDeServicio, indexar, parecidos, votoClaro, lineasCotizadas, leerRespuestaIA, nombreObuma, verificarNombre, codigoQueTocaria, candidatos, leerMismoArticulo, nombreDeLicitacion, coincidencias, pedirPorTandas, reponerComillas } from '../compras-subcategoria-core';
+import { skuFijoDeServicio, indexar, parecidos, votoClaro, lineasCotizadas, laQueCalza,leerRespuestaIA, nombreObuma, verificarNombre, codigoQueTocaria, candidatos, leerMismoArticulo, nombreDeLicitacion, coincidencias, pedirPorTandas, reponerComillas } from '../compras-subcategoria-core';
 
 test('el flete reutiliza el SKU de Obuma; un producto que dice transporte no', () => {
   assert.equal(skuFijoDeServicio({ esServicio: true, servicioTipo: 'FLETE', descripcion: 'Flete Santiago - Temuco' }), '101');
@@ -20,6 +20,14 @@ test('la línea cotizada es la que tiene el precio base asignado', () => {
   const doc = 'LÍNEAS DEL DOCUMENTO:\n1. A1 - Balanza Seca 700 | cantidad 3 UNIDADES | precio unitario 403353 | total 1210059\n2. B - Biombo 3 secciones | cantidad 2 | precio unitario 57143 | total 114286';
   assert.deepEqual(lineasCotizadas(doc, 403353), ['A1 - Balanza Seca 700']);
   assert.deepEqual(lineasCotizadas(doc, 5), []);
+});
+
+test('con varias líneas al mismo precio manda la que calza con el producto; sin una clara quedan las tres primeras', () => {
+  const lineas = ['Tijera iris recta 110 mm', 'Pinza anatómica 14 cm', 'Porta agujas 16 cm', 'Bandeja metálica 20x10'];
+  assert.deepEqual(laQueCalza(lineas, 'BANDEJA ACERO INOXIDABLE - 20 x 10 cm, tijera aparte'), ['Bandeja metálica 20x10']);
+  assert.deepEqual(laQueCalza(lineas, 'SET DE CURACION'), lineas.slice(0, 3));
+  assert.deepEqual(laQueCalza(['Pinza magil adulto', 'Pinza magil pediátrica'], 'PINZA MAGIL'), ['Pinza magil adulto', 'Pinza magil pediátrica']);
+  assert.deepEqual(laQueCalza([], 'BANDEJA'), []);
 });
 
 test('de la IA se descarta la subcategoría inventada y la marca que no está en la cotización', () => {

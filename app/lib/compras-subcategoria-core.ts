@@ -76,7 +76,17 @@ export function lineasCotizadas(documento: string | null, precioBase: number | n
     const m = l.match(/^\s*\d+\.\s*(.+?)\s*\|.*?precio unitario\s+([\d.]+)/i);
     if (m && Math.abs(Number(m[2]) - precioBase) <= 1) lineas.push(m[1].trim());
   }
-  return [...new Set(lineas)].slice(0, 3);
+  return [...new Set(lineas)];
+}
+
+/** Varias líneas al mismo precio (bandeja, tijera, pinza): la que más palabras comparte con el producto de la licitación.
+ *  Si empatan o ninguna calza se dejan las tres primeras. Puede equivocarse: la pantalla igual pide revisar el nombre. */
+export function laQueCalza(lineas: string[], producto: string): string[] {
+  const buscado = palabras(producto.split(' - ')[0]);
+  const puntos = lineas.map(l => { const t = palabras(l); return buscado.filter(w => t.includes(w)).length; });
+  const max = Math.max(0, ...puntos);
+  const ganan = lineas.filter((_, i) => puntos[i] === max);
+  return max && ganan.length === 1 ? ganan : lineas.slice(0, 3);
 }
 
 export interface ItemParaIA { id: number; licitacion: string; cotizado: string[] }

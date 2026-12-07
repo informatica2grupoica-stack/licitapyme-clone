@@ -12,7 +12,7 @@ import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 import { parseJsonIA } from '@/app/lib/json-ia';
 import {
-  indexar, parecidos, votoClaro, lineasCotizadas, mensajesIA, leerRespuestaIA, reponerComillas, pedirPorTandas, nombreObuma, skuFijoDeServicio, verificarNombre, coincidencias, type Coincidencias,
+  indexar, parecidos, votoClaro, lineasCotizadas, laQueCalza,mensajesIA, leerRespuestaIA, reponerComillas, pedirPorTandas, nombreObuma, skuFijoDeServicio, verificarNombre, coincidencias, type Coincidencias,
   candidatos, mensajesOtrosNombres, leerOtrosNombres, mensajesMismoArticulo, leerMismoArticulo, type ItemBusqueda, type ItemAJuzgar, type Hallazgo,
   type ItemParaIA, type ProductoCatalogo, type SubcategoriaConEjemplos,
 } from '@/app/lib/compras-subcategoria-core';
@@ -24,7 +24,8 @@ export interface FilaPropuestaSku {
   productoId: number; descripcion: string; cantidad: number | null; unidad: string | null; esServicio: boolean;
   /** La compra de este producto ya está aprobada: se puede crear su SKU. */
   puedeCrear: boolean;
-  cotizacion: { proveedor: string; lineas: string[]; precio: number | null; elegida: boolean } | null;
+  /** `lineas`: las que se usan para el nombre. `mismoPrecio`: todas las de la cotización a ese precio. */
+  cotizacion: { proveedor: string; lineas: string[]; mismoPrecio: string[]; precio: number | null; elegida: boolean } | null;
   /** Costo del escenario elegido (el que se manda a Obuma). null = aún no hay compra elegida para este producto. */
   costo: number | null; venta: number | null;
   /** Servicio que usa un SKU que ya existe (flete): no se crea nada en Obuma. */
@@ -123,9 +124,10 @@ export async function proponerSkus(negocioId: number, soloProductoId?: number): 
     // La del proveedor elegido; sin compra elegida, la de menor precio (se dice en pantalla).
     const delElegido = c ? propias.find(x => x.proveedor_nombre === c.proveedorNombre) : undefined;
     const q = delElegido ?? propias[0];
+    const mismoPrecio = q ? lineasCotizadas(q.descripcion_libre, q.precio_base == null ? null : Number(q.precio_base)) : [];
     const cotizacion = q ? {
       proveedor: String(q.proveedor_nombre || ''), elegida: !!delElegido,
-      lineas: lineasCotizadas(q.descripcion_libre, q.precio_base == null ? null : Number(q.precio_base)),
+      lineas: laQueCalza(mismoPrecio, p.descripcion), mismoPrecio,
       precio: q.precio_unitario == null ? null : Number(q.precio_unitario),
     } : null;
     const codigoFijo = skuFijoDeServicio(p);
