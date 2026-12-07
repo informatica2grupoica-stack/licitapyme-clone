@@ -15,22 +15,23 @@ import { matchearPreciosConIA } from '@/app/lib/anexos-precios-ia';
 import { resolverCamposSueltosConAuditor, type DatosAuditorAnexo } from '@/app/lib/anexos-auditor-fuente';
 import type { ItemCosteoPrecio } from '@/app/lib/motor-comercial';
 
-const RE_COLUMNA_PRODUCTO = /producto|descripci[oó]n|detalle|[ií]tem/i;
+const RE_COLUMNA_PRODUCTO = /producto|descripci[oó]n|detalle/i;
+const RE_COLUMNA_ITEM = /[ií]tem/i; // solo si no hay otra: «ITEM» suele ser la columna del número (1434-38-LE26)
 const RE_COLUMNA_TOTAL = /total/i; // "Valor Total Neto" — nunca calza con esCandidatoDePrecioUnitario (excluye "total")
 // Vocabulario de pie ACOTADO a Excel — no se reusa el de anexos-totales-seccion.ts, que opera
 // sobre TablaCruda de OOXML (párrafos/celdas de Word), no sobre celdas de una hoja de cálculo.
-const RE_FIN_TABLA_EXCEL = /sumatoria|subtotal|total\s+neto|total\s+bruto|^iva\b/i;
+const RE_FIN_TABLA_EXCEL = /sumatoria|subtotal|total\s+neto|total\s+bruto|^iva\b|^valor\s+neto|total\s+con\s+iva/i;
 // Filas de PIE, cada una por su propio rótulo — se evalúan en este orden (más específico primero)
 // para que "Sumatoria Total Neto" no se confunda con "Total Bruto" ni con "IVA".
-const RE_PIE_BRUTO = /total\s+bruto/i;
-const RE_PIE_IVA = /\biva\b/i;
-const RE_PIE_SUMATORIA = /sumatoria|subtotal|total\s+neto/i;
+const RE_PIE_BRUTO = /total\s+bruto|total\s+con\s+iva/i;
+const RE_PIE_IVA = /\biva\b|\bi\.v\.a\b/i;
+const RE_PIE_SUMATORIA = /sumatoria|subtotal|total\s+neto|^valor\s+neto/i;
 // "Plazo de entrega de los productos: _____ día (s) hábil(es)." — mismo patrón que ya usa el
 // motor de Word vía resolverCamposSueltosConAuditor (anexos-auditor-fuente.ts), el blanco es una
 // corrida de 2+ guiones bajos dentro del texto de una celda suelta (no una tabla).
 const RE_PLAZO_ENTREGA = /plazo.*entrega/i;
 const RE_BLANCO_SUBRAYADO = /_{2,}/;
-const FILAS_A_MIRAR_ENCABEZADO = 30;
+const FILAS_A_MIRAR_ENCABEZADO = 60; // la tabla puede venir bajo la identificación (fila 32 en 1434-38-LE26)
 const FILAS_A_MIRAR_PIE = 15;
 const MAX_FILAS_TABLA = 500; // tope de seguridad: una tabla de precios real nunca llega a esto
 
@@ -46,7 +47,7 @@ function letraColumna(n: number): string {
 function esFormula(v: unknown): boolean {
   return typeof v === 'object' && v !== null && 'formula' in (v as any);
 }
-function textoCelda(v: unknown): string {
+export function textoCelda(v: unknown): string {
   if (v == null) return '';
   const raw = esFormula(v) ? (v as any).result : v;
   if (raw && typeof raw === 'object' && 'richText' in (raw as any)) {
@@ -54,7 +55,7 @@ function textoCelda(v: unknown): string {
   }
   return String(raw).trim();
 }
-function numeroCelda(v: unknown): number | null {
+export function numeroCelda(v: unknown): number | null {
   if (v == null) return null;
   const raw = esFormula(v) ? (v as any).result : v;
   const n = Number(raw);
@@ -94,15 +95,17 @@ export function detectarTablaPrecios(ws: ExcelJS.Worksheet): TablaDetectada | nu
   let encabezadoPrecio = '';
 
   for (let r = 1; r <= maxFilaEncabezado; r++) {
-    let cProducto = 0, cPrecio = 0, cCantidad = 0, cTotal = 0, textoPrecio = '';
+    let cProducto = 0, cItem = 0, cPrecio = 0, cCantidad = 0, cTotal = 0, textoPrecio = '';
     for (let c = 1; c <= maxCol; c++) {
       const h = textoCelda(ws.getCell(r, c).value);
       if (!h) continue;
       if (!cProducto && RE_COLUMNA_PRODUCTO.test(h)) cProducto = c;
+      if (!cItem && RE_COLUMNA_ITEM.test(h)) cItem = c;
       if (!cCantidad && /^cantidad/i.test(h)) cCantidad = c;
       if (!cPrecio && esCandidatoDePrecioUnitario(`x — ${h}`)) { cPrecio = c; textoPrecio = h; }
       else if (!cTotal && RE_COLUMNA_TOTAL.test(h)) cTotal = c;
     }
+    cProducto ||= cItem;
     if (cProducto && cPrecio) {
       // Encabezado válido en esta fila: la guardamos y seguimos mirando por si se repite abajo
       // (encabezado duplicado) — nos quedamos con la más profunda.

@@ -4,6 +4,19 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-07 — Claude pregunta antes, va uno a uno y llena lo que el motor no veía (pedido del dueño; sin commit, sin desplegar)
+- **Reglas del dueño:** antes de guardar muestra lo que va a escribir y espera el visto bueno; detecta qué anexos corresponden y va uno a uno; el documento del organismo no se modifica, solo se llena; las respuestas sobre la empresa se aprenden en la memoria del proyecto de claude.ai. Reemplaza «haz todos sin detenerte y pregunta al final».
+- **Casillas nuevas (solo flujo Claude, `anexos-claude-extras.ts`):** rayas «___» tras «Marque con una X», celdas de tabla vacías, «(debe indicar el ID)» y «XX días»; avisa lo que siga sin llenar. La generación de la pantalla no cambió.
+- **Probado:** tests y los Word E y G de 1434-38-LE26 (mismos párrafos antes y después). Falta desplegar y **actualizar las instrucciones del proyecto en claude.ai** con `docs/claude-proyecto-instrucciones.md` (con OK del dueño).
+- **Dato del dueño:** Comercial MP **sí** tiene programa de integridad. Sin documento de respaldo cargado en LICITANK; criterios sustentables sin respuesta aún.
+
+## 2026-12-07 — Claude llena el formulario de oferta en Excel (pedido del dueño; sin commit, sin desplegar)
+Caso: A y B de 1434-38-LE26. La tabla parte en la fila 32 (se miraba hasta la 30) y «ITEM» se tomaba por la columna del producto.
+- **Hecho:** `listar_anexos` / `ver_anexo` / `guardar_borrador` aceptan `.xlsx` (`anexos-excel-formulario.ts`). El motor pone razón social, RUT, teléfono/correo, precios del costeo y totales, y la firma sobre «FIRMA…» (timbre solo si el rótulo lo pide). Claude propone el plazo (persona o Auditor) y la «descripción del oferente».
+- **Regla:** no se guarda si algún ítem queda sin precio o su cantidad no calza con el costeo. No se compara contra el total del costeo (se oferta por listado).
+- **Probado:** tests con un libro armado con la forma real. Sin probar con los archivos reales ni abrir el resultado en Excel (logo, formato, posición de la firma).
+- **Pendiente:** la pantalla de Pre-postulación sigue sin generar Excel; en el Word E, «ID (debe indicar Id de la licitación)» queda sin llenar.
+
 ## 2026-12-07 — Firma y timbre se estampan sin fondo blanco (pedido del dueño; sin commit, sin desplegar)
 - **Regla:** `descargarFirma` pasa la imagen por `quitarFondoBlanco` (`imagen-sin-fondo.ts`): si el borde es blanco, el blanco queda transparente (también dentro del timbre). No toca imágenes ya transparentes ni con fondo de color o gris. Vale para el Word y para «firmar PDF», de cualquier empresa; el archivo guardado no cambia.
 - **Probado:** tests y `tsc`; la misma regla sobre la firma y timbre reales de Comercial MP en el navegador. Sin generar un anexo con el cambio.
@@ -513,3 +526,11 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
     lo vuelve «________». Pendiente por diseño: plazo y garantía los pone el equipo (ahora con casilla en su línea).
 - Separar nunca devuelve PDF salvo un PDF ESCANEADO (se recorta el original) — la separación por título/firma es la que sirve; por página no se puede
   en Word sin maquetarlo.
+
+## 2026-12-07 — Separar: «(NOMBRE FIRMA Y TIMBRE)» cortaba un anexo falso (2427-115-LE26)
+
+- Municipalidad de Valparaíso, 8 anexos: salían 16 archivos. Los 8 «NOMBRE_FIRMA_Y_TIMBRE_N» traían 2 líneas (la aclaración y la
+  fecha) y los anexos reales quedaban sin ellas. Causa: la octava forma (título tras un cierre) tomaba la aclaración entre paréntesis
+  bajo «FIRMA…» como título. Arreglo general: una línea entera entre paréntesis sigue siendo cierre. Además «garantía adicional» = técnico.
+- Verificado: 8 cortes, de título a fecha, 1 hoja cada uno (el 1-A, 2); banco de 400: cambia solo este y uno que no se divide. No se probó el relleno.
+- Pendiente: desplegar, volver a separar y borrar los 8 «NOMBRE_FIRMA_Y_TIMBRE*» (siguen en la BD).

@@ -19,6 +19,8 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - El borrador de Anexo E hecho desde Claude Code se borró con OK del dueño; la caja «Borradores Claude» quedó vacía.
 - **Firma de Comercial MP sale con fondo blanco** (el dueño quiere sin fondo): la principal es un JPEG y el timbre también trae blanco; el motor pega la imagen tal cual. Hay dos PNG transparentes cargados, pero traen nombre (y RUT) escritos. Arreglado en el código (ver anexos.md, 7-dic); **desplegar antes de generar los anexos de 1895**.
 - **Decidido por el dueño (7-dic):** se generan solo A, B, E y G, **después de desplegar**; plazo de entrega ofrecido: **1 día hábil**.
+- **Generado (7-dic, ya desplegado `1a935a4d`):** borradores E y G desde «Abrir en Claude», con firma en PNG (sin fondo); ninguno pide timbre. Quedan: SÍ/NO de integridad, criterios del G y, en el E, «Licitación ID (debe indicar Id…)» **sin llenar y sin aviso** (falla del motor, pendiente).
+- **A y B no salen de LICITANK:** el motor Excel no reconoce su tabla de precios (`analizar-xlsx`, documentos 34568 y 34567), su pantalla (`AnexoRellenoExcelModal`) no se usa en ninguna parte y no llena identificación ni firma. **Construido para el flujo de Claude** (ver anexos.md, 7-dic): falta desplegar y pedir A y B con «Abrir en Claude».
 
 ### Hecho hoy (en el código, SIN commit, SIN desplegar)
 1. Aprobar ya no relee con IA; el link se revisita solo si tiene más de 3 días; grado AISI de la ficha manda sobre la web (detalle más abajo).

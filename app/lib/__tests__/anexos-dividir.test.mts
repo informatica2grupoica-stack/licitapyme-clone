@@ -963,3 +963,17 @@ test('detectarFormularios: «ANEXO A», «ANEXO» pelado y banner de sección se
   assert.doesNotMatch(f[0].titulo, /Para completar/);
   assert.equal(nombreArchivoDesdeTitulo(f[1].titulo).includes('ANEXO_A'), true);
 });
+
+// BUG REAL (2427-115-LE26, Municipalidad de Valparaíso, 7-dic-2026): cada anexo cierra «FIRMA PROPONENTE…» /
+// «(NOMBRE FIRMA Y TIMBRE)» / «En Valparaíso a ____ de ____». La aclaración entre paréntesis se tomaba por el
+// título del anexo siguiente: 8 archivos «NOMBRE_FIRMA_Y_TIMBRE_N» y los 8 anexos reales sin su fecha.
+test('detectarFormularios: «(NOMBRE FIRMA Y TIMBRE)» bajo la firma no es un título (2427-115-LE26)', () => {
+  const cierre = p('FIRMA PROPONENTE O REPRESENTANTE LEGAL') + p('(NOMBRE FIRMA Y TIMBRE)') + p('En Valparaíso a ___________ de _______________');
+  const xml = NS
+    + p('ANEXO N°1: IDENTIFICACIÓN DEL OFERENTE') + p('RUT DEL PARTICIPANTE:') + cierre
+    + p('ANEXO N° 7: GARANTÍA ADICIONAL') + p('El oferente deberá informar su servicio técnico.') + cierre
+    + FIN;
+  const f = detectarFormularios(normalizarParaIds(xml).xml);
+  assert.deepEqual(f.map(x => x.titulo), ['ANEXO N°1: IDENTIFICACIÓN DEL OFERENTE', 'ANEXO N° 7: GARANTÍA ADICIONAL']);
+  assert.equal(clasificarAnexo(f[1].titulo, 'servicio técnico FIRMA PROPONENTE O REPRESENTANTE LEGAL'), 'tecnico');
+});

@@ -5,9 +5,13 @@
 // Multiempresa: hoy solo Grupo ICA; anexos aún lee tablas sin cliente_id.
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
+import ExcelJS from 'exceljs';
+import sharp from 'sharp';
 import { subirDocumentoR2 } from '@/app/lib/r2';
-import { cargarDocumentoYEmpresa, obtenerItemsCosteoParaAnexo, obtenerTextoBasesParaAnexo, obtenerDatosAuditorParaAnexo, obtenerExperienciaOcParaAnexo } from '@/app/lib/anexos-datos';
-import { analizarAnexoParaUI, generarAnexoFinal } from '@/app/lib/anexos-rellenar';
+import { cargarDocumentoYEmpresa, obtenerItemsCosteoParaAnexo, obtenerTextoBasesParaAnexo, obtenerDatosAuditorParaAnexo, obtenerExperienciaOcParaAnexo, cargarDocumentoXlsx, cargarEmpresaEnriquecida } from '@/app/lib/anexos-datos';
+import { matchearPreciosExcel } from '@/app/lib/anexos-excel-precios';
+import { analizarFormularioExcel, problemaDePrecios, rellenarFormularioExcel, type ImagenFirma } from '@/app/lib/anexos-excel-formulario';
+import { analizarAnexoParaUI, generarAnexoFinal, descargarFirma } from '@/app/lib/anexos-rellenar';
 import { abrirDocx, guardarDocx, normalizarParaIds, verificarXmlBienFormado } from '@/app/lib/anexos-docx';
 import { clasificarAnexo, textoPlanoDeXml } from '@/app/lib/anexos-dividir';
 import { verificarTotalContraCosteo } from '@/app/lib/anexos-total-costeo';
@@ -15,18 +19,21 @@ import { candadoDelNegocio } from '@/app/lib/auditor-prepostulacion';
 import { normalizarEstado } from '@/app/lib/pipeline';
 import { AvisoMcp } from '@/app/lib/mcp-protocolo';
 import { documentosDeEmpresa, textoDeDocumento } from '@/app/lib/claude-empresa';
+import { casillasExtra, completarMarcadores, escribirExtras, sinLlenar } from '@/app/lib/anexos-claude-extras';
 import { recolectarPendientes, filtrarPropuestas, construirFuentes, respuestasDeFirma, type Propuesta } from '@/app/lib/anexos-claude-core';
 
 const CONTENT_TYPE_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const CONTENT_TYPE_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const CAJA_BORRADORES = 'Borradores Claude';
+const ES_EXCEL = /\.xls[xm]$/i;
 
 export interface NegocioAnexo { id: number; clienteId: number; codigo: string; empresaId: number; estadoPipeline: string | null }
 
-export async function anexosWord(codigo: string): Promise<{ id: number; nombre: string }[]> {
+export async function anexosDeLicitacion(codigo: string): Promise<{ id: number; nombre: string }[]> {
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT id, documento_nombre AS nombre FROM documentos_cache
       WHERE licitacion_codigo = ? AND (categoria IS NULL OR categoria <> 'DOCUMENTOS_PROPIOS')
-        AND (documento_nombre LIKE '%.doc' OR documento_nombre LIKE '%.docx')
+        AND (documento_nombre LIKE '%.doc' OR documento_nombre LIKE '%.docx' OR documento_nombre LIKE '%.xls_')
       ORDER BY documento_nombre`,
     [codigo],
   );
@@ -53,11 +60,99 @@ export async function textoBasesCompleto(codigo: string): Promise<string> {
     .map(d => `--- ${d.documento_nombre} ---\n${d.texto_extraido.trim()}`).join('\n\n');
 }
 
+/** El mismo candado de la pantalla: sin certificado de admisibilidad no salen económico ni técnico. */
+async function exigirCandado(n: NegocioAnexo) {
+  if (!['ANEXOS', 'ANEXO_LISTO', 'VISADO'].includes(normalizarEstado(n.estadoPipeline))) return;
+  const candado = await candadoDelNegocio(n.id, n.codigo);
+  if (candado && !candado.puedeGenerarAnexos) {
+    throw new AvisoMcp('Bloqueado por el candado de anexos: hay pendientes en Pre-postulación que resolver antes de crear este anexo.');
+  }
+}
+
+/** Nombre con fecha y hora: un borrador nuevo nunca pisa uno anterior ni un anexo corregido a mano. */
+async function subirBorrador(n: NegocioAnexo, nombreOriginal: string, buffer: Buffer, usuarioId: number) {
+  const sello = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+  const excel = ES_EXCEL.test(nombreOriginal);
+  const nombre = `BORRADOR_CLAUDE_${sello}_${nombreOriginal.replace(/\.(docx?|xls[xm])$/i, '')}.${excel ? 'xlsx' : 'docx'}`;
+  const tipo = excel ? CONTENT_TYPE_XLSX : CONTENT_TYPE_DOCX;
+  const url = await subirDocumentoR2(n.codigo, nombre, buffer, tipo);
+  await pool.query(
+    `INSERT INTO documentos_cache
+       (licitacion_codigo, documento_nombre, documento_url_local, size_bytes, content_type, categoria, subcategoria, usuario_id)
+     VALUES (?, ?, ?, ?, ?, 'DOCUMENTOS_PROPIOS', ?, ?)`,
+    [n.codigo, nombre, url, buffer.length, tipo, CAJA_BORRADORES, usuarioId],
+  );
+  return { nombre, url };
+}
+
+/** El formulario de oferta en Excel: los datos de la empresa y los precios los pone el motor. */
+async function prepararExcel(n: NegocioAnexo, documentoId: string) {
+  await exigirCandado(n);
+  const [{ bufferOriginal, nombreOriginal }, empresa, costeo, auditor, bases] = await Promise.all([
+    cargarDocumentoXlsx(n.codigo, documentoId),
+    cargarEmpresaEnriquecida(n.codigo, String(n.empresaId)),
+    obtenerItemsCosteoParaAnexo(n.codigo),
+    obtenerDatosAuditorParaAnexo(n.codigo),
+    textoBasesCompleto(n.codigo),
+  ]);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bufferOriginal as unknown as ExcelJS.Buffer);
+  const form = analizarFormularioExcel(wb, empresa as unknown as Record<string, unknown>);
+  if (!form) throw new AvisoMcp('No se reconoció una tabla de precios en este Excel: hay que llenarlo a mano.');
+  const matches = await matchearPreciosExcel(form.tabla, costeo);
+  return { wb, form, matches, nombreOriginal, empresa, costeo, fuentes: construirFuentes(empresa, costeo, auditor, bases) };
+}
+
+async function imagenConTamano(url: string | null | undefined): Promise<ImagenFirma | null> {
+  const img = url ? await descargarFirma(url) : null;
+  if (!img) return null;
+  const { width, height } = await sharp(img.buffer).metadata();
+  return width && height ? { ...img, anchoPx: width, altoPx: height } : null;
+}
+
+async function guardarBorradorExcel(n: NegocioAnexo, documentoId: string, respuestas: Propuesta[], firmar: boolean, usuarioId: number) {
+  const a = await prepararExcel(n, documentoId);
+  const problema = problemaDePrecios(a.form, a.matches, a.costeo);
+  if (problema) throw new AvisoMcp(`No se guardó: la oferta económica va completa y cuadrada con el costeo. ${problema}.`);
+  const { aceptadas, rechazadas } = filtrarPropuestas(respuestas, a.form.pendientes, { ...a.fuentes, documentos: await documentosCitados(n, respuestas) });
+
+  const pideTimbre = /timbre/i.test(a.form.firma?.texto ?? '');
+  const conFirma = firmar && !!a.form.firma;
+  const firma = conFirma ? await imagenConTamano(a.empresa.firma_url) : null;
+  const timbre = conFirma && pideTimbre ? await imagenConTamano(a.empresa.timbre_url) : null;
+  const { completados, totalNeto } = rellenarFormularioExcel(a.wb, a.form, a.matches, aceptadas, firma, timbre);
+  const borrador = await subirBorrador(n, a.nombreOriginal, Buffer.from(await a.wb.xlsx.writeBuffer()), usuarioId);
+
+  const avisos: string[] = [];
+  if (!firmar) avisos.push('El borrador va sin firma.');
+  else if (!firma) avisos.push('No se pudo firmar: no se encontró dónde firmar o la empresa no tiene la imagen.');
+  if (firmar && pideTimbre && !timbre) avisos.push('El anexo pide timbre y no se pudo poner.');
+  const escritas = aceptadas.map(x => ({ casilla: x.etiqueta, valor: x.valor, fuente: x.fuente, cita: x.cita }));
+  return {
+    borrador,
+    firma: firma ? 'Se pidió firmado: firma estampada.' : 'Sin firma.',
+    casillas_llenas: completados,
+    total_neto: totalNeto,
+    precios: a.matches.map(m => ({ item: m.texto, precio_unitario_neto: m.precioUnitario })),
+    escritas_por_ti: escritas,
+    decididas_por_ti_para_revisar: escritas.filter(x => x.fuente === 'decision'),
+    rechazadas,
+    casillas_en_blanco: a.form.pendientes.filter(p => !aceptadas.some(x => x.id === p.id)).map(p => p.etiqueta.slice(0, 140)),
+    avisos,
+  };
+}
+
+async function esAnexoExcel(n: NegocioAnexo, documentoId: string) {
+  const doc = (await anexosDeLicitacion(n.codigo)).find(d => String(d.id) === documentoId);
+  if (!doc) throw new AvisoMcp('Ese documento no es un anexo de esta licitación.');
+  return ES_EXCEL.test(doc.nombre);
+}
+
+const datosDeMarcadores = (n: NegocioAnexo, empresa: object) =>
+  ({ codigo: n.codigo, dia: String((empresa as { fecha_hoy_dia?: unknown }).fecha_hoy_dia ?? '') });
+
 /** Carga el anexo, aplica el candado y lo pasa por el motor. */
 async function prepararAnexo(n: NegocioAnexo, documentoId: string) {
-  if (!(await anexosWord(n.codigo)).some(d => String(d.id) === documentoId)) {
-    throw new AvisoMcp('Ese documento no es un anexo Word de esta licitación.');
-  }
   const [{ bufferOriginal: descargado, nombreOriginal, empresa }, costeo, basesMotor, auditor, experiencia, bases] = await Promise.all([
     cargarDocumentoYEmpresa(n.codigo, documentoId, String(n.empresaId)),
     obtenerItemsCosteoParaAnexo(n.codigo),
@@ -71,24 +166,38 @@ async function prepararAnexo(n: NegocioAnexo, documentoId: string) {
   // Las casillas para marcar se identifican por el id del párrafo: se fija acá para que analizar y generar vean el mismo.
   const bufferOriginal = await guardarDocx(zip, normalizarParaIds(xml).xml);
 
-  // El mismo candado de la pantalla: sin certificado de admisibilidad no salen económico ni técnico.
-  // «sin_clasificar» también se frena: puede ser cualquiera de los dos.
-  if (clasificarAnexo(nombreOriginal, texto) !== 'administrativo' && ['ANEXOS', 'ANEXO_LISTO', 'VISADO'].includes(normalizarEstado(n.estadoPipeline))) {
-    const candado = await candadoDelNegocio(n.id, n.codigo);
-    if (candado && !candado.puedeGenerarAnexos) {
-      throw new AvisoMcp('Bloqueado por el candado de anexos: hay pendientes en Pre-postulación que resolver antes de crear este anexo.');
-    }
-  }
+  // «sin_clasificar» también se frena: puede ser económico o técnico.
+  if (clasificarAnexo(nombreOriginal, texto) !== 'administrativo') await exigirCandado(n);
 
   const analisis = await analizarAnexoParaUI(bufferOriginal, empresa, costeo, basesMotor, auditor, false, experiencia);
   if (analisis.avisoNoAplica) throw new AvisoMcp(`Este anexo no nos corresponde: ${analisis.avisoNoAplica.motivo}`);
+  // Lo que el motor no ve se busca sobre lo que el motor SÍ deja escrito, para no ofrecer una casilla que él llena.
+  const delMotor = await generarAnexoFinal(bufferOriginal, empresa, {}, costeo, basesMotor, auditor, experiencia);
+  const marcado = completarMarcadores((await abrirDocx(delMotor.buffer)).xml, datosDeMarcadores(n, empresa));
+  const delAnalisis = recolectarPendientes(analisis);
+  const extras = casillasExtra(marcado.xml).filter(e => !delAnalisis.some(p => p.id.includes(e.id.split(':')[1])));
   return {
     bufferOriginal, nombreOriginal, empresa, costeo, basesMotor, auditor, experiencia, texto, analisis,
-    pendientes: recolectarPendientes(analisis), fuentes: construirFuentes(empresa, costeo, auditor, bases),
+    pendientes: [...delAnalisis, ...extras], fuentes: construirFuentes(empresa, costeo, auditor, bases),
   };
 }
 
 export async function verAnexo(n: NegocioAnexo, documentoId: string) {
+  if (await esAnexoExcel(n, documentoId)) {
+    const x = await prepararExcel(n, documentoId);
+    return {
+      anexo: x.nombreOriginal,
+      casillas_en_blanco: x.form.pendientes,
+      precios_del_costeo: x.matches.map(m => ({ item: m.texto, precio_unitario_neto: m.precioUnitario })),
+      problema_con_precios: problemaDePrecios(x.form, x.matches, x.costeo),
+      firma: {
+        lugares: x.form.firma ? [{ lugar: x.form.firma.texto, con_firmar_se_estampa: 'firma' }] : [],
+        la_empresa_tiene_firma: !!x.empresa.firma_url, la_empresa_tiene_timbre: !!x.empresa.timbre_url,
+      },
+      fuentes: { ficha: x.fuentes.ficha, costeo: x.fuentes.costeo, auditor: x.fuentes.auditor },
+      texto_del_anexo: x.form.texto.slice(0, 60_000),
+    };
+  }
   const a = await prepararAnexo(n, documentoId);
   const { firma } = a.analisis;
   return {
@@ -112,6 +221,7 @@ async function documentosCitados(n: NegocioAnexo, respuestas: Propuesta[]): Prom
 }
 
 export async function guardarBorrador(n: NegocioAnexo, documentoId: string, respuestas: Propuesta[], firmar: boolean, usuarioId: number) {
+  if (await esAnexoExcel(n, documentoId)) return guardarBorradorExcel(n, documentoId, respuestas, firmar, usuarioId);
   const a = await prepararAnexo(n, documentoId);
   const { aceptadas, rechazadas } = filtrarPropuestas(respuestas, a.pendientes, { ...a.fuentes, documentos: await documentosCitados(n, respuestas) });
   const { lugares } = a.analisis.firma;
@@ -121,24 +231,19 @@ export async function guardarBorrador(n: NegocioAnexo, documentoId: string, resp
     a.costeo, a.basesMotor, a.auditor, a.experiencia,
   );
   if (!resultado.integridad.parrafosIguales) throw new AvisoMcp('El documento generado no calza con el original. No se guardó.');
-  const xml = verificarXmlBienFormado((await abrirDocx(resultado.buffer)).xml);
+  const generado = await abrirDocx(resultado.buffer);
+  const marcado = completarMarcadores(generado.xml, datosDeMarcadores(n, a.empresa));
+  const extra = escribirExtras(marcado.xml, aceptadas);
+  const buffer = await guardarDocx(generado.zip, extra.xml);
+  const xml = verificarXmlBienFormado(extra.xml);
   if (!xml.valido) throw new AvisoMcp(`El documento quedó mal formado (${xml.error}). No se guardó.`);
   const total = await verificarTotalContraCosteo(n.codigo, resultado.totalesEscritos);
   if (total && !total.calza) throw new AvisoMcp(total.mensaje);
 
-  // Nombre con fecha y hora: un borrador nuevo nunca pisa uno anterior ni un anexo corregido a mano.
-  const sello = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
-  const nombre = `BORRADOR_CLAUDE_${sello}_${a.nombreOriginal.replace(/\.docx?$/i, '')}.docx`;
-  const url = await subirDocumentoR2(n.codigo, nombre, resultado.buffer, CONTENT_TYPE_DOCX);
-  await pool.query(
-    `INSERT INTO documentos_cache
-       (licitacion_codigo, documento_nombre, documento_url_local, size_bytes, content_type, categoria, subcategoria, usuario_id)
-     VALUES (?, ?, ?, ?, ?, 'DOCUMENTOS_PROPIOS', ?, ?)`,
-    [n.codigo, nombre, url, resultado.buffer.length, CONTENT_TYPE_DOCX, CAJA_BORRADORES, usuarioId],
-  );
+  const borrador = await subirBorrador(n, a.nombreOriginal, buffer, usuarioId);
 
   const estampados = firmar ? lugares.filter(l => l.porDefecto !== 'ninguna').length : 0;
-  const avisos = [...resultado.avisos];
+  const avisos = [...resultado.avisos, ...sinLlenar(extra.xml).map(t => `Sigue sin llenar, revísalo a mano: «${t}»`)];
   if (!firmar && resultado.firmaRequerida) avisos.push('El borrador va sin firma.');
   if (firmar && !lugares.length) avisos.push('No se detectó dónde firmar en este anexo: revisa si pide firma.');
   if (firmar && estampados < lugares.length) avisos.push('Quedaron lugares de firma sin estampar porque la empresa no tiene la imagen cargada.');
@@ -146,9 +251,9 @@ export async function guardarBorrador(n: NegocioAnexo, documentoId: string, resp
 
   const escritas = aceptadas.map(x => ({ casilla: x.etiqueta, valor: x.opcion ?? x.valor, fuente: x.fuente, cita: x.cita }));
   return {
-    borrador: { nombre, url },
+    borrador,
     firma: firmar ? `Se pidió firmado: ${estampados} de ${lugares.length} lugar(es) estampados.` : 'Sin firma.',
-    casillas_llenas: resultado.completados,
+    casillas_llenas: resultado.completados + marcado.completados + extra.completados,
     escritas_por_ti: escritas,
     decididas_por_ti_para_revisar: escritas.filter(x => x.fuente === 'decision'),
     rechazadas,

@@ -502,6 +502,7 @@ function detectarEncabezadosTrasCierreDeSeccion(
     if (RE_CIERRE_SECCION_ANTERIOR.test(texto)) { esperandoTitulo = true; continue; } // "FIRMA…"/"FECHA…"
     if (!esperandoTitulo) continue;
     if (RE_LINEA_CON_RELLENO.test(texto)) continue; // lugar/fecha por completar: sigue siendo el cierre; el título viene después
+    if (/^\(.*\)\.?$/.test(texto)) continue; // aclaración de la firma («(NOMBRE FIRMA Y TIMBRE)», 2427-115-LE26): también es cierre
     esperandoTitulo = false;
     if (texto.includes('\n')) continue; // el título real va solo en su párrafo
     if (RE_ROTULO_NOMBRE.test(texto) || RE_EMPIEZA_CON_COMILLA.test(texto)) continue;
@@ -829,6 +830,8 @@ const PALABRAS_TECNICO = [
   'requerimientos tecnicos', 'requisitos tecnicos', 'reporte tecnico', 'informe tecnico',
   'mantenimiento preventivo', 'programa de capacitacion', 'acta de recepcion conforme',
   'acta de verificacion', 'caracteristicas tecnicas',
+  // Garantía extendida del bien ofertado («ANEXO N° 7: GARANTÍA ADICIONAL», 2427-115-LE26).
+  'garantia adicional',
 ];
 const PALABRAS_ECONOMICO = [
   'oferta economica', 'propuesta economica', 'precio unitario', 'presupuesto detallado',

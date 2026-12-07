@@ -6,7 +6,7 @@ import { permisosDeUsuario, usuarioPuedeVerLicitacion } from '@/app/lib/api-auth
 import { yaCongelado } from '@/app/lib/congelamiento';
 import { registrarActividad } from '@/app/lib/actividad';
 import { AvisoMcp, type Herramienta } from '@/app/lib/mcp-protocolo';
-import { anexosWord, verAnexo, guardarBorrador, textoBasesCompleto, type NegocioAnexo } from '@/app/lib/anexos-claude';
+import { anexosDeLicitacion, verAnexo, guardarBorrador, textoBasesCompleto, type NegocioAnexo } from '@/app/lib/anexos-claude';
 import type { Propuesta } from '@/app/lib/anexos-claude-core';
 import type { UsuarioConector } from '@/app/lib/claude-conexion';
 import { documentosDeEmpresa, textoDeDocumento, empresasParaClaude } from '@/app/lib/claude-empresa';
@@ -65,12 +65,12 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
     },
     {
       name: 'listar_anexos', title: 'Listar anexos',
-      description: 'Anexos Word de una licitación y empresa que postula.',
+      description: 'Anexos Word y Excel de una licitación y empresa que postula.',
       inputSchema: { type: 'object', properties: { codigo: CODIGO }, required: ['codigo'] },
       annotations: { readOnlyHint: true },
       ejecutar: async ({ codigo }) => {
         const n = await negocioDe(u, codigo);
-        const anexos = await anexosWord(n.licitacion_codigo);
+        const anexos = await anexosDeLicitacion(n.licitacion_codigo);
         return JSON.stringify({
           licitacion: n.licitacion_nombre, empresa_que_postula: n.razon_social ?? 'sin elegir', empresa_id: n.empresa_id ? String(n.empresa_id) : null,
           anexos: anexos.map(a => ({ documento_id: String(a.id), nombre: a.nombre })),
