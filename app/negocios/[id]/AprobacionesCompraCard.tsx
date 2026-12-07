@@ -244,7 +244,7 @@ import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
 
 export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' }: { negocioId: number; puedeOperar: boolean; parte?: 'todo' | 'aprobaciones' | 'sku' }) {
   const toast = useToast();
-  const { recargar: recargarCompartido } = useCompras();
+  const { recargar: recargarCompartido, asignacion } = useCompras();
   const [compra, setCompra] = useState<Aprobacion | null>(null);
   const [margen, setMargen] = useState<Aprobacion | null>(null);
   const [margenActual, setMargenActual] = useState<Margen | null>(null);
@@ -1234,7 +1234,7 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       {/* Aviso fijo al pie de la pantalla (el contenedor del paso recorta un «sticky»): apenas se aprueba algo, la lista de SKU quedaba muy abajo y no se veía (dueño, 4-dic). */}
       {(() => {
         const n = productosSku.filter(p => !skus.some(s => s.productoId === p.id)).length;
-        if (!puedeOperar || revisandoSku || formSkuProducto != null) return null;
+        if (!puedeOperar || revisandoSku || formSkuProducto != null || asignacion?.estadoCompra === 'CANCELADA') return null;   // cancelada: el servidor no deja crear nada
         // Con todos los SKU creados: lo que sigue sin orden de compra (un producto con OC ya pasó a «Comprado»).
         const sinOc = productosSku.filter(p => ['', 'PENDIENTE', 'COTIZANDO'].includes(p.subestado)).length;
         if (!n) return !sinOc || avisoOcCerrado ? null : (

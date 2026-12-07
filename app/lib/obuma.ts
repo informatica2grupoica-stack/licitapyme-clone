@@ -112,6 +112,8 @@ export function listarProveedores(params: { limit?: number; page?: number } = {}
 }
 
 export async function proveedorPorId(id: string | number): Promise<ObumaProveedor | null> {
+  const simulado = proveedoresSimulados.find(p => String(p.proveedor_id) === String(id));
+  if (simulado) return simulado;
   const r = await llamar<ObumaListado<ObumaProveedor>>(BASE_V1, `/proveedores.findById.json/${id}`);
   return r.data?.[0] || null;
 }

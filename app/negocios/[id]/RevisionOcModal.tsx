@@ -15,7 +15,6 @@ import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
 import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type CotizacionDeItem, type MargenProyecto } from '@/app/lib/compras-oc-cotizacion-core';
 import { idsPorDefecto, repiteOcDeObuma, frenosOc, formaPagoPorNombre, type ItemRevision, type DatosOrden, type EstadoProveedor } from '@/app/lib/compras-oc-revision-core';
 import type { SugerenciaOc } from '@/app/lib/compras-oc-sugerencias';
-import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
 import { useAgrupar } from './AgruparCompra';
 import { ElegirExtranjero, type Extranjero } from './ElegirExtranjero';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
@@ -47,7 +46,7 @@ const claveDe = (p: ProveedorRevision) => p.clave ?? p.proveedorNombre;
 const nombreCorto = (d: string) => d.split(' - ')[0];
 
 export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerrar, onEmitida, onProveedores }: {
-  negocioId: number; puedeOperar: boolean; pasos?: React.ReactNode; onProveedores?: () => void;
+  negocioId: number; puedeOperar: boolean; pasos?: React.ReactNode; onProveedores: () => void;
   /** Proveedores que no se emiten por Obuma (OC propia del grupo). */
   oculta?: (p: ProveedorRevision) => boolean; onCerrar: () => void; onEmitida: () => void;
 }) {
@@ -67,8 +66,6 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
   const [resultados, setResultados] = useState<Array<{ clave: string; proveedor: string; ok: boolean; texto: string }>>([]);
   const [rutEscrito, setRutEscrito] = useState<Record<string, string>>({});
   const [guardandoRut, setGuardandoRut] = useState<string | null>(null);
-  const [crearProv, setCrearProv] = useState<Partial<FormProveedor> | null>(null);
-  const [creandoPara, setCreandoPara] = useState('');
   const ocupado = useRef(false);   // confirmando o emitiendo: Escape no cierra la revisión
 
   const cargar = useCallback(async () => {
@@ -174,7 +171,7 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
         });
         const d = await r.json().catch(() => ({}));
         if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo crear. Antes de reintentar, mira en Obuma si quedó creada.');
-        res = { ok: true, texto: `OC ${d.folio ?? d.obumaCompraOcId} creada · ${clp(d.total)} con IVA${d.advertencia ? ` · ${d.advertencia}` : ''}` };
+        res = { ok: true, texto: `OC ${d.folio ?? d.obumaCompraOcId} creada · ${clp(d.total)} ${o.d.internacional ? '(exenta de IVA)' : 'con IVA'}${d.advertencia ? ` · ${d.advertencia}` : ''}` };
       } catch (e: any) { res = { ok: false, texto: e.message }; }
       setResultados(x => [...x, { clave: o.k, proveedor: o.p.proveedorNombre, ...res }]);
       setEmitiendo({ hechas: i + 1, total: lote.length });
@@ -190,7 +187,7 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
   const sinProveedor = new Set(ordenes.filter(o => ['sin_rut', 'no_existe'].includes(estados[o.p.proveedorNombre])).map(o => o.p.proveedorNombre)).size;
   return (
     <>
-      <Modal open onClose={() => { if (!ocupado.current && !crearProv) onCerrar(); }} sinCerrar={!!emitiendo} size="xl" title="Revisar las órdenes de compra"
+      <Modal open onClose={() => { if (!ocupado.current) onCerrar(); }} sinCerrar={!!emitiendo} size="xl" title="Revisar las órdenes de compra"
         subtitle="Cada orden viene armada con lo aprobado. Revisa, marca las correctas y emítelas. Nada se emite solo."
         footer={<>
           <span className="mr-auto text-xs text-tinta-2 dark:text-slate-400 tabular-nums">{datos ? `${listas.length} de ${ordenes.length} listas · ${elegidas.length} ${elegidas.length === 1 ? 'marcada' : 'marcadas'}${elegidas.length ? ` · ${clp(total)} neto` : ''}` : ''}</span>
@@ -202,7 +199,7 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
         </>}>
         <div className="@container space-y-3" data-testid="revision-oc">
           {pasos && <fieldset disabled={!!emitiendo} className="min-w-0">{pasos}</fieldset>}
-          {onProveedores && sinProveedor > 0 && !emitiendo && <p className="text-[13px] text-alerta">{sinProveedor === 1 ? '1 proveedor todavía no está en Obuma.' : `${sinProveedor} proveedores todavía no están en Obuma.`} <button type="button" className="font-medium text-marca" onClick={onProveedores}>Crearlos con la ficha leída de su cotización</button></p>}
+          {sinProveedor > 0 && !emitiendo && <p className="text-[13px] text-alerta">{sinProveedor === 1 ? '1 proveedor todavía no está en Obuma.' : `${sinProveedor} proveedores todavía no están en Obuma.`} <button type="button" className="font-medium text-marca" onClick={onProveedores}>Crearlos con la ficha leída de su cotización</button></p>}
           {error && <p className="text-[13px] text-urgente">{error} <button type="button" onClick={() => void cargar()} className="font-medium text-marca underline">Reintentar</button></p>}
           {!datos && !error && <p className="flex items-center justify-center gap-2 py-10 text-[13px] text-tinta-2"><Loader2 size={16} className="animate-spin" /> Armando las órdenes y leyendo Obuma…</p>}
           {resultados.length > 0 && (
@@ -275,9 +272,8 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
                     <Boton tamano="sm" onClick={() => void verificarProveedores(negocioId, [p], (n, e) => setEstados(x => ({ ...x, [n]: e })))}>Consultar de nuevo</Boton>
                   )}
                   {estado === 'no_existe' && puedeOperar && (
-                    <Boton tamano="sm" onClick={() => (setCreandoPara(p.proveedorNombre), setCrearProv({ rut: p.proveedorRut || '', razonSocial: p.proveedorNombre, giro: p.proveedorGiro || '', contacto: p.proveedorContacto || '', direccion: p.proveedorDireccion || '', comuna: p.proveedorComuna || '', telefono: p.proveedorTelefono || '', email: p.proveedorEmail || '', ...(esRutGenericoExtranjero(p.proveedorRut) ? { pais: '' } : {}) }))}>
-                      Crear proveedor en Obuma
-                    </Boton>
+                    // El paso «3. Proveedores» trae la ficha leída de la cotización y avisa los parecidos.
+                    <Boton tamano="sm" onClick={onProveedores}>Crear proveedor en Obuma</Boton>
                   )}
                   {abierta === k && (
                     <ul className="border-t border-linea dark:border-slate-800 divide-y divide-linea dark:divide-slate-800">
@@ -334,12 +330,6 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
           </>)}
         </div>
       </Modal>
-      {crearProv && <CrearProveedorObumaModal negocioId={negocioId} inicial={crearProv} onCerrar={() => setCrearProv(null)} onCreado={async nuevo => {
-        setCrearProv(null);
-        // Extranjero creado con otro nombre: se enlaza, porque por RUT no se puede encontrar.
-        if (esRutGenericoExtranjero(nuevo.rut)) await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: creandoPara, rut: nuevo.rut, nombreObuma: nuevo.razonSocial }) }).catch(() => {});
-        olvidarProveedores(); void cargar();
-      }} />}
     </>
   );
 }

@@ -153,12 +153,17 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
   // Parecido fuerte por palabras, del nombre que se va a crear y de la línea cotizada.
   const parecidoDe = (f: FilaPropuestaSku) => (datos!.ediciones[f.productoId].existente || igualDe(f.productoId) ? null
     : [...(ver?.filas[f.productoId]?.similares ?? []), ...f.similares].sort((x, y) => y.igualdad - x.igualdad).find(s => s.igualdad >= 0.75) ?? null);
-  // Antes de crear: la IA tiene que haber revisado, y cualquier duda (mismo, posible, parecido fuerte o sin respuesta) la resuelve la persona.
+  // Un producto de Obuma que ya trae TODAS las palabras del nombre nuevo también es duda, aunque la IA diga que no existe («CALIBRACION» ↔ «CALIBRACION DE … FERRECERT»).
+  const contenidoEnOtro = (f: FilaPropuestaSku) => {
+    const e = datos!.ediciones[f.productoId], c = ver?.nombres[f.productoId] === e.nombre.trim() ? ver.filas[f.productoId]?.coincidencias : undefined;
+    return !e.existente && !igualDe(f.productoId) && c?.por === 'nombre' && c.total > 0;
+  };
+  // Antes de crear: la IA tiene que haber revisado, y cualquier duda (mismo, posible, parecido fuerte, mismas palabras o sin respuesta) la resuelve la persona.
   const estadoIA = (f: FilaPropuestaSku): 'pendiente' | 'decidir' | '' => {
     const e = datos!.ediciones[f.productoId], x = iaDe(f.productoId);
     if (!f.puedeCrear) return '';
     if (!x && !errorIA) return 'pendiente';
-    const duda = !x?.hallazgos || x.hallazgos.some(h => h.veredicto !== 'PARECIDO') || !!parecidoDe(f);
+    const duda = !x?.hallazgos || x.hallazgos.some(h => h.veredicto !== 'PARECIDO') || !!parecidoDe(f) || contenidoEnOtro(f);
     return duda && e.distinto !== e.nombre.trim() ? 'decidir' : '';
   };
   const sub = new Map((datos?.propuesta.subcategorias ?? []).map(s => [s.id, s.nombre]));
@@ -172,6 +177,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
   const avisoDe = (f: FilaPropuestaSku, e: Edicion) => ({
     igual: igualDe(f.productoId),
     duplicado: parecidoDe(f),
+    contenido: contenidoEnOtro(f),
     repetido: !e.existente && (repetidos.get(claveNombre(e.nombre)) ?? 0) > 1,
     hallazgos: e.existente || igualDe(f.productoId) ? [] : iaDe(f.productoId)?.hallazgos ?? [],
     proveedorNuevo: (f as { proveedorNuevo?: string | null }).proveedorNuevo ?? null,
@@ -181,7 +187,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
   });
   const visibles = filas.filter(f => {
     const e = datos!.ediciones[f.productoId]; const a = avisoDe(f, e);
-    return filtro === 'todos' || (filtro === 'aprobados' ? f.puedeCrear : filtro === 'incompletos' ? !!faltaDe(f) : !!(a.igual || a.duplicado || a.hallazgos.some(h => h.veredicto !== 'PARECIDO') || a.repetido || a.sinLinea || a.variasLineas || a.proveedorNuevo));
+    return filtro === 'todos' || (filtro === 'aprobados' ? f.puedeCrear : filtro === 'incompletos' ? !!faltaDe(f) : !!(a.igual || a.duplicado || a.contenido || a.hallazgos.some(h => h.veredicto !== 'PARECIDO') || a.repetido || a.sinLinea || a.variasLineas || a.proveedorNuevo));
   });
   const marcadas = filas.filter(f => f.puedeCrear && datos!.ediciones[f.productoId].revisado && !faltaDe(f));
   const completas = filas.filter(f => !faltaDe(f)).length;
@@ -285,7 +291,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
             })()}
             <Boton tamano="sm" disabled={!verificado || !!creando} onClick={() => setDatos(d => d && ({ ...d, ediciones: Object.fromEntries(Object.entries(d.ediciones).map(([id, e]) => {
               const f = visibles.find(x => x.productoId === Number(id)); if (!f || faltaDe(f)) return [id, e];
-              const a = avisoDe(f, e); return [id, a.duplicado || a.repetido || a.proveedorNuevo || a.nombreGenerico || a.variasLineas || a.hallazgos.some(h => h.veredicto === 'POSIBLE') ? e : { ...e, revisado: true }];
+              const a = avisoDe(f, e); return [id, a.duplicado || a.contenido || a.repetido || a.proveedorNuevo || a.nombreGenerico || a.variasLineas || a.hallazgos.some(h => h.veredicto === 'POSIBLE') ? e : { ...e, revisado: true }];
             })) }))}>Marcar las completas sin aviso de duplicado</Boton>
             <Boton tamano="sm" variante="fantasma" onClick={() => { setTodoAbierto(!todoAbierto); setAbiertas({}); }}>{todoAbierto ? 'Ocultar detalles' : 'Ver todos los detalles'}</Boton>
             <Boton tamano="sm" variante="fantasma" disabled={!!creando} onClick={() => { if (window.confirm('Se descarta lo que editaste y se vuelve a proponer todo. ¿Continuar?')) void proponer(); }}>Volver a proponer</Boton>
@@ -298,7 +304,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
               const editado = !e.existente && e.nombre.trim() !== (f.nombre || nombreDeLicitacion(f.descripcion)).trim();
               const abierta = abiertas[f.productoId] ?? (todoAbierto || editado);
               // Aunque el detalle esté cerrado, la fila dice qué conviene mirar antes de marcarla.
-              const ojo = [a.proveedorNuevo && 'cambió el proveedor elegido', a.repetido && 'nombre repetido en la lista', a.duplicado && 'puede que ya exista',
+              const ojo = [a.proveedorNuevo && 'cambió el proveedor elegido', a.repetido && 'nombre repetido en la lista', a.duplicado && 'puede que ya exista', a.contenido && 'en Obuma hay productos con esas palabras',
                 a.hallazgos.some(h => h.veredicto === 'POSIBLE') && 'la IA ve uno que podría ser', a.nombreGenerico && 'sin línea cotizada',
                 a.variasLineas && `la cotización trae ${alPrecio(f).length} líneas a ese precio: revisa el nombre`].filter(Boolean).join(' · ');
               return (
@@ -356,7 +362,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
                         {e.subcategoriaId && e.subcategoriaId === f.subcategoriaId ? (f.origen === 'ia' ? 'Subcategoría propuesta por la IA' : f.origen === 'parecidos' ? 'Subcategoría de productos parecidos' : 'Subcategoría de servicios') : e.subcategoriaId ? 'Subcategoría elegida a mano' : ''}
                         {f.similares[0] && <>{e.subcategoriaId ? ' · ' : ''}Parecido en Obuma: {f.similares[0].nombre.slice(0, 45)} ({sub.get(f.similares[0].subcategoriaId) || 'sin subcategoría'})</>}
                       </p>
-                      {verificado && e.nombre.trim() && !a.igual && !a.duplicado && !a.hallazgos.some(h => h.veredicto !== 'PARECIDO') && (
+                      {verificado && e.nombre.trim() && !a.igual && !a.duplicado && !a.contenido && !a.hallazgos.some(h => h.veredicto !== 'PARECIDO') && (
                         <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
                           {iaDe(f.productoId)?.hallazgos ? 'No existe en Obuma: ni con este nombre ni, según la IA, con otro' : 'Ninguno en Obuma se llama exactamente así'}
                         </p>
@@ -369,7 +375,7 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
                         // Se abre sola en la fila cuyo nombre se cambió a mano.
                         const editado = e.nombre.trim() !== (f.nombre || nombreDeLicitacion(f.descripcion)).trim();
                         return (
-                          <details key={editado ? 'editado' : 'propuesto'} open={editado} className="text-xs rounded-lg border border-linea dark:border-slate-700">
+                          <details key={editado ? 'editado' : 'propuesto'} open={editado || a.contenido} className="text-xs rounded-lg border border-linea dark:border-slate-700">
                             <summary className="cursor-pointer px-2.5 py-1.5 font-semibold text-tinta dark:text-slate-100">En Obuma hay {c.total} con «{palabra}»: míralos antes de crear</summary>
                             <ul className="max-h-48 overflow-y-auto divide-y divide-linea dark:divide-slate-800 border-t border-linea dark:border-slate-700">
                               {c.lista.map(x => (
