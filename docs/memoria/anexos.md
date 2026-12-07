@@ -570,3 +570,11 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
 - Quedan sin resolver: anexos sin la palabra «ANEXO» («2.- Declaración Jurada…», formatos de descargos/reposición), «ANEXO 6» dentro de una tabla
   (salta el aviso) y un primer anexo sin título (queda unido al segundo).
 - Pendiente: desplegar. No se probó la pantalla en el navegador ni el relleno de los anexos nuevos.
+
+## 2026-12-07 — Separar: títulos sin número (dueño: «que sea 0»)
+
+- `detectarAperturas`: «ANEXO/FORMULARIO/FORMATO + título en mayúsculas», «2.-Declaración…» (solo si no hay anexos numerados) y «ANEXO 6» en tabla
+  valen únicamente al empezar el documento o tras salto de página, firma o «ANEXOS»; en otro lugar son texto del anexo.
+- En la muestra de 73 no quedan cortes mal conocidos (revisado el inicio y fin de cada archivo). OJO: las reglas se ajustaron con esos mismos
+  documentos; no mide documentos nuevos. Banco de 400: cambian 41, sin retrocesos vistos.
+- Pendiente: probar con documentos que no se hayan usado para ajustar, y desplegar.
