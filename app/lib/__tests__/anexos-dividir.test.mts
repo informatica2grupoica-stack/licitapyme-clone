@@ -977,3 +977,62 @@ test('detectarFormularios: «(NOMBRE FIRMA Y TIMBRE)» bajo la firma no es un t�
   assert.deepEqual(f.map(x => x.titulo), ['ANEXO N°1: IDENTIFICACIÓN DEL OFERENTE', 'ANEXO N° 7: GARANTÍA ADICIONAL']);
   assert.equal(clasificarAnexo(f[1].titulo, 'servicio técnico FIRMA PROPONENTE O REPRESENTANTE LEGAL'), 'tecnico');
 });
+
+// Medición del 7-dic-2026 sobre 73 documentos reales: títulos que no se veían y líneas de cierre tomadas por título.
+test('detectarFormularios: «Nro.», «ADMINISTRATIVO N°», «1b», título largo y «ANEXO OFERTA ECONÓMICA» separan', () => {
+  const xml = NS
+    + p('ANEXO Nro. 1A') + p('Antecedentes del oferente')
+    + p('ANEXO ADMINISTRATIVO N°2') + p('Datos de la persona jurídica')
+    + p('ANEXO 3b') + p('Antecedentes del proponente')
+    + p('ANEXO N° 4: PACTO DE INTEGRIDAD Y DECLARACIÓN JURADA LEY N° 20.393 (CRITERIO EVALUABLE 5%)') + p('Declaro lo siguiente')
+    + p('ANEXO OFERTA ECONÓMICA') + p('Razón social:')
+    + FIN;
+  const f = detectarFormularios(normalizarParaIds(xml).xml);
+  assert.equal(f.length, 5, f.map(x => x.titulo).join(' | '));
+  assert.match(nombreArchivoDesdeTitulo(f[2].titulo), /^Anexo 3-B/);
+});
+
+test('detectarFormularios: «NOTA:», «REPRESENTANTE LEGAL» y lugar con fecha bajo la firma no abren anexo', () => {
+  const cierre = p('FIRMA PROPONENTE O') + p('REPRESENTANTE LEGAL') + p('NOTA:') + p('LA UNIÓN,DE 2026');
+  const xml = NS + p('ANEXO N°1') + p('Nombre del oferente') + cierre + p('ANEXO N°2') + p('Plazo ofertado') + cierre + FIN;
+  const f = detectarFormularios(normalizarParaIds(xml).xml);
+  assert.equal(f.length, 2, f.map(x => x.titulo).join(' | '));
+});
+
+test('detectarFormularios: el membrete repetido sobre cada «ANEXO N°» va con ese anexo, sin archivo aparte', () => {
+  const membrete = p('PROPUESTA PUBLICA') + p('“ADQUISICIÓN DE EQUIPOS”');
+  const anexo = (n: number) => membrete + p('ANEXO Nº' + n) + p('Declaro lo siguiente') + p('FIRMA DEL OFERENTE');
+  const f = detectarFormularios(normalizarParaIds(NS + anexo(1) + anexo(2) + anexo(3) + FIN).xml);
+  assert.deepEqual(f.map(x => x.indiceInicio), [0, 5, 10]);
+  assert.ok(f.every(x => /^ANEXO/.test(x.titulo)));
+});
+
+test('dividirPorFormularios: marca con duda la pieza de 2 líneas y la que trae dos títulos', async () => {
+  const celda = (t: string) => '<w:tbl><w:tr><w:tc>' + p(t) + '</w:tc></w:tr></w:tbl>';
+  const { xml } = normalizarParaIds(NS
+    + p('ANEXO N°1') + p('Nombre') + p('RUT') + celda('ANEXO 5') + celda('ANEXO 6')
+    + p('ANEXO N°2') + p('PRESUPUESTO') + FIN);
+  const partes = await dividirPorFormularios(await bufferDe(xml), xml);
+  assert.match(partes[0].duda ?? '', /sin separar/);
+  assert.match(partes[1].duda ?? '', /corte falso/);
+});
+
+// Títulos sin número: solo valen al empezar el documento o tras salto de página, firma o «ANEXOS».
+test('detectarFormularios: «ANEXO …», «FORMATO …» y «2.-Declaración» sin número se separan donde empieza un anexo', () => {
+  const salto = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
+  const a = detectarFormularios(normalizarParaIds(NS
+    + p('ANEXOS.') + p('ANEXO IDENTIFICACIÓN DEL PROVEEDOR') + p('Razón social:') + p('Firma del representante legal.')
+    + p('FORMATO RECURSO DE REPOSICIÓN') + p('Argumentos de hecho') + FIN).xml);
+  assert.deepEqual(a.map(x => x.titulo), ['ANEXO IDENTIFICACIÓN DEL PROVEEDOR', 'FORMATO RECURSO DE REPOSICIÓN']);
+  const b = detectarFormularios(normalizarParaIds(NS
+    + p('1.-Identificación completa del Oferente') + p('Nombre') + salto
+    + p('2.-Declaración Jurada de Pacto de Integridad') + p('Yo, declaro') + FIN).xml);
+  assert.equal(b.length, 2);
+});
+
+test('detectarFormularios: sin salto ni firma antes, «FORMULARIO …» en mayúsculas es parte del anexo', () => {
+  const f = detectarFormularios(normalizarParaIds(NS
+    + p('ANEXO N°1') + p('Nombre') + p('RUT') + p('Dirección') + p('FORMULARIO DE EXPERIENCIA') + p('Detalle') + p('Monto')
+    + p('ANEXO N°2') + p('Plazo') + FIN).xml);
+  assert.equal(f.length, 2, f.map(x => x.titulo).join(' | '));
+});

@@ -100,6 +100,23 @@ export function problemaDePrecios(form: FormularioExcel, matches: CandidatoPreci
   return faltas.length ? faltas.join('; ') : null;
 }
 
+/** Si el texto no cabe en su casilla (combinada o no), se ajusta en líneas y la fila crece para que se lea entero. */
+function mostrarEntero(ws: ExcelJS.Worksheet, celda: ExcelJS.Cell) {
+  let ancho = 0;
+  for (let c = 1; c <= Math.max(ws.columnCount, Number(celda.col)); c++) {
+    if (ws.getCell(Number(celda.row), c).master.address === celda.address) ancho += ws.getColumn(c).width ?? 9;
+  }
+  const enLineas = (letra: number) => Math.ceil(String(celda.value).length * 1.1 * letra / 11 / ancho);
+  let letra = celda.font?.size ?? 11;
+  // Una descripción larga en letra grande dejaría la fila de una página entera: baja a 10.
+  if (enLineas(letra) > 4) letra = Math.min(letra, 10);
+  const alto = Math.min(409, Math.ceil(enLineas(letra) * letra * 1.35)); // 409 es el máximo de Excel
+  const fila = ws.getRow(Number(celda.row));
+  if (enLineas(letra) < 2 || (fila.height ?? 15) >= alto) return;
+  fila.height = alto;
+  celda.style = { ...celda.style, font: { ...celda.font, size: letra }, alignment: { ...celda.alignment, wrapText: true } };
+}
+
 /** Escribe datos, respuestas, precios, totales y firma. Devuelve cuántas casillas llenó y el total neto. */
 export function rellenarFormularioExcel(
   wb: ExcelJS.Workbook, form: FormularioExcel, matches: CandidatoPrecio[],
@@ -108,6 +125,7 @@ export function rellenarFormularioExcel(
   const { ws, tabla } = form;
   for (const d of form.datos) ws.getCell(d.celda).value = d.valor;
   for (const r of respuestas) ws.getCell(r.id.replace('celda:', '')).value = /^\d+$/.test(r.valor) ? Number(r.valor) : r.valor;
+  for (const ref of [...form.datos.map(d => d.celda), ...respuestas.map(r => r.id.replace('celda:', ''))]) mostrarEntero(ws, ws.getCell(ref));
   const precios = escribirPreciosExcel(wb, tabla, matches);
 
   // Las fórmulas conservan el resultado viejo (0) hasta recalcular: se deja el correcto para quien no recalcula.

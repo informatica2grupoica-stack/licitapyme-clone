@@ -1,7 +1,8 @@
 // app/lib/anexos-claude-extras.ts
 // Casillas que el motor de Word no ve y que el borrador de Claude sí tiene que completar: las rayas «___» para marcar
-// con X, las celdas de tabla que quedaron vacías, «(debe indicar el ID)» y el día en «XX días». Trabaja sobre el
-// Word que ya salió del motor y solo escribe texto: no agrega ni quita párrafos, filas ni columnas.
+// con X, las celdas de tabla que quedaron vacías, «(debe indicar el ID)», el día en «XX días» y el «(SI/NO)» que
+// sobra una vez respondido. Trabaja sobre el Word que ya salió del motor y solo toca texto: no agrega ni quita
+// párrafos, filas ni columnas.
 import { listarParrafos, rellenarCeldaVacia } from '@/app/lib/anexos-docx';
 import { extraerTablasCrudo } from '@/app/lib/anexos-detectar';
 import type { Pendiente } from '@/app/lib/anexos-claude-core';
@@ -9,7 +10,8 @@ import type { Pendiente } from '@/app/lib/anexos-claude-core';
 const RE_MARQUE_CON_X = /marque.{0,40}\b(x|equis)\b/i;
 const RE_RAYA_AL_INICIO = /^[\s\-•]*_{2,}(?!_)\s*\S/;
 const RE_PIDE_ID = /[(<[]\s*(?:debe\s+)?(?:indicar|ingresar|anotar|se[ñn]alar)\s+(?:el\s+)?(?:n[°º]\s*)?id\b[^)>\]]*[)>\]]/i;
-const RE_DIA_SIN_LLENAR = /\bX{2}(?=\s+d[ií]as?\s+del\s+mes)/;
+const RE_DIA_SIN_LLENAR = /\bX{2}\s+d[ií]as?(?=\s+del\s+mes)/; // se va con el «días»: «a 17 del mes de…»
+const RE_SI_NO_RESPONDIDO = /(?<=(?:^|[\s_:])(?:S[IÍií]|NO|No)_*)\s*\(\s*S[IÍií]\s*\/\s*N[Oo]\s*\)/;
 const RE_SIN_LLENAR = /\(\s*debe\s+indicar[^)]*\)|\bX{2,}\b|<[^<>]{3,60}>/i;
 
 /** Cambia un tramo del texto de un párrafo aunque venga partido en varios runs; el formato de cada run se conserva. */
@@ -34,7 +36,7 @@ function reemplazarEnParrafo(xml: string, paraId: string, re: RegExp, valor: str
   return xml.slice(0, pm.index) + nuevo + xml.slice(pm.index! + pm[0].length);
 }
 
-/** Lo que se completa sin preguntar: el ID de la licitación donde el documento lo pide y el día de la fecha. */
+/** Lo que se completa sin preguntar: el ID donde el documento lo pide, el día de la fecha y el «(SI/NO)» sobrante. */
 export function completarMarcadores(xml: string, datos: { codigo: string; dia?: string | null }): { xml: string; completados: number } {
   let completados = 0;
   for (const p of listarParrafos(xml)) {
@@ -44,6 +46,9 @@ export function completarMarcadores(xml: string, datos: { codigo: string; dia?: 
       xml = reemplazarEnParrafo(xml, p.paraId, re, valor);
       if (xml !== antes) completados++;
     }
+  }
+  for (const p of listarParrafos(xml)) {
+    if (RE_SI_NO_RESPONDIDO.test(p.texto)) xml = reemplazarEnParrafo(xml, p.paraId, RE_SI_NO_RESPONDIDO, '');
   }
   return { xml, completados };
 }

@@ -123,7 +123,7 @@ export async function POST(request: NextRequest) {
         success: true,
         separado: true,
         vistaPrevia: piezas.map((p, indice) => ({
-          indice, nombre: p.nombre, titulo: p.titulo, categoria: p.categoria,
+          indice, nombre: p.nombre, titulo: p.titulo, categoria: p.categoria, duda: p.duda ?? null,
           lineas: p.lineas.slice(0, LINEAS_MAX_VISTA_PREVIA), totalLineas: p.lineas.length,
           miniatura: miniaturas[indice]?.imagen ?? null, paginas: miniaturas[indice]?.paginas ?? null,
         })),
@@ -195,6 +195,7 @@ interface Pieza {
   buffer: Buffer;
   contentType: string;
   lineas: string[]; // texto del anexo, un párrafo con texto por línea — para la vista previa
+  duda?: string | null;
 }
 
 async function piezasDeDocx(codigo: string, bufferOriginal: Buffer, nombreOriginal: string): Promise<Pieza[] | NextResponse> {
@@ -245,7 +246,7 @@ async function piezasDeDocx(codigo: string, bufferOriginal: Buffer, nombreOrigin
     const lineas = [...fxml.matchAll(/<w:p\b[\s\S]*?<\/w:p>/g)]
       .map(m => decodificarEntidades([...m[0].matchAll(/<w:t[^>]*>([^<]*)<\/w:t>/g)].map(t => t[1]).join('').trim()))
       .filter(Boolean);
-    piezas.push({ nombre: `${f.nombreArchivo}.docx`, titulo: f.titulo, categoria: f.categoria, buffer: f.buffer, contentType: CONTENT_TYPE_DOCX, lineas });
+    piezas.push({ nombre: `${f.nombreArchivo}.docx`, titulo: f.titulo, categoria: f.categoria, buffer: f.buffer, contentType: CONTENT_TYPE_DOCX, lineas, duda: f.duda });
   }
   return piezas;
 }
@@ -276,12 +277,16 @@ async function piezasDePdfEscaneado(codigo: string, bufferOriginal: Buffer, nomb
   }
 
   const partes = await dividirPdfEnFormatos(bufferOriginal, secciones);
-  return partes.map(parte => ({
-    nombre: parte.nombreArchivo,
-    titulo: parte.seccion.titulo,
-    categoria: clasificarAnexo(parte.seccion.titulo, parte.seccion.texto),
-    buffer: parte.buffer,
-    contentType: CONTENT_TYPE_PDF,
-    lineas: parte.seccion.texto.split('\n').map(l => l.trim()).filter(Boolean),
-  }));
+  return partes.map(parte => {
+    const lineas = parte.seccion.texto.split('\n').map(l => l.trim()).filter(Boolean);
+    return {
+      nombre: parte.nombreArchivo,
+      titulo: parte.seccion.titulo,
+      categoria: clasificarAnexo(parte.seccion.titulo, parte.seccion.texto),
+      buffer: parte.buffer,
+      contentType: CONTENT_TYPE_PDF,
+      lineas,
+      duda: lineas.length <= 2 ? 'Trae muy poco texto: puede ser un corte falso' : null,
+    };
+  });
 }

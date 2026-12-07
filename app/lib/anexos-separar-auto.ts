@@ -70,6 +70,17 @@ export async function separarAnexosAutomatico(codigo: string, alTerminar?: () =>
           const { xml: fxml } = await abrirDocx(f.buffer);
           if (!verificarXmlBienFormado(fxml).valido) throw new Error(`fragmento "${f.titulo}" mal formado`);
         }
+        // Corte con dudas: no se guarda nada solo; se avisa para revisarlo con «Separar anexos» (vista previa).
+        const dudoso = formularios.find(f => f.duda);
+        if (dudoso) {
+          revisados.add(llave);
+          await registrarEvento({
+            tipo: TIPO_EVENTO, licitacionCodigo: codigo, actorNombre: ACTOR_SEPARAR_AUTO,
+            mensaje: `«${d.documento_nombre}» trae varios anexos pegados y NO se cortó solo («${dudoso.nombreArchivo}»: ${dudoso.duda}). Revísalo con «Separar anexos» en Documentos.`.slice(0, 500),
+            metadata: { documento: d.documento_nombre, archivos: [], duda: dudoso.duda },
+          });
+          continue;
+        }
         const subidos: { nombre: string; categoria: string }[] = [];
         for (const f of formularios) {
           const nombre = `${f.nombreArchivo}.docx`;

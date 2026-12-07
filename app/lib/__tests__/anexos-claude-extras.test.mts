@@ -26,7 +26,7 @@ test('pone el ID y el día aunque vengan partidos, sin cambiar la cantidad de p�
   const r = completarMarcadores(XML, { codigo: '1434-38-LE26', dia: '17' });
   assert.equal(r.completados, 2);
   assert.ok(textos(r.xml).includes('para la Licitación ID 1434-38-LE26 declaro:'));
-  assert.ok(textos(r.xml).includes('Fecha: En Providencia a 17 días del mes de diciembre de 2026'));
+  assert.ok(textos(r.xml).includes('Fecha: En Providencia a 17 del mes de diciembre de 2026'));
   assert.equal(textos(r.xml).length, textos(XML).length);
   assert.deepEqual(sinLlenar(r.xml), []);
   assert.equal(sinLlenar(XML).length, 2);
@@ -45,4 +45,11 @@ test('marca solo lo elegido y llena la celda', () => {
   assert.ok(textos(r.xml).includes('_X_ Se cuenta con convenio de reciclaje.'));
   assert.ok(textos(r.xml).includes('___ Sello de excelencia.'));
   assert.ok(textos(r.xml).includes('Programa.pdf'));
+});
+
+test('quita «(SI/NO)» solo cuando ya está respondido', () => {
+  const xml = `<w:document><w:body>${p('Mi representada SÍ', '(SI/NO) posee un programa')}${p('La empresa NO (Si/No) tiene')}${p('Mi representada _____ (SI/NO) posee')}</w:body></w:document>`;
+  assert.deepEqual(textos(completarMarcadores(xml, { codigo: '1-1-LE26' }).xml), [
+    'Mi representada SÍ posee un programa', 'La empresa NO tiene', 'Mi representada _____ (SI/NO) posee',
+  ]);
 });

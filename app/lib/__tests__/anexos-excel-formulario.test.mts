@@ -69,3 +69,16 @@ test('la oferta va completa y con las cantidades del costeo', () => {
   assert.match(problemaDePrecios(f, matches.slice(0, 1), costeo)!, /no tiene precio/);
   assert.match(problemaDePrecios(f, matches, [costeo[0], { ...costeo[1], cantidad: 5 }])!, /pide 2 y el costeo tiene 5/);
 });
+
+test('la casilla crece para que se lea el correo completo', () => {
+  const wb = libro();
+  const ws = wb.worksheets[0];
+  [13.4, 20, 22.4].forEach((ancho, i) => { ws.getColumn(4 + i).width = ancho; });
+  ws.getRow(12).height = ws.getRow(14).height = 18.75;
+  ws.getCell('D12').font = ws.getCell('D14').font = { size: 14 };
+  const f = analizarFormularioExcel(wb, { ...EMPRESA, telefono1: '+569 7549 1833', email1: 'ventas1@sociedadcomercialmp.cl' })!;
+  rellenarFormularioExcel(wb, f, matches, [], null, null);
+  assert.ok(ws.getRow(14).height! >= 36);
+  assert.equal(ws.getCell('D14').alignment.wrapText, true);
+  assert.equal(ws.getRow(12).height, 18.75); // lo que ya cabe no se toca
+});

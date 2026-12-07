@@ -19,6 +19,7 @@ export interface PiezaVistaPrevia {
   totalLineas: number;
   miniatura?: string | null; // primera página como se ve en Word (PNG); null si no se pudo convertir
   paginas?: number | null;
+  duda?: string | null; // motivo para revisar el corte (anexos-dividir.ts)
 }
 
 export interface AjusteSeparacion { indice: number; categoria: string; omitir: boolean }
@@ -29,9 +30,6 @@ const CAJAS: { valor: string; etiqueta: string }[] = [
   { valor: 'economico', etiqueta: 'Anexos Económicos' },
   { valor: 'sin_clasificar', etiqueta: 'Anexos Oferente (sin clasificar)' },
 ];
-
-// Un anexo de 1-2 líneas casi siempre es un corte falso (el título repetido de 2827-102-LE26).
-const LINEAS_SOSPECHOSAS = 2;
 
 export function VistaPreviaSeparacion({ documento, piezas, onCancelar, onConfirmar }: {
   documento: string;
@@ -83,7 +81,6 @@ export function VistaPreviaSeparacion({ documento, piezas, onCancelar, onConfirm
           {piezas.map(p => {
             const ajuste = ajustes.find(a => a.indice === p.indice)!;
             const abierto = abiertos.has(p.indice);
-            const sospechoso = p.totalLineas <= LINEAS_SOSPECHOSAS;
             return (
               <li key={p.indice} className={`border-t border-linea py-4 first:border-t-0 dark:border-slate-800 ${ajuste.omitir ? 'opacity-50' : ''}`}>
                 <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
@@ -109,12 +106,10 @@ export function VistaPreviaSeparacion({ documento, piezas, onCancelar, onConfirm
                       {p.nombre} · <span className="tabular-nums">{p.totalLineas}</span> {p.totalLineas === 1 ? 'línea' : 'líneas'}
                       {p.paginas ? <> · <span className="tabular-nums">{p.paginas}</span> {p.paginas === 1 ? 'página' : 'páginas'}</> : null}
                     </p>
-                    {(sospechoso || ajuste.categoria === 'sin_clasificar') && (
+                    {(p.duda || ajuste.categoria === 'sin_clasificar') && (
                       <p className="mt-1 text-xs text-alerta">
                         <Estado color="var(--color-alerta)">
-                          {sospechoso
-                            ? `Solo trae ${p.totalLineas} ${p.totalLineas === 1 ? 'línea' : 'líneas'}: puede ser un corte falso`
-                            : 'No se pudo clasificar: elige la caja'}
+                          {p.duda ?? 'No se pudo clasificar: elige la caja'}
                         </Estado>
                       </p>
                     )}

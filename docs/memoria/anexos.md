@@ -4,25 +4,36 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
-## 2026-12-07 — Respuestas habituales por empresa, una sola vez (pedido del dueño; sin revisar ni pegar en claude.ai)
+## 2026-12-07 — Correcciones del dueño a los borradores de Claude (sin commit, sin desplegar)
+- **Reglas:** el día se escribe «a 17 del mes de…» (el marcador «XX días» se va entero); respondido el SÍ/NO, el «(SI/NO)» se borra; lo escrito en un Excel tiene que leerse entero.
+- El correo y las descripciones sí estaban en el Excel, pero la fila era de una línea: ahora crece, y un texto largo baja a letra 10.
+- Solo flujo Claude. Probado con tests y los borradores A, B y E reales; **sin abrir el Excel en pantalla**.
+- **Pendiente:** regenerar A, B y E firmados después de desplegar.
+
+## 2026-12-07 — Prueba real en claude.ai con 1434-38-LE26 (borradores A, B y E sin firma)
+- Funcionó: dijo qué anexos van, usó las respuestas por empresa, preguntó el plazo; ID, SÍ, precios y totales quedaron escritos. Sin ver el Excel abierto.
+- **Confirmado por el dueño:** la representante legal de Comercial MP es Carolina Gonzalez M. (la ficha está bien; los anexos de septiembre iban con Lidia Valenzuela). Pendiente: regenerar firmados.
+- Visto: como no se respondió lo de la firma, generó sin firma en vez de volver a preguntar.
+
+## 2026-12-07 — Respuestas habituales por empresa, una sola vez (pedido del dueño; pegado en el proyecto de claude.ai; sin probar en un chat)
 - **Decidido:** Claude NO consulta anexos anteriores al llenar (gasta tokens). Lo estable de cada empresa va en `docs/claude-respuestas-empresas.md`, que se pega en las instrucciones del proyecto de claude.ai.
 - Salió de 8 anexos presentados (integridad y sustentabilidad); declaraciones juradas no revisadas.
 - **Multiempresa:** el archivo es solo de Grupo ICA; otro cliente arma la suya en su proyecto.
 
-## 2026-12-07 — Claude pregunta antes, va uno a uno y llena lo que el motor no veía (pedido del dueño; sin commit, sin desplegar)
+## 2026-12-07 — Claude pregunta antes, va uno a uno y llena lo que el motor no veía (pedido del dueño; desplegado)
 - **Reglas del dueño:** antes de guardar muestra lo que va a escribir y espera el visto bueno; detecta qué anexos corresponden y va uno a uno; el documento del organismo no se modifica, solo se llena; las respuestas sobre la empresa se aprenden en la memoria del proyecto de claude.ai. Reemplaza «haz todos sin detenerte y pregunta al final».
 - **Casillas nuevas (solo flujo Claude, `anexos-claude-extras.ts`):** rayas «___» tras «Marque con una X», celdas de tabla vacías, «(debe indicar el ID)» y «XX días»; avisa lo que siga sin llenar. La generación de la pantalla no cambió.
 - **Probado:** tests y los Word E y G de 1434-38-LE26 (mismos párrafos antes y después). Falta desplegar y **actualizar las instrucciones del proyecto en claude.ai** con `docs/claude-proyecto-instrucciones.md` (con OK del dueño).
 - **Dato del dueño:** Comercial MP **sí** tiene programa de integridad. Sin documento de respaldo cargado en LICITANK; criterios sustentables sin respuesta aún.
 
-## 2026-12-07 — Claude llena el formulario de oferta en Excel (pedido del dueño; sin commit, sin desplegar)
+## 2026-12-07 — Claude llena el formulario de oferta en Excel (pedido del dueño; desplegado)
 Caso: A y B de 1434-38-LE26. La tabla parte en la fila 32 (se miraba hasta la 30) y «ITEM» se tomaba por la columna del producto.
 - **Hecho:** `listar_anexos` / `ver_anexo` / `guardar_borrador` aceptan `.xlsx` (`anexos-excel-formulario.ts`). El motor pone razón social, RUT, teléfono/correo, precios del costeo y totales, y la firma sobre «FIRMA…» (timbre solo si el rótulo lo pide). Claude propone el plazo (persona o Auditor) y la «descripción del oferente».
 - **Regla:** no se guarda si algún ítem queda sin precio o su cantidad no calza con el costeo. No se compara contra el total del costeo (se oferta por listado).
 - **Probado:** tests con un libro armado con la forma real. Sin probar con los archivos reales ni abrir el resultado en Excel (logo, formato, posición de la firma).
 - **Pendiente:** la pantalla de Pre-postulación sigue sin generar Excel; en el Word E, «ID (debe indicar Id de la licitación)» queda sin llenar.
 
-## 2026-12-07 — Firma y timbre se estampan sin fondo blanco (pedido del dueño; sin commit, sin desplegar)
+## 2026-12-07 — Firma y timbre se estampan sin fondo blanco (pedido del dueño; desplegado)
 - **Regla:** `descargarFirma` pasa la imagen por `quitarFondoBlanco` (`imagen-sin-fondo.ts`): si el borde es blanco, el blanco queda transparente (también dentro del timbre). No toca imágenes ya transparentes ni con fondo de color o gris. Vale para el Word y para «firmar PDF», de cualquier empresa; el archivo guardado no cambia.
 - **Probado:** tests y `tsc`; la misma regla sobre la firma y timbre reales de Comercial MP en el navegador. Sin generar un anexo con el cambio.
 - **Fuera:** la vista previa en pantalla, la ficha técnica y los documentos de Compras siguen usando la imagen original.
@@ -548,3 +559,14 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
 - DeepSeek: 1,2 s y ~US$0,0005 por documento, 0 errores. GLM flashx: 3,4 s, ~US$0,0003, 2 errores.
 - Descartado: exigir que IA y reglas coincidan (frenaría 27 de 73) y bloquear piezas de ≤3 líneas (hay anexos reales así).
 - Pendiente (decide el dueño): que la IA marque los cortes, el código suba el corte sobre el membrete repetido, y las reglas queden de respaldo.
+
+## 2026-12-07 — Separar: reglas corregidas sin IA (dueño: «la idea no era gastar IA en esto»)
+
+- Decisión del dueño: la separación NO usa IA. La prueba anterior se usó solo como lista de fallas.
+- Se reconocen «ANEXO Nro.», «ANEXO ADMINISTRATIVO N°», «ANEXO 1b», títulos numerados largos en mayúsculas y «ANEXO OFERTA ECONÓMICA».
+  «NOTA:», «REPRESENTANTE LEGAL», «RUT…», lugar y fecha ya no abren anexo. El membrete repetido va con su anexo (`unirEncabezadosYMembretes`).
+- Corte con dudas (pieza de ≤2 líneas o con dos títulos numerados): el automático no guarda y deja aviso en el historial; la vista previa lo marca.
+- Medido: de 73 documentos, mal cortados 27 → 7. Banco de 400: cambian 31.
+- Quedan sin resolver: anexos sin la palabra «ANEXO» («2.- Declaración Jurada…», formatos de descargos/reposición), «ANEXO 6» dentro de una tabla
+  (salta el aviso) y un primer anexo sin título (queda unido al segundo).
+- Pendiente: desplegar. No se probó la pantalla en el navegador ni el relleno de los anexos nuevos.

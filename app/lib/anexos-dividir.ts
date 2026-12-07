@@ -114,7 +114,7 @@ function esEncabezadoFormulario(linea: string): boolean {
 // Línea completa (^…$), así que «Anexo 1 debe presentarse…» nunca calza. Solo en párrafos sueltos,
 // NO en celdas de tabla: una tabla de «documentos requeridos» trae «Anexo 1», «Anexo 2»… uno por
 // celda, sin repetirse, y el filtro de repetidos de candidatosTabla no los atajaría.
-const RE_ENCABEZADO_SIN_N_NUMERO = /^(FORMULARIO|ANEXO|FORMATO)\s+(?:\p{L}{3,15}\s+)?(\d+)\s*:?\.?$/iu;
+const RE_ENCABEZADO_SIN_N_NUMERO = /^(FORMULARIO|ANEXO|FORMATO)\s+(?:\p{L}{3,15}\s+)?(\d+[a-z]?)\s*:?\.?$/iu; // «ANEXO 1b» (587-56-LE26)
 
 // UNDÉCIMA forma (12-nov-2026, caso real 2981-334-LE26, ANEXOS_EDITABLES.doc — «no me separa los
 // anexos»): el organismo rotula con UNA LETRA sola, sin «N°» ni número («ANEXO A», «ANEXO B»…, con
@@ -125,6 +125,24 @@ const RE_ENCABEZADO_SIN_N_NUMERO = /^(FORMULARIO|ANEXO|FORMATO)\s+(?:\p{L}{3,15}
 // porque el índice de «documentos requeridos» trae «ANEXO A», «ANEXO B» uno por celda.
 const RE_ENCABEZADO_LETRA_O_SOLO = /^(?:FORMULARIO|ANEXO|FORMATO)(?:\s+[A-Z])?\s*:?\.?$/u;
 const RE_ENCABEZADO_SIN_N = { test: (l: string) => RE_ENCABEZADO_SIN_N_NUMERO.test(l) || RE_ENCABEZADO_LETRA_O_SOLO.test(l) };
+
+// Formas medidas el 7-dic-2026 sobre 73 documentos reales, donde quedaban anexos pegados sin separar:
+// título numerado largo («ANEXO N° 4: PACTO DE INTEGRIDAD … (CRITERIO EVALUABLE 5%)», o «FORMULARIO 2. CRITERIOS DE
+// EVALUACIÓN» sin «N°»), válido solo si lo que sigue al número va TODO en mayúsculas; y «ANEXO OFERTA ECONÓMICA» sin número.
+const RE_NUMERO_CON_TITULO = /^(?:FORMULARIO|ANEXO|FORMATO)\s*(?:N[.\s]*[°ºO]?[.\s]*)?\d+(?:\s*-\s*[A-Z])?\s*[:.]\s+(?=\p{L})/iu;
+const LARGO_MAX_TITULO_NUMERADO = 160;
+const RE_ANEXO_DE_OFERTA = /^ANEXO\s+(?:DE\s+)?(?:OFERTA|PROPUESTA)\s+(?:ECON[ÓO]MICA|T[ÉE]CNICA|ADMINISTRATIVA)$/u;
+function esTituloNumeradoOdeOferta(linea: string): boolean {
+  if (RE_ANEXO_DE_OFERTA.test(linea)) return true;
+  const m = linea.length <= LARGO_MAX_TITULO_NUMERADO ? RE_NUMERO_CON_TITULO.exec(linea) : null;
+  return !!m && RE_TODO_MAYUSCULAS.test(linea.slice(m[0].length));
+}
+// «ANEXO Nro. 1B» (1110404-304-LE26) y «ANEXO ADMINISTRATIVO N°2» (1057891-31-LE26) se leen como «ANEXO N°…».
+function canonizarRotulo(linea: string): string {
+  return linea.replace(/\s{4,}/g, ' ').trim() // rótulo y título separados por una tira de espacios (1057491-216-LE26)
+    .replace(/^(FORMULARIO|ANEXO|FORMATO)\s+(?:ADMINISTRATIVO|T[ÉE]CNICO|ECON[ÓO]MICO)\s+(?=N[.\s°º])/i, '$1 ')
+    .replace(/^(FORMULARIO|ANEXO|FORMATO)\s+Nro\b\.?\s*/i, '$1 N°');
+}
 
 // Solo la forma "FORMULARIO/ANEXO N°X" al INICIO (sin la alternativa "(ANEXO X)" al final) — se usa
 // como fallback cuando la línea completa es demasiado larga para el chequeo normal de arriba. Ver
@@ -359,6 +377,11 @@ const RE_CIERRE_SECCION_ANTERIOR = /^(?:firma|fecha)\b/i;
 // ni rayas, así que esa línea jamás es el título del anexo que sigue — antes se cortaba ahí y salían archivos
 // «QUILICURA_DE_DEL_2026» con una sola línea.
 const RE_LINEA_CON_RELLENO = /[….·]{3,}|\.{4,}|_{3,}/;
+// Líneas que cierran o rellenan un anexo y los respaldos sin palabra clave tomaban por título (7-dic-2026):
+// «NOTA:», «NOTARÍA:», «REPRESENTANTE LEGAL», «RUT EMPRESA», «A.- NOMBRE…», «OFERTA ECONOMICA ($)» (columna).
+const RE_NUNCA_TITULO = /:$|\(\$\)|^(?:nota\b|notar[ií]a\b|r\.?u\.?t\b|representante\b|apoderado\b|persona\b|legal\b|[a-z0-9]{1,2}\s*[.)]-)/i;
+// «LA UNIÓN,DE 2026», «CERRILLOS, ……… 20__»: lugar y fecha.
+const RE_LUGAR_Y_FECHA = /,.*(?:\bde(?:l)?\s*|[…._]\s*)20(?:\d{2}|_*)\s*\.?_*$/i;
 // Dos ventanas DISTINTAS a propósito, no una sola: VENTANA_CLUSTER (chica) solo pregunta "¿esta
 // repetición es la MISMA que ya cubrió un encabezado normal?" ("ANEXO Nº6" + "OFERTA ECONÓMICA" +
 // la repetición quedan a 1-2 líneas entre sí) — VENTANA_TITULO (más ancha) es cuánto hay que
@@ -432,6 +455,9 @@ function detectarEncabezadosPorRepeticion(
       }
       if (RE_EMPIEZA_CON_COMILLA.test(cand.texto)) break; // otro nombre repetido: sección distinta
       if (!RE_TODO_MAYUSCULAS.test(cand.texto)) break;
+      if (RE_LUGAR_Y_FECHA.test(cand.texto) || RE_LINEA_CON_RELLENO.test(cand.texto)) break; // fecha del anexo anterior
+      if (/\(\$\)/.test(cand.texto)) { posicionesTitulo.length = 0; break; } // columnas de la tabla de precios, no un título
+      if (RE_NUNCA_TITULO.test(cand.texto)) continue;
       // Una línea en mayúsculas demasiado larga para ser título se cruza (puede ser la segunda
       // línea de un título largo, caso 2905-52-LE26: «FORMULARIO N°3» + «DECLARACIÓN DE NO
       // ENCONTRARSE INHABILITADO PARA SUSCRIBIR CONTRATOS…»), pero nunca queda como el título.
@@ -503,6 +529,9 @@ function detectarEncabezadosTrasCierreDeSeccion(
     if (!esperandoTitulo) continue;
     if (RE_LINEA_CON_RELLENO.test(texto)) continue; // lugar/fecha por completar: sigue siendo el cierre; el título viene después
     if (/^\(.*\)\.?$/.test(texto)) continue; // aclaración de la firma («(NOMBRE FIRMA Y TIMBRE)», 2427-115-LE26): también es cierre
+    // Un campo para llenar bajo «FECHA:» («NOMBRE COMPLETO DEL PROPONENTE:») es cabecera de formulario, no un cierre.
+    if (/:$/.test(texto) && !/^(?:nota|notar)/i.test(texto)) { esperandoTitulo = false; continue; }
+    if ((RE_NUNCA_TITULO.test(texto) && RE_TODO_MAYUSCULAS.test(texto)) || RE_LUGAR_Y_FECHA.test(texto)) continue; // sigue siendo el cierre
     esperandoTitulo = false;
     if (texto.includes('\n')) continue; // el título real va solo en su párrafo
     if (RE_ROTULO_NOMBRE.test(texto) || RE_EMPIEZA_CON_COMILLA.test(texto)) continue;
@@ -628,11 +657,83 @@ function ajustarPorBannersDeSeccion(bloques: BloqueCrudo[], encabezados: { indic
   }
 }
 
+// Títulos SIN número que solo valen donde un anexo puede empezar: tras un salto de página, una firma o el rótulo «ANEXOS».
+// (7-dic-2026: «ANEXO IDENTIFICACIÓN DEL PROVEEDOR», «FORMATO RECURSO DE REPOSICIÓN», «2.-Declaración Jurada de Pacto…»
+// y «ANEXO 6» dentro de una tabla, bajo la firma del anterior.) Fuera de esos lugares la misma línea puede ser prosa.
+const RE_TITULO_SIN_NUMERO = /^(?:ANEXO|FORMULARIO|FORMATO)\s+(?!TIPO\b)\p{Lu}[\p{Lu}\p{N}\s,()/.-]{3,90}$/u;
+const RE_ITEM_QUE_ES_ANEXO = /^\d{1,2}\s*\.\s*-\s*(?:declaraci[oó]n|identificaci[oó]n|formulario|formato|oferta|propuesta)\b/i;
+const RE_FIRMA = /\bfirma\b|^ciudad, fecha/i;
+const LINEAS_TRAS_FIRMA = 8; // nombre, RUT, notas: el pie de firma antes de que empiece lo siguiente
+function detectarAperturas(bloques: BloqueCrudo[], yaDetectados: { indice: number }[]): { indice: number; titulo: string }[] {
+  const cubiertos = new Set(yaDetectados.map(h => h.indice));
+  const out: { indice: number; titulo: string }[] = [];
+  let abierto = 4; // cuántas líneas con texto más pueden ser el título de un anexo nuevo (el documento recién empieza)
+  let alInicio = 4; // y solo ahí vale «Anexo Condiciones Específicas», en minúsculas, como primer anexo
+  for (const b of bloques) {
+    if (b.enCuadroFlotante) continue;
+    if (/<w:br\b[^>]*w:type="page"|<w:pageBreakBefore\/>/.test(b.xmlCompleto)) abierto = Math.max(abierto, 2);
+    const lineas = b.tipo === 'tabla'
+      ? parrafosDeTabla(b.xmlCompleto).map(p => ({ indice: b.ordinalInicio + p.offset, texto: p.texto }))
+      : b.textoPlano.split('\n').map(t => ({ indice: b.ordinalInicio, texto: t.trim() }));
+    for (const { indice, texto } of lineas) {
+      if (!texto) continue;
+      const esPortada = alInicio-- > 0 && b.tipo === 'parrafo' && /^Anexo\s+\p{Lu}[\p{L}\s]{3,60}$/u.test(texto);
+      if (/^ANEXOS\.?$/.test(texto)) { abierto = Math.max(abierto, 2); continue; }
+      if (abierto > 0) {
+        abierto--;
+        const es = b.tipo === 'tabla'
+          ? RE_ENCABEZADO_SIN_N_NUMERO.test(texto)
+          : (RE_TITULO_SIN_NUMERO.test(texto) && !RE_NUNCA_TITULO.test(texto))
+            || (!yaDetectados.length && texto.length <= 200 && RE_ITEM_QUE_ES_ANEXO.test(texto)) || esPortada;
+        if (es && !cubiertos.has(indice)) { out.push({ indice, titulo: texto.slice(0, 120) }); cubiertos.add(indice); abierto = 0; }
+        else if (cubiertos.has(indice)) abierto = 0;
+      }
+      if (RE_FIRMA.test(texto)) abierto = LINEAS_TRAS_FIRMA;
+    }
+  }
+  return out;
+}
+
+// Un título numerado y un respaldo (séptima/octava) a 3 líneas o menos, sin firma ni fecha entre medio, son el MISMO
+// encabezado: «ANEXO N°1» / «“IDENTIFICACIÓN…”» / «LICITACIÓN PÚBLICA ID…» salía cortado en dos, y «PROPUESTA PUBLICA» /
+// «“nombre”» / «ANEXO Nº2» dejaba un archivo con solo el membrete. Queda el corte de más arriba y el título numerado.
+// Después, el membrete repetido que antecede a un título numerado se va con ese anexo, no con el anterior.
+const RE_MEMBRETE = /^(?:["“”«]|licitaci[oó]n\b|propuesta\b)/i;
+function unirEncabezadosYMembretes(bloques: BloqueCrudo[], encabezados: { indice: number; titulo: string; debil?: boolean }[]): void {
+  const lineas = bloques.flatMap(b => b.tipo === 'tabla'
+    ? parrafosDeTabla(b.xmlCompleto).map(p => ({ indice: b.ordinalInicio + p.offset, texto: p.texto, tabla: true }))
+    : b.textoPlano.split('\n').map(t => ({ indice: b.ordinalInicio, texto: t.trim(), tabla: false }))).filter(l => l.texto);
+  encabezados.sort((a, b) => a.indice - b.indice);
+  for (let i = encabezados.length - 1; i > 0; i--) {
+    const [a, c] = [encabezados[i - 1], encabezados[i]];
+    if (!a.debil === !c.debil) continue;
+    const entre = lineas.filter(l => l.indice > a.indice && l.indice < c.indice);
+    // Solo líneas de encabezado entre medio (membrete, nombre entre comillas, mayúsculas): prosa = dos secciones.
+    if (entre.length > 3 || !entre.every(l => RE_MEMBRETE.test(l.texto) || RE_TODO_MAYUSCULAS.test(l.texto)) || entre.some(l => /^(?:firma|fecha)\b/i.test(l.texto) || RE_LINEA_CON_RELLENO.test(l.texto))) continue;
+    encabezados.splice(i - 1, 2, { indice: a.indice, titulo: a.debil ? c.titulo : a.titulo });
+  }
+  const veces = new Map<string, number>();
+  for (const l of lineas) veces.set(l.texto.toUpperCase(), (veces.get(l.texto.toUpperCase()) ?? 0) + 1);
+  // El rótulo suelto «ANEXOS» o «(FORMATO TIPO)» sobre un título va con lo que abre, no al final del anterior.
+  for (const h of encabezados) {
+    const previa = lineas[lineas.findIndex(l => l.indice >= h.indice) - 1];
+    if (previa && /^(?:ANEXOS\.?|\((?:FORMATO|FORMULARIO|ANEXO)[^)]*\))$/.test(previa.texto)) h.indice = previa.indice;
+  }
+  for (const h of encabezados) {
+    if (h.debil) continue;
+    for (let j = lineas.findIndex(l => l.indice >= h.indice) - 1; j >= 0; j--) {
+      const l = lineas[j];
+      if (l.tabla || !RE_MEMBRETE.test(l.texto) || (veces.get(l.texto.toUpperCase()) ?? 0) < 3) break;
+      h.indice = l.indice;
+    }
+  }
+}
+
 export function detectarFormularios(xml: string): FormularioDetectado[] {
   const bloques = listarBloquesCrudos(xml);
   const repetidasEntreComillas = clavesEntreComillasRepetidas(bloques);
   const repetidasSueltas = lineasSueltasRepetidas(bloques);
-  const encabezados: { indice: number; titulo: string }[] = [];
+  const encabezados: { indice: number; titulo: string; debil?: boolean }[] = [];
   // BUG REAL (14-ago-2026, caso 5827-3-LE26): al quitar el tope de tamaño de tabla (ver más
   // abajo), una tabla de DATOS real puede traer una columna que repite literalmente "ANEXO N.° 9"
   // en varias filas (qué línea/anexo cubre cada ítem) — cada aparición, sola en su celda, calza
@@ -700,8 +801,8 @@ export function detectarFormularios(xml: string): FormularioDetectado[] {
     // anexo anterior (ver el comentario de "\n" en listarBloquesCrudos) queda en una línea
     // interna — se prueba cada línea, no solo el texto completo, para no perder ese caso.
     for (const linea of b.textoPlano.split('\n')) {
-      const l = linea.trim();
-      if (l.length <= LARGO_MAX_ENCABEZADO && (esEncabezadoFormulario(l) || RE_ENCABEZADO_SIN_N.test(l))) {
+      const l = canonizarRotulo(linea);
+      if ((l.length <= LARGO_MAX_ENCABEZADO && (esEncabezadoFormulario(l) || RE_ENCABEZADO_SIN_N.test(l))) || esTituloNumeradoOdeOferta(l)) {
         const pelado = RE_ENCABEZADO_PELADO.test(l) || RE_ENCABEZADO_SIN_N.test(l);
         const subtitulo = pelado ? buscarSubtituloTrasEncabezadoPelado(bloques, bi, repetidasEntreComillas, repetidasSueltas) : '';
         encabezados.push({ indice: b.ordinalInicio, titulo: subtitulo ? `${l} ${subtitulo}` : l });
@@ -731,11 +832,13 @@ export function detectarFormularios(xml: string): FormularioDetectado[] {
   }
   // Séptima forma (ver detectarEncabezadosPorRepeticion): solo agrega lo que las formas anteriores
   // no cubrieron — nunca parte un anexo que ya tenía su encabezado "FORMULARIO/ANEXO/FORMATO".
-  encabezados.push(...detectarEncabezadosPorRepeticion(bloques, repetidasEntreComillas, encabezados));
+  encabezados.push(...detectarEncabezadosPorRepeticion(bloques, repetidasEntreComillas, encabezados).map(h => ({ ...h, debil: true })));
   // Octava forma (ver detectarEncabezadosTrasCierreDeSeccion): va ÚLTIMA a propósito — es la señal
   // más débil de todas, así que solo recoge lo que ninguna de las siete anteriores alcanzó a cubrir.
-  encabezados.push(...detectarEncabezadosTrasCierreDeSeccion(bloques, encabezados));
+  encabezados.push(...detectarEncabezadosTrasCierreDeSeccion(bloques, encabezados).map(h => ({ ...h, debil: true })));
+  encabezados.push(...detectarAperturas(bloques, encabezados).map(h => ({ ...h, debil: true })));
   ajustarPorBannersDeSeccion(bloques, encabezados);
+  unirEncabezadosYMembretes(bloques, encabezados);
   encabezados.sort((a, b) => a.indice - b.indice);
   // El mismo título escrito dos veces seguidas, sin nada entre medio («ANEXO N.º 4» dos veces,
   // 2827-102-LE26): es un anexo, no dos. Se cortaba en ambos y el primero salía como un archivo con
@@ -995,8 +1098,8 @@ function tipoEIdentificador(titulo: string): { palabra: string; id: string; coin
   if (m) return { palabra: m[1], id: 'Tipo', coincidencia: m[0] };
   // Décima forma ("ANEXO TÉCNICO 3" + subtítulo pegado por detectarFormularios): sin el `$` de
   // RE_ENCABEZADO_SIN_N, porque acá el título ya trae el subtítulo detrás.
-  m = t.match(/^(FORMULARIO|ANEXO|FORMATO)\s+(?:\p{L}{3,15}\s+)?(\d+)\b\s*:?/iu);
-  if (m) return { palabra: m[1], id: m[2], coincidencia: m[0] };
+  m = t.match(/^(FORMULARIO|ANEXO|FORMATO)\s+(?:\p{L}{3,15}\s+)?(\d+[a-z]?)\b\s*:?/iu);
+  if (m) return { palabra: m[1], id: m[2].replace(/^(\d+)([a-z])$/i, '$1-$2').toUpperCase(), coincidencia: m[0] };
   return null;
 }
 
@@ -1096,6 +1199,19 @@ export interface FormularioDividido {
   buffer: Buffer;
   categoria: CategoriaAnexo;
   nombreArchivo: string; // sin extensión — ver nombreArchivoDesdeTitulo
+  duda: string | null;   // motivo para que una persona revise este corte (ver dudaDelCorte)
+}
+
+// Señales de un corte malo (medidas el 7-dic-2026: saltan en 2 de 54 documentos que se separan). Con una de estas el
+// corte automático no guarda nada y la vista previa lo avisa.
+const RE_ROTULO_NUMERADO = /^(?:ANEXO|FORMULARIO|FORMATO)\s*(?:N[°º.\s]*)?(\d+\s*-?\s*[A-Z]?)\b/i;
+function dudaDelCorte(xmlFragmento: string): string | null {
+  const lineas = [...xmlFragmento.matchAll(/<w:p\b[^>]*[^/]>[\s\S]*?<\/w:p>/g)]
+    .map(m => [...m[0].matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map(t => t[1]).join('').trim()).filter(Boolean);
+  if (lineas.length <= 2) return `Solo trae ${lineas.length} ${lineas.length === 1 ? 'línea' : 'líneas'}: puede ser un corte falso`;
+  const numeros = new Set(lineas.filter(l => l.length <= 120 && l === l.toUpperCase())
+    .map(l => RE_ROTULO_NUMERADO.exec(l)?.[1].replace(/[\s-]/g, '')).filter(Boolean));
+  return numeros.size > 1 ? `Trae los títulos ${[...numeros].join(' y ')}: puede haber quedado un anexo sin separar` : null;
 }
 
 // El salto de página que en el original separa un anexo del siguiente cae DENTRO de alguno de los
@@ -1200,6 +1316,7 @@ export async function dividirPorFormularios(bufferBase: Buffer, xmlEntrada: stri
       buffer,
       categoria,
       nombreArchivo: nombres[i],
+      duda: dudaDelCorte(xmlFragmento),
     });
   }
   return resultados;
