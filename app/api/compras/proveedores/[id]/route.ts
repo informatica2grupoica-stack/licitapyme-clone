@@ -3,7 +3,8 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
-import { actualizarProveedor, listarProveedores, problemaAlGuardarProveedor } from '@/app/lib/compras-proveedores';
+import { actualizarProveedor, corregirRutEnCotizaciones, listarProveedores, obtenerProveedor, problemaAlGuardarProveedor } from '@/app/lib/compras-proveedores';
+import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,7 +36,10 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const idNum = parseInt(id);
     const problema = await problemaAlGuardarProveedor(body, idNum);
     if (problema) return NextResponse.json({ error: problema }, { status: 400 });
+    const antes = body.rut !== undefined ? (await obtenerProveedor(idNum))?.rut : undefined;
     await actualizarProveedor(idNum, body);
+    // La orden de compra toma el RUT de la cotización: al corregirlo en la ficha se corrige también ahí.
+    if (body.rut !== undefined && rutPlanoProveedor(body.rut) !== rutPlanoProveedor(antes)) await corregirRutEnCotizaciones(idNum, body.rut);
     const proveedores = await listarProveedores();
     return NextResponse.json({ success: true, proveedores });
   } catch (error: any) {

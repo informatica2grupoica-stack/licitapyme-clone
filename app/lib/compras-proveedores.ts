@@ -113,7 +113,7 @@ export async function problemaAlGuardarProveedor(datos: Record<string, unknown>,
   }
   const problema = problemaDeProveedor(datos, { rutSinCambio });
   if (problema) return problema;
-  if (rutNuevo && !rutSinCambio) {
+  if (rutNuevo && !rutSinCambio && !esRutGenericoExtranjero(rutNuevo)) {
     const [dup] = await pool.query(
       `SELECT id, nombre_empresa FROM compras_proveedor
         WHERE UPPER(REPLACE(REPLACE(REPLACE(rut, '.', ''), '-', ''), ' ', '')) = ? AND id <> ? LIMIT 1`, [rutNuevo, idActual ?? 0]) as any;
@@ -158,6 +158,10 @@ export async function crearProveedor(datos: DatosProveedor, actorId: number, act
     metadata: { proveedor_id: id },
   });
   return id;
+}
+
+export async function corregirRutEnCotizaciones(proveedorId: number, rut: string | null): Promise<void> {
+  await pool.query(`UPDATE compras_cotizacion SET proveedor_rut = ? WHERE proveedor_id = ?`, [rut?.trim() || null, proveedorId]);
 }
 
 const CAMPOS_ACTUALIZABLES: Record<string, string> = {
@@ -377,7 +381,7 @@ export async function obtenerOCrearProveedor(nombreEmpresa: string, rut: string 
 /** Deja en el catálogo de Licitank un proveedor recién creado en Obuma, ya con los datos bancarios que la persona escribió.
  *  La API de Obuma no guarda banco ni cuenta (probado 09-oct-2026), así que se conservan aquí y la ficha avisa «falta cargar en Obuma». */
 export async function registrarProveedorCreadoEnObuma(
-  d: { rut: string; razonSocial: string; bancoCuenta?: string | null; nroCuenta?: string | null; tipoCuenta?: string | null },
+  d: { rut: string; razonSocial: string; obumaProveedorId?: string | null; bancoCuenta?: string | null; nroCuenta?: string | null; tipoCuenta?: string | null },
   actorId: number, actorNombre: string | null,
 ): Promise<number | null> {
   const id = await obtenerOCrearProveedor(d.razonSocial, d.rut, actorId, actorNombre);
@@ -385,8 +389,9 @@ export async function registrarProveedorCreadoEnObuma(
   if (id) {
     const [[fila]] = await pool.query(`SELECT obuma_proveedor_id FROM compras_proveedor WHERE id = ?`, [id]) as any;
     if (fila && !fila.obuma_proveedor_id) {
-      const remoto = await proveedorPorRut(d.rut.trim()).catch(() => null);
-      if (remoto?.proveedor_id) await actualizarProveedor(id, { obumaProveedorId: String(remoto.proveedor_id) });
+      // El id que devolvió Obuma al crearlo. Buscar por el RUT genérico enlazaría al primer extranjero, que es otro.
+      const obumaId = d.obumaProveedorId || (esRutGenericoExtranjero(d.rut) ? null : (await proveedorPorRut(d.rut.trim()).catch(() => null))?.proveedor_id);
+      if (obumaId) await actualizarProveedor(id, { obumaProveedorId: String(obumaId) });
     }
   }
   if (id && (d.bancoCuenta || d.nroCuenta || d.tipoCuenta)) {

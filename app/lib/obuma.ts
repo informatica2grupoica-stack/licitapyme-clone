@@ -141,7 +141,7 @@ export async function proveedoresObumaCompleto(): Promise<ObumaProveedor[]> {
     const totalPaginas = Number(r['data-total-pages']) || 1;
     if (pagina >= totalPaginas || lote.length === 0) break;
   }
-  return todos;
+  return [...todos, ...proveedoresSimulados];
 }
 
 export interface ObumaCompraOc {

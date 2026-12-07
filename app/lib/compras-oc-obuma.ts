@@ -32,6 +32,7 @@ import { efectoDeOcs } from '@/app/lib/compras-oc-sin-efecto';
 import { claveFactura, type OcSinEfecto } from '@/app/lib/compras-oc-sin-efecto-core';
 import { rutNormalizado } from '@/app/lib/ordenes-compra';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
+import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import { listarOcPropias } from '@/app/lib/compras-oc-propia';
 import { netoDeFactura } from '@/app/lib/obuma-factura-neto';
 import { cargasDeProductos } from '@/app/lib/compras-combustible';
@@ -88,7 +89,13 @@ export interface ProveedorOrdenCompra {
   ocRealObuma: { folios: string[]; totalNeto: number; estados: string[]; fecha: string | null } | null;
 }
 
-/** Razón social comparable: sin tildes, mayúsculas y solo letras/números («NINGBO BOPU ENGINEERING MACHINERY CO.,LTD» = «Ningbo Bopu Engineering Machinery Co Ltd»). */
+/** RUT (solo dígitos y K) de la empresa que compra en este negocio: nunca puede ser el de su proveedor. '' si no se sabe. */
+async function rutDelComprador(negocioId: number): Promise<string> {
+  const [rows] = await pool.query(`SELECT e.rut FROM negocios n JOIN empresas e ON e.id = n.empresa_id WHERE n.id = ? LIMIT 1`, [negocioId]) as any;
+  return rutPlanoProveedor((rows as any[])[0]?.rut);
+}
+
+/** Razón social comparable:sin tildes, mayúsculas y solo letras/números («NINGBO BOPU ENGINEERING MACHINERY CO.,LTD» = «Ningbo Bopu Engineering Machinery Co Ltd»). */
 function nombreComparable(n: string | null | undefined): string {
   return String(n ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, '');
 }
@@ -202,8 +209,10 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
   const fichaPorNombre = new Map<string, { proveedorId: number | null; rut: string | null }>();
   const fletePorDirecta = new Map<string, number>();
   const monedaPorProveedor = new Map<string, { moneda: string; tipoCambio: number | null }>();
+  // Una proforma trae el RUT del COMPRADOR: si quedó anotado como del proveedor, se trata como sin RUT (994, PanTai).
+  const comprador = await rutDelComprador(negocioId);
   for (const c of cotRows as any[]) {
-    fichaPorNombre.set(c.proveedor_nombre, { proveedorId: c.proveedor_id, rut: c.proveedor_rut });
+    fichaPorNombre.set(c.proveedor_nombre, { proveedorId: c.proveedor_id, rut: comprador && rutPlanoProveedor(c.proveedor_rut) === comprador ? null : c.proveedor_rut });
     // QA 13-nov: con incluye_flete=1 el flete ya va repartido en el precio de los productos (cargarFleteAProductos); sugerirlo otra vez
     // como línea aparte de la OC lo cobraba dos veces.
     if (c.origen === 'directa' && Number(c.flete_monto) > 0 && !Number(c.incluye_flete)) fletePorDirecta.set(c.proveedor_nombre, Number(c.flete_monto));
@@ -605,8 +614,12 @@ export interface FichaProveedorObuma {
  *  verifica por RUT, y si no existe, la UI ofrece un botón que abre un formulario con TODOS los
  *  campos reales de Obuma para que la persona decida qué llenar y lo cree a mano (ver
  *  crearProveedorEnObumaExplicito). Esto solo verifica, nunca escribe. */
-export async function verificarProveedorEnObuma(rut: string): Promise<FichaProveedorObuma | null> {
-  const p = await proveedorPorRut(rut);
+export async function verificarProveedorEnObuma(rut: string, nombre?: string | null, obumaId?: string | null): Promise<FichaProveedorObuma | null> {
+  // El RUT genérico de extranjeros lo comparten todos (por RUT, Obuma devuelve al primero, que es otro): se identifica por el elegido o por NOMBRE.
+  const buscado = nombreComparable(nombre);
+  const p = esRutGenericoExtranjero(rut)
+    ? (obumaId || buscado ? (await proveedoresObumaCompleto()).find(x => esRutGenericoExtranjero(x.proveedor_rut) && (obumaId ? String(x.proveedor_id) === obumaId : nombreComparable(x.proveedor_razon_social) === buscado)) : null)
+    : await proveedorPorRut(rut);
   if (!p) return null;
   return {
     proveedorId: p.proveedor_id, rut, razonSocial: p.proveedor_razon_social,
@@ -643,9 +656,9 @@ export function datosProveedorDesdeBody(body: any): DatosCrearProveedorObuma {
 /** Crea el proveedor en Obuma — escritura real, disparada SOLO por una acción explícita de la
  *  persona en el modal (nunca desde `crearOrdenCompraParaProveedor`). */
 export async function crearProveedorEnObumaExplicito(datos: DatosCrearProveedorObuma): Promise<{ proveedorId: string; noGuardados: string[] }> {
-  // Última barrera contra duplicados: un RUT ya registrado no se crea otra vez (el genérico de extranjeros sí lo comparten varios).
-  const ya = esRutGenericoExtranjero(datos.rut) ? null : await proveedorPorRut(datos.rut);
-  if (ya) throw new Error(`Ya existe en Obuma un proveedor con el RUT ${datos.rut}: «${ya.proveedor_razon_social}». Usa ese.`);
+  // Última barrera contra duplicados: un RUT ya registrado no se crea otra vez (con el genérico de extranjeros, el mismo nombre).
+  const ya = await verificarProveedorEnObuma(datos.rut, datos.razonSocial);
+  if (ya) throw new Error(`Ya existe en Obuma un proveedor con el RUT ${datos.rut}: «${ya.razonSocial}». Usa ese.`);
   return crearProveedorObuma(datos);
 }
 
@@ -1419,19 +1432,28 @@ export function formatearRut(rut: string): string {
  * de ese proveedor en este negocio y en su ficha del catálogo, y se consulta Obuma para saber si ya existe. No bloquea nada: si no existe en Obuma,
  * la pantalla ofrece crearlo con ese RUT. Nunca crea nada en Obuma.
  */
-export async function guardarRutDeProveedorYVerificar(negocioId: number, proveedorNombre: string, rutBruto: string): Promise<{ rut: string; existe: boolean; ficha: FichaProveedorObuma | null; nombre: string }> {
+export async function guardarRutDeProveedorYVerificar(negocioId: number, proveedorNombre: string, rutBruto: string, elegido?: { obumaId?: string; nombre?: string }): Promise<{ rut: string; existe: boolean; ficha: FichaProveedorObuma | null; nombre: string }> {
   const { rutValido } = await import('@/app/lib/compras-auditoria-cotizacion');
   if (!rutValido(rutBruto)) throw new Error('El RUT no es válido (revisa el dígito verificador).');
   const rut = formatearRut(rutBruto);
+  const comprador = await rutDelComprador(negocioId);
+  if (comprador && rutPlanoProveedor(rut) === comprador) throw new Error('Ese es el RUT de la empresa que compra, no el del proveedor.');
   const [cots] = await pool.query(`SELECT id, proveedor_id FROM compras_cotizacion WHERE negocio_id = ? AND proveedor_nombre = ?`, [negocioId, proveedorNombre]) as any;
   if (!(cots as any[]).length) throw new Error('No encuentro cotizaciones de ese proveedor en este negocio.');
-  await pool.query(`UPDATE compras_cotizacion SET proveedor_rut = ? WHERE negocio_id = ? AND proveedor_nombre = ? AND (proveedor_rut IS NULL OR proveedor_rut = '')`, [rut, negocioId, proveedorNombre]);
+  const ficha = await verificarProveedorEnObuma(rut, elegido?.nombre || proveedorNombre, elegido?.obumaId);
+  if (elegido?.obumaId && !ficha) throw new Error('No encuentro ese proveedor en Obuma. Elige otro de la lista.');
+  // Se llena lo vacío y se corrige lo que quedó con el RUT del comprador.
+  const delComprador = (columna: string) => `(${columna} IS NULL OR ${columna} = '' OR UPPER(REPLACE(REPLACE(${columna}, '.', ''), '-', '')) = ?)`;
+  await pool.query(`UPDATE compras_cotizacion SET proveedor_rut = ? WHERE negocio_id = ? AND proveedor_nombre = ? AND ${delComprador('proveedor_rut')}`, [rut, negocioId, proveedorNombre, comprador || '-']);
   const provIds = [...new Set((cots as any[]).map(c => c.proveedor_id).filter((x: unknown): x is number => typeof x === 'number'))];
   if (provIds.length) {
-    // La ficha del catálogo también queda con el RUT (solo si no tenía). Si ya existe OTRA ficha con ese RUT, la restricción lo impide y se sigue igual.
-    await pool.query(`UPDATE compras_proveedor SET rut = ? WHERE id IN (${provIds.map(() => '?').join(',')}) AND (rut IS NULL OR rut = '')`, [rut, ...provIds]).catch(() => {});
+    // La ficha del catálogo también queda con el RUT (si no tenía o tenía el del comprador).
+    await pool.query(`UPDATE compras_proveedor SET rut = ? WHERE id IN (${provIds.map(() => '?').join(',')}) AND ${delComprador('rut')}`, [rut, ...provIds, comprador || '-']).catch(() => {});
   }
-  const ficha = await verificarProveedorEnObuma(rut);
+  // Extranjero: el RUT no lo identifica, así que la ficha queda enlazada por el id de Obuma.
+  if (ficha && provIds.length && esRutGenericoExtranjero(rut)) {
+    await pool.query(`UPDATE compras_proveedor SET obuma_proveedor_id = ? WHERE id IN (${provIds.map(() => '?').join(',')})`, [ficha.proveedorId, ...provIds]);
+  }
   // Está en Obuma: Licitank pasa a usar su nombre real.
   let nombre = proveedorNombre;
   if (ficha && await usarNombreRealDeObuma(negocioId, proveedorNombre, ficha.razonSocial)) nombre = ficha.razonSocial.replace(/\s+/g, ' ').trim().slice(0, 300);

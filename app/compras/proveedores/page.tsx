@@ -167,7 +167,9 @@ export default function ProveedoresPage() {
 
   const CAMPOS_EDICION = ['contactoNombre', 'telefono', 'correo', 'direccion', 'comuna', 'region', 'giro', 'banco', 'tipoCuenta', 'numeroCuenta', 'titularCuenta', 'rutTitular', 'correoPagos'] as const;
   const iniciarEdicion = (p: Proveedor) => {
-    setEdicion(Object.fromEntries(CAMPOS_EDICION.map(c => [c, ((p as any)[c] as string | null) || ''])));
+    // El RUT solo se corrige mientras la ficha no está enlazada: enlazada, manda el de Obuma.
+    const campos = p.obumaProveedorId ? CAMPOS_EDICION : ['rut' as const, ...CAMPOS_EDICION];
+    setEdicion(Object.fromEntries(campos.map(c => [c, ((p as any)[c] as string | null) || ''])));
     setEditando(p.id);
   };
 
@@ -397,7 +399,7 @@ export default function ProveedoresPage() {
                   <button onClick={() => setEditando(null)} disabled={guardandoEdicion} aria-label="Cerrar" className="text-tinta-2 hover:text-tinta"><X size={18} stroke={1.75} /></button>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {([['contactoNombre', 'Contacto'], ['telefono', 'Teléfono'], ['correo', 'Correo'], ['direccion', 'Dirección'], ['comuna', 'Comuna'], ['region', 'Región'], ['giro', 'Giro'],
+                  {([...(p.obumaProveedorId ? [] : [['rut', 'RUT'] as const]), ['contactoNombre', 'Contacto'],['telefono', 'Teléfono'], ['correo', 'Correo'], ['direccion', 'Dirección'], ['comuna', 'Comuna'], ['region', 'Región'], ['giro', 'Giro'],
                     ['banco', 'Banco'], ['tipoCuenta', 'Tipo de cuenta'], ['numeroCuenta', 'N° de cuenta'], ['titularCuenta', 'Titular'], ['rutTitular', 'RUT del titular'], ['correoPagos', 'Correo de pagos']] as const).map(([c, rotulo]) => (
                     <input key={c} value={edicion[c] ?? ''} onChange={e => setEdicion(m => ({ ...m, [c]: e.target.value }))} placeholder={rotulo} aria-label={rotulo}
                       className="h-9 text-[13px] text-tinta placeholder:text-tinta-3 border border-linea dark:border-slate-700 bg-white dark:bg-slate-900 dark:text-slate-100 rounded-lg px-3 outline-none focus-visible:ring-2 focus-visible:ring-marca/60" />

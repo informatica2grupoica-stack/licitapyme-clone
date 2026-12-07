@@ -8,6 +8,7 @@ import { descargarYExtraerTexto } from '@/app/lib/document-extraction';
 import { ocrImagenConGlmOcr } from '@/app/lib/zai-ocr';
 import { ocrImagenLocalTesseract } from '@/app/lib/tesseract-ocr';
 import { empresasPropias } from '@/app/lib/auditor-compras-datos';
+import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import { proveedorPorRut, proveedoresObumaCompleto } from '@/app/lib/obuma';
 import { CAMPOS_VACIOS, verificarCampos, proveedoresParecidos, rutConDigitoValido, type CamposProveedor, type Propios } from '@/app/lib/compras-proveedor-propuesta-core';
 
@@ -92,8 +93,13 @@ export async function proponerProveedor(negocioId: number, proveedorNombre: stri
     }
   }
 
+  // Una proforma trae el RUT del comprador: un RUT de nuestras empresas guardado como del proveedor no se propone.
+  const nuestrosRuts = new Set((await empresasPropias()).ruts.map(rutPlanoProveedor));
+  const guardado = [proveedorRut, ...lista.map(c => c.proveedor_rut), ficha?.rut].filter(Boolean).map(String);
+  const rutGuardado = guardado.find(r => !nuestrosRuts.has(rutPlanoProveedor(r))) || '';
+  if (!rutGuardado && guardado.length) aviso = [aviso, 'El RUT guardado es de tu propia empresa: escribe el del proveedor.'].filter(Boolean).join(' ');
   const deFicha: Partial<CamposProveedor> = {
-    rut: proveedorRut || lista.find(c => c.proveedor_rut)?.proveedor_rut || ficha?.rut || '',
+    rut: rutGuardado,
     giro: ficha?.giro || '', direccion: ficha?.direccion || '', comuna: ficha?.comuna || '', contacto: ficha?.contacto_nombre || '', telefono: ficha?.telefono || '', email: ficha?.correo || '',
   };
   const campos = { ...CAMPOS_VACIOS };

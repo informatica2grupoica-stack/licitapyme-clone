@@ -17,6 +17,8 @@ import { idsPorDefecto, repiteOcDeObuma, frenosOc, formaPagoPorNombre, type Item
 import type { SugerenciaOc } from '@/app/lib/compras-oc-sugerencias';
 import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
 import { useAgrupar } from './AgruparCompra';
+import { ElegirExtranjero, type Extranjero } from './ElegirExtranjero';
+import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
 interface Item extends ItemRevision { cantidad: number; precioUnitario: number; subtotal: number; cotizacion?: CotizacionDeItem | null }
@@ -66,6 +68,7 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
   const [rutEscrito, setRutEscrito] = useState<Record<string, string>>({});
   const [guardandoRut, setGuardandoRut] = useState<string | null>(null);
   const [crearProv, setCrearProv] = useState<Partial<FormProveedor> | null>(null);
+  const [creandoPara, setCreandoPara] = useState('');
   const ocupado = useRef(false);   // confirmando o emitiendo: Escape no cierra la revisión
 
   const cargar = useCallback(async () => {
@@ -124,12 +127,18 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
   const total = elegidas.reduce((s, o) => s + o.neto, 0);
   const editar = (k: string, x: Cambios) => setCambios(c => ({ ...c, [k]: { ...c[k], ...x } }));
 
-  const guardarRut = async (p: ProveedorRevision) => {
-    const rut = (rutEscrito[p.proveedorNombre] ?? '').trim();
+  const guardarRut = async (p: ProveedorRevision, extranjero?: Extranjero) => {
+    const rut = extranjero ? '55.555.555-5' : (rutEscrito[p.proveedorNombre] ?? '').trim();
     if (!rut) return;
+    if (extranjero) {
+      ocupado.current = true;
+      const ok = await confirmar({ titulo: `¿Usar «${extranjero.nombre}»?`, mensaje: `Es el proveedor extranjero que ya está en Obuma. La cotización de «${p.proveedorNombre}» quedará con ese nombre y el RUT 55.555.555-5.`, confirmarLabel: 'Usar este' });
+      ocupado.current = false;
+      if (!ok) return;
+    }
     setGuardandoRut(p.proveedorNombre);
     try {
-      const r = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: p.proveedorNombre, rut }) });
+      const r = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: p.proveedorNombre, rut, obumaId: extranjero?.obumaId }) });
       const d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo guardar el RUT');
       toast.success(d.existe ? 'Proveedor encontrado en Obuma' : 'RUT guardado: falta crear el proveedor en Obuma', d.existe ? `Se llama «${d.nombre}».` : '');
@@ -259,11 +268,14 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
                       </Boton>
                     </div>
                   )}
+                  {(estado === 'sin_rut' ? esRutGenericoExtranjero(rutEscrito[p.proveedorNombre]) : estado === 'no_existe' && esRutGenericoExtranjero(p.proveedorRut)) && (
+                    <ElegirExtranjero nombre={p.proveedorNombre} disabled={!puedeOperar || guardandoRut === p.proveedorNombre} onElegir={x => void guardarRut(p, x)} />
+                  )}
                   {estado === 'error' && (
                     <Boton tamano="sm" onClick={() => void verificarProveedores(negocioId, [p], (n, e) => setEstados(x => ({ ...x, [n]: e })))}>Consultar de nuevo</Boton>
                   )}
                   {estado === 'no_existe' && puedeOperar && (
-                    <Boton tamano="sm" onClick={() => setCrearProv({ rut: p.proveedorRut || '', razonSocial: p.proveedorNombre, giro: p.proveedorGiro || '', contacto: p.proveedorContacto || '', direccion: p.proveedorDireccion || '', comuna: p.proveedorComuna || '', telefono: p.proveedorTelefono || '', email: p.proveedorEmail || '' })}>
+                    <Boton tamano="sm" onClick={() => (setCreandoPara(p.proveedorNombre), setCrearProv({ rut: p.proveedorRut || '', razonSocial: p.proveedorNombre, giro: p.proveedorGiro || '', contacto: p.proveedorContacto || '', direccion: p.proveedorDireccion || '', comuna: p.proveedorComuna || '', telefono: p.proveedorTelefono || '', email: p.proveedorEmail || '', ...(esRutGenericoExtranjero(p.proveedorRut) ? { pais: '' } : {}) }))}>
                       Crear proveedor en Obuma
                     </Boton>
                   )}
@@ -322,7 +334,12 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
           </>)}
         </div>
       </Modal>
-      {crearProv && <CrearProveedorObumaModal negocioId={negocioId} inicial={crearProv} onCerrar={() => setCrearProv(null)} onCreado={() => { setCrearProv(null); olvidarProveedores(); void cargar(); }} />}
+      {crearProv && <CrearProveedorObumaModal negocioId={negocioId} inicial={crearProv} onCerrar={() => setCrearProv(null)} onCreado={async nuevo => {
+        setCrearProv(null);
+        // Extranjero creado con otro nombre: se enlaza, porque por RUT no se puede encontrar.
+        if (esRutGenericoExtranjero(nuevo.rut)) await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: creandoPara, rut: nuevo.rut, nombreObuma: nuevo.razonSocial }) }).catch(() => {});
+        olvidarProveedores(); void cargar();
+      }} />}
     </>
   );
 }

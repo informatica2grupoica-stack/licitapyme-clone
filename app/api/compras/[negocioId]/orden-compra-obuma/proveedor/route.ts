@@ -42,7 +42,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   if (!rut) return NextResponse.json({ error: 'Falta el RUT.' }, { status: 400 });
 
   try {
-    const ficha = await verificarProveedorEnObuma(rut);
+    const ficha = await verificarProveedorEnObuma(rut, request.nextUrl.searchParams.get('nombre'));
     return NextResponse.json({ success: true, existe: !!ficha, ficha });
   } catch (error: any) {
     console.error('[orden-compra-obuma/proveedor][GET]', String(error));
@@ -61,7 +61,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     const datos = datosProveedorDesdeBody(await request.json());
     const resultado = await crearProveedorEnObumaExplicito(datos);
     // También queda en el catálogo de Licitank, con sus datos bancarios (Obuma no los guarda).
-    await registrarProveedorCreadoEnObuma(datos, auth.userId, request.headers.get('x-user-nombre')).catch(e => console.error('[orden-compra-obuma/proveedor] catálogo local', String(e)));
+    await registrarProveedorCreadoEnObuma({ ...datos, obumaProveedorId: resultado.proveedorId }, auth.userId, request.headers.get('x-user-nombre')).catch(e => console.error('[orden-compra-obuma/proveedor] catálogo local', String(e)));
     return NextResponse.json({ success: true, ...resultado });
   } catch (error: any) {
     console.error('[orden-compra-obuma/proveedor][POST]', String(error));
@@ -78,7 +78,8 @@ async function __PUT(request: NextRequest, { params }: Params) {
   if ('error' in auth) return auth.error;
   try {
     const body = await request.json();
-    const r = await guardarRutDeProveedorYVerificar(id, String(body?.proveedorNombre || ''), String(body?.rut || ''));
+    const r = await guardarRutDeProveedorYVerificar(id, String(body?.proveedorNombre || ''), String(body?.rut || ''),
+      { obumaId: String(body?.obumaId || '') || undefined, nombre: String(body?.nombreObuma || '') || undefined });
     return NextResponse.json({ success: true, ...r });
   } catch (error: any) {
     console.error('[orden-compra-obuma/proveedor][PUT]', String(error));

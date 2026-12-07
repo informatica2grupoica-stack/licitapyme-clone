@@ -19,11 +19,11 @@ export async function POST(request: NextRequest) {
 
   try {
     const datos = datosProveedorDesdeBody(await request.json());
-    const existente = await verificarProveedorEnObuma(datos.rut);
+    const existente = await verificarProveedorEnObuma(datos.rut, datos.razonSocial);
     if (existente) return NextResponse.json({ error: `Ese RUT ya existe en Obuma: ${existente.razonSocial}. Usa "Sincronizar con Obuma" para traerlo.` }, { status: 409 });
     const resultado = await crearProveedorEnObumaExplicito(datos);
     // Lo deja también en el catálogo local, ya enlazado a la ficha de Obuma recién creada.
-    await registrarProveedorCreadoEnObuma(datos, userId, request.headers.get('x-user-nombre')).catch(e => console.error('[proveedores/crear-obuma] catálogo local', String(e)));
+    await registrarProveedorCreadoEnObuma({ ...datos, obumaProveedorId: resultado.proveedorId }, userId,request.headers.get('x-user-nombre')).catch(e => console.error('[proveedores/crear-obuma] catálogo local', String(e)));
     return NextResponse.json({ success: true, ...resultado, proveedores: await listarProveedores() });
   } catch (error: any) {
     console.error('[proveedores/crear-obuma][POST]', String(error));

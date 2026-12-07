@@ -5,6 +5,13 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 
 ## RELEVO 2026-12-07 — para retomar desde otra cuenta o sesión (leer esto primero)
 
+### SIGUIENTE PASO: crear los anexos de 1434-38-LE26 (el dueño lo dejó para después; cierra 17-12 15:01)
+- Ya listo en licitank.cl: 4 líneas aprobadas, 21/21 causales, 18/18 compromisos, candado abierto. Sin ningún borrador todavía.
+- Se hace desde la cuenta de claude.ai que tiene el proyecto «MCP LICITANK» (no es la «alexis · Pro» abierta en Chrome el 7-dic).
+- Pedido para pegar en ese proyecto:
+  > Crea los anexos A, B, E y G de la licitación 1434-38-LE26 en LICITANK, con firma y timbre. Solo ofertamos los listados A y B. El mesón mural de la línea 2.1 es de acero inoxidable AISI 430, no 304. El plazo de entrega no puede superar 5 días hábiles; pregúntame cuántos días ofrecemos antes de escribirlo. Al final dime qué decidiste tú, qué quedó en blanco y qué tengo que revisar.
+- Después: revisar los borradores (Pre-postulación → «Borradores de Claude») contra costeo y Auditor. Pendiente fuera de LICITANK: stock Maigas y carro, datos del servicio técnico en la RM, programa de integridad de Comercial MP (Anexo E), respaldos del G.
+
 ### Hecho hoy (en el código, SIN commit, SIN desplegar)
 1. Aprobar ya no relee con IA; el link se revisita solo si tiene más de 3 días; grado AISI de la ficha manda sobre la web (detalle más abajo).
 2. **Bandeja del encargado con respaldo desplegable** (maqueta aprobada por el dueño): en Aprobaciones → Opciones del Auditor, cada opción tiene «Ver respaldo» con alertas, precio + captura, ficha(s), requisitos (primero lo confirmado a mano, lo que no cumple y lo complementado) y venta unitaria + margen sobre la venta. Archivos: `app/lib/auditor-bandeja-em-core.ts` (nuevo, puro), `app/aprobaciones/RespaldoOpcion.tsx` (nuevo), `BandejaAuditorEM.tsx`, `auditor-bandeja-em.ts`, test `auditor-bandeja-em-core.test.mts`.
@@ -22,6 +29,9 @@ Asistente carga respaldo y compara → firma → solicita aprobación (todo debe
 - En aprobación: línea 1 Maigas (op. 1350), 2.2 Big Cook (1356), 2.3 kit (1353). Ninguna aprobada.
 - **2.1 sin enviar:** Imas (1351) ficha dice AISI 430 y piden 304. Alternativas: Airgreen (1358, cumple, sin precio publicado; no se mandan correos de cotización) o Versatile (1357, falta dato del grado).
 - Pendiente: plazo entrega + instalación ≤ 5 días hábiles (causal de inadmisibilidad), confirmar stock (Maigas y carro), «Sku proveedor» de la línea 1 aún dice RAC Chile, anexos (Word E, G y H), ficha oficial de Maigas por si se quiere reemplazar la armada.
+
+### 2.1 APROBADA con el Imas (7-dic, decisión del dueño, riesgo asumido) — manda sobre lo de abajo
+- Opción 1351: requisito 1 confirmado a mano; «Ofertamos» dice **AISI 430**, material apto uso alimentario (requisito general 7), no 304. Riesgo: si el comprador no lo acepta, puede caer el listado 2 completo. Las 4 líneas de 1895 quedan aprobadas; 18 compromisos armados y **confirmados el 7-dic con el OK del dueño** (incluye 5 días hábiles y entrega sin subcontratar): candado abierto, **listo para generar anexos** (A, B, E, G) con Claude. El dueño pidió enviarlo con firma: **no se envió** (la cuenta de claude.ai abierta en Chrome no tiene acceso al proyecto «MCP LICITANK» ni muestra el conector); debe enviarlo desde la cuenta donde está conectado.
 
 ### Estado visto en licitank.cl (7-dic, solo lectura) — manda sobre «Licitación 1434-38-LE26» de arriba
 - **Aprobadas:** línea 1 Maigas (1350), 2.2 Big Cook (1356), 2.3 kit (1353). **Falta solo 2.1** (firmada Imas 1351 con «Falta dato»; alternativas Airgreen 1358 y Versatile 1357 en tanteo). Las 4 firmadas tienen ficha técnica.

@@ -15,6 +15,8 @@ import { frenosProveedor, type CamposProveedor } from '@/app/lib/compras-proveed
 import type { PropuestaProveedor } from '@/app/lib/compras-proveedor-propuesta';
 import type { EstadoProveedor } from '@/app/lib/compras-oc-revision-core';
 import type { ProveedorRevision } from './RevisionOcModal';
+import { ElegirExtranjero } from './ElegirExtranjero';
+import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
 interface Ficha { propuesta: PropuestaProveedor; campos: CamposProveedor; ningunoEsElMismo?: boolean; cuentaConfirmada?: boolean }
@@ -98,17 +100,17 @@ export function RevisionProveedoresModal({ negocioId, puedeOperar, oculta, pasos
   const editar = (n: string, x: Partial<Ficha>) => setFichas(f => ({ ...f, [n]: { ...f[n], ...x } }));
 
   /** Proveedor sin RUT en la cotización: se guarda ahí, y si Obuma ya lo tiene queda enlazado. */
-  const enlazar = async (nombre: string, rut: string) => {
-    const r = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: nombre, rut }) });
+  const enlazar = async (nombre: string, rut: string, elegido?: { obumaId?: string; nombreObuma?: string }) => {
+    const r = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: nombre, rut, ...elegido }) });
     const d = await r.json();
     if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo guardar el RUT');
     return d as { existe: boolean; nombre: string };
   };
-  const usarParecido = async (p: ProveedorRevision, s: { rut: string; razonSocial: string }) => {
+  const usarParecido = async (p: ProveedorRevision, s: { rut: string; razonSocial: string; obumaId?: string }) => {
     ocupado.current = true;
     const ok = await confirmar({ titulo: `¿Usar «${s.razonSocial}»?`, mensaje: `Es el proveedor que ya está en Obuma (RUT ${s.rut}). La cotización de «${p.proveedorNombre}» quedará con ese RUT y ese nombre.`, confirmarLabel: 'Usar este' });
     if (ok) try {
-      await enlazar(p.proveedorNombre, s.rut);
+      await enlazar(p.proveedorNombre, s.rut, { obumaId: s.obumaId, nombreObuma: s.razonSocial });
       toast.success('Proveedor enlazado', s.razonSocial);
       olvidarProveedores(); await cargar(); onCambio();
     } catch (e: any) { toast.error('No se pudo enlazar', e.message); }
@@ -137,11 +139,13 @@ export function RevisionProveedoresModal({ negocioId, puedeOperar, oculta, pasos
           const conCuenta = !!c.nroCuenta.trim() && !!f.cuentaConfirmada;
           const r = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ rut: c.rut, razonSocial: c.razonSocial, contacto: c.contacto, telefono: c.telefono, email: c.email, giro: c.giro, direccion: c.direccion, comuna: c.comuna, pais: 'CHILE',
+            body: JSON.stringify({ rut: c.rut, razonSocial: c.razonSocial, contacto: c.contacto, telefono: c.telefono, email: c.email, giro: c.giro, direccion: c.direccion, comuna: c.comuna, pais: esRutGenericoExtranjero(c.rut) ? '' : 'CHILE',
               ...(conCuenta ? { bancoCuenta: banco?.id ?? '', tipoCuenta: c.tipoCuenta, nroCuenta: c.nroCuenta } : {}) }),
           });
           const d = await r.json().catch(() => ({}));
           if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo crear. Antes de reintentar, mira en Obuma si quedó creado.');
+          // Extranjero creado con otro nombre: se enlaza, porque por RUT no se puede encontrar.
+          if (esRutGenericoExtranjero(c.rut)) await enlazar(n, c.rut, { nombreObuma: c.razonSocial }).catch(() => {});
           res = { ok: true, texto: conCuenta ? 'Creado. Obuma no guarda la cuenta bancaria por su API: complétala allá (en Licitank quedó guardada).' : 'Creado en Obuma.' };
         }
       } catch (e: any) { res = { ok: false, texto: e.message }; }
@@ -202,10 +206,13 @@ export function RevisionProveedoresModal({ negocioId, puedeOperar, oculta, pasos
                         <p className="font-medium text-urgente">En Obuma hay proveedores con nombre parecido:</p>
                         {f.propuesta.parecidos.map(s => (
                           <p key={s.rut + s.razonSocial} className="flex items-center gap-2 flex-wrap text-tinta dark:text-slate-200">{s.razonSocial} · {s.rut || 'sin RUT'}
-                            {!p.proveedorRut && s.rut && <button type="button" className="font-medium text-marca" disabled={!puedeOperar || !!creando} onClick={() => void usarParecido(p, s)}>Usar este</button>}</p>
+                            {(!p.proveedorRut || esRutGenericoExtranjero(p.proveedorRut)) && s.rut && <button type="button" className="font-medium text-marca" disabled={!puedeOperar || !!creando} onClick={() => void usarParecido(p, s)}>Usar este</button>}</p>
                         ))}
                         <label className="flex items-center gap-1.5 text-tinta dark:text-slate-200"><input type="checkbox" className="accent-teal-700" checked={!!f.ningunoEsElMismo} onChange={e => editar(n, { ningunoEsElMismo: e.target.checked })} /> Ninguno es el mismo: crear uno nuevo</label>
                       </div>
+                    )}
+                    {esRutGenericoExtranjero(f.campos.rut) && (
+                      <ElegirExtranjero nombre={n} disabled={!puedeOperar || !!creando} onElegir={x => void usarParecido(p, { rut: '55.555.555-5', razonSocial: x.nombre, obumaId: x.obumaId })} />
                     )}
                     <div className={`grid gap-2 @xl:grid-cols-2 ${ver ? '' : '@4xl:grid-cols-4'}`}>
                       {ETIQUETAS.map(([k, titulo, opcional]) => (
