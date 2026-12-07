@@ -1036,3 +1036,32 @@ test('detectarFormularios: sin salto ni firma antes, «FORMULARIO …» en mayú
     + p('ANEXO N°2') + p('Plazo') + FIN).xml);
   assert.equal(f.length, 2, f.map(x => x.titulo).join(' | '));
 });
+
+// Casos que fallaron al medir con documentos nuevos (7-dic-2026).
+const titulosDe = (cuerpo: string) => detectarFormularios(normalizarParaIds(NS + cuerpo + FIN).xml).map(x => x.titulo);
+const relleno = p('Nombre') + p('RUT') + p('Dirección') + p('Teléfono') + p('Correo');
+
+test('detectarFormularios: la lista de anexos a presentar no se corta', () => {
+  const lista = p('Anexo N°1: Identificación') + p('Anexo N°2: Declaración') + p('Anexo N°3: Oferta');
+  const t = titulosDe(p('ANEXO N°1') + relleno + p('ANEXO N°2') + relleno + p('ANEXO N°3') + relleno + p('ANEXO N°4 CRITERIOS') + lista + p('Puntaje'));
+  assert.equal(t.length, 4, t.join(' | '));
+});
+
+test('detectarFormularios: errata «FOMULARIO» y rótulo al final del membrete', () => {
+  assert.equal(titulosDe(p('FOMULARIO N.º 1') + relleno + p('FORMULARIO N.º 2') + relleno).length, 2);
+  const membrete = (n: number) => p(`EJÉRCITO DE CHILE                         ANEXO N.º ${n}`);
+  assert.equal(titulosDe(membrete(1) + relleno + membrete(2) + relleno).length, 2);
+});
+
+test('detectarFormularios: la nota, la fecha en blanco y «EMPRESA» bajo la firma no son anexos', () => {
+  const firma = p('FIRMA DEL REPRESENTANTE LEGAL');
+  assert.ok(titulosDe(p('ANEXO N° 3') + relleno + firma + p('ESTE ANEXO SE DEBE INGRESAR AL PORTAL.') + p('AL SER OMITIDO, SERÁ INADMISIBLE.')).length < 2);
+  assert.ok(titulosDe(p('ANEXO 9') + p('FECHA (DD/MM/AAAA):') + p('XX/XX/2026.') + relleno).length < 2);
+  assert.ok(titulosDe(p('ANEXO N° 04') + relleno + p('FECHA          NOMBRE, FIRMA') + p('EMPRESA')).length < 2);
+});
+
+test('detectarFormularios: «ANEXO N.° 10» bajo una cantidad en una tabla es un valor, no un título', () => {
+  const celda = (t: string) => '<w:tc>' + p(t) + '</w:tc>';
+  const tabla = '<w:tbl><w:tr>' + celda('Panel') + celda('3') + celda('ANEXO N.° 10') + '</w:tr></w:tbl>';
+  assert.equal(titulosDe(p('ANEXO N°1') + relleno + tabla + relleno + p('ANEXO N°2') + relleno).length, 2);
+});

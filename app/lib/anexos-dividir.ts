@@ -382,7 +382,7 @@ const RE_CIERRE_SECCION_ANTERIOR = /^(?:firma|fecha)\b/i;
 const RE_LINEA_CON_RELLENO = /[….·]{3,}|\.{4,}|_{3,}/;
 // Líneas que cierran o rellenan un anexo y los respaldos sin palabra clave tomaban por título (7-dic-2026):
 // «NOTA:», «NOTARÍA:», «REPRESENTANTE LEGAL», «RUT EMPRESA», «A.- NOMBRE…», «OFERTA ECONOMICA ($)» (columna).
-const RE_NUNCA_TITULO = /:$|\(\$\)|^[\dx_\s/.-]+$|^(?:nota\b|notar[ií]a\b|r\.?u\.?[tn]\b|representante\b|apoderado\b|persona\b|legal\b|este (?:anexo|formulario)\b|[a-z0-9]{1,2}\s*[.)]-)/i;
+const RE_NUNCA_TITULO = /:$|\(\$\)|^[\dx_\s/.-]+$|^empresa\.?$|\binadmisible\b|^\(.*\)$|^(?:nota\b|notar[ií]a\b|r\.?u\.?[tn]\b|representante\b|apoderado\b|persona\b|legal\b|este (?:anexo|formulario)\b|[a-z0-9]{1,2}\s*[.)]-)/i;
 // «LA UNIÓN,DE 2026», «CERRILLOS, ……… 20__»: lugar y fecha.
 const RE_LUGAR_Y_FECHA = /,.*(?:\bde(?:l)?\s*|[…._]\s*)20(?:\d{2}|_*)\s*\.?_*$/i;
 // Dos ventanas DISTINTAS a propósito, no una sola: VENTANA_CLUSTER (chica) solo pregunta "¿esta
@@ -744,11 +744,12 @@ function quitarListasDeAnexos(encabezados: { indice: number; titulo: string }[])
     if (i && h.indice - encabezados[i - 1].indice <= PARRAFOS_ENTRE_ITEMS_DE_LISTA) grupos[grupos.length - 1].push(h);
     else grupos.push([h]);
   });
-  const listas = grupos.filter(g => {
-    if (g.length < 3) return false;
+  const listas = grupos.flatMap(g => {
+    if (g.length < 3) return [];
     const fuera = new Set(grupos.filter(o => o !== g && o.length < 3).flat().map(h => numero(h.titulo)));
-    return g.filter(h => fuera.has(numero(h.titulo))).length * 2 > g.length;
-  }).flat();
+    const repetidos = g.filter(h => fuera.has(numero(h.titulo)));
+    return repetidos.length * 2 > g.length ? repetidos : [];
+  });
   for (const h of listas) encabezados.splice(encabezados.indexOf(h), 1);
 }
 
@@ -879,14 +880,6 @@ export function detectarFormularios(xml: string): FormularioDetectado[] {
     const hayTextoEntreMedio = bloques.some(b => b.ordinalInicio > a.indice && b.ordinalInicio < c.indice
       && /<w:t(?:\s[^>]*)?>[^<]*[^\s<]/.test(b.xmlCompleto));
     if (!hayTextoEntreMedio) encabezados.splice(i, 1);
-  }
-  // Un respaldo sin número al que solo le quedan 3 líneas o menos es la cola del último anexo («EMPRESA» bajo la
-  // firma, «AL SER OMITIDO, LA OFERTA…»), no un anexo más.
-  for (let ultimo = encabezados.at(-1); ultimo?.debil; ultimo = encabezados.at(-1)) {
-    const cola = bloques.filter(b => b.ordinalInicio >= ultimo!.indice)
-      .reduce((n, b) => n + (b.tipo === 'tabla' ? parrafosDeTabla(b.xmlCompleto).length : b.textoPlano.split('\n').filter(t => t.trim()).length), 0);
-    if (cola > 3) break;
-    encabezados.pop();
   }
   const totalOrdinales = bloques.length ? bloques[bloques.length - 1].ordinalFin + 1 : 0;
   // BUG REAL (2585-87-LE26): dividirPorFormularios arma cada fragmento SOLO con lo que cae entre
