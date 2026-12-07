@@ -139,7 +139,10 @@ function esTituloNumeradoOdeOferta(linea: string): boolean {
 }
 // «ANEXO Nro. 1B» (1110404-304-LE26) y «ANEXO ADMINISTRATIVO N°2» (1057891-31-LE26) se leen como «ANEXO N°…».
 function canonizarRotulo(linea: string): string {
-  return linea.replace(/\s{4,}/g, ' ').trim() // rótulo y título separados por una tira de espacios (1057491-216-LE26)
+  return linea
+    .replace(/^.*\S\s{10,}(?=(?:ANEXO|FORMULARIO|FORMATO)\s*N[.\s]*[°º][.\s]*\d+\s*$)/i, '') // «EJÉRCITO DE CHILE          ANEXO N.º 2»: el rótulo va al final del membrete
+    .replace(/^FOMULARIO\b/i, 'FORMULARIO') // errata real: «FOMULARIO N.º 1»
+    .replace(/\s{4,}/g, ' ').trim() // rótulo y título separados por una tira de espacios (1057491-216-LE26)
     .replace(/^(FORMULARIO|ANEXO|FORMATO)\s+(?:ADMINISTRATIVO|T[ÉE]CNICO|ECON[ÓO]MICO)\s+(?=N[.\s°º])/i, '$1 ')
     .replace(/^(FORMULARIO|ANEXO|FORMATO)\s+Nro\b\.?\s*/i, '$1 N°');
 }
@@ -379,7 +382,7 @@ const RE_CIERRE_SECCION_ANTERIOR = /^(?:firma|fecha)\b/i;
 const RE_LINEA_CON_RELLENO = /[….·]{3,}|\.{4,}|_{3,}/;
 // Líneas que cierran o rellenan un anexo y los respaldos sin palabra clave tomaban por título (7-dic-2026):
 // «NOTA:», «NOTARÍA:», «REPRESENTANTE LEGAL», «RUT EMPRESA», «A.- NOMBRE…», «OFERTA ECONOMICA ($)» (columna).
-const RE_NUNCA_TITULO = /:$|\(\$\)|^(?:nota\b|notar[ií]a\b|r\.?u\.?t\b|representante\b|apoderado\b|persona\b|legal\b|[a-z0-9]{1,2}\s*[.)]-)/i;
+const RE_NUNCA_TITULO = /:$|\(\$\)|^[\dx_\s/.-]+$|^(?:nota\b|notar[ií]a\b|r\.?u\.?[tn]\b|representante\b|apoderado\b|persona\b|legal\b|este (?:anexo|formulario)\b|[a-z0-9]{1,2}\s*[.)]-)/i;
 // «LA UNIÓN,DE 2026», «CERRILLOS, ……… 20__»: lugar y fecha.
 const RE_LUGAR_Y_FECHA = /,.*(?:\bde(?:l)?\s*|[…._]\s*)20(?:\d{2}|_*)\s*\.?_*$/i;
 // Dos ventanas DISTINTAS a propósito, no una sola: VENTANA_CLUSTER (chica) solo pregunta "¿esta
@@ -729,6 +732,26 @@ function unirEncabezadosYMembretes(bloques: BloqueCrudo[], encabezados: { indice
   }
 }
 
+// La LISTA de anexos que hay que presentar («Anexo N°1: …», «Anexo N°2: …», una línea cada uno) no son anexos:
+// tres o más títulos casi pegados cuyos números vuelven a aparecer como título en otra parte del documento.
+const RE_NUMERO_DE_ANEXO = /^(FORMULARIO|ANEXO|FORMATO)\s*N[.\s]*[°ºO]?[.\s]*(\d+(?:\s*-?\s*[A-Z]\b)?)/i;
+const PARRAFOS_ENTRE_ITEMS_DE_LISTA = 4;
+function quitarListasDeAnexos(encabezados: { indice: number; titulo: string }[]): void {
+  encabezados.sort((a, b) => a.indice - b.indice);
+  const numero = (t: string) => RE_NUMERO_DE_ANEXO.exec(t)?.slice(1).join('').replace(/[\s-]/g, '').toUpperCase();
+  const grupos: (typeof encabezados)[] = [];
+  encabezados.forEach((h, i) => {
+    if (i && h.indice - encabezados[i - 1].indice <= PARRAFOS_ENTRE_ITEMS_DE_LISTA) grupos[grupos.length - 1].push(h);
+    else grupos.push([h]);
+  });
+  const listas = grupos.filter(g => {
+    if (g.length < 3) return false;
+    const fuera = new Set(grupos.filter(o => o !== g && o.length < 3).flat().map(h => numero(h.titulo)));
+    return g.filter(h => fuera.has(numero(h.titulo))).length * 2 > g.length;
+  }).flat();
+  for (const h of listas) encabezados.splice(encabezados.indexOf(h), 1);
+}
+
 export function detectarFormularios(xml: string): FormularioDetectado[] {
   const bloques = listarBloquesCrudos(xml);
   const repetidasEntreComillas = clavesEntreComillasRepetidas(bloques);
@@ -763,6 +786,8 @@ export function detectarFormularios(xml: string): FormularioDetectado[] {
         for (let ti = 0; ti < parrafosTabla.length; ti++) {
           const l = parrafosTabla[ti].texto;
           if (l.length > LARGO_MAX_ENCABEZADO || !esEncabezadoFormulario(l)) continue;
+          // «3 | ANEXO N.° 10»: bajo una cantidad es un valor de la fila, no un título.
+          if (/^\d+$/.test(parrafosTabla[ti - 1]?.texto ?? '')) continue;
           // Mismo criterio que buscarSubtituloTrasEncabezadoPelado: si el encabezado viene
           // "pelado" (nada más que el número/letra), el título real vive en los párrafos
           // siguientes DE LA MISMA TABLA — se descarta el que empieza con comilla (el nombre de
@@ -830,6 +855,7 @@ export function detectarFormularios(xml: string): FormularioDetectado[] {
     if ((conteoClave.get(c.clave) ?? 0) > 1) continue;
     encabezados.push({ indice: c.indice, titulo: c.titulo });
   }
+  quitarListasDeAnexos(encabezados);
   // Séptima forma (ver detectarEncabezadosPorRepeticion): solo agrega lo que las formas anteriores
   // no cubrieron — nunca parte un anexo que ya tenía su encabezado "FORMULARIO/ANEXO/FORMATO".
   encabezados.push(...detectarEncabezadosPorRepeticion(bloques, repetidasEntreComillas, encabezados).map(h => ({ ...h, debil: true })));
@@ -853,6 +879,14 @@ export function detectarFormularios(xml: string): FormularioDetectado[] {
     const hayTextoEntreMedio = bloques.some(b => b.ordinalInicio > a.indice && b.ordinalInicio < c.indice
       && /<w:t(?:\s[^>]*)?>[^<]*[^\s<]/.test(b.xmlCompleto));
     if (!hayTextoEntreMedio) encabezados.splice(i, 1);
+  }
+  // Un respaldo sin número al que solo le quedan 3 líneas o menos es la cola del último anexo («EMPRESA» bajo la
+  // firma, «AL SER OMITIDO, LA OFERTA…»), no un anexo más.
+  for (let ultimo = encabezados.at(-1); ultimo?.debil; ultimo = encabezados.at(-1)) {
+    const cola = bloques.filter(b => b.ordinalInicio >= ultimo!.indice)
+      .reduce((n, b) => n + (b.tipo === 'tabla' ? parrafosDeTabla(b.xmlCompleto).length : b.textoPlano.split('\n').filter(t => t.trim()).length), 0);
+    if (cola > 3) break;
+    encabezados.pop();
   }
   const totalOrdinales = bloques.length ? bloques[bloques.length - 1].ordinalFin + 1 : 0;
   // BUG REAL (2585-87-LE26): dividirPorFormularios arma cada fragmento SOLO con lo que cae entre
