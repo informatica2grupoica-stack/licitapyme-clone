@@ -103,6 +103,10 @@ Responde SOLO JSON: {"items":[{"id":<número>,"subcategoria":<string|null>,"tipo
 
 export interface RespuestaIA { subcategoriaId: string | null; tipo: string; atributo: string; medida: string; marca: string; modelo: string }
 
+/** El tropiezo típico de glm-4.7 aquí: `"tipo":Silla Comedor"` (le falta la comilla que abre) botaba la tanda entera de 22 productos.
+ *  Todos estos campos son texto o null, así que se puede reponer sin inventar nada. */
+export const reponerComillas = (json: string) => json.replace(/("(?:subcategoria|tipo|atributo|medida|marca|modelo)"\s*:)(?!\s*(?:null\b|"))\s*([^"{}]*")/g, '$1"$2');
+
 /** Solo se acepta una subcategoría que exista; marca, modelo y medida tienen que estar escritos en la cotización. */
 export function leerRespuestaIA(json: unknown, items: ItemParaIA[], subcategorias: { id: string; nombre: string }[]): Map<number, RespuestaIA> {
   const salida = new Map<number, RespuestaIA>();
@@ -149,9 +153,9 @@ export function nombreObuma(partes: string[]): string {
   return n.toUpperCase();
 }
 
-/** Pide a la IA por tandas, en serie. Una respuesta ilegible (en la 3489-29, una comilla de menos botó 22 productos) se
+/** Pide a la IA por tandas (`aLaVez` en paralelo). Una respuesta ilegible (en la 3489-29, una comilla de menos botó 22 productos) se
  *  vuelve a pedir partida en dos; devuelve cuántos productos quedaron sin respuesta. */
-export async function pedirPorTandas<I, R>(items: I[], tamano: number, pedir: (tanda: I[]) => Promise<Map<number, R>>): Promise<{ respuestas: Map<number, R>; sinRespuesta: number }> {
+export async function pedirPorTandas<I, R>(items: I[], tamano: number, pedir: (tanda: I[]) => Promise<Map<number, R>>, aLaVez = 1): Promise<{ respuestas: Map<number, R>; sinRespuesta: number }> {
   const respuestas = new Map<number, R>();
   let sinRespuesta = 0;
   const una = async (tanda: I[]): Promise<void> => {
@@ -166,7 +170,8 @@ export async function pedirPorTandas<I, R>(items: I[], tamano: number, pedir: (t
       await una(tanda.slice(0, mitad)); await una(tanda.slice(mitad));
     }
   };
-  for (let i = 0; i < items.length; i += tamano) await una(items.slice(i, i + tamano));
+  const tandas = Array.from({ length: Math.ceil(items.length / tamano) }, (_, i) => items.slice(i * tamano, (i + 1) * tamano));
+  for (let i = 0; i < tandas.length; i += aLaVez) await Promise.all(tandas.slice(i, i + aLaVez).map(una));
   return { respuestas, sinRespuesta };
 }
 

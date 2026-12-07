@@ -11,6 +11,7 @@ import { Modal } from '@/app/components/ui/Modal';
 import { useRealtime } from '@/app/lib/use-realtime';
 import { IconLoader2 as Loader2, IconEye as Eye, IconPaperclip as Clip, IconExternalLink as ExternalLink } from '@tabler/icons-react';
 import type { NegocioBandejaEM } from '@/app/lib/auditor-bandeja-em';
+import { RespaldoOpcion } from './RespaldoOpcion';
 
 const fmtCLP = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -31,6 +32,7 @@ export function BandejaAuditorEM({ onConteo, busqueda = '' }: { onConteo?: (n: n
   const [ocupado, setOcupado] = useState(false);
   const [rechazo, setRechazo] = useState<{ items: Array<{ negocioId: number; opcionId: number }> } | null>(null);
   const [comentario, setComentario] = useState('');
+  const [abiertas, setAbiertas] = useState<Set<string>>(new Set());
 
   const aplicar = useCallback((lista: NegocioBandejaEM[]) => {
     setNegocios(lista);
@@ -132,7 +134,8 @@ export function BandejaAuditorEM({ onConteo, busqueda = '' }: { onConteo?: (n: n
                   const k = claveO(n.negocioId, o.opcionId);
                   const dif = o.costoNeto != null && o.costeadoNeto ? Math.round(((o.costoNeto - o.costeadoNeto) / o.costeadoNeto) * 1000) / 10 : null;
                   return (
-                    <li key={k} className={`rounded-lg border px-3 py-2.5 flex items-start gap-3 ${sel.has(k) ? 'border-teal-300 bg-teal-50/40' : 'border-zinc-200'}`}>
+                    <li key={k} className={`rounded-lg border px-3 py-2.5 ${sel.has(k) ? 'border-teal-300 bg-teal-50/40' : 'border-zinc-200'}`}>
+                      <div className="flex items-start gap-3">
                       <input type="checkbox" checked={sel.has(k)} onChange={() => alternar(k)} className="mt-1 h-4 w-4 accent-teal-700" aria-label="Elegir esta opción" />
                       <div className="min-w-0 flex-1">
                         <p className="text-[13.5px] text-slate-900"><span className="font-semibold">Línea {o.linea}</span> · {o.producto} <span className="text-slate-600">· {o.proveedor}</span></p>
@@ -142,12 +145,18 @@ export function BandejaAuditorEM({ onConteo, busqueda = '' }: { onConteo?: (n: n
                             {dif != null && <span className={`ml-1.5 text-xs font-semibold ${dif > 0 ? 'text-red-600' : 'text-emerald-700'}`}>{dif > 0 ? '+' : ''}{dif}% vs costeo</span>}</dd></div>
                           <div><dt className={rotulo}>Técnico</dt><dd className="text-[13px] text-slate-800 tabular-nums">{o.tecnico.total ? `${o.tecnico.cumple} de ${o.tecnico.total} cumplen` : 'sin requisitos'}</dd></div>
                           <div><dt className={rotulo}>Firmada por</dt><dd className="text-[13px] text-slate-800">{o.firmadaPorNombre || '—'}{o.firmadaAt ? <span className="text-slate-500"> · {fecha(o.firmadaAt)}</span> : null}</dd></div>
+                          <div><dt className={rotulo}>Venta unitaria{o.respaldo.cantidad ? ` · ${o.respaldo.cantidad} un.` : ''}</dt><dd className="text-[13px] tabular-nums text-slate-800">{fmtCLP(o.respaldo.ventaUnitaria)}</dd></div>
+                          <div><dt className={rotulo}>Margen sobre la venta</dt><dd className="text-[13px] tabular-nums text-slate-800">{o.respaldo.margenPct == null ? '—' : `${o.respaldo.margenPct.toLocaleString('es-CL')} %`}</dd></div>
                         </dl>
+                        <button onClick={() => setAbiertas(prev => { const s = new Set(prev); if (s.has(k)) s.delete(k); else s.add(k); return s; })} aria-expanded={abiertas.has(k)}
+                          className="mt-2 text-[13px] font-medium text-teal-700 hover:underline">{abiertas.has(k) ? 'Ocultar respaldo' : 'Ver respaldo'}</button>
                       </div>
                       <div className="flex flex-col gap-1.5 shrink-0">
                         <button disabled={ocupado} onClick={() => aprobar([{ negocioId: n.negocioId, opcionId: o.opcionId }])} className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-[13px] font-semibold hover:bg-teal-800 disabled:opacity-50">Aprobar</button>
                         <button disabled={ocupado} onClick={() => { setComentario(''); setRechazo({ items: [{ negocioId: n.negocioId, opcionId: o.opcionId }] }); }} className="px-3 py-1.5 rounded-lg border border-zinc-200 text-[13px] font-semibold text-slate-700 hover:bg-zinc-50 disabled:opacity-50">Rechazar…</button>
                       </div>
+                      </div>
+                      {abiertas.has(k) && <RespaldoOpcion negocioId={n.negocioId} r={o.respaldo} />}
                     </li>
                   );
                 })}

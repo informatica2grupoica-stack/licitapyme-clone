@@ -51,6 +51,9 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
   const [intento, setIntento] = useState(0);
   const [creando, setCreando] = useState<{ hechos: number; total: number } | null>(null);
   const [errores, setErrores] = useState<Record<number, string>>({});
+  // Cada fila muestra lo justo; el detalle (cotización, dudas, parecidos) se abre a pedido, o solo al cambiar su nombre.
+  const [abiertas, setAbiertas] = useState<Record<number, boolean>>({});
+  const [todoAbierto, setTodoAbierto] = useState(false);
 
   const proponer = useCallback(async () => {
     setCargando(true); setError(null);
@@ -124,20 +127,23 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
   const porRevisarIA = !verificado ? [] : filas.filter(f => { const e = datos!.ediciones[f.productoId]; return f.puedeCrear && !e.existente && e.nombre.trim() && !igualDe(f.productoId) && !iaDe(f.productoId); });
   const [buscandoIA, setBuscandoIA] = useState(false);
   const [errorIA, setErrorIA] = useState<string | null>(null);
-  const tanda = JSON.stringify(porRevisarIA.slice(0, 4).map(f => ({ productoId: f.productoId, nombre: datos!.ediciones[f.productoId].nombre.trim(), detalle: [f.descripcion, ...(f.cotizacion?.lineas ?? [])].join(' | ') })));
+  const tanda = JSON.stringify(porRevisarIA.slice(0, 16).map(f => ({ productoId: f.productoId, nombre: datos!.ediciones[f.productoId].nombre.trim(), detalle: [f.descripcion, ...(f.cotizacion?.lineas ?? [])].join(' | ') })));
   useEffect(() => {
     if (tanda === '[]' || buscandoIA || errorIA) return;
     // Se espera a que se termine de escribir el nombre.
     const t = setTimeout(async () => {
       setBuscandoIA(true);
-      try {
-        const r = await fetch(`/api/compras/${negocioId}/sku/propuesta`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: `{"mismo":${tanda}}` });
+      // De a cuatro productos por pedido y hasta cuatro pedidos a la vez (en serie eran 155 s para 58); cada uno se muestra apenas llega.
+      const todos = JSON.parse(tanda) as { productoId: number; nombre: string }[];
+      const fallos = (await Promise.allSettled([0, 4, 8, 12].map(i => todos.slice(i, i + 4)).filter(g => g.length).map(async grupo => {
+        const r = await fetch(`/api/compras/${negocioId}/sku/propuesta`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mismo: grupo }) });
         const d = await r.json();
         if (!r.ok || !d.success) throw new Error(d.error || 'La IA no respondió');
-        const nuevos = Object.fromEntries((JSON.parse(tanda) as { productoId: number; nombre: string }[]).map(p => [p.productoId, { nombre: p.nombre, hallazgos: d.hallazgos[p.productoId] ?? null }]));
+        const nuevos = Object.fromEntries(grupo.map(p => [p.productoId, { nombre: p.nombre, hallazgos: d.hallazgos[p.productoId] ?? null }]));
         setDatos(x => x && ({ ...x, ia: { ...x.ia, ...nuevos } }));
-      } catch (x: any) { setErrorIA(x.message); }
-      finally { setBuscandoIA(false); }
+      }))).find(x => x.status === 'rejected');
+      if (fallos) setErrorIA(fallos.reason.message);
+      setBuscandoIA(false);
     }, 2000);
     return () => clearTimeout(t);
   }, [tanda, buscandoIA, errorIA, negocioId]);
@@ -277,48 +283,57 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
               const f = visibles.find(x => x.productoId === Number(id)); if (!f || faltaDe(f)) return [id, e];
               const a = avisoDe(f, e); return [id, a.duplicado || a.repetido || a.proveedorNuevo || a.nombreGenerico || a.hallazgos.some(h => h.veredicto === 'POSIBLE') ? e : { ...e, revisado: true }];
             })) }))}>Marcar las completas sin aviso de duplicado</Boton>
+            <Boton tamano="sm" variante="fantasma" onClick={() => { setTodoAbierto(!todoAbierto); setAbiertas({}); }}>{todoAbierto ? 'Ocultar detalles' : 'Ver todos los detalles'}</Boton>
             <Boton tamano="sm" variante="fantasma" disabled={!!creando} onClick={() => { if (window.confirm('Se descarta lo que editaste y se vuelve a proponer todo. ¿Continuar?')) void proponer(); }}>Volver a proponer</Boton>
           </div>
           {!filas.length && <p className="text-[13px] text-tinta-3 py-6 text-center">No quedan productos sin SKU.</p>}
           {filas.length > 0 && !visibles.length && <p className="text-[13px] text-tinta-3 py-6 text-center">Ningún producto en este filtro.</p>}
-          <ul className="divide-y divide-linea dark:divide-slate-800 border-y border-linea dark:border-slate-800">
+          <ul className="@container divide-y divide-linea dark:divide-slate-800 border-y border-linea dark:border-slate-800">
             {visibles.map(f => {
               const e = datos.ediciones[f.productoId]; const a = avisoDe(f, e); const pendiente = faltaDe(f); const codigo = codigos.get(f.productoId);
+              const editado = !e.existente && e.nombre.trim() !== (f.nombre || nombreDeLicitacion(f.descripcion)).trim();
+              const abierta = abiertas[f.productoId] ?? (todoAbierto || editado);
+              // Aunque el detalle esté cerrado, la fila dice qué conviene mirar antes de marcarla.
+              const ojo = [a.proveedorNuevo && 'cambió el proveedor elegido', a.repetido && 'nombre repetido en la lista', a.duplicado && 'puede que ya exista',
+                a.hallazgos.some(h => h.veredicto === 'POSIBLE') && 'la IA ve uno que podría ser', a.nombreGenerico && 'sin línea cotizada',
+                !e.existente && (f.cotizacion?.lineas.length ?? 0) > 1 && `la cotización trae ${f.cotizacion!.lineas.length} líneas: revisa el nombre`].filter(Boolean).join(' · ');
               return (
-                <li key={f.productoId} className="py-3 grid gap-x-4 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]" data-testid={`revision-fila-${f.productoId}`}>
+                <li key={f.productoId} className="py-2 grid gap-x-4 gap-y-1.5 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,2.4fr)]" data-testid={`revision-fila-${f.productoId}`}>
                   <div className="flex gap-2.5 min-w-0">
                     <input type="checkbox" className="mt-1 accent-teal-600 w-4 h-4 flex-shrink-0" aria-label="Revisado" checked={e.revisado && !pendiente} disabled={!!pendiente || !!creando}
                       onChange={x => editar(f.productoId, { revisado: x.target.checked })} />
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-[13px] font-medium text-tinta dark:text-slate-100 leading-snug">{f.descripcion.split(' - ')[0]}</p>
-                      <p className="text-xs text-tinta-3">{f.cantidad ?? '—'} {f.unidad || ''}{f.cotizacion ? ` · ${f.cotizacion.proveedor} ${clp(f.cotizacion.precio)} (${f.cotizacion.elegida ? 'compra elegida' : 'menor precio, sin elegir'})` : f.esServicio ? '' : ' · sin cotización'}</p>
-                      {f.cotizacion?.lineas.map(l => <p key={l} className="text-xs text-tinta-2 dark:text-slate-300 line-clamp-2" title={l}>Cotizado: {l}</p>)}
-                      {pendiente ? <p className="text-xs font-medium text-amber-700">Falta {pendiente}</p> : !f.puedeCrear && <p className="text-xs text-tinta-3">Compra sin aprobar: todavía no se puede crear.</p>}
-                      {a.proveedorNuevo && <p className="text-xs font-medium text-amber-700">La compra elegida ahora es de {a.proveedorNuevo}: este nombre salió de otra cotización. Usa «Volver a proponer» o corrígelo.</p>}
-                      {errores[f.productoId] && <p className="text-xs font-medium text-urgente">{errores[f.productoId]}</p>}
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-medium text-tinta dark:text-slate-100 leading-snug line-clamp-2" title={f.descripcion}>{f.descripcion.split(' - ')[0]}</p>
+                      <p className="text-xs text-tinta-3 truncate" title={f.cotizacion?.proveedor}>{f.cantidad ?? '—'} {f.unidad || ''}{f.cotizacion ? ` · ${f.cotizacion.proveedor}` : f.esServicio ? '' : ' · sin cotización'}</p>
                     </div>
                   </div>
-                  {e.existente ? (
-                    <div className="text-[13px] text-tinta dark:text-slate-100 self-start">
-                      <p>Usa el SKU <b className="tabular-nums">{e.existente.codigo}</b> · {e.existente.nombre} <span className="text-tinta-3">(ya existe en Obuma: no se crea nada)</span></p>
-                      <button type="button" disabled={!!creando} className="text-xs font-semibold text-marca underline" onClick={() => editar(f.productoId, { existente: null })}>Mejor crear uno nuevo</button>
-                    </div>
-                  ) : (
-                    <div className="space-y-1.5 min-w-0">
-                      <input className={campo} value={e.nombre} disabled={!!creando} aria-label="Nombre en Obuma" placeholder="Nombre en Obuma: lo que se compra" onChange={x => editar(f.productoId, { nombre: x.target.value.toUpperCase() })} />
-                      <div className="grid gap-1.5 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                  <div className="space-y-1 min-w-0">
+                    {e.existente ? (
+                      <p className="text-[13px] text-tinta dark:text-slate-100">Usa el SKU <b className="tabular-nums">{e.existente.codigo}</b> · {e.existente.nombre} <span className="text-tinta-3">(ya existe en Obuma: no se crea nada)</span>{' '}
+                        <button type="button" disabled={!!creando} className="text-xs font-semibold text-marca underline" onClick={() => editar(f.productoId, { existente: null })}>Mejor crear uno nuevo</button></p>
+                    ) : (
+                      <div className="grid gap-1.5 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] @3xl:grid-cols-[minmax(0,1fr)_180px_110px_110px]">
+                        <input className={`${campo} col-span-3 @3xl:col-span-1`} value={e.nombre} title={e.nombre} disabled={!!creando} aria-label="Nombre en Obuma" placeholder="Nombre en Obuma: lo que se compra" onChange={x => editar(f.productoId, { nombre: x.target.value.toUpperCase() })} />
                         <select className={campo} value={e.subcategoriaId} disabled={!!creando} aria-label="Subcategoría" onChange={x => editar(f.productoId, { subcategoriaId: x.target.value })}>
                           <option value="">Elegir subcategoría…</option>
                           {datos.propuesta.subcategorias.map(s => <option key={s.id} value={s.id}>{s.nombre}</option>)}
                         </select>
-                        {f.costo != null ? <p className="text-[13px] text-tinta-2 self-center tabular-nums">Costo {clp(f.costo)}</p>
+                        {f.costo != null ? <p className="text-[13px] text-tinta-2 self-center tabular-nums" title="Costo de la compra elegida">Costo {clp(f.costo)}</p>
                           : <input className={`${campo} tabular-nums`} inputMode="numeric" value={e.costo} disabled={!!creando} aria-label="Costo neto" placeholder="Costo neto" onChange={x => editar(f.productoId, { costo: x.target.value })} />}
-                        <input className={`${campo} tabular-nums`} inputMode="numeric" value={e.venta} disabled={!!creando} aria-label="Venta neta" placeholder="Venta neta" onChange={x => editar(f.productoId, { venta: x.target.value })} />
+                        <input className={`${campo} tabular-nums`} inputMode="numeric" value={e.venta} disabled={!!creando} aria-label="Venta neta" title="Venta neta" placeholder="Venta neta" onChange={x => editar(f.productoId, { venta: x.target.value })} />
                       </div>
-                      <p className="text-xs text-tinta-3">
-                        {e.subcategoriaId && e.subcategoriaId === f.subcategoriaId ? (f.origen === 'ia' ? 'Subcategoría propuesta por la IA' : f.origen === 'parecidos' ? 'Subcategoría de productos parecidos' : 'Subcategoría de servicios') : e.subcategoriaId ? 'Subcategoría elegida a mano' : ''}
-                        {f.similares[0] && <>{e.subcategoriaId ? ' · ' : ''}Parecido en Obuma: {f.similares[0].nombre.slice(0, 45)} ({sub.get(f.similares[0].subcategoriaId) || 'sin subcategoría'})</>}
-                      </p>
+                    )}
+                    <p className="flex items-start gap-2 text-xs">
+                      <span className="min-w-0 flex-1">
+                        {pendiente ? <span className="font-medium text-amber-700">Falta {pendiente}</span>
+                          : !f.puedeCrear ? <span className="text-tinta-3">Compra sin aprobar: todavía no se puede crear</span>
+                          : <span className="font-medium text-emerald-700 dark:text-emerald-400">Lista{codigo && !e.existente ? <> · quedaría como <b className="tabular-nums">SKU {codigo}</b></> : ''}</span>}
+                        {ojo && <span className="text-amber-800"> · Ojo: {ojo}</span>}
+                      </span>
+                      <button type="button" className="flex-shrink-0 font-semibold text-marca rounded focus-visible:ring-2 focus-visible:ring-marca/60" aria-expanded={abierta}
+                        onClick={() => setAbiertas(x => ({ ...x, [f.productoId]: !abierta }))}>{abierta ? 'Ocultar detalle' : 'Ver detalle'}</button>
+                    </p>
+                    {errores[f.productoId] && <p className="text-xs font-medium text-urgente">{errores[f.productoId]}</p>}
                       {!errorVer && e.nombre.trim() && ver?.nombres[f.productoId] !== e.nombre.trim() && (
                         <p className="flex items-center gap-1.5 text-xs text-tinta-2" role="status"><Loader2 size={13} className="animate-spin" /> Buscando en Obuma «{e.nombre.trim()}»…</p>
                       )}
@@ -327,6 +342,16 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
                           <span>Ya existe en Obuma con este nombre: {a.igual.codigo} · {a.igual.nombre} <button type="button" disabled={!!creando} className="font-semibold underline" onClick={() => editar(f.productoId, { existente: { obumaProductoId: a.igual!.id, codigo: a.igual!.codigo, nombre: a.igual!.nombre } })}>Usar este</button></span>
                         </p>
                       )}
+                    {abierta && (
+                      <div className="space-y-1.5 border-t border-linea dark:border-slate-800 pt-1.5">
+                        {f.cotizacion && <p className="text-xs text-tinta-2 dark:text-slate-300">{f.cotizacion.proveedor} {clp(f.cotizacion.precio)} ({f.cotizacion.elegida ? 'compra elegida' : 'menor precio, sin elegir'})</p>}
+                        {f.cotizacion?.lineas.map(l => <p key={l} className="text-xs text-tinta-2 dark:text-slate-300">Cotizado: {l}</p>)}
+                        {a.proveedorNuevo && <p className="text-xs font-medium text-amber-700">La compra elegida ahora es de {a.proveedorNuevo}: este nombre salió de otra cotización. Usa «Volver a proponer» o corrígelo.</p>}
+                        {!e.existente && (<>
+                      <p className="text-xs text-tinta-3">
+                        {e.subcategoriaId && e.subcategoriaId === f.subcategoriaId ? (f.origen === 'ia' ? 'Subcategoría propuesta por la IA' : f.origen === 'parecidos' ? 'Subcategoría de productos parecidos' : 'Subcategoría de servicios') : e.subcategoriaId ? 'Subcategoría elegida a mano' : ''}
+                        {f.similares[0] && <>{e.subcategoriaId ? ' · ' : ''}Parecido en Obuma: {f.similares[0].nombre.slice(0, 45)} ({sub.get(f.similares[0].subcategoriaId) || 'sin subcategoría'})</>}
+                      </p>
                       {verificado && e.nombre.trim() && !a.igual && !a.duplicado && !a.hallazgos.some(h => h.veredicto !== 'PARECIDO') && (
                         <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
                           {iaDe(f.productoId)?.hallazgos ? 'No existe en Obuma: ni con este nombre ni, según la IA, con otro' : 'Ninguno en Obuma se llama exactamente así'}
@@ -377,8 +402,10 @@ export function RevisionSkuModal({ negocioId, puedeOperar, soloAprobados = false
                       )}
                       {a.nombreGenerico && <p className="text-xs text-amber-800">No hay línea cotizada: el nombre es el de la licitación{f.costo == null && e.delCosteo ? ' y el costo el del costeo' : ''}. Revísalo antes de crear.</p>}
                       {a.repetido && <p className="text-xs text-amber-800">Otro producto de esta lista tiene el mismo nombre: distínguelos.</p>}
-                    </div>
-                  )}
+                        </>)}
+                      </div>
+                    )}
+                  </div>
                 </li>
               );
             })}

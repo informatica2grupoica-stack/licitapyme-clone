@@ -34,6 +34,7 @@ const ADENDA = `
 - "cita": frase LITERAL copiada del documento (mínimo 2 palabras). Si no la puedes copiar textual, déjala vacía.
 - "dato_ofertado": el dato tal como lo dice el documento (con su unidad). En ❌ y 🟩 es obligatorio.
 - "mensajes_proveedor": uno por proveedor, máximo 3 preguntas, solo sobre ❓ en características principales.
+- Si dos documentos de una opción se contradicen en un requisito, la ficha técnica o cotización manda sobre la página web. Si no se puede saber cuál es correcto, es FALTA DATO y dilo en "notas".
 
 ESQUEMA JSON DE SALIDA:
 ${ESQUEMA_V3}`;

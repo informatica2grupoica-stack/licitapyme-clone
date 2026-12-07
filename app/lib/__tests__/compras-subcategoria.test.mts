@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skuFijoDeServicio, indexar, parecidos, votoClaro, lineasCotizadas, leerRespuestaIA, nombreObuma, verificarNombre, codigoQueTocaria, candidatos, leerMismoArticulo, nombreDeLicitacion, coincidencias } from '../compras-subcategoria-core';
+import { skuFijoDeServicio, indexar, parecidos, votoClaro, lineasCotizadas, leerRespuestaIA, nombreObuma, verificarNombre, codigoQueTocaria, candidatos, leerMismoArticulo, nombreDeLicitacion, coincidencias, pedirPorTandas, reponerComillas } from '../compras-subcategoria-core';
 
 test('el flete reutiliza el SKU de Obuma; un producto que dice transporte no', () => {
   assert.equal(skuFijoDeServicio({ esServicio: true, servicioTipo: 'FLETE', descripcion: 'Flete Santiago - Temuco' }), '101');
@@ -62,4 +62,24 @@ test('lo escrito muestra todo lo que hay en Obuma con esas palabras; si nada las
   assert.deepEqual([coincidencias('REFRIGERADOR', indice).total, coincidencias('REFRIGERADOR', indice).por], [2, 'nombre']);
   assert.deepEqual([coincidencias('refrigerador domestico', indice).total, coincidencias('refrigerador domestico', indice).por], [2, 'tipo']);
   assert.equal(coincidencias('BIOMBO', indice).total, 0);
+});
+
+test('con varias tandas a la vez no se pierde ningún producto y no pasa del tope', async () => {
+  let activas = 0, tope = 0;
+  const { respuestas, sinRespuesta } = await pedirPorTandas(Array.from({ length: 30 }, (_, i) => i), 5, async tanda => {
+    tope = Math.max(tope, ++activas);
+    await new Promise(r => setTimeout(r, 5));
+    activas--;
+    return new Map(tanda.map(i => [i, i]));
+  }, 4);
+  assert.equal(respuestas.size, 30);
+  assert.equal(sinRespuesta, 0);
+  assert.equal(tope, 4);
+});
+
+test('repone la comilla que la IA se come, sin tocar una respuesta buena', () => {
+  const roto = '{"items":[{"id":1,"subcategoria":"2","tipo":Silla Comedor","atributo":null,"medida":200RT","marca": "MGM","modelo": null}]}';
+  assert.deepEqual(JSON.parse(reponerComillas(roto)).items[0], { id: 1, subcategoria: '2', tipo: 'Silla Comedor', atributo: null, medida: '200RT', marca: 'MGM', modelo: null });
+  const bueno = '{"items":[{"id":1,"subcategoria": "2","tipo": "Silla","atributo": null,"medida":"1/2\\"","marca":"","modelo":null}]}';
+  assert.equal(reponerComillas(bueno), bueno);
 });

@@ -12,7 +12,7 @@ import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 import { parseJsonIA } from '@/app/lib/json-ia';
 import {
-  indexar, parecidos, votoClaro, lineasCotizadas, mensajesIA, leerRespuestaIA, pedirPorTandas, nombreObuma, skuFijoDeServicio, verificarNombre, coincidencias, type Coincidencias,
+  indexar, parecidos, votoClaro, lineasCotizadas, mensajesIA, leerRespuestaIA, reponerComillas, pedirPorTandas, nombreObuma, skuFijoDeServicio, verificarNombre, coincidencias, type Coincidencias,
   candidatos, mensajesOtrosNombres, leerOtrosNombres, mensajesMismoArticulo, leerMismoArticulo, type ItemBusqueda, type ItemAJuzgar, type Hallazgo,
   type ItemParaIA, type ProductoCatalogo, type SubcategoriaConEjemplos,
 } from '@/app/lib/compras-subcategoria-core';
@@ -143,7 +143,7 @@ export async function proponerSkus(negocioId: number, soloProductoId?: number): 
     };
   });
 
-  // La subcategoría y el nombre los propone la IA, en tandas y en serie; si una falla, esas filas quedan con lo de los parecidos.
+  // La subcategoría y el nombre los propone la IA, en tandas de a cuatro a la vez (en serie eran ~8 s cada una); si una falla, esas filas quedan con lo de los parecidos.
   const conEjemplos: SubcategoriaConEjemplos[] = subcategorias.map(s => ({
     ...s, ejemplos: catalogo.filter(p => p.subcategoriaId === s.id).slice(0, 4).map(p => p.nombre.slice(0, 50)),
   }));
@@ -152,8 +152,12 @@ export async function proponerSkus(negocioId: number, soloProductoId?: number): 
     const r: any = await crearChatIA({
       messages: mensajesIA(conEjemplos, tanda), temperature: 0, stream: false, max_tokens: 4000, response_format: { type: 'json_object' },
     }, { timeoutMs: 90_000, modeloPreferido: 'glm-4.7', soloGlm: true });
-    return leerRespuestaIA(parseJsonIA(String(r.choices?.[0]?.message?.content ?? '')), tanda, subcategorias);
-  });
+    const texto = String(r.choices?.[0]?.message?.content ?? '');
+    const leidas = leerRespuestaIA(parseJsonIA(texto) ?? parseJsonIA(reponerComillas(texto)), tanda, subcategorias);
+    // A veces llega una respuesta inservible y hay que pedirla de nuevo: se deja a la vista cómo venía.
+    if (!leidas.size) console.error('[compras-sku-propuesta] respuesta inservible:', r.choices?.[0]?.finish_reason, texto.length, JSON.stringify(texto.slice(0, 300)));
+    return leidas;
+  }, 4);
   for (const f of filas) {
     const r = respuestas.get(f.productoId);
     if (!r) continue;

@@ -9,6 +9,7 @@ import { idsEquivalentes } from '@/app/lib/pipeline';
 import { armarPanelAuditorCompartido, resolverAprobacion, confirmarCeldaTecnica, type LineaAuditorDTO } from '@/app/lib/auditor-opciones';
 import type { RespaldoCelda } from '@/app/lib/auditor-comparador-v3';
 import { registrarEvento } from '@/app/lib/historial';
+import { respaldoDeOpcion, type RespaldoOpcionEM } from '@/app/lib/auditor-bandeja-em-core';
 
 // Mismos estados que la bandeja de Aprobaciones (app/api/aprobaciones): un negocio postulado, perdido o descartado ya no tiene nada que aprobar.
 const ESTADOS_EN_PREPARACION = ['ASIGNADO', 'EN_PROCESO', 'ANEXOS', 'ANEXO_LISTO', 'VISADO'];
@@ -19,6 +20,7 @@ export interface NegocioBandejaEM {
     opcionId: number; filaId: string; linea: string; detalle: string; producto: string; proveedor: string;
     costoNeto: number | null; costeadoNeto: number | null; firmadaPorNombre: string | null; firmadaAt: string | null;
     tecnico: { cumple: number; total: number };
+    respaldo: RespaldoOpcionEM;
   }>;
   requisitos: Array<{
     opcionId: number; filaId: string; linea: string; producto: string; n: number; requisito: string; estado: 'FALTA_DATO' | 'NO_CUMPLE';
@@ -77,6 +79,7 @@ export async function construirBandejaEM(clienteId = 1): Promise<NegocioBandejaE
             opcionId: o.id, filaId: l.filaId, linea: et.get(l.filaId) ?? String(l.item), detalle: l.detalle, producto, proveedor: o.proveedorRazonSocial || 'Proveedor sin identificar',
             costoNeto: o.verificacion?.costoNetoUnitario ?? null, costeadoNeto: l.costeadoNeto, firmadaPorNombre: o.firmadaPorNombre, firmadaAt: o.firmadaAt,
             tecnico: { cumple, total: filas.length },
+            respaldo: respaldoDeOpcion(o, l),
           });
         }
         if (['descartada', 'en_aprobacion', 'aprobada'].includes(o.estado)) continue;

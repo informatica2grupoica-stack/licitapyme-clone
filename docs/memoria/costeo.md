@@ -274,3 +274,4 @@ con el Auditor y reparte hojas) y sale en el tooltip del número; ya no se edita
 
 ## 2026-12-07 · Regla del dueño: margen mínimo 20 %
 - Nunca se ofrece con menos de 20 % de margen, aunque el precio quede sobre el presupuesto estimado de la línea. En 1434-38-LE26 línea 1 el dueño fijó 27 % (venta neta $4.290.219 contra $3.360.000 estimado; las bases lo llaman «presupuesto estimado» y no lo listan como causal de inadmisibilidad).
+- 07-dic 10:41, con OK del dueño: línea 1 pasó a costo Maigas (c/IVA $1.399.024) con 27 % y se firmó el Maigas (opción 1350; abiertos requisitos 6 ruedas regulables y 8 despacho/instalación). Venta línea 1 $4.479.228. El «Sku proveedor» del costeo sigue diciendo RAC Chile - Hyundai.

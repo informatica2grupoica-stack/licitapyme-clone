@@ -109,6 +109,17 @@ export const preguntaSinFicha = (marca: string | null, modelo: string | null) =>
 
 export const MAX_PREGUNTAS_POR_PROVEEDOR = 3;
 
+const gradosAisi = (t: string): string[] => [...t.matchAll(/AISI[\s-]*(\d{3})/gi)].map(m => m[1]);
+/** La ficha o cotización declara otro grado de acero que el exigido: manda sobre lo que diga la web (1434-38-LE26: web «AISI 304», ficha «AISI 430»).
+ *  Devuelve los grados que dice la ficha, o null si no hay contradicción. El 316 vale donde piden 304. */
+export function aceroDeFichaDistinto(requisito: string, docs: DocumentoParaV3[]): string | null {
+  const pedidos = gradosAisi(requisito);
+  if (!pedidos.length) return null;
+  if (pedidos.includes('304')) pedidos.push('316');
+  const enFicha = docs.filter(d => origenDeDocumento(d.tipo) === 'FICHA').flatMap(d => gradosAisi(d.texto));
+  return enFicha.length && !enFicha.some(g => pedidos.includes(g)) ? [...new Set(enFicha)].join(' y ') : null;
+}
+
 /** Convierte lo que devolvió el modelo para UNA línea en la corrida de cada opción. Nunca lanza por datos raros: lo que falta queda FALTA_DATO. */
 export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opciones: OpcionParaV3[]): Map<number, CorridaOpcionV3> {
   const linea = (salida.lineas || [])[0];
@@ -124,10 +135,14 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
     const p = productos.find(x => idDeOpcion(x.producto_id) === o.opcionId);
     const textoOpcion = o.docs.map(d => d.texto).join('\n');
     const celdasModelo = p?.celdas || [];
+    const contradicciones: string[] = [];
     const celdas: CeldaV3[] = requisitos.map(r => {
       const c = celdasModelo.find(x => Number(x.n) === r.n);
       if (!c) return { n: r.n, estado: 'FALTA_DATO' as const, datoOfertado: '', cita: '', citaNoVerificada: false, revisar: false, origen: null };
-      const cita = s(c.cita, 500), estado = estadoCeldaDe(c.estado);
+      const cita = s(c.cita, 500);
+      let estado = estadoCeldaDe(c.estado);
+      const otroAcero = estado === 'CUMPLE' || estado === 'SOBRECUMPLE' ? aceroDeFichaDistinto(r.texto, o.docs) : null;
+      if (otroAcero) { estado = 'FALTA_DATO'; contradicciones.push(`Ítem ${r.n}: la ficha dice AISI ${otroAcero}, distinto de lo exigido.`); }
       const enDocumento = cita ? o.docs.find(d => citaExiste(d.texto, cita)) : undefined;
       // CUMPLE con el dato vacío pero con una cita que SÍ está en el documento (pistola calafatera, 2446-307-LE26): el dato es lo citado, textual.
       const dato = s(c.dato_ofertado, 200) || ((estado === 'CUMPLE' || estado === 'SOBRECUMPLE') && enDocumento ? s(cita, 200) : '');
@@ -138,7 +153,7 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
         origen: enDocumento ? origenDeDocumento(enDocumento.tipo) : (estado === 'FALTA_DATO' ? null : origenDeDocumento(o.docs[0]?.tipo || '')),
       };
     });
-    const notas = (p?.notas || []).map(n => s(n, 200)).filter(Boolean).slice(0, 3);
+    const notas = [...contradicciones, ...(p?.notas || []).map(n => s(n, 200)).filter(Boolean)].slice(0, 3);
     if (!p) notas.unshift('El comparador no devolvió esta opción: vuelve a comparar la línea.');
     const sinFicha = requisitos.length > 0 && (celdas.every(c => c.estado === 'FALTA_DATO') || notas.some(n => /sin ficha/i.test(n)));
     if (sinFicha && !notas.some(n => /sin ficha/i.test(n))) notas.unshift('Sin ficha técnica');
@@ -194,9 +209,9 @@ export function estadoDeProducto(celdas: CeldaV3[], confirmaciones: Map<number, 
   return 'CUMPLE';
 }
 
-/** @param segunda  resultado de la segunda pasada de rojos por requisito (vacío = todavía no corrió).
- *  @param aprobadaAntes la opción ya pasó su pasada final con el comparador anterior (v2.0): sus rojos cuentan como reverificados. */
-export function construirResultadoTecnico(g: GuardadaV3, confirmaciones: Map<number, Confirmacion> = new Map(), segunda: Map<number, SegundaPasadaCelda> = new Map(), aprobadaAntes = false): ResultadoTecnico {
+/** @param segunda  resultado guardado de la segunda pasada de rojos (ya no corre al aprobar; lo rectificado antes sigue valiendo).
+ */
+export function construirResultadoTecnico(g: GuardadaV3, confirmaciones: Map<number, Confirmacion> = new Map(), segunda: Map<number, SegundaPasadaCelda> = new Map()): ResultadoTecnico {
   const o = g.opcion;
   const filas: FilaTecnica[] = g.requisitos.map(r => {
     const c = o.celdas.find(x => x.n === r.n) ?? { n: r.n, estado: 'FALTA_DATO' as const, datoOfertado: '', cita: '', citaNoVerificada: false, revisar: false, origen: null };
@@ -220,9 +235,8 @@ export function construirResultadoTecnico(g: GuardadaV3, confirmaciones: Map<num
       valorCorto: conf ? (c.estado === 'NO_CUMPLE' ? 'corregido a mano' : 'confirmado a mano') : c.datoOfertado, sobrecumple: ef === 'SOBRECUMPLE', rojo,
       rutaCierre: ef === 'NO_CUMPLE' ? RUTA_NO_CUMPLE : ef === 'FALTA_DATO' ? (esCompromisoDelOferente(r.texto) ? RUTA_COMPROMISO : RUTA_FALTA_DATO) : '',
       cambio: '', rectificacion: sp?.estado === 'rectificada' ? sp.texto : '',
-      // Un ROJO declarado CUMPLE necesita su segunda pasada (se corre en la pasada final, al solicitar la aprobación) o que el EM lo haya cerrado a mano.
-      // Lo demás (❌, ❓, no rojo) no la necesita.
-      reverificado: !(rojo && cerrada) || !!conf || sp?.estado === 'confirmada' || aprobadaAntes,
+      // Sin segunda pasada (decisión del dueño, 7-dic-2026): el CUMPLE de la comparación vale tal cual.
+      reverificado: true,
       confirmada: conf ?? null, revisar: c.revisar, citaNoVerificada: c.citaNoVerificada, estadoCelda: ef,
     };
   });

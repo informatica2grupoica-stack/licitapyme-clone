@@ -68,7 +68,7 @@ test('estado del producto: CUMPLE si todo ✅/🟩 · NO CUMPLE si hay un ❌ ·
   assert.equal(estadoDeProducto(celdas(['NO_CUMPLE', 'CUMPLE', 'CUMPLE', 'CUMPLE']), new Map([[1, { por: 'Ana', at: '', motivo: 'confirmado por el proveedor' }]])), 'CUMPLE');
 });
 
-test('adaptador: NO CUMPLE y FALTA DATO bloquean la firma; ✅/🟩 no; lo confirmado destraba; los rojos declarados CUMPLE esperan su segunda pasada', () => {
+test('adaptador: NO CUMPLE y FALTA DATO bloquean la firma; ✅/🟩 no; lo confirmado destraba; los rojos declarados CUMPLE no esperan segunda pasada', () => {
   const g: GuardadaV3 = { version: 'v3.0', requisitos: REQ, motor: 't', opcion: { opcionId: 1, notas: ['hay precio con tarjeta $1'], preguntas: ['¿Tiene puerto USB?'], sinFicha: false, asignacion: 'segura',
     celdas: [
       { n: 1, estado: 'SOBRECUMPLE', datoOfertado: '4.000 lm', cita: 'x', citaNoVerificada: false, revisar: false, origen: 'FICHA' },
@@ -81,8 +81,7 @@ test('adaptador: NO CUMPLE y FALTA DATO bloquean la firma; ✅/🟩 no; lo confi
   assert.deepEqual(r.bloqueos.map(b => `${b.codigo}:${b.item}`), ['NO_CUMPLE:2', 'FALTA_DATO:3']);
   assert.equal(r.filas[0].veredicto, 'CUMPLE'); assert.equal(r.filas[0].sobrecumple, true); assert.equal(r.filas[0].valorCorto, '4.000 lm');
   assert.equal(r.filas[1].valorCorto, 'WXGA 1280x800');
-  // Fila 1 es INADMISIBLE y está cerrada (🟩): necesita segunda pasada. Las ❌/❓ y las no rojas no.
-  assert.deepEqual(r.filas.map(f => f.reverificado), [false, true, true, true]);
+  assert.ok(r.filas.every(f => f.reverificado));
   assert.deepEqual(r.notas, ['hay precio con tarjeta $1']);
   assert.equal(r.preguntas[0].texto, '¿Tiene puerto USB?');
   const c = construirResultadoTecnico({ ...g, opcion: { ...g.opcion, celdas: g.opcion.celdas.map(x => x.n === 2 ? { ...x, estado: 'CUMPLE' as const } : x) } }, new Map([[3, { por: 'Ana', at: '2026-09-30 10:00:00' }]]));
@@ -160,7 +159,7 @@ test('decisión CA 1-oct: un ❌ (siempre) y un ❓ de exigencia inadmisible sol
   assert.equal(esExigenciaRoja('INADMISIBLE'), true); assert.equal(esExigenciaRoja('PUNTAJE'), false);
 });
 
-test('segunda pasada de rojos: confirmada o cerrada por el EM = reverificado; rectificada = el CUMPLE cae a FALTA DATO con alerta grave; opción aprobada con v2 = reverificado', () => {
+test('segunda pasada guardada: rectificada = el CUMPLE cae a FALTA DATO con alerta grave; el EM la puede cerrar', () => {
   const g: GuardadaV3 = { version: 'v3.0', requisitos: REQ, motor: 't', opcion: { opcionId: 1, notas: [], preguntas: [], sinFicha: false, asignacion: 'segura',
     celdas: [
       { n: 1, estado: 'CUMPLE', datoOfertado: '3400', cita: 'x', citaNoVerificada: false, revisar: false, origen: 'FICHA' },
@@ -169,7 +168,7 @@ test('segunda pasada de rojos: confirmada o cerrada por el EM = reverificado; re
       { n: 4, estado: 'CUMPLE', datoOfertado: '', cita: '', citaNoVerificada: false, revisar: false, origen: 'FICHA' },
     ] } };
   const sin = construirResultadoTecnico(g);
-  assert.deepEqual(sin.filas.map(f => f.reverificado), [false, false, true, true]);          // los dos rojos esperan su pasada
+  assert.ok(sin.filas.every(f => f.reverificado));
   const seg = new Map<number, any>([[1, { estado: 'confirmada', texto: '' }], [2, { estado: 'rectificada', texto: 'el dato no aparece en la p.2' }]]);
   const con = construirResultadoTecnico(g, new Map(), seg);
   assert.equal(con.filas[0].reverificado, true);
@@ -180,6 +179,15 @@ test('segunda pasada de rojos: confirmada o cerrada por el EM = reverificado; re
   // el EM puede cerrarlo a mano después
   const em = construirResultadoTecnico(g, new Map([[2, { por: 'EM', at: '', motivo: 'ficha oficial p.4 lo dice' }]]), seg);
   assert.equal(em.filas[1].veredicto, 'CUMPLE'); assert.equal(em.filas[1].reverificado, true);
-  // opción ya aprobada con el comparador anterior: sus rojos cuentan como reverificados
-  assert.ok(construirResultadoTecnico(g, new Map(), new Map(), true).filas.every(f => f.reverificado));
+});
+
+test('acero: si la ficha declara otro grado AISI, el CUMPLE de la web cae a FALTA DATO', () => {
+  const req: RequisitoV3[] = [{ n: 1, texto: 'Cubierta de acero inoxidable AISI 304', fuente: 'Bases', criticidad: 'INADMISIBLE' }];
+  const docs = (ficha: string) => [{ texto: ficha, tipo: 'ficha_tecnica' }, { texto: 'Mesón en acero AISI 304', tipo: 'link_web' }];
+  const correr = (ficha: string) => parsearSalidaV3(salida([{ n: 1, estado: 'CUMPLE', dato_ofertado: 'AISI 304' }]), req, [op(1, { docs: docs(ficha) })]).get(1)!;
+  assert.equal(correr('Estructura en acero AISI 430').celdas[0].estado, 'FALTA_DATO');
+  assert.ok(correr('Estructura en acero AISI 430').notas.some(n => /AISI 430/.test(n)));
+  assert.equal(correr('Cubierta AISI-304, patas AISI 430').celdas[0].estado, 'CUMPLE');
+  assert.equal(correr('Acero AISI 316L').celdas[0].estado, 'CUMPLE');
+  assert.equal(correr('Mesón de 160 cm').celdas[0].estado, 'CUMPLE');
 });

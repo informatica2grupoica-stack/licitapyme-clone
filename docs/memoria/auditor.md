@@ -3,6 +3,26 @@
 Pantalla: ítem «Auditor» del negocio, `AuditorOpcionesPanel.tsx`. Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## RELEVO 2026-12-07 — para retomar desde otra cuenta o sesión (leer esto primero)
+
+### Hecho hoy (en el código, SIN commit, SIN desplegar)
+1. Aprobar ya no relee con IA; el link se revisita solo si tiene más de 3 días; grado AISI de la ficha manda sobre la web (detalle más abajo).
+2. **Bandeja del encargado con respaldo desplegable** (maqueta aprobada por el dueño): en Aprobaciones → Opciones del Auditor, cada opción tiene «Ver respaldo» con alertas, precio + captura, ficha(s), requisitos (primero lo confirmado a mano, lo que no cumple y lo complementado) y venta unitaria + margen sobre la venta. Archivos: `app/lib/auditor-bandeja-em-core.ts` (nuevo, puro), `app/aprobaciones/RespaldoOpcion.tsx` (nuevo), `BandejaAuditorEM.tsx`, `auditor-bandeja-em.ts`, test `auditor-bandeja-em-core.test.mts`.
+- Probado: 353 pruebas del Auditor y `tsc` OK; eslint solo marca `any` que ya existían.
+- **Visto en el navegador local** (Docker 3308, 7-dic): 1366 y 800 px, claro y oscuro, sin desborde; precio, alertas, ficha y filas «Confirmado a mano» se ven bien. Sin ver: filas con complemento y «No acreditado»; abrir la captura (la copia local no trae capturas). Datos y usuario de prueba restaurados.
+- No incluye el aviso «supera el presupuesto de la línea» que salía en la maqueta: ese tope no viene en el panel del Auditor.
+- Ojo: un encargado sin permiso `auditor_compra`/`auditor_tecnico` (y que no sea admin) no podría abrir la captura (la ruta usa el acceso del Auditor). Confirmado en el código (`contextoAuditor` → 403); en la copia local del 4-dic ningún usuario activo queda así (2 encargados no admin, ambos con permiso). Sin cambiar.
+- El margen mostrado es sobre la venta (línea 1 de 1895: 21,3 %), distinto del recargo 27 % del costeo.
+- Los cambios en archivos de Compras y `RevisionSkuModal.tsx` que aparecen en `git status` NO son de esta sesión.
+
+### Flujo explicado al dueño
+Asistente carga respaldo y compara → firma → solicita aprobación (todo debe cumplir) → encargado (admin o `aprobar_comercial`/`auditor_aprobar`) aprueba o rechaza → aviso al asistente. Si firma un encargado, «Firmar y aprobar» no pasa por otra persona.
+
+### Licitación 1434-38-LE26 (https://licitank.cl/negocios/1895, cierra 17-12-2026 15:01)
+- En aprobación: línea 1 Maigas (op. 1350), 2.2 Big Cook (1356), 2.3 kit (1353). Ninguna aprobada.
+- **2.1 sin enviar:** Imas (1351) ficha dice AISI 430 y piden 304. Alternativas: Airgreen (1358, cumple, sin precio publicado; no se mandan correos de cotización) o Versatile (1357, falta dato del grado).
+- Pendiente: plazo entrega + instalación ≤ 5 días hábiles (causal de inadmisibilidad), confirmar stock (Maigas y carro), «Sku proveedor» de la línea 1 aún dice RAC Chile, anexos (Word E, G y H), ficha oficial de Maigas por si se quiere reemplazar la armada.
+
 ## 2026-12-07 (noche) — Regla del dueño: los productos se buscan por la ficha técnica y los requisitos de las bases
 - **Regla:** no se puede ofertar un producto que no acredite las especificaciones técnicas que piden las bases (por eso existe la viabilidad y se leen los documentos de la licitación). Las opciones del Auditor deben nacer de **buscar en la web productos cuya ficha diga cada requisito**, no solo de los links que trae el costeo.
 - **Caso 1434-38-LE26 (negocio 1895), datos revisados en las páginas:** Hyundai HY1200RV (RAC) no publica descongelamiento, ruedas regulables, 50 Hz ni AISI 304; Maigas FAGARFM37 (La Casita) sí publica AISI 304, deshielo/evaporación automática, 8 parrillas regulables y 220 V/50 Hz (le falta despacho e instalación, que se confirman con el proveedor). Imahe 2.2: altura se contradice (80/85 cm), sin patas ni IVA; Imahe 2.1 y mueble de pan no se pudieron leer (error 429, reintentar pasado 1 min); no se encontró porta cubiertos de 75 cm con ruedas (búsqueda parcial).
@@ -21,6 +41,18 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - **SEC refrigerador:** el protocolo doméstico PE 1/17:2023 excluye equipos profesionales; no se pudo confirmar si el comercial (PE 1/28) es exigible.
 - **Costeo línea 1 (7-dic), sin cambiar:** el dueño aprobó subir el costo a $1.175.650 (c/IVA $1.399.024), pero el precio se recalcula con el recargo (−0,6 %) y queda sobre el tope de la línea ($3.505.788 > $3.360.000). Para mantener el precio hace falta recargo ≈ −4,8 % → listado A pierde ≈$169.000 (hoy −$20.271). Falta que el dueño autorice el recargo; el Maigas sigue sin firmar.
 - **Pendiente:** construir la búsqueda por requisitos (base: `app/lib/buscador-precios.ts`) y proponerla como opciones de línea. Aún no hecha.
+
+## 2026-12-07 (noche) — Decisión del dueño: se quita la relectura con IA al aprobar (sin commit, sin desplegar)
+- «Firmar y aprobar» / «Solicitar aprobación» ya NO corren la segunda pasada de rojos con IA (decisión CA 1-oct-2026 revertida por el dueño: repetía la comparación y costaba ~1 min por opción). En `construirResultadoTecnico` un rojo CUMPLE cuenta como `reverificado` siempre; lo rectificado antes sigue valiendo. `segundaPasadaRojosV3` queda solo para el botón manual de PRE-POSTULACIÓN (que ya no debería aparecer).
+- El link que sostiene el costo se revisita al aprobar solo si su última lectura tiene más de 3 días (`DIAS_LINK_VIGENTE`) o salió caído/redirige/login. El botón manual de revisitar sigue igual.
+- Comparador v3: si la ficha/cotización declara un grado AISI y ninguno es el exigido (316 vale por 304), el CUMPLE cae a FALTA_DATO con nota (`aceroDeFichaDistinto`); el prompt suma «ficha manda sobre la web». Caso: Imas 2.1 de 1895 (web 304, ficha 430). Solo el acero; otras contradicciones dependen del prompt.
+- Riesgo asumido: un CUMPLE falso de la primera lectura ya no lo ataja una segunda lectura; lo ve quien firma.
+- Probado: 351 pruebas del Auditor y `tsc` OK. Sin verlo en pantalla ni medir tiempos reales.
+
+## 2026-12-07 — 1434-38-LE26 (negocio 1895): envío a aprobación y tiempos
+- En aprobación (no aprobadas): línea 1 Maigas (op. 1350, 81 s), 2.2 Big Cook (1356, 54 s), 2.3 kit (1353, 94 s).
+- 2.1 Imas (1351) rechazada en la pasada final tras 81 s: FALTA_DATO ítem 1 (calidad del acero; su ficha dice AISI 430 y se pide 304). Pendiente decidir: Airgreen (cumple, sin precio publicado), Imas o Versatile.
+- Esos tiempos son con el código ANTERIOR: producción respondía «Acción desconocida: unir_pieza», o sea no tenía el commit 04129f4c (que trae el cambio de velocidad de abajo). Falta desplegar y volver a medir.
 
 ## 2026-12-07 (tarde) — «Firmar y aprobar» / «Solicitar aprobación» tardaban demasiado (sin desplegar)
 - Medido en producción (1895): armar el panel tarda 0,2–3,7 s; NO es lo lento. Lo lento es la pasada final: visitar el link con navegador + releerlo con la IA, y después la segunda pasada de rojos con otra llamada a la IA, una tras otra.
@@ -475,3 +507,7 @@ en producción requiere el OK del dueño) y desplegar el arreglo.
 - Caso 2981-334-LE26: la celda decía solo «confirmado por X 📎1»; había que abrir el panel del requisito para ver el complemento.
 - `CeldaCompacta` (AuditorOpcionesPanel.tsx) ahora recibe la lista de respaldos y debajo del estado muestra hasta 2 (💬 nota o 📎 nombre de archivo + nota, con «+N más») y, si está confirmada, «Ofertamos: …». Solo presentación, sin migración.
 - Pendiente: no visto en navegador ni desplegado.
+
+## 2026-12-07 · 1895 línea 1
+- Requisito 8 (despacho, instalación, puesta en marcha) confirmado por el dueño en la opción 1350. Queda el 6: la ficha oficial Maigas (maigas.cl, FAGARFM37.pdf) dice «ruedas y frenos», no «regulables». Esa ficha oficial sirve para reemplazar la armada a mano; aún no subida. maigas.cl lo muestra sin stock («Notificarme cuando esté disponible»).
+- Requisito 6 (ruedas regulables) confirmado por el dueño. Las 4 líneas de 1895 quedan firmadas, en CUMPLE y sin bloqueos; sin enviar a aprobación.

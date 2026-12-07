@@ -2,6 +2,9 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-07 — «Revisar los SKU» (`RevisionSkuModal`): filas compactas
+Vista en el local a 1366 (claro) y 800 px (oscuro), sin desbordes; el dueño aún no la aprueba. Detalle en `compras.md`.
+
 ## 2026-12-04 — Compra asistida: barra de pasos (`CompraAsistida`) y «Proveedores por crear» (`RevisionProveedoresModal`)
 Con el kit. Vistas en Chrome a ancho completo (claro y oscuro) y con el panel angostado a ~760 px; el dueño aún no las aprueba.
 

@@ -20,7 +20,7 @@ import { mensajesUnificadosPorProveedor, type MensajeProveedor } from '@/app/lib
 import {
   contarRequisitosPorLinea, claveReqLinea, ultimasVerificaciones, habilitacionesYDeclaraciones, estadoTecnicoDe,
 } from '@/app/lib/auditor-tecnico-v2';
-import { ultimasCorridasV3, confirmacionesTecnicas, respaldosDeCeldas, agregarRespaldoCelda, type RespaldoCelda, estadoTecnicoV3, verificarLineaV3, confirmarCelda, ultimasSegundasPasadasV3, segundaPasadaRojosV3, rojosPendientesDeSegundaPasada, type ResumenCorridaV3 } from '@/app/lib/auditor-comparador-v3';
+import { ultimasCorridasV3, confirmacionesTecnicas, respaldosDeCeldas, agregarRespaldoCelda, type RespaldoCelda, estadoTecnicoV3, verificarLineaV3, confirmarCelda, ultimasSegundasPasadasV3, segundaPasadaRojosV3, type ResumenCorridaV3 } from '@/app/lib/auditor-comparador-v3';
 import type { ResultadoTecnico } from '@/app/lib/auditor-tecnico-v2-core';
 import { ultimosMercados, opcionesConJustificacion, verificarMercadoOpcion, justificarAhorro } from '@/app/lib/auditor-mercado';
 import { evaluarMercado, aplicarEvaluacion, type ReferenciaMercado, type ReferenciaDescartada, type CompetidorMP, type FuenteComparador } from '@/app/lib/auditor-mercado-core';
@@ -866,22 +866,26 @@ export async function quitarFirma(negocioId: number, opcionId: number): Promise<
   await evento(negocioId, opcionId, 'firma_retirada', 'asistente', null);
 }
 
+const DIAS_LINK_VIGENTE = 3;
+
+/** ¿La última lectura del link que sostiene el costo es reciente y salió bien? */
+async function linkLeidoHacePoco(opcionId: number): Promise<boolean> {
+  const [rs] = await pool.query(
+    `SELECT c.estado_link, c.capturado_at >= ? AS reciente FROM auditor_respaldo r JOIN auditor_captura c ON c.respaldo_id = r.id
+      WHERE r.opcion_id = ? AND r.tipo = 'link_web' AND r.vigente = 1 AND r.sostiene_costo = 1 ORDER BY r.id DESC, c.id DESC LIMIT 1`,
+    [ahoraChileSQL(new Date(Date.now() - DIAS_LINK_VIGENTE * 86_400_000)), opcionId]) as any;
+  const c = (rs as any[])[0];
+  return !!c && !!Number(c.reciente) && !['caido', 'redirige', 'login'].includes(c.estado_link);
+}
+
 /** Pasada final: revalida la opción con la verificación de hoy y, sin bloqueos, la pasa a EN APROBACIÓN. */
 export async function solicitarAprobacion(negocioId: number, licitacionCodigo: string, opcionId: number, actor: Actor): Promise<{ cambios: string[] }> {
   const o = await opcionDe(negocioId, opcionId);
   if (o.estado !== 'definitiva') throw new Error('Solo se solicita aprobación de una opción definitiva (firmada).');
-  // PASADA FINAL automática (spec §11.2): revisita el link que sostiene el costo y compara contra la captura anterior.
-  // Segunda pasada de ROJOS (decisión CA 1-oct-2026): los requisitos inadmisibles declarados CUMPLE se releen en el documento original antes de aprobar.
-  // Si un CUMPLE no se sostiene, cae a «falta dato» y la solicitud no avanza (ESP §11.2).
-  // Las dos revisiones son independientes (una visita la web, la otra relee los documentos guardados): van EN PARALELO (7-dic-2026: firmar tardaba la suma de ambas).
-  const rojos = await rojosPendientesDeSegundaPasada(negocioId, opcionId);
-  const [cambios] = await Promise.all([
-    revisitarLinkDeOpcion(negocioId, opcionId, actor),
-    rojos.length
-      ? segundaPasadaRojosV3({ negocioId, opcionId, actor }).catch(e => { throw new Error(`No se pudo hacer la segunda pasada de los requisitos inadmisibles (${rojos.length}): ${(e instanceof Error ? e.message : String(e)).slice(0, 160)}`); })
-      : Promise.resolve(null),
-  ]);
-  // El comparador técnico v3.0 no tiene segunda pasada (decisión CA 30-09-2026: etapa ágil). Lo técnico se revalida con lo que hay en el cuadro.
+  // PASADA FINAL: solo se revisita el link que sostiene el costo si su última lectura tiene más de 3 días o falló.
+  // La relectura con IA de los inadmisibles se quitó (decisión del dueño, 7-dic-2026): repetía la comparación y costaba cerca de un minuto por opción.
+  const cambios = await linkLeidoHacePoco(opcionId) ? [] : await revisitarLinkDeOpcion(negocioId, opcionId, actor);
+  // Lo técnico se revalida con lo que hay en el cuadro.
   const actual = await verificacionActual(negocioId, licitacionCodigo, opcionId);
   const v = actual.verificacion;
   const bloqTec = actual.tecnico.resultado?.bloqueos ?? [];

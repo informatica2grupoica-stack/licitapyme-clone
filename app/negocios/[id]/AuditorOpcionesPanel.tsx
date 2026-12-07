@@ -3166,8 +3166,8 @@ function Acciones({ o, exigeViaCompleta, ocupado, puedeAprobar, onAccion, onModa
 }) {
   const btn = 'px-2.5 py-1 rounded-md text-[12.5px] font-semibold disabled:opacity-40';
   if (ocupado) return <span className="inline-flex items-center gap-1.5 text-[12.5px] text-slate-600"><Loader2 size={14} className="animate-spin text-slate-500" />
-    {/* La pasada final relee con IA los requisitos inadmisibles: ~45 s en el horno de 1414396-26-LP26. Sin aviso parecía colgada. */}
-    {['firmar_y_enviar', 'solicitar_aprobacion'].includes(enCurso || '') && 'Pasada final: releyendo en el documento los requisitos inadmisibles. Puede tardar hasta un minuto.'}</span>;
+    {/* La pasada final puede volver a leer el link del proveedor (si su lectura tiene más de 3 días). Sin aviso parecía colgada. */}
+    {['firmar_y_enviar', 'solicitar_aprobacion'].includes(enCurso || '') && 'Pasada final: revisando la opción…'}</span>;
   const viaEditable = !['descartada', 'aprobada', 'en_aprobacion', 'definitiva'].includes(o.estado);
   if (modo === 'via') return viaEditable ? (
     <select value={o.via} onChange={e => onAccion(o.id, 'cambiar_via', { via: e.target.value })}

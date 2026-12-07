@@ -3,10 +3,42 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## RELEVO SKU Y OC (2026-12-07): empieza aquí
+Pedido del dueño: QA completo de la creación automática de SKU y OC, sin duplicar en Obuma, simple de usar; se retoma desde otra cuenta.
+
+**En GitHub (commit `04129f4c`):** candados para no duplicar SKU ni OC, no enlazar un SKU al producto de otro, aviso si la OC puede haberse creado sin respuesta, avisos de proveedor claros y freno a nombres casi iguales.
+**En el PC, SIN commit:** propuesta de SKU a ~15 s, revisión de nombres de 155 a 36 s y lista compacta. Archivos: `app/lib/compras-sku-propuesta.ts`, `app/lib/compras-subcategoria-core.ts`, `app/negocios/[id]/RevisionSkuModal.tsx`, `app/lib/__tests__/compras-subcategoria.test.mts` y esta memoria. Los demás cambios sin commit (auditor, aprobaciones) NO son de este trabajo.
+**Estado:** tsc limpio y 2355 pruebas bien. Nada desplegado.
+
+**Pendiente:**
+1. Nombre propuesto equivocado cuando la cotización trae varias líneas: en el 751, «BANDEJA ACERO INOXIDABLE» sale como «TIJERA IRIS RECTA 110 MM» y cuenta como «Lista». Hoy solo se avisa «la cotización trae N líneas: revisa el nombre»; «Marcar las completas» la marca igual. Falta que el dueño decida si se arregla. Medido (Docker local, solo lectura): 45 de 1.033 asignaciones traen varias líneas al mismo precio; en 25 una sola calza por palabras con el producto de la licitación, en 16 hay empate y en 4 ninguna. Propuesto: nombrar con la que calza y que «Marcar las completas» se salte todas las de varias líneas (calzar por palabras también se equivoca: «SET EXTRACCION IMPLANTE» → «Set inserción implante»).
+2. Nunca se emitió una OC real (sin autorización): no se sabe qué responde Obuma al crearla.
+3. El producto de prueba `QA-LICITANK-1` (id 1132982) sigue activo en el Obuma real.
+
+**Cómo probar:** con la BD Docker local (`licitank-dev-db`), no la del VPS (pedido del dueño), y `OBUMA_SIMULAR=1`. Negocio 751, pestaña «Aprobación y SKU» → «Revisar todos en una lista». El catálogo simulado se borra al recompilar el servidor.
+
+## 2026-12-07 — Lista de SKU compacta (en código; vista en local a 1366 y 800 px; sin commit ni despliegue)
+**Regla:** cada fila muestra producto, nombre, subcategoría, costo, venta y una línea de estado con «Ojo: …»; el resto va en «Ver detalle» (o «Ver todos los detalles»). Una fila que se edita queda abierta. Errores y «Ya existe en Obuma» siempre a la vista.
+**Medido (751, 88 filas):** de 18.561 a 6.171 px (211 → 70 px por fila).
+**Multiempresa:** solo pantalla.
+
+## 2026-12-07 — Revisión «¿ya existe con otro nombre?»: de 155 s a 36 s (en código; medida en el navegador local con la IA real; sin commit ni despliegue)
+**Regla:** `RevisionSkuModal` manda hasta 16 productos por vuelta, en 4 pedidos de 4 a la vez, y muestra cada resultado apenas llega (antes: 1 pedido de 4 cada vez).
+**Medido (751, 58 productos, 15 pedidos):** 155 s → 36 s, 0 fallos. Si un pedido falla se detiene la revisión y se avisa, como antes.
+**Pendiente:** lo largo de la lista de filas (~10.800 px).
+**Multiempresa:** sin cambios de datos ni de cuentas; hasta 8 llamadas de IA simultáneas por persona (4 pedidos × 2) mientras revisa.
+
+## 2026-12-07 — Propuesta de SKU: de ~38-67 s a ~15 s (en código; medida en local con la IA real; sin commit ni despliegue)
+**Causas:** las 4 tandas de IA (22 productos, ~8 s cada una) iban una detrás de otra; y glm-4.7 a veces se come la comilla que abre un texto (`"tipo":Silla Comedor"`), lo que botaba la tanda entera y la rehacía en mitades.
+**Reglas:** tandas de a 4 a la vez (`pedirPorTandas`, parámetro `aLaVez`); `reponerComillas` antes de dar una respuesta por perdida; si aun así no sirve, queda en el log cómo venía.
+**Medido (751, 88 productos):** 13,6-16 s en 6 corridas, sin rehacer tandas ni rechazos por límite. Medidor: `scripts/scratch/qa-sku-propuesta-tiempos.mts`.
+**Pendiente:** (la revisión «¿ya existe con otro nombre?» ya se aceleró, ver arriba).
+**Multiempresa:** sin cambios de datos ni de cuentas; son 4 llamadas simultáneas por propuesta (el gasto de IA es el mismo).
+
 ## 2026-12-07 — SKU: los nombres casi iguales también se frenan (en código; probado en Docker simulado; sin commit ni despliegue)
 **Regla:** mismo nombre = igual sin mirar mayúsculas, tildes, espacios ni signos (`claveNombre` en `compras-subcategoria-core.ts`), respetando medidas (1,5≠15, 1/2≠12, 5%≠5). No cubre plurales, sinónimos ni palabras en otro orden: eso queda para la revisión con IA.
 **Verificado:** tsc, 2.352 pruebas, creación y verificación en el navegador local. En la foto del catálogo real (1.659) no junta ningún producto que antes se viera distinto.
-**Pendiente:** rendimiento de la propuesta de SKU (67 s) y lo largo de las listas.
+**Pendiente:** lo largo de las listas (la propuesta ya se aceleró, ver arriba).
 **Multiempresa:** regla común, sin datos de empresa.
 
 ## 2026-12-07 — Avisos de SKU y OC que confundían (en código; probado en Docker simulado; sin commit ni despliegue)

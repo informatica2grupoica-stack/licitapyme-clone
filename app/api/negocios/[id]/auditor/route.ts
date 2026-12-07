@@ -106,7 +106,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       case 'firmar': await firmarOpcion(negocio.id, negocio.licitacion_codigo, opcionId, actor, perm.esEM); break;
       case 'firmar_y_enviar': {
         // Un clic en vez de tres (27-oct-2026, 1414396-26-LP26: Alexis, que es EM, firmó, se pidió aprobación a sí mismo y se aprobó).
-        // Firma + pasada final (con la relectura de los inadmisibles, que sigue: un «cumple» falso ahí nos deja fuera) y, si quien firma
+        // Firma + pasada final (revisita el link solo si su lectura es antigua) y, si quien firma
         // es EM, aprobada en el mismo paso. Si la pasada final encuentra algo, la opción queda firmada y se ve qué falta.
         await firmarOpcion(negocio.id, negocio.licitacion_codigo, opcionId, actor, perm.esEM);
         let r: { cambios: string[] };
