@@ -4,6 +4,11 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-07 — Respuestas habituales por empresa, una sola vez (pedido del dueño; sin revisar ni pegar en claude.ai)
+- **Decidido:** Claude NO consulta anexos anteriores al llenar (gasta tokens). Lo estable de cada empresa va en `docs/claude-respuestas-empresas.md`, que se pega en las instrucciones del proyecto de claude.ai.
+- Salió de 8 anexos presentados (integridad y sustentabilidad); declaraciones juradas no revisadas.
+- **Multiempresa:** el archivo es solo de Grupo ICA; otro cliente arma la suya en su proyecto.
+
 ## 2026-12-07 — Claude pregunta antes, va uno a uno y llena lo que el motor no veía (pedido del dueño; sin commit, sin desplegar)
 - **Reglas del dueño:** antes de guardar muestra lo que va a escribir y espera el visto bueno; detecta qué anexos corresponden y va uno a uno; el documento del organismo no se modifica, solo se llena; las respuestas sobre la empresa se aprenden en la memoria del proyecto de claude.ai. Reemplaza «haz todos sin detenerte y pregunta al final».
 - **Casillas nuevas (solo flujo Claude, `anexos-claude-extras.ts`):** rayas «___» tras «Marque con una X», celdas de tabla vacías, «(debe indicar el ID)» y «XX días»; avisa lo que siga sin llenar. La generación de la pantalla no cambió.
@@ -534,3 +539,12 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
   bajo «FIRMA…» como título. Arreglo general: una línea entera entre paréntesis sigue siendo cierre. Además «garantía adicional» = técnico.
 - Verificado: 8 cortes, de título a fecha, 1 hoja cada uno (el 1-A, 2); banco de 400: cambia solo este y uno que no se divide. No se probó el relleno.
 - Pendiente: desplegar, volver a separar y borrar los 8 «NOMBRE_FIRMA_Y_TIMBRE*» (siguen en la BD).
+
+## 2026-12-07 — Prueba: ¿IA o reglas para separar? (73 .docx reales, sin cambiar el sistema)
+
+- Muestra: Anexos Oferente originales, 40+ líneas, uno por licitación. La IA solo recibe líneas numeradas y responde dónde empieza cada anexo.
+- Reglas y DeepSeek v4-flash difieren en 27; leídos uno a uno, las reglas se equivocan en 26 (anexos pegados sin separar o cortes en «NOTA:», firma,
+  membrete). La IA falla en 3 (deja el membrete repetido al final del anexo anterior). Los que coinciden NO se revisaron; en uno coinciden y ambos fallan.
+- DeepSeek: 1,2 s y ~US$0,0005 por documento, 0 errores. GLM flashx: 3,4 s, ~US$0,0003, 2 errores.
+- Descartado: exigir que IA y reglas coincidan (frenaría 27 de 73) y bloquear piezas de ≤3 líneas (hay anexos reales así).
+- Pendiente (decide el dueño): que la IA marque los cortes, el código suba el corte sobre el membrete repetido, y las reglas queden de respaldo.
