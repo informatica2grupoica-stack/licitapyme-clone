@@ -14,5 +14,6 @@
       "all_frames": false
     }
   ],
-  "action": { "default_title": "LICITANK para Mercado Público" }
+  "icons": { "16": "iconos/16.png", "32": "iconos/32.png", "48": "iconos/48.png", "128": "iconos/128.png" },
+  "action": { "default_title": "LICITANK para Mercado Público", "default_icon": { "16": "iconos/16.png", "32": "iconos/32.png", "48": "iconos/48.png" } }
 }

@@ -132,16 +132,31 @@
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483647;font:13px/1.35 system-ui,Segoe UI,sans-serif';
   const sh = host.attachShadow({ mode: 'open' });
+  // Estilo LICITANK: teal de marca #0f766e, tinta #0f172a, línea #e2e8f0, esquinas redondeadas, sin degradados.
+  const LOGO = `<svg width="26" height="26" viewBox="0 0 100 100" fill="none" aria-hidden="true"><defs><linearGradient id="g" x1="20" y1="18" x2="80" y2="82" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#4BE3C0"/><stop offset="1" stop-color="#2FC7A6"/></linearGradient></defs><rect x="18" y="18" width="64" height="64" rx="20" transform="rotate(45 50 50)" fill="url(#g)"/><rect x="36" y="30" width="28" height="28" rx="3" transform="rotate(45 50 44)" fill="#fff"/></svg>`;
   sh.innerHTML = `<style>
-    .c{width:330px;background:#fff;border:1px solid #cbd5e1;border-radius:10px;box-shadow:0 8px 28px rgba(15,23,42,.25);color:#0f172a}
-    .h{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#0f172a;color:#fff;border-radius:10px 10px 0 0;cursor:pointer}
-    .b{padding:10px 12px;display:none}.c.abierto .b{display:block}
-    input{width:100%;box-sizing:border-box;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;margin:4px 0 8px}
-    button{width:100%;padding:7px;margin:3px 0;border:1px solid #0f172a;border-radius:6px;background:#fff;cursor:pointer}
-    button.p{background:#0f172a;color:#fff}button:disabled{opacity:.5;cursor:default}
-    .n{font-size:11px;color:#475569;margin-top:6px}.s{margin-top:8px;max-height:220px;overflow:auto;font-size:12px;background:#f8fafc;border-radius:6px;padding:6px 8px;white-space:pre-wrap}
+    *{box-sizing:border-box;font-family:Roboto,system-ui,Segoe UI,sans-serif}
+    .c{width:340px;background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 12px 32px rgba(15,23,42,.16);color:#0f172a;overflow:hidden}
+    .h{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;border-bottom:1px solid transparent}
+    .c.abierto .h{border-bottom-color:#e2e8f0}
+    .t{flex:1;line-height:1.2}.t b{display:block;font-size:14px;font-weight:600;letter-spacing:-.01em}.t span{font-size:11px;color:#475569}
+    #mas{width:24px;height:24px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#475569;font-size:16px}
+    .h:hover #mas{background:#f1f5f9}
+    .b{padding:12px 14px 14px;display:none}.c.abierto .b{display:block}
+    label{font-size:11px;color:#475569}
+    input{width:100%;height:36px;padding:0 12px;border:1px solid #e2e8f0;border-radius:8px;margin:4px 0 10px;font-size:13px;color:#0f172a;background:#fff}
+    input:focus{outline:2px solid rgba(15,118,110,.6);outline-offset:0;border-color:transparent}
+    button{width:100%;height:36px;margin:4px 0 0;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#0f172a;font-size:13px;font-weight:500;cursor:pointer;text-align:left;padding:0 12px;transition:background .15s,border-color .15s}
+    button:hover:not(:disabled){background:#f8fafc;border-color:#cbd5e1}
+    button:focus-visible{outline:2px solid rgba(15,118,110,.6);outline-offset:1px}
+    button.p{background:#0f766e;border-color:#0f766e;color:#fff;font-weight:600}
+    button.p:hover:not(:disabled){background:#115e59;border-color:#115e59}
+    button:disabled{color:#94a3b8;background:#f8fafc;cursor:default}
+    .s{margin-top:12px;max-height:220px;overflow:auto;font-size:12px;line-height:1.45;background:#f0fdfa;border:1px solid #ccfbf1;color:#0f172a;border-radius:8px;padding:8px 10px;white-space:pre-wrap}
+    .n{font-size:11px;color:#475569;margin-top:10px;line-height:1.4}
+    @media (prefers-reduced-motion:reduce){button{transition:none}}
   </style>
-  <div class="c abierto"><div class="h" id="cab"><b>LICITANK · postulación asistida</b><span id="mas">–</span></div><div class="b">
+  <div class="c abierto"><div class="h" id="cab">${LOGO}<div class="t"><b>LICITANK</b><span>Postulación asistida · Mercado Público</span></div><span id="mas">–</span></div><div class="b">
     <label>Licitación</label><input id="cod" placeholder="1434-38-LE26">
     <button class="p" id="bpaq">1. Traer paquete de LICITANK</button>
     <button id="b1" disabled>2. Rellenar paso 1 (nombre)</button>
