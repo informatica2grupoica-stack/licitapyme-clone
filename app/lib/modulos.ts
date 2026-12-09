@@ -106,6 +106,8 @@ const REGLAS: Regla[] = [
   { modulo: 'anexos',     re: /^\/api\/empresas\/[^/]+\/(documentos|firmas)(\/|$)/ },
   // Órdenes de compra (2026-11-18, plan Básico): cada empresa ve solo las suyas (ordenes_compra.cliente_id, migration-197), así que viene con Negocios.
   { modulo: 'negocios',   re: /^\/(api\/)?ordenes-compra(\/|$)/ },
+  // Bandeja del EM en el Auditor (opciones por aprobar): es del módulo Auditor, no de Compras. Toda la ruta filtra por empresa (construirBandejaEM + chequeo de negocios del lote).
+  { modulo: 'auditor',    re: /^\/api\/aprobaciones\/auditor(\/|$)/ },
   { modulo: 'compras',    re: /^\/(compras|logistica|aprobaciones)(\/|$)/ },
   { modulo: 'compras',    re: /^\/api\/(compras|logistica|aprobaciones)(\/|$)/ },
   { modulo: 'competencia', re: /^\/api\/postuladas\/ofertas(\/|$)/ },
