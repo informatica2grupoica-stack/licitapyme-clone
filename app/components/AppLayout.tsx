@@ -133,8 +133,6 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Historial', href: '/alertas', icon: <History size={17} />, adminOnly: true },
       // Reportes del botón flotante "Reportar error" (components/ReportarErrorBoton) de todos los perfiles.
       { label: 'Errores reportados', href: '/admin/errores', icon: <Bug size={17} />, adminOnly: true },
-      // Tickets de soporte de todas las empresas (y de quien escribió sin poder entrar): bandeja del equipo de LICITANK.
-      { label: 'Soporte técnico', href: '/admin/soporte', icon: <Lifebuoy size={17} />, adminOnly: true },
       // Cuánto gasta cada perfil en IA (viabilidad, consultas, auditor…): tabla ia_uso, ver app/lib/ia-uso.ts.
       { label: 'Gasto de IA', href: '/admin/gasto-ia', icon: <Coin size={17} />, adminOnly: true },
     ],
@@ -145,6 +143,14 @@ const NAV_GROUPS: NavGroup[] = [
       // Mis reportes: los errores que YO reporté con el botón rojo flotante y cómo se resolvió
       // cada uno. Todo perfil (incluido externo) — cualquiera puede reportar.
       { label: 'Mis reportes de error', href: '/mis-reportes', icon: <Bug size={17} /> },
+    ],
+  },
+  {
+    // Atención a clientes (tickets por empresa): aparte de los reportes de error de la plataforma.
+    label: 'ATENCIÓN A CLIENTES',
+    items: [
+      // Tickets de soporte de todas las empresas (y de quien escribió sin poder entrar): bandeja del equipo de LICITANK.
+      { label: 'Soporte técnico', href: '/admin/soporte', icon: <Lifebuoy size={17} />, adminOnly: true },
       // Tickets: abrir uno y conversar con el equipo de LICITANK (el admin de una empresa ve también los de su empresa).
       { label: 'Soporte', href: '/soporte', icon: <Lifebuoy size={17} /> },
     ],
