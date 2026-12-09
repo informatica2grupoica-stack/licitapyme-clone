@@ -3,7 +3,7 @@
 // POSTULACIÓN › Paquete para Mercado Público: lo que la extensión de Chrome de LICITANK escribe en el formulario «Realizar Oferta»
 // (nombre, precio neto por línea, archivos por caja) y lo que todavía falta. SOLO LECTURA: no postula, no firma ni envía nada.
 import { useState } from 'react';
-import { IconLoader2 as Loader2, IconPackageExport as Paquete } from '@tabler/icons-react';
+import { IconLoader2 as Loader2, IconPackageExport as Paquete, IconExternalLink } from '@tabler/icons-react';
 
 interface PaqueteDTO {
   codigo: string; empresa_que_postula: string | null; listo_para_llenar: boolean; falta: string[]; avisos: string[];
@@ -39,12 +39,18 @@ export function PaqueteMercadoPublicoCard({ codigo }: { codigo: string }) {
       <div className="px-5 py-3 border-b border-zinc-100 flex items-center gap-2 flex-wrap">
         <span className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500"><Paquete size={15} /></span>
         <h3 className="text-[13.5px] font-semibold text-zinc-900">Paquete para Mercado Público</h3>
-        <button onClick={revisar} disabled={cargando} className="ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-60">
-          {cargando && <Loader2 size={13} className="animate-spin" />}{paquete ? 'Actualizar' : 'Revisar paquete'}
-        </button>
+        <div className="ml-auto flex items-center gap-2">
+          <button onClick={revisar} disabled={cargando} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-[12px] font-semibold text-zinc-700 hover:bg-zinc-50 disabled:opacity-60">
+            {cargando && <Loader2 size={13} className="animate-spin" />}{paquete ? 'Actualizar' : 'Revisar paquete'}
+          </button>
+          <a href={`https://www.mercadopublico.cl/Procurement/Modules/RFB/DetailsAcquisition.aspx?idlicitacion=${encodeURIComponent(codigo)}`} target="_blank" rel="noreferrer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-marca hover:bg-marca-fuerte text-[12px] font-semibold text-white">
+            Abrir en Mercado Público <IconExternalLink size={13} stroke={1.75} />
+          </a>
+        </div>
       </div>
       <div className="px-5 py-3 text-[12.5px] text-zinc-600 space-y-3">
-        {!paquete && !error && <p>Muestra lo que la extensión de LICITANK escribirá en el formulario de Mercado Público y qué falta. No postula ni envía nada.</p>}
+        {!paquete && !error && <p>Muestra lo que la extensión de LICITANK escribirá en el formulario de Mercado Público y qué falta. No postula ni envía nada. Para postular: «Abrir en Mercado Público» → <b className="text-zinc-800">Ofertar</b> → Ingresar nueva oferta, y usa el panel de LICITANK de la extensión.</p>}
         {error && <p className="text-rose-600">{error}</p>}
         {paquete && (
           <>
