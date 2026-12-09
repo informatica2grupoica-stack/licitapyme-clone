@@ -8,8 +8,9 @@ memoria personal el 2026-10-27.
 - **Decidido:** aprender es fundamental y se guarda en LICITANK (tabla `claude_notas`, ya creada), no solo en el proyecto de claude.ai: reemplaza lo del 2026-12-04. Claude guarda la regla al ser corregido, sin pedir permiso, y avisa; `olvidar_regla` la borra.
 - **Decidido:** una sola tanda de preguntas y genera todos de una vez; reemplaza «uno a uno y espera visto bueno».
 - **Hecho:** `ver_anexo` entrega el documento como «id|texto»; `guardar_borrador` acepta `correcciones` y `aprendido` y devuelve `como_quedo` para que Claude se revise. Reglas en `claude-notas.ts`, ediciones en `anexos-claude-corregir.ts`. Protegidos: montos, RUT que no esté en la ficha, fórmulas e itemizado.
-- **Probado:** tests y el Word E real. **Sin probar** contra la base ni desde claude.ai; pantalla para ver las reglas no hay (se piden por chat).
-- **Desplegado** y las instrucciones nuevas pegadas en el proyecto (2026-12-07). **Falta:** probar en un chat nuevo; y desplegar el filtro que impide guardar cuentas bancarias como regla.
+- **Probado:** tests y el Word E real. Pantalla para ver las reglas no hay (se piden por chat).
+- **Desplegado** y las instrucciones nuevas pegadas en el proyecto (2026-12-07). **Falta** desplegar el filtro que impide guardar cuentas bancarias como regla.
+- **Prueba real en claude.ai (2026-12-09, 1434-38-LE26):** una tanda de preguntas, A, B y E firmados de una vez, sin errores de fecha, SÍ/NO ni correo (revisado por dentro: precios, firma estampada, sin marcadores); guardó 5 reglas en LICITANK. Pendiente: ver los archivos abiertos en Excel/Word, y G, H y el respaldo de integridad (esperan respuestas del dueño).
 - **Pendiente aparte:** `listarParrafos` se traga el párrafo que sigue a un `<w:p/>` autocerrado.
 - **Multiempresa:** reglas filtradas por `cliente_id`; el conector sigue solo para Grupo ICA.
 
