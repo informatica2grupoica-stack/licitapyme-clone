@@ -104,7 +104,7 @@ async function prepararExcel(n: NegocioAnexo, documentoId: string) {
   return { wb, form, matches, nombreOriginal, empresa, costeo, fuentes: construirFuentes(empresa, costeo, auditor, bases) };
 }
 
-async function imagenConTamano(url: string | null | undefined): Promise<ImagenFirma | null> {
+export async function imagenConTamano(url: string | null | undefined): Promise<ImagenFirma | null> {
   const img = url ? await descargarFirma(url) : null;
   if (!img) return null;
   const { width, height } = await sharp(img.buffer).metadata();

@@ -28,6 +28,7 @@ import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentVie
 import { AnexoRellenoModal, type AnexoDoc } from '@/app/components/AnexoRellenoModal';
 import { etiquetasDistinguibles, type DecisionGeneracion, type DocumentoCandidato } from '@/app/lib/auditor-generacion';
 import { SelectorDocumentoAnexo } from '@/app/components/SelectorDocumentoAnexo';
+import { AnexoFormularioExcelModal } from '@/app/components/AnexoFormularioExcelModal';
 import { repartirArchivosGenerados } from '@/app/lib/anexos-match';
 import { MotorComercialCard } from './MotorComercialCard';
 import { TraerDocumentosModal, type ModoTraer } from './TraerDocumentosModal';
@@ -220,6 +221,7 @@ export function InformacionComercialSection({ negocioId, licitacionCodigo, empre
   // caen los archivos que ningún punto matcheó con confianza (ver repartirArchivosGenerados).
   const [generandoItem, setGenerandoItem] = useState<Item | null>(null);
   const [anexoDocSeleccionado, setAnexoDocSeleccionado] = useState<AnexoDoc | null>(null);
+  const [excelDocSeleccionado, setExcelDocSeleccionado] = useState<AnexoDoc | null>(null);
   // «Traer desde Documentos» (solo en Pre-postulación): los archivos propios de la licitación, para
   // enlazar a su punto un anexo hecho fuera de la app (ver TraerDocumentosModal).
   const [docsPropios, setDocsPropios] = useState<DocPropio[]>([]);
@@ -352,6 +354,20 @@ export function InformacionComercialSection({ negocioId, licitacionCodigo, empre
         fallidos === puntos ? 'No se pudo adjuntar al checklist' : `${puntos - fallidos}/${puntos} puntos quedaron cargados`,
         'El archivo ya está en Documentos Propios — puedes adjuntarlo a mano en el punto que falló.',
       );
+    }
+  };
+
+  // Formulario en Excel generado por /api/anexos/generar-formulario-excel: ya quedó en Documentos Propios;
+  // acá solo se adjunta al punto desde donde se pidió (nunca se reparte por nombre).
+  const handleExcelGenerado = async (archivo: { nombre: string; url: string }) => {
+    const itemOrigen = generandoItem;
+    setExcelDocSeleccionado(null);
+    setGenerandoItem(null);
+    if (!itemOrigen) return;
+    if (await accionar(itemOrigen.id, 'CARGAR', { documentos: [archivo] })) {
+      toast.success('Anexo generado', 'Quedó en CARGADO, listo para que el asesor lo apruebe');
+    } else {
+      toast.error('No se pudo adjuntar al checklist', 'El archivo ya está en Documentos Propios — puedes adjuntarlo a mano en el punto.');
     }
   };
 
@@ -739,13 +755,21 @@ export function InformacionComercialSection({ negocioId, licitacionCodigo, empre
       {/* Flujo "Generar" — paso 1: elegir a cuál Word real de la licitación corresponde este
           anexo. Se oculta en cuanto se elige uno (paso 2, el modal de relleno, toma el relevo). */}
       <SelectorDocumentoAnexo
-        codigo={generandoItem && !anexoDocSeleccionado ? licitacionCodigo : null}
-        tituloItem={generandoItem && !anexoDocSeleccionado ? generandoItem.titulo : null}
-        onSeleccionar={setAnexoDocSeleccionado}
+        codigo={generandoItem && !anexoDocSeleccionado && !excelDocSeleccionado ? licitacionCodigo : null}
+        tituloItem={generandoItem && !anexoDocSeleccionado && !excelDocSeleccionado ? generandoItem.titulo : null}
+        onSeleccionar={doc => (/\.xlsx$/i.test(doc.nombre) ? setExcelDocSeleccionado(doc) : setAnexoDocSeleccionado(doc))}
         onClose={() => setGenerandoItem(null)}
       />
 
-      {/* Flujo "Generar" — paso 2: mismo modal que usa Documentos, pero al terminar el archivo
+      {/* Flujo "Generar" — paso 2 si el anexo es un formulario en Excel (ver handleExcelGenerado). */}
+      <AnexoFormularioExcelModal
+        doc={excelDocSeleccionado}
+        codigo={licitacionCodigo}
+        onClose={() => { setExcelDocSeleccionado(null); setGenerandoItem(null); }}
+        onGenerado={handleExcelGenerado}
+      />
+
+      {/* Flujo "Generar" — paso 2 si es Word: mismo modal que usa Documentos, pero al terminar el archivo
           se adjunta directo al punto del checklist en vez de solo refrescar una lista. */}
       <AnexoRellenoModal
         doc={anexoDocSeleccionado}

@@ -37,7 +37,7 @@ export function SelectorDocumentoAnexo({
         // Propios), que son el RESULTADO de este mismo flujo, no la fuente.
         const docs: DocCache[] = (d.documentos || []).filter((doc: DocCache) =>
           doc.id != null
-          && /\.docx?$/i.test(doc.documento_nombre || '')
+          && /\.(docx?|xlsx)$/i.test(doc.documento_nombre || '')
           && String(doc.categoria || '').toUpperCase() !== 'DOCUMENTOS_PROPIOS',
         );
         const ordenados = ordenarPorCoincidencia(tituloItem, docs.map(doc => ({ id: doc.id, nombre: doc.documento_nombre })));
@@ -69,7 +69,7 @@ export function SelectorDocumentoAnexo({
           <Wand2 size={15} className="text-teal-600 flex-shrink-0" />
           <div className="min-w-0 flex-1">
             <p className="text-[12.5px] font-semibold text-slate-800 truncate" title={tituloItem}>{tituloItem}</p>
-            <p className="text-[10.5px] text-slate-400">¿Cuál de estos Word es este anexo?</p>
+            <p className="text-[10.5px] text-slate-400">¿Cuál de estos Word o Excel es este anexo?</p>
           </div>
           <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-200 rounded-lg transition-colors">
             <X size={16} />
@@ -91,7 +91,7 @@ export function SelectorDocumentoAnexo({
           {!cargando && !error && candidatos.length === 0 && (
             <div className="flex flex-col items-center gap-1.5 py-8 text-center px-4">
               <FileText size={20} className="text-slate-300" />
-              <p className="text-[12.5px] text-slate-500">Esta licitación no tiene documentos Word descargados todavía.</p>
+              <p className="text-[12.5px] text-slate-500">Esta licitación no tiene documentos Word ni Excel descargados todavía.</p>
               <p className="text-[11px] text-slate-400">Descárgalos en la pestaña Documentos y vuelve a intentar.</p>
             </div>
           )}
