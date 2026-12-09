@@ -4,8 +4,7 @@ import bcrypt from 'bcryptjs';
 import pool from '@/app/lib/db';
 import { respuestaConSession, crearToken, type UsuarioSession } from '@/app/lib/auth';
 import { ipDeRequest, estaBloqueado, registrarIntento } from '@/app/lib/login-rate-limit';
-import { registrarActividad } from '@/app/lib/actividad';
-import { fichaCliente } from '@/app/lib/tenant';
+import { prepararSesion } from '@/app/lib/login-comun';
 
 export async function POST(request: NextRequest) {
   try {
@@ -80,39 +79,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Empresa suspendida, dada de baja o vencida: no entra nadie de esa empresa (Grupo ICA nunca se corta).
-    const clienteId = Number(u.cliente_id ?? 1);
-    if (clienteId !== 1 && !(await fichaCliente(clienteId)).vigente) {
-      return NextResponse.json(
-        { error: 'El servicio de tu empresa está suspendido o vencido. Contacta a soporte.', code: 'CLIENTE_NO_VIGENTE' },
-        { status: 403 }
-      );
-    }
-
     // Login correcto → registrar éxito (resetea el contador de fallos del email).
     await registrarIntento(emailLimpio, ip, true);
 
-    // Bitácora: quién y cuándo inició sesión (best-effort, nunca bloquea el login).
-    registrarActividad({
-      usuarioId: u.id, accion: 'login',
-      descripcion: `Inició sesión (${u.email})`,
-      metadata: { ip },
-    });
-
-    // Actualizar último login
-    await pool.query(
-      'UPDATE usuarios SET ultimo_login = NOW() WHERE id = ?',
-      [u.id]
-    );
-
-    const usuario: UsuarioSession = {
-      id:      u.id,
-      email:   u.email,
-      nombre:  u.nombre,
-      empresa: u.empresa,
-      rol:     u.rol, // el perfil admin de un cliente es admin DENTRO de su empresa: lo acota proxy.ts + los filtros por cliente
-      clienteId,
-    };
+    // Empresa vigente, bitácora y último ingreso: igual que al entrar con Google (app/lib/login-comun.ts).
+    const sesion = await prepararSesion(u, ip, 'clave');
+    if ('error' in sesion) return NextResponse.json({ error: sesion.error, code: sesion.code }, { status: sesion.status });
+    const usuario: UsuarioSession = sesion.usuario;
 
     // App móvil: no usa cookie, necesita el token en el cuerpo para guardarlo de forma segura.
     const esMovil = request.headers.get('x-cliente-app') === 'movil';

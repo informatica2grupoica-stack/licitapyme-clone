@@ -39,6 +39,19 @@ function Radar() {
   );
 }
 
+// Mensajes cuando «Entrar con Google» vuelve con un problema (el código viene en ?error=google_…).
+const ERRORES_GOOGLE: Record<string, string> = {
+  google_sin_cuenta: 'No hay una cuenta de LICITANK con ese correo de Google. Entra con tu correo y contraseña, o pide acceso.',
+  google_desactivada: 'Tu cuenta está desactivada. Contacta al administrador de tu empresa.',
+  google_otra_cuenta_google: 'Esa cuenta de Google no es la que se vinculó a este usuario. Entra con tu contraseña o pide ayuda.',
+  google_sin_verificar: 'Google no tiene verificado ese correo, así que no podemos usarlo para entrar.',
+  google_empresa_suspendida: 'El servicio de tu empresa está suspendido o vencido. Contacta a soporte.',
+  google_cancelado: 'Cancelaste el ingreso con Google.',
+  google_vencido: 'El intento de ingreso venció. Vuelve a intentarlo.',
+  google_no_disponible: 'Entrar con Google no está disponible por ahora.',
+  google_error: 'No se pudo entrar con Google. Intenta de nuevo o usa tu contraseña.',
+};
+
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -49,11 +62,16 @@ function LoginContent() {
   const [form, setForm] = useState({ email: '', password: '' });
   const [mostrarPass, setMostrarPass] = useState(false);
   const [cargando, setCargando] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(ERRORES_GOOGLE[searchParams.get('error') || ''] || null);
+  const [googleActivo, setGoogleActivo] = useState(false);
 
   useEffect(() => {
     if (usuario) router.replace(returnUrl);
   }, [usuario, router, returnUrl]);
+
+  useEffect(() => {
+    fetch('/api/auth/google/config').then(r => r.json()).then(d => setGoogleActivo(!!d.habilitado)).catch(() => {});
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -164,9 +182,21 @@ function LoginContent() {
             >
               {cargando ? 'Iniciando sesión…' : 'Iniciar sesión'}
             </button>
+            {googleActivo && (
+              <>
+                <div className="flex items-center gap-3 text-[12px] text-slate-500"><span className="h-px flex-1 bg-white/10" />o<span className="h-px flex-1 bg-white/10" /></div>
+                <a href={`/api/auth/google?returnUrl=${encodeURIComponent(returnUrl)}`}
+                  className="lk-btn flex w-full items-center justify-center gap-2.5 rounded-md border border-white/15 bg-transparent py-3 text-[14.5px] font-medium text-white hover:border-white/30 hover:bg-white/5">
+                  <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.3l7.9 6.1C12.4 13.6 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.6 5.9c4.4-4.1 7-10.1 7-17.6z"/><path fill="#FBBC05" d="M10.5 28.6A14.5 14.5 0 0 1 9.5 24c0-1.6.3-3.1.8-4.6l-7.9-6.1A24 24 0 0 0 0 24c0 3.9.9 7.5 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.6-5.9c-2.1 1.4-4.9 2.3-8.3 2.3-6.3 0-11.6-4.1-13.5-9.9l-7.9 6.1C6.5 42.6 14.6 48 24 48z"/></svg>
+                  Continuar con Google
+                </a>
+              </>
+            )}
             <p className="pt-2 text-center text-[12.5px] text-slate-400">
               ¿Tu empresa aún no tiene cuenta?{' '}
               <Link href="/registro" className="text-teal-300 transition-colors hover:text-teal-200">Solicita tu acceso</Link>
+              <br />
+              <Link href="/ayuda" className="mt-1.5 inline-block text-teal-300 transition-colors hover:text-teal-200">¿No puedes entrar? Pide ayuda</Link>
             </p>
           </form>
         </motion.div>

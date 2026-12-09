@@ -76,8 +76,8 @@ interface Regla { modulo: Modulo | 'comun' | 'interno'; re: RegExp }
 // El orden importa: el PRIMERO que calza gana, así que lo más específico va arriba.
 const REGLAS: Regla[] = [
   // ── Comunes a todo cliente (sesión, perfil, avisos propios) ──
-  { modulo: 'comun', re: /^\/(login|recuperar|restablecer|bienvenida|perfil|mis-reportes|modulo-bloqueado)(\/|$)/ },
-  { modulo: 'comun', re: /^\/api\/(auth|perfil|reportes-error|historial|actividad|equipo|mi-empresa)(\/|$)/ },
+  { modulo: 'comun', re: /^\/(login|recuperar|restablecer|bienvenida|perfil|mis-reportes|soporte|ayuda|modulo-bloqueado)(\/|$)/ },
+  { modulo: 'comun', re: /^\/api\/(auth|perfil|reportes-error|soporte|historial|actividad|equipo|mi-empresa)(\/|$)/ },
   { modulo: 'comun', re: /^\/equipo(\/|$)/ },
   { modulo: 'comun', re: /^\/mi-empresa(\/|$)/ },
 

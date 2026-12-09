@@ -11,6 +11,8 @@ import { getAuthedUser } from '@/app/lib/api-auth';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { registrarEvento } from '@/app/lib/historial';
 import { ahoraChileSQL } from '@/app/lib/tz';
+import { abrirTicketDeReporte } from '@/app/lib/soporte';
+import { fichaCliente } from '@/app/lib/tenant';
 
 const GRAVEDADES = ['bloqueante', 'alta', 'media', 'baja'];
 // Mínimos de detalle: el pedido fue "tiene que ser detallado y demostrar el error". Mismos
@@ -97,7 +99,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    return NextResponse.json({ success: true, id });
+    // Unificado con soporte (2026-12-09): el reporte abre además un ticket de «Algo falla» con la captura, para conversar con el equipo
+    // y que cada respuesta le llegue por correo a quien reportó. Si falla, el reporte ya quedó guardado y no se pierde nada.
+    const ticketId = await abrirTicketDeReporte({
+      usuario: { id: u.id, nombre: u.nombre, email: u.email }, titulo, quePaso, queEsperaba, pasos, gravedad, url, imagenUrl,
+      empresa: async c => (await fichaCliente(c)).nombre || null,
+    });
+
+    return NextResponse.json({ success: true, id, ticketId });
   } catch (e) {
     console.error('[reportes-error] POST falló:', String(e));
     return NextResponse.json({ error: 'No se pudo guardar el reporte' }, { status: 500 });

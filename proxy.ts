@@ -24,6 +24,9 @@ const RUTAS_PUBLICAS = [
   '/api/auth/login',
   '/api/auth/recuperar',        // envía el enlace de reseteo
   '/api/auth/restablecer',      // valida el token y cambia la clave
+  '/api/auth/google',           // entrar con Google (inicio y retorno del flujo OAuth)
+  '/ayuda',                     // soporte para quien no puede entrar (formulario y seguimiento por enlace)
+  '/api/soporte/publico',       // ticket sin sesión: topes por IP y por correo dentro de la ruta
   '/api/auth/me',
   '/api/auth/logout',
   '/api/cron/',          // cron job protegido con su propio secret
@@ -57,7 +60,7 @@ const PERMISO_DE_RUTA_ADMIN: Array<[RegExp, Permiso]> = [
 //  · APIs bloqueadas: las agregadas/administrativas (radar, dashboard, buscador, historial global…).
 // El resto de APIs (negocios, licitación, documentos, chat, notificaciones propias) pasa, y la
 // autorización POR LICITACIÓN se reverifica en cada endpoint con puedeVerLicitacion().
-const EXTERNO_PAGINAS_OK = ['/negocios', '/licitacion/', '/perfil', '/mis-reportes'];
+const EXTERNO_PAGINAS_OK = ['/negocios', '/licitacion/', '/perfil', '/mis-reportes', '/soporte'];
 const EXTERNO_API_BLOQUEADAS = [
   '/api/dashboard', '/api/alertas', '/api/radar', '/api/analizadas',
   '/api/search', '/api/palabras-clave', '/api/prefiltro', '/api/favorites',

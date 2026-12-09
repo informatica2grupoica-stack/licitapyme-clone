@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { IconBuilding as Building2, IconMail as Mail, IconLoader2 as Loader2, IconAlertCircle as AlertCircle, IconArrowLeft as ArrowLeft, IconCircleCheck as CheckCircle, IconSend as Send } from '@tabler/icons-react';
 
@@ -9,9 +9,18 @@ export default function RecuperarPage() {
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [enviado, setEnviado] = useState(false);
+  const [espera, setEspera] = useState(0); // segundos para poder reenviar (el servidor tampoco deja antes: evita correos repetidos)
+  const [googleActivo, setGoogleActivo] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => { fetch('/api/auth/google/config').then(r => r.json()).then(d => setGoogleActivo(!!d.habilitado)).catch(() => {}); }, []);
+  useEffect(() => {
+    if (espera <= 0) return;
+    const t = setTimeout(() => setEspera(e => e - 1), 1000);
+    return () => clearTimeout(t);
+  }, [espera]);
+
+  const handleSubmit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setError(null);
     setCargando(true);
     try {
@@ -23,6 +32,7 @@ export default function RecuperarPage() {
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'No se pudo procesar la solicitud'); return; }
       setEnviado(true);
+      setEspera(60);
     } catch {
       setError('Error de conexión. Intenta nuevamente.');
     } finally {
@@ -37,7 +47,7 @@ export default function RecuperarPage() {
           <div className="inline-flex items-center justify-center w-12 h-12 bg-teal-600 rounded-2xl shadow-lg mb-3">
             <Building2 size={22} className="text-white" />
           </div>
-          <h1 className="text-xl font-semibold text-slate-900">ICA Licitaciones</h1>
+          <h1 className="text-xl font-semibold text-slate-900">LICITANK</h1>
         </div>
 
         {enviado ? (
@@ -50,6 +60,20 @@ export default function RecuperarPage() {
               Si el correo corresponde a una cuenta, te enviamos un enlace para restablecer tu contraseña.
               El enlace vence en 30 minutos.
             </p>
+            <div className="mt-5 rounded-xl bg-slate-50 px-4 py-3 text-left text-[12.5px] leading-relaxed text-slate-500">
+              <p className="mb-1 font-semibold text-slate-600">¿No te llega?</p>
+              <ul className="list-disc space-y-0.5 pl-4">
+                <li>Mira en spam o «promociones»: a veces cae ahí.</li>
+                <li>Revisa que escribiste bien el correo: <span className="font-medium text-slate-700">{email}</span></li>
+                <li>
+                  {espera > 0
+                    ? <>Podrás pedir otro enlace en {espera} s.</>
+                    : <button type="button" onClick={() => handleSubmit()} disabled={cargando} className="font-semibold text-teal-600 hover:text-teal-800 disabled:opacity-50">Enviar otro enlace</button>}
+                </li>
+                {googleActivo && <li>Si tu correo es de Google, puedes <a href="/api/auth/google" className="font-semibold text-teal-600 hover:text-teal-800">entrar con Google</a> sin contraseña.</li>}
+                <li>Si sigue sin llegar, <Link href={`/ayuda?motivo=correo&email=${encodeURIComponent(email)}`} className="font-semibold text-teal-600 hover:text-teal-800">escríbenos</Link>.</li>
+              </ul>
+            </div>
             <Link href="/login" className="inline-flex items-center gap-1.5 mt-6 text-[13px] text-teal-600 hover:text-teal-800 font-semibold">
               <ArrowLeft size={14} /> Volver al inicio de sesión
             </Link>

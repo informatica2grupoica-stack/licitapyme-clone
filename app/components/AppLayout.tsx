@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { IconLayoutDashboard as LayoutDashboard, IconSearch as Search, IconUsers as Users, IconLogout as LogOut, IconUser as User, IconMenu as MenuIcon, IconX as X, IconRadar as Radar, IconChevronRight as ChevronRight, IconBriefcase as Briefcase, IconBell as Bell, IconTag as Tag, IconStack2 as Layers, IconHistory as History, IconSettings as Settings, IconCommand as Command, IconBan as Ban, IconActivity as Activity, IconSend as Send, IconBuilding as Building2, IconTrophy as Trophy, IconLayoutSidebarLeftCollapse as PanelLeftClose, IconLayoutSidebarLeftExpand as PanelLeftOpen, IconClipboardCheck as ClipboardCheck, IconShoppingCart as ShoppingCart, IconLibrary as Library, IconStar as Star, IconFolderOpen as FolderOpen, IconReceipt as Receipt, IconFileInvoice as FileInvoice,IconArrowsShuffle as Shuffle, IconSun as Sun, IconMoon as Moon, IconTruck as Truck, IconFolders as Folders, IconBug as Bug, IconCoin as Coin, IconBrain as Brain, IconLock as Lock, IconBrandWhatsapp as Whatsapp, IconChartDots3 as ChartDots, IconBuildingStore as BuildingStore, IconBuildingSkyscraper as BuildingSkyscraper, IconBuildingCommunity as BuildingCommunity } from '@tabler/icons-react';
+import { IconLayoutDashboard as LayoutDashboard, IconSearch as Search, IconUsers as Users, IconLogout as LogOut, IconUser as User, IconMenu as MenuIcon, IconX as X, IconRadar as Radar, IconChevronRight as ChevronRight, IconBriefcase as Briefcase, IconBell as Bell, IconTag as Tag, IconStack2 as Layers, IconHistory as History, IconSettings as Settings, IconCommand as Command, IconBan as Ban, IconActivity as Activity, IconSend as Send, IconBuilding as Building2, IconTrophy as Trophy, IconLayoutSidebarLeftCollapse as PanelLeftClose, IconLayoutSidebarLeftExpand as PanelLeftOpen, IconClipboardCheck as ClipboardCheck, IconShoppingCart as ShoppingCart, IconLibrary as Library, IconStar as Star, IconFolderOpen as FolderOpen, IconReceipt as Receipt, IconFileInvoice as FileInvoice,IconArrowsShuffle as Shuffle, IconSun as Sun, IconMoon as Moon, IconTruck as Truck, IconFolders as Folders, IconBug as Bug, IconLifebuoy as Lifebuoy, IconCoin as Coin, IconBrain as Brain, IconLock as Lock, IconBrandWhatsapp as Whatsapp, IconChartDots3 as ChartDots, IconBuildingStore as BuildingStore, IconBuildingSkyscraper as BuildingSkyscraper, IconBuildingCommunity as BuildingCommunity } from '@tabler/icons-react';
 import { LicitankIcon } from '@/app/components/LicitankLogo';
 import { Tooltip } from '@/app/components/ui/Tooltip';
 import { suscribirRealtime } from '@/app/lib/use-realtime';
@@ -133,6 +133,8 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Historial', href: '/alertas', icon: <History size={17} />, adminOnly: true },
       // Reportes del botón flotante "Reportar error" (components/ReportarErrorBoton) de todos los perfiles.
       { label: 'Errores reportados', href: '/admin/errores', icon: <Bug size={17} />, adminOnly: true },
+      // Tickets de soporte de todas las empresas (y de quien escribió sin poder entrar): bandeja del equipo de LICITANK.
+      { label: 'Soporte técnico', href: '/admin/soporte', icon: <Lifebuoy size={17} />, adminOnly: true },
       // Cuánto gasta cada perfil en IA (viabilidad, consultas, auditor…): tabla ia_uso, ver app/lib/ia-uso.ts.
       { label: 'Gasto de IA', href: '/admin/gasto-ia', icon: <Coin size={17} />, adminOnly: true },
     ],
@@ -143,6 +145,8 @@ const NAV_GROUPS: NavGroup[] = [
       // Mis reportes: los errores que YO reporté con el botón rojo flotante y cómo se resolvió
       // cada uno. Todo perfil (incluido externo) — cualquiera puede reportar.
       { label: 'Mis reportes de error', href: '/mis-reportes', icon: <Bug size={17} /> },
+      // Tickets: abrir uno y conversar con el equipo de LICITANK (el admin de una empresa ve también los de su empresa).
+      { label: 'Soporte', href: '/soporte', icon: <Lifebuoy size={17} /> },
     ],
   },
 ];
@@ -153,10 +157,10 @@ const NAV_GROUPS: NavGroup[] = [
 const PERMISO_DE_NAV: Record<string, 'ver_descartadas' | 'analisis_licitacion' | 'ver_analizadas' | 'ver_historial' | 'buscador_licitaciones' | 'admin_etiquetas' | 'admin_usuarios' | 'soporte_tecnico' | 'config_empresa'> = {
   '/descartadas': 'ver_descartadas', '/analisis-licitacion': 'analisis_licitacion', '/analizadas': 'ver_analizadas', '/alertas': 'ver_historial',
   '/': 'buscador_licitaciones', '/admin/etiquetas': 'admin_etiquetas', '/admin/usuarios': 'admin_usuarios',
-  '/admin/errores': 'soporte_tecnico', '/admin/gasto-ia': 'soporte_tecnico', '/admin/whatsapp': 'soporte_tecnico', '/empresas': 'config_empresa',
+  '/admin/errores': 'soporte_tecnico', '/admin/soporte': 'soporte_tecnico', '/admin/gasto-ia': 'soporte_tecnico', '/admin/whatsapp': 'soporte_tecnico', '/empresas': 'config_empresa',
 };
-const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/logistica/fleteros', '/logistica/notas-venta', '/logistica/guias-sin-licitacion', '/ordenes-compra', '/entregas', '/mis-reportes'];
-const PAGINAS_SOLO_COMPRAS = ['/compras', '/logistica', '/ordenes-compra', '/entregas', '/perfil', '/mis-reportes', '/negocios/', '/licitacion/'];
+const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/logistica/fleteros', '/logistica/notas-venta', '/logistica/guias-sin-licitacion', '/ordenes-compra', '/entregas', '/mis-reportes', '/soporte'];
+const PAGINAS_SOLO_COMPRAS = ['/compras', '/logistica', '/ordenes-compra', '/entregas', '/perfil', '/mis-reportes', '/soporte', '/negocios/', '/licitacion/'];
 
 const AVATAR_BG: Record<string, string> = {
   indigo: 'bg-teal-600', violet: 'bg-cyan-600', cyan: 'bg-cyan-600',
@@ -410,6 +414,20 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
     });
   }, [esAdminNav]);
 
+  // Badge de «Soporte técnico» (equipo: tickets que esperan respuesta nuestra) y de «Soporte» (cada persona: tickets que le respondieron).
+  const [soporteEquipo, setSoporteEquipo] = useState(0);
+  const [soporteMio, setSoporteMio] = useState(0);
+  useEffect(() => {
+    if (!usuario) return;
+    const cargar = () => {
+      fetch('/api/soporte/tickets?alcance=mios&resumen=1').then(r => r.json()).then(d => { if (d.success) setSoporteMio(d.esperandoRespuesta || 0); }).catch(() => {});
+      if (esAdminNav) fetch('/api/soporte/tickets?alcance=todos&resumen=1').then(r => r.json()).then(d => { if (d.success) setSoporteEquipo(d.sinResponder || 0); }).catch(() => {});
+    };
+    cargar();
+    const t = setInterval(cargar, 120_000);
+    return () => clearInterval(t);
+  }, [usuario, esAdminNav]);
+
   const esExterno = usuario?.rol === 'externo';
   // Perfil de Compras (permiso solo_compras): menú limitado a los módulos de Compras. El admin
   // nunca queda restringido (su solo_compras es siempre false, ver PERMISOS_ADMIN).
@@ -422,7 +440,7 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (i.href === '/mi-empresa') return usuario?.rol === 'admin' && usuario.clienteId != null && usuario.clienteId !== 1;
       if (i.href === '/reglas-ia') return !!usuario?.permisos?.reglas_ia && !soloCompras && !esExterno;   // solo CA, aunque sea admin
       if (soloCompras) return HREFS_SOLO_COMPRAS.includes(i.href);
-      if (esExterno) return i.href === '/negocios' || i.href === '/mis-reportes'; // externo: "Mis licitaciones" + sus reportes
+      if (esExterno) return i.href === '/negocios' || i.href === '/mis-reportes' || i.href === '/soporte'; // externo: "Mis licitaciones" + sus reportes y su soporte
       if (!i.adminOnly || usuario?.rol === 'admin') return true;
       if (i.href === '/ordenes-compra' && veOrdenesComoCliente(usuario?.clienteId, usuario?.permisos)) return true;
       const permisoNav = PERMISO_DE_NAV[i.href];
@@ -461,6 +479,10 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
         return { ...i, badge: totalPuente > 0 ? totalPuente : undefined };
       if (i.href === '/admin/errores')
         return { ...i, badge: totalErrores > 0 ? totalErrores : undefined };
+      if (i.href === '/admin/soporte')
+        return { ...i, badge: soporteEquipo > 0 ? soporteEquipo : undefined };
+      if (i.href === '/soporte')
+        return { ...i, badge: soporteMio > 0 ? soporteMio : undefined };
       return i;
     }),
   })).filter(g => g.items.length > 0);

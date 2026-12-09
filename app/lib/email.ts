@@ -1017,3 +1017,21 @@ export async function enviarOcAlProveedor(p: OcProveedorEmail): Promise<void> {
     attachments: [{ filename: p.pdf.nombre, content: p.pdf.contenido, contentType: 'application/pdf' }],
   });
 }
+
+// ─── Soporte técnico (tickets) ───────────────────────────────────────────────
+// Un solo correo para los dos sentidos: aviso al equipo de LICITANK cuando entra un ticket o responde un cliente, y respuesta al cliente.
+export async function enviarCorreoSoporte(p: { to: string | string[]; asunto: string; titulo: string; texto: string; url?: string; ctaLabel?: string }): Promise<boolean> {
+  const t = transporter();
+  if (!t) { console.warn('[email] SMTP no configurado — correo de soporte omitido'); return false; }
+  const cuerpo = `<div style="margin:0;color:#374151;font-size:14px;line-height:1.6;white-space:pre-wrap;">${esc(p.texto)}</div>`;
+  try {
+    await t.sendMail({
+      attachments: ADJUNTO_LOGO, from: FROM(), to: p.to, subject: p.asunto,
+      html: layoutEmail({ titulo: esc(p.titulo), cuerpo, cta: p.url ? { label: p.ctaLabel || 'Abrir el ticket', url: p.url } : undefined }),
+    });
+    return true;
+  } catch (e) {
+    console.error('[email] envío SMTP (soporte) falló:', String(e));
+    return false;
+  }
+}
