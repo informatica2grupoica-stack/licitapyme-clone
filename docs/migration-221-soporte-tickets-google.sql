@@ -53,3 +53,8 @@ PREPARE s FROM @q; EXECUTE s; DEALLOCATE PREPARE s;
 SET @c := (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'password_resets' AND COLUMN_NAME = 'enviado');
 SET @q := IF(@c = 0, 'ALTER TABLE password_resets ADD COLUMN enviado TINYINT(1) NULL DEFAULT NULL', 'SELECT 1');
 PREPARE s FROM @q; EXECUTE s; DEALLOCATE PREPARE s;
+
+-- 5) Captura adjunta en un mensaje: si soporte_mensajes ya existía de una versión anterior de esta migración, el CREATE de arriba no la agrega.
+SET @c := (SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'soporte_mensajes' AND COLUMN_NAME = 'adjunto_url');
+SET @q := IF(@c = 0, 'ALTER TABLE soporte_mensajes ADD COLUMN adjunto_url VARCHAR(1000) NULL AFTER cuerpo', 'SELECT 1');
+PREPARE s FROM @q; EXECUTE s; DEALLOCATE PREPARE s;
