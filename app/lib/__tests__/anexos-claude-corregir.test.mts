@@ -52,4 +52,7 @@ test('una regla aprendida es una frase sin montos', () => {
   assert.ok(reglaValida('La fecha se escribe «a 17 del mes de…».'));
   assert.ok(!reglaValida('El mesón se oferta a $1.103.008'));
   assert.ok(!reglaValida('corta'));
+  assert.ok(!reglaValida('Pagos a la cuenta vista 12345678 de la empresa'));
+  assert.ok(!reglaValida('La cuenta vigente es Mercado Pago 12345678'));
+  assert.ok(reglaValida('En forma de pago se marca «Depósito en cuenta bancaria».'));
 });

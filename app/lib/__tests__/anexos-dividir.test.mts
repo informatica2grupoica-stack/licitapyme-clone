@@ -1065,3 +1065,15 @@ test('detectarFormularios: «ANEXO N.° 10» bajo una cantidad en una tabla es u
   const tabla = '<w:tbl><w:tr>' + celda('Panel') + celda('3') + celda('ANEXO N.° 10') + '</w:tr></w:tbl>';
   assert.equal(titulosDe(p('ANEXO N°1') + relleno + tabla + relleno + p('ANEXO N°2') + relleno).length, 2);
 });
+
+test('detectarFormularios: el pie «USO EXCLUSIVO…», el título con aclaración y el rótulo repetido no parten el anexo', () => {
+  const firma = p('FIRMA DEL REPRESENTANTE:');
+  const uso = titulosDe(p('ANEXO N°1') + relleno + p('ANEXO N°2') + relleno + firma + p('USO EXCLUSIVO DEL DEPARTAMENTO DE FINANZAS') + p('Nombre') + firma);
+  assert.equal(uso.length, 2, uso.join(' | '));
+  const formato = (n: number) => p(`FORMATO Nº ${n}: IDENTIFICACIÓN`) + p('(Para personas naturales o jurídicas)') + p('LICITACIÓN PÚBLICA') + p('“ADQUISICIÓN DE EQUIPOS”') + relleno;
+  const a = titulosDe(formato(1) + formato(2) + formato(3));
+  assert.equal(a.length, 3, a.join(' | '));
+  const brigada = p('VI DIVISIÓN') + p('1ra Brigada “Coraceros”');
+  const dos = titulosDe(p('ANEXO N.° 1') + brigada + p('ANEXO N° 1') + relleno + p('ANEXO N.° 2') + brigada + relleno);
+  assert.equal(dos.length, 2, dos.join(' | '));
+});

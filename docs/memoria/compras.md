@@ -158,6 +158,14 @@ Pedido del dueño: QA completo de la creación automática de SKU y OC, sin dupl
 **VPS (4-dic):** corría `kimi-k2.6` (su `.env` solo traía `KIMI_TEXT_MODEL=kimi-k3`, que ya no se lee). Con OK del dueño se agregó `KIMI_MODELO=kimi-k3` y se recreó solo la app (sin análisis en curso); copia previa en `~/env-licitapyme.bak-20261204`. Verificado: app sana, licitank.cl 200, llamada mínima a K3 desde el contenedor (2,8 s); misma cuenta Kimi, saldo US$128,54. Afecta también al Auditor y a «Comparar».
 **Pendiente:** el modelo lo fija `KIMI_MODELO` (en local `kimi-k3`; el 1-dic no estaba en el VPS, que quedaría en K2.6, y poner la variable cambia también el Auditor); medir tiempos y calidad en cotizaciones reales.
 
+## 2026-12-07 — API Market de BancoEstado para los pagos de OC: revisado, sin código
+El dueño pidió ver si sirve para traer los pagos de OC al instante. Solo se leyeron las páginas públicas; no se creó cuenta ni se vio la documentación técnica (está tras el registro).
+- Hay 3 API, todas de consulta: información de cuentas, saldos y movimientos de cartola en línea (tipo débito/crédito/TEF, estado, fecha, moneda «entre otros»). **No confirmado** que traigan RUT/nombre del destinatario ni la «Descripción» (sin eso no se cruza con la OC), ni que avisen solas (no se mencionan webhooks).
+- La licencia para probar es gratuita; pasar a datos reales hay que pedirlo y el banco puede rechazarlo (T&C 1.3 y 3.3). No publica precio ni requisitos de producción.
+- Alternativa pagada: Fintoc dice en su documentación que entrega movimientos de BancoEstado empresas (`cl_banco_estado`); sin probar ni cotizar.
+- Recomendado: seguir con el correo (entrada del 4-dic), que ya trae RUT, monto y descripción; la API queda como segunda etapa.
+- **Decisión del dueño (7-dic): esperar la API.** No programar la lectura de pagos por correo por ahora. Pendiente de su lado: registrarse o preguntar al banco si una empresa puede leer su propia cuenta, si los movimientos traen RUT, nombre y glosa, y costo y plazo de producción.
+
 ## 2026-12-04 — Pagos de OC desde el correo: reenvío por filtro de Gmail probado (sin código)
 **Comprobante real de BancoEstado (3-dic):** remitente `notificaciones@correo.bancoestado.cl`; datos en el cuerpo: pagador, nombre y RUT del destinatario, fecha y hora, banco, tipo y N.º de cuenta, monto y «Descripción». No se vio número de operación (ni PDF en la captura). El dueño anota ahí N.º de OC, cotización o proyecto «en la gran mayoría».
 **Cruce a mano (solo lectura):** «OC 4110 COT 285881», $497.904 = OC 4110 de Obuma (referencia «cotizacion 285881», proveedor RUT 8.755.365-5, igual al del correo), total $1.185.012; el pago es el 50 % del neto. La OC 4110 está en `obuma_registro` (espejo) pero NO en `obuma_compras` (sin licitación): «Pagos por OC» hoy no la tiene.

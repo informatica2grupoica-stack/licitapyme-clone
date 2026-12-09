@@ -9,7 +9,7 @@ memoria personal el 2026-10-27.
 - **Decidido:** una sola tanda de preguntas y genera todos de una vez; reemplaza «uno a uno y espera visto bueno».
 - **Hecho:** `ver_anexo` entrega el documento como «id|texto»; `guardar_borrador` acepta `correcciones` y `aprendido` y devuelve `como_quedo` para que Claude se revise. Reglas en `claude-notas.ts`, ediciones en `anexos-claude-corregir.ts`. Protegidos: montos, RUT que no esté en la ficha, fórmulas e itemizado.
 - **Probado:** tests y el Word E real. **Sin probar** contra la base ni desde claude.ai; pantalla para ver las reglas no hay (se piden por chat).
-- **Falta:** desplegar, pegar en el proyecto `docs/claude-proyecto-instrucciones.md` + la hoja de empresas, y refrescar el conector.
+- **Desplegado** y las instrucciones nuevas pegadas en el proyecto (2026-12-07). **Falta:** probar en un chat nuevo; y desplegar el filtro que impide guardar cuentas bancarias como regla.
 - **Pendiente aparte:** `listarParrafos` se traga el párrafo que sigue a un `<w:p/>` autocerrado.
 - **Multiempresa:** reglas filtradas por `cliente_id`; el conector sigue solo para Grupo ICA.
 
@@ -597,3 +597,15 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
   - Con aviso `duda`, no se guarda solo (3): 10333 (lista de anexos cortada), 31753 (declaraciones sin separar), 11299 (trozo «EMPRESA»).
   - No separa (1): 18631 (declaraciones sin «Anexo/Formulario» ni número).
 - Pendiente: corregir esos casos (decisión del dueño) y desplegar. Para volver a medir hay que usar otros documentos.
+
+### 7-dic-2026 (tarde) — Corregidos 7 de los 8; segunda medición: 37 de 40 bien
+- Reglas: la lista de anexos a presentar no se corta (`quitarListasDeAnexos`); rótulo al final del membrete; errata «FOMULARIO»; «ANEXO N.° 10»
+  bajo una cantidad en tabla es un valor; la nota bajo la firma, la fecha en blanco y «EMPRESA» no son título.
+- 18631 se deja sin separar: declaraciones sin número dentro de una sola tabla; cortar ahí arriesga más de lo que arregla.
+- Contra la versión anterior (`66b352a9`): banco de 400 cambia 1 (mejora), muestra de 73 sin cambios.
+- Segunda tanda de 40 documentos nuevos (sin tocar reglas después): 37 bien. Mal: 17212 (pie «USO EXCLUSIVO…» como anexo, sin aviso), 9599
+  (título separado de su cuerpo, con aviso), 25603 (Anexo 1 partido, con aviso). Aviso de más en 16370 y 11230 (anexos reales de 2 líneas).
+- Investigación web: no hay librería que lo resuelva sin estilos de título; lo publicado combina señales de formato (negrita, centrado,
+  salto de página) con un set de casos etiquetados para medir, y confirmación de la persona. Pendiente de decidir si se usa el formato.
+- OJO: el commit `9a0ae939` salió con una versión intermedia (una línea entre paréntesis contaba como «nunca título»); la corrección
+  está sin commit.

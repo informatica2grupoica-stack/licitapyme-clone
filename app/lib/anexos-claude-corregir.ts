@@ -5,6 +5,7 @@
 import { rellenarCeldaVacia } from '@/app/lib/anexos-docx';
 import { reemplazarTramo, parrafoPorId, textoDeParrafoXml, RE_PARRAFO } from '@/app/lib/anexos-claude-extras';
 import { textoCelda } from '@/app/lib/anexos-excel-precios';
+import { esDocumentoBancario } from '@/app/lib/anexos-claude-core';
 import type { FormularioExcel } from '@/app/lib/anexos-excel-formulario';
 
 export interface Correccion { id: string; texto: string }
@@ -20,8 +21,9 @@ export function motivoDatoProtegido(antes: string, despues: string, ficha: strin
   return ruts(despues).every(r => permitidos.has(r)) ? null : 'Ese RUT no está en el documento ni en la ficha';
 }
 
-/** Una regla aprendida sirve para otras licitaciones: sin montos. */
-export const reglaValida = (texto: string) => texto.length >= 10 && texto.length <= 600 && !montos(texto);
+/** Una regla aprendida sirve para otras licitaciones: sin montos, y los datos bancarios nunca salen hacia Claude. */
+export const reglaValida = (texto: string) => texto.length >= 10 && texto.length <= 600 && !montos(texto)
+  && !((esDocumentoBancario(texto) || /mercado ?pago/i.test(texto)) && /\d{6,}/.test(texto));
 
 /** El anexo como «id|texto», una línea por párrafo con texto: es lo que Claude lee y con lo que corrige. */
 export const documentoNumerado = (xml: string) => [...xml.matchAll(RE_PARRAFO)]

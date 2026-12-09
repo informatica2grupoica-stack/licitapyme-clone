@@ -382,7 +382,7 @@ const RE_CIERRE_SECCION_ANTERIOR = /^(?:firma|fecha)\b/i;
 const RE_LINEA_CON_RELLENO = /[….·]{3,}|\.{4,}|_{3,}/;
 // Líneas que cierran o rellenan un anexo y los respaldos sin palabra clave tomaban por título (7-dic-2026):
 // «NOTA:», «NOTARÍA:», «REPRESENTANTE LEGAL», «RUT EMPRESA», «A.- NOMBRE…», «OFERTA ECONOMICA ($)» (columna).
-const RE_NUNCA_TITULO = /:$|\(\$\)|^[\dx_\s/.-]+$|^empresa\.?$|\binadmisible\b|^\(.*\)$|^(?:nota\b|notar[ií]a\b|r\.?u\.?[tn]\b|representante\b|apoderado\b|persona\b|legal\b|este (?:anexo|formulario)\b|[a-z0-9]{1,2}\s*[.)]-)/i;
+const RE_NUNCA_TITULO = /:$|\(\$\)|^[\dx_\s/.-]+$|^empresa\.?$|\binadmisible\b|^uso (?:exclusivo|interno)\b|^(?:nota\b|notar[ií]a\b|r\.?u\.?[tn]\b|representante\b|apoderado\b|persona\b|legal\b|este (?:anexo|formulario)\b|[a-z0-9]{1,2}\s*[.)]-)/i;
 // «LA UNIÓN,DE 2026», «CERRILLOS, ……… 20__»: lugar y fecha.
 const RE_LUGAR_Y_FECHA = /,.*(?:\bde(?:l)?\s*|[…._]\s*)20(?:\d{2}|_*)\s*\.?_*$/i;
 // Dos ventanas DISTINTAS a propósito, no una sola: VENTANA_CLUSTER (chica) solo pregunta "¿esta
@@ -712,7 +712,7 @@ function unirEncabezadosYMembretes(bloques: BloqueCrudo[], encabezados: { indice
     if (!a.debil === !c.debil) continue;
     const entre = lineas.filter(l => l.indice > a.indice && l.indice < c.indice);
     // Solo líneas de encabezado entre medio (membrete, nombre entre comillas, mayúsculas): prosa = dos secciones.
-    if (entre.length > 3 || !entre.every(l => RE_MEMBRETE.test(l.texto) || RE_TODO_MAYUSCULAS.test(l.texto)) || entre.some(l => /^(?:firma|fecha)\b/i.test(l.texto) || RE_LINEA_CON_RELLENO.test(l.texto))) continue;
+    if (entre.length > 3 || !entre.every(l => RE_MEMBRETE.test(l.texto) || RE_TODO_MAYUSCULAS.test(l.texto) || /^\(.*\)$/.test(l.texto)) || entre.some(l => /^(?:firma|fecha)\b/i.test(l.texto) || RE_LINEA_CON_RELLENO.test(l.texto))) continue;
     encabezados.splice(i - 1, 2, { indice: a.indice, titulo: a.debil ? c.titulo : a.titulo });
   }
   const veces = new Map<string, number>();
@@ -736,9 +736,9 @@ function unirEncabezadosYMembretes(bloques: BloqueCrudo[], encabezados: { indice
 // tres o más títulos casi pegados cuyos números vuelven a aparecer como título en otra parte del documento.
 const RE_NUMERO_DE_ANEXO = /^(FORMULARIO|ANEXO|FORMATO)\s*N[.\s]*[°ºO]?[.\s]*(\d+(?:\s*-?\s*[A-Z]\b)?)/i;
 const PARRAFOS_ENTRE_ITEMS_DE_LISTA = 4;
+const numeroDeAnexo = (t: string) => RE_NUMERO_DE_ANEXO.exec(t)?.slice(1).join('').replace(/[\s-]/g, '').toUpperCase();
 function quitarListasDeAnexos(encabezados: { indice: number; titulo: string }[]): void {
   encabezados.sort((a, b) => a.indice - b.indice);
-  const numero = (t: string) => RE_NUMERO_DE_ANEXO.exec(t)?.slice(1).join('').replace(/[\s-]/g, '').toUpperCase();
   const grupos: (typeof encabezados)[] = [];
   encabezados.forEach((h, i) => {
     if (i && h.indice - encabezados[i - 1].indice <= PARRAFOS_ENTRE_ITEMS_DE_LISTA) grupos[grupos.length - 1].push(h);
@@ -746,8 +746,8 @@ function quitarListasDeAnexos(encabezados: { indice: number; titulo: string }[])
   });
   const listas = grupos.flatMap(g => {
     if (g.length < 3) return [];
-    const fuera = new Set(grupos.filter(o => o !== g && o.length < 3).flat().map(h => numero(h.titulo)));
-    const repetidos = g.filter(h => fuera.has(numero(h.titulo)));
+    const fuera = new Set(grupos.filter(o => o !== g && o.length < 3).flat().map(h => numeroDeAnexo(h.titulo)));
+    const repetidos = g.filter(h => fuera.has(numeroDeAnexo(h.titulo)));
     return repetidos.length * 2 > g.length ? repetidos : [];
   });
   for (const h of listas) encabezados.splice(encabezados.indexOf(h), 1);
@@ -873,8 +873,31 @@ export function detectarFormularios(xml: string): FormularioDetectado[] {
   // más un subtítulo (el pelado no alcanzó a tomar subtítulo porque se topó con el repetido);
   // «FORMULARIO N°1 - A» y «- B» son dos anexos.
   const normalizarTitulo = (t: string) => t.replace(/\s+/g, ' ').trim().toUpperCase();
+  const textos = bloques.flatMap(b => b.tipo === 'tabla'
+    ? parrafosDeTabla(b.xmlCompleto).map(p => ({ indice: b.ordinalInicio + p.offset, texto: p.texto }))
+    : [{ indice: b.ordinalInicio, texto: b.textoPlano.trim() }]).filter(l => l.texto);
+  // Membrete = texto que se repite en el documento (con o sin las comillas bien puestas).
+  const clave = (t: string) => t.replace(/["“”«»]/g, '').toUpperCase();
+  const veces = new Map<string, number>();
+  for (const l of textos) veces.set(clave(l.texto), (veces.get(clave(l.texto)) ?? 0) + 1);
+  const esMembrete = (l: { texto: string }) => veces.get(clave(l.texto))! > 1;
+  // «EJÉRCITO DE CHILE | ANEXO N.° 2» en una tabla de membrete: el anexo empieza donde empieza la tabla. Cortando
+  // en el título, la tabla entera quedaba también al final del anexo anterior.
+  for (const h of encabezados) {
+    const t = bloques.find(b => b.tipo === 'tabla' && h.indice > b.ordinalInicio && h.indice <= b.ordinalFin);
+    if (!t) continue;
+    const antes = textos.filter(l => l.indice >= t.ordinalInicio && l.indice < h.indice);
+    if (antes.length && antes.length <= 2 && antes.every(esMembrete)) h.indice = t.ordinalInicio;
+  }
   for (let i = encabezados.length - 1; i > 0; i--) {
     const [a, c] = [encabezados[i - 1], encabezados[i]];
+    // El mismo número otra vez con solo membrete entre medio («ANEXO N.° 1», «VI DIVISIÓN», «ANEXO N° 1»): un anexo.
+    const entre = textos.filter(l => l.indice > a.indice && l.indice < c.indice);
+    if (numeroDeAnexo(a.titulo) && numeroDeAnexo(a.titulo) === numeroDeAnexo(c.titulo)
+      && entre.length && entre.every(l => esMembrete(l) || numeroDeAnexo(l.texto) === numeroDeAnexo(a.titulo))) {
+      encabezados.splice(i, 1);
+      continue;
+    }
     const [ta, tc] = [normalizarTitulo(a.titulo), normalizarTitulo(c.titulo)];
     if (tc !== ta && !tc.startsWith(`${ta} `)) continue;
     const hayTextoEntreMedio = bloques.some(b => b.ordinalInicio > a.indice && b.ordinalInicio < c.indice
