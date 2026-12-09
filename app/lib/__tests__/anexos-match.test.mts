@@ -88,3 +88,19 @@ test('«Anexo Administrativo 1» / «Anexo Técnico 3» leen su número aunque e
   assert.ok(puntajeCoincidencia('Anexo Económico 4 - Oferta Económica', 'ANEXO N° 4.pdf') >= 100);
   assert.equal(puntajeCoincidencia('Anexo Administrativo 1 - Declaración Jurada', 'ANEXO N° 2.pdf'), 0);
 });
+
+test('anexos con LETRA (1434-38-LE26): «Anexo A» sugiere el Excel A y no el C, que comparte más palabras', () => {
+  const titulo = 'Anexo A: Listado A Equipos Eléctricos Casino EAC (Formulario de Identificación del proponente y presentación de oferta económica)';
+  const nombres = ['ANEXO_C_-_EQUIPAMIENTO_ELECTRICOS_CASINO_DASA.xlsx', 'ANEXO_A_-_EQUIPAMIENTO_ELECTRICOS_CASINO_EAC.xlsx', 'ANEXO_D_-_EQUIPAMIENTO_CASINO_QUINTA_NORMAL.xlsx', 'ANEXO_B_-_EQUIPAMIENTO_CASINO_QUINTA_NORMAL.xlsx', 'Anexo_G_IG.docx'];
+  const orden = ordenarPorCoincidencia(titulo, nombres.map((nombre, id) => ({ id, nombre })));
+  assert.equal(orden[0].nombre, 'ANEXO_A_-_EQUIPAMIENTO_ELECTRICOS_CASINO_EAC.xlsx');
+  assert.ok(orden[0].puntaje >= 100);
+  assert.ok(puntajeCoincidencia('Anexo G: Criterio sustentable para proveedores', 'Anexo_G_IG.docx') >= 100);
+  assert.ok(puntajeCoincidencia('Anexo H: Acta Visita a Terreno', 'Anexo_G_IG.docx') < 100);
+});
+
+test('la letra no se confunde con «Anexo N°1» ni con números: sigue mandando el número', () => {
+  assert.ok(puntajeCoincidencia('Anexo N°1 - Ficha del Oferente', 'ANEXO N° 1.pdf') >= 100);
+  assert.ok(puntajeCoincidencia('Anexo N°1 - Ficha del Oferente', 'Anexo_G_IG.docx') < 100);
+  assert.ok(puntajeCoincidencia('Anexo N°2-A - Declaración', 'Anexo_G_IG.docx') < 100);
+});

@@ -34,6 +34,15 @@ function numeroDe(texto: string): string | null {
   return m[1] + (m[2] || '');
 }
 
+// Anexos identificados con LETRA y sin número («Anexo A: Listado A…», «ANEXO_C_-_EQUIPAMIENTO….xlsx», «Anexo_G_IG.docx»,
+// 1434-38-LE26). Sin esto «Anexo A» y «Anexo C» solo se distinguían por palabras sueltas y se sugería el equivocado. La
+// letra va sola: no vale «Anexo N°1» (la «n» seguida de ° o dígito) ni el comienzo de una palabra.
+const RE_LETRA = /(?:anexo|formulario|formato)(?:\s+(?:administrativ|tecnic|economic)[oa]s?)?[\s_.-]{0,3}([a-z])(?![a-z0-9°º])/i;
+
+function letraDe(texto: string): string | null {
+  return normalizar(texto).match(RE_LETRA)?.[1] ?? null;
+}
+
 // Palabras demasiado genéricas para contar como coincidencia por sí solas — "anexo" y
 // "formulario" aparecen en TODOS los títulos, no distinguen nada.
 const STOPWORDS = new Set(['anexo', 'anexos', 'formulario', 'formularios', 'formato', 'formatos', 'del', 'de', 'la', 'el', 'los', 'las', 'oferente', 'n']);
@@ -55,6 +64,10 @@ export function puntajeCoincidencia(tituloItem: string, nombreCandidato: string)
   // El número de anexo es la señal fuerte: "Anexo N°2-A" contra "ANEXO_2A_..." es casi
   // siempre el mismo documento aunque no compartan ni una palabra más.
   if (numItem && numCand && numItem === numCand) puntaje += 100;
+  else if (!numItem && !numCand) {
+    const letra = letraDe(tituloItem);
+    if (letra && letra === letraDe(nombreCandidato)) puntaje += 100;
+  }
   const wItem = palabrasSignificativas(tituloItem);
   const wCand = palabrasSignificativas(nombreCandidato);
   for (const w of wItem) if (wCand.has(w)) puntaje += 5;
