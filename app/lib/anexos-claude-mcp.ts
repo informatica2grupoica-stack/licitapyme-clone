@@ -7,6 +7,7 @@ import { yaCongelado } from '@/app/lib/congelamiento';
 import { registrarActividad } from '@/app/lib/actividad';
 import { AvisoMcp, type Herramienta } from '@/app/lib/mcp-protocolo';
 import { anexosDeLicitacion, verAnexo, guardarBorrador, textoBasesCompleto, type NegocioAnexo } from '@/app/lib/anexos-claude';
+import { armarPaquete } from '@/app/lib/anexos-claude-postulacion-core';
 import type { Propuesta } from '@/app/lib/anexos-claude-core';
 import type { Correccion } from '@/app/lib/anexos-claude-corregir';
 import { reglasPara, guardarReglas, olvidarRegla } from '@/app/lib/claude-notas';
@@ -207,6 +208,39 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
           alcance: todas ? 'Todos los negocios de la empresa' : 'Solo los negocios que tienes asignados',
           ...armarHistorial(negocios, adj, { organismo: String(organismo ?? ''), limite: Number(limite) || undefined }),
         });
+      },
+    },
+    {
+      name: 'paquete_postulacion', title: 'Paquete para postular en Mercado Público',
+      description: 'Arma, SOLO PARA LEER, lo que lleva el formulario «Realizar Oferta» de Mercado Público: nombre y descripción de la oferta, por línea la especificación y el precio unitario NETO (del costeo), y los archivos de anexos con su nombre acortado a 70 caracteres. Dice qué falta y si el Auditor permite postular. No postula, no firma la declaración jurada ni envía nada: eso lo hace una persona en Mercado Público.',
+      inputSchema: { type: 'object', properties: { codigo: CODIGO }, required: ['codigo'] },
+      annotations: { readOnlyHint: true },
+      ejecutar: async ({ codigo }) => {
+        const n = await negocioDe(u, codigo);
+        if (u.rol !== 'admin') throw new AvisoMcp('La Postulación en LICITANK es solo para administradores. Pídele a un administrador que prepare este paquete.');
+        if (!(await accesoCosteo(u))) throw new AvisoMcp('Tu perfil no tiene acceso al costeo, de donde salen los precios. Pídele a un administrador el permiso de costeo.');
+        if (!(await migracionAplicada())) throw new AvisoMcp('La Pre-postulación todavía no está habilitada en este sistema.');
+        const [rows] = await pool.query<RowDataPacket[]>('SELECT modalidad, datos_json FROM negocio_costeo_editor WHERE negocio_id = ? LIMIT 1', [n.id]);
+        if (!rows[0]) throw new AvisoMcp('Este negocio todavía no tiene costeo digital en LICITANK.');
+        const datos = typeof rows[0].datos_json === 'string' ? JSON.parse(rows[0].datos_json) : rows[0].datos_json;
+        const estado: EstadoCosteoEditor = {
+          modalidad: rows[0].modalidad, margenVenta: Number(datos?.margenVenta) || MARGEN_VENTA_DEFECTO,
+          grupos: (datos?.grupos || []).map((g: { ofertamos?: boolean }) => ({ ...g, ofertamos: g.ofertamos !== false })),
+        };
+        const costeo = resumenCosteo(estado, { verCostoReal: false }); // aquí solo se usan precios de venta, nunca costos
+        // Los archivos que se suben salen de la lista «Archivos listos» de la pestaña Postulación (misma lectura que esa pantalla).
+        const dto = await armarPrePostulacionCompartida(n.id, n.licitacion_codigo);
+        const candado = dto.activo ? dto.candado : null;
+        return JSON.stringify(armarPaquete({
+          codigo: n.licitacion_codigo, nombreLicitacion: n.licitacion_nombre ?? '', empresa: n.razon_social ?? null,
+          etapa: n.estado_pipeline ?? null, yaPostulada: n.estado_pipeline === 'POSTULADA',
+          lineas: costeo.lineas.map(l => ({ linea: l.linea, hoja: l.hoja, detalle: l.detalle, unidad: l.unidad, cantidad: l.cantidad, precio_unitario_venta_neto: l.precio_unitario_venta_neto, precio_total_neto: l.precio_total_neto })),
+          archivos: dto.documentosOferta.flatMap(d => d.documentos.map(f => ({ nombre: f.nombre, bloque: d.bloque, documento: d.titulo, estado: d.estado }))),
+          hojasNoOfertadas: estado.grupos.filter(g => g.ofertamos === false).map(g => g.nombre),
+          documentosSinArchivo: dto.documentosOferta.filter(d => d.documentos.length === 0).map(d => d.titulo),
+          puedeGenerarAnexos: candado ? candado.puedeGenerarAnexos : null,
+          causalesAbiertas: candado ? candado.causales.length : 0,
+        }));
       },
     },
     {
