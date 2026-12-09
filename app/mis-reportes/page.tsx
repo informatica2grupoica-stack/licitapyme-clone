@@ -11,6 +11,7 @@ import { IconBug as Bug, IconExternalLink as ExternalLink, IconCircleCheck as Ch
 import { suscribirRealtime } from '@/app/lib/use-realtime';
 import { AdjuntosReporte, type AdjuntoReporte } from '@/app/components/AdjuntosReporte';
 import { Encabezado, Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
+import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { Estado as EstadoPunto } from '@/app/components/ui/kit/Tarjeta';
 
 type Estado = 'abierto' | 'en_revision' | 'resuelto' | 'descartado';
@@ -41,6 +42,9 @@ const ESTADO: Record<Estado, { label: string; color: string }> = {
 };
 const fecha = (s: string | null) => s ? new Date(s).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '';
 const rutaDe = (u: string) => { try { return new URL(u, 'http://x').pathname; } catch { return u; } };
+type Filtro = 'todos' | 'pendientes' | 'resuelto' | 'descartado';
+const PERIODOS = [{ k: 'todo', t: 'Todo el tiempo', dias: 0 }, { k: '30', t: 'Últimos 30 días', dias: 30 }, { k: '90', t: 'Últimos 90 días', dias: 90 }];
+const CAMPO = 'h-9 rounded-lg border border-linea bg-white px-3 text-sm text-tinta placeholder:text-tinta-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-100';
 const SUPERFICIE = 'rounded-xl border border-linea bg-white shadow-tarjeta dark:bg-slate-900 dark:border-slate-800';
 const ROTULO = 'mb-1 text-xs font-medium text-tinta-2 dark:text-slate-400';
 const TEXTO = 'whitespace-pre-wrap break-words text-[13px] text-tinta dark:text-slate-200';
@@ -49,7 +53,23 @@ export default function MisReportesPage() {
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [cargando, setCargando] = useState(true);
   const [abierto, setAbierto] = useState<number | null>(null);
-  const sel = reportes.find(r => r.id === abierto) || reportes[0] || null;
+  const [filtro, setFiltro] = useState<Filtro>('todos');
+  const [busqueda, setBusqueda] = useState('');
+  const [periodo, setPeriodo] = useState('todo');
+
+  // Los contadores de las pestañas respetan la búsqueda y el período; la pestaña elige el estado.
+  const base = reportes.filter(r => {
+    const dias = PERIODOS.find(x => x.k === periodo)?.dias || 0;
+    const q = busqueda.trim().toLowerCase();
+    return (!dias || new Date(r.created_at).getTime() >= Date.now() - dias * 86_400_000)
+      && (!q || `#${r.id} ${r.titulo} ${r.url} ${r.que_paso}`.toLowerCase().includes(q));
+  });
+  const enFiltro = (r: Reporte, f: Filtro) => f === 'todos' ? true : f === 'pendientes' ? r.estado === 'abierto' || r.estado === 'en_revision' : r.estado === f;
+  const visibles = base.filter(r => enFiltro(r, filtro));
+  const cuenta = (f: Filtro) => base.filter(r => enFiltro(r, f)).length;
+  const sel = visibles.find(r => r.id === abierto) || visibles[0] || null;
+  const hayFiltros = !!busqueda || periodo !== 'todo' || filtro !== 'todos';
+  const limpiar = () => { setBusqueda(''); setPeriodo('todo'); setFiltro('todos'); };
 
   const cargar = useCallback(async () => {
     try {
@@ -82,10 +102,28 @@ export default function MisReportesPage() {
           <Vacio icono={<Bug size={28} stroke={1.75} />} titulo="Aún no has reportado errores"
             texto="Si encuentras uno, aprieta el botón rojo de abajo a la derecha." />
         ) : (
-          <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(16rem,22rem)_1fr]">
+          <>
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <Pestanas id="mis-reportes-filtro" valor={filtro} onCambio={f => setFiltro(f)}
+              opciones={[
+                { valor: 'todos', etiqueta: 'Todos', contador: cuenta('todos') },
+                { valor: 'pendientes', etiqueta: 'Pendientes', contador: cuenta('pendientes') },
+                { valor: 'resuelto', etiqueta: 'Ya solucionados', contador: cuenta('resuelto') },
+                { valor: 'descartado', etiqueta: 'Descartados', contador: cuenta('descartado') },
+              ]} />
+            <input value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar por título, página o N.º" aria-label="Buscar reportes" className={`${CAMPO} w-full sm:w-64`} />
+            <select aria-label="Período" value={periodo} onChange={e => setPeriodo(e.target.value)} className={CAMPO}>
+              {PERIODOS.map(x => <option key={x.k} value={x.k}>{x.t}</option>)}
+            </select>
+            {hayFiltros && <button onClick={limpiar} className="text-sm font-medium text-marca hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">Quitar filtros</button>}
+          </div>
+          {visibles.length === 0 ? (
+            <Vacio icono={<Bug size={28} stroke={1.75} />} titulo="No hay reportes en esta vista" texto="Cambia la pestaña o quita los filtros para ver los demás." />
+          ) : (
+          <div className="grid gap-4 @4xl:min-h-[calc(100vh-12rem)] @4xl:grid-cols-[minmax(16rem,22rem)_1fr]">
             {/* Lista: en pantallas anchas queda fija a la izquierda y con su propio scroll. */}
-            <section aria-label="Mis reportes" className={`${SUPERFICIE} divide-y divide-linea overflow-hidden dark:divide-slate-800 @4xl:sticky @4xl:top-4 @4xl:max-h-[calc(100vh-9rem)] @4xl:overflow-y-auto`}>
-              {reportes.map(r => (
+            <section aria-label="Mis reportes" className={`${SUPERFICIE} divide-y divide-linea overflow-hidden dark:divide-slate-800 @4xl:overflow-y-auto`}>
+              {visibles.map(r => (
                 <button key={r.id} onClick={() => setAbierto(r.id)} aria-current={sel?.id === r.id}
                   className={`w-full px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-marca/60 ${sel?.id === r.id ? 'bg-marca-suave dark:bg-teal-500/10' : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'}`}>
                   <p className="mb-1 flex items-center justify-between gap-2 text-xs text-tinta-2 dark:text-slate-400">
@@ -100,6 +138,8 @@ export default function MisReportesPage() {
 
             {sel && <Detalle key={sel.id} r={sel} />}
           </div>
+          )}
+          </>
         )}
       </div>
     </AppLayout>
@@ -140,7 +180,7 @@ function Detalle({ r }: { r: Reporte }) {
   );
 
   return (
-    <article className={`${SUPERFICIE} min-w-0 p-5`}>
+    <article className={`${SUPERFICIE} min-w-0 p-5 @4xl:h-full`}>
       <header className="mb-4 border-b border-linea pb-4 dark:border-slate-800">
         <p className="mb-1 flex flex-wrap items-center gap-x-3 text-xs text-tinta-2 dark:text-slate-400">
           <span className="font-medium text-tinta dark:text-slate-200"><EstadoPunto color={ESTADO[r.estado].color}>{ESTADO[r.estado].label}</EstadoPunto></span>
