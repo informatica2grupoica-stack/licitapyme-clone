@@ -2,6 +2,15 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-09 — Cambio de fecha sin aviso (1080089-59-LP26)
+
+MP movió el cierre 09→11-dic y LICITANK no avisó: `refrescarEstadosAsignadas` ordenaba por cierre
+ASC y las vencidas hace meses agotaban el presupuesto (la nuestra era la 112 de 157; sin refresco
+desde el 26-nov, último aviso de fecha del sistema el 27-nov). Corregido en código: primero las que
+aún no cierran (la más próxima antes), luego las vencidas (recientes primero). Causa deducida, sin
+ver logs del servidor; sin commit ni desplegar; no probado contra la BD. Al desplegar, el barrido
+alinea solo las fechas de los negocios 1815 y 1889; falta avisar al equipo.
+
 ## Decisiones vigentes del dueño
 
 - **/postuladas clasifica por el estado REAL de Mercado Público** (Ganada / Perdida / En

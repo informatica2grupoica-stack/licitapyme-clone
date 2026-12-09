@@ -461,9 +461,11 @@ export async function refrescarEstadosAsignadas(
   const inicio = Date.now();
 
   // Códigos asignados VIVOS (pipeline no resuelto). Se trae el estado cacheado para comparar y
-  // así solo escribir cuando cambia. Cierre ASC = las que cerraron primero se sondean antes (más
-  // probable que ya tengan resultado); pero NO se filtran por cierre: una revocación/suspensión
-  // puede ocurrir con la licitación aún publicada.
+  // así solo escribir cuando cambia. Orden: primero las que AÚN no cierran (la más próxima antes:
+  // un cambio de fecha o revocación se avisa a tiempo) y después las ya vencidas, las más recientes
+  // primero. Antes iban por cierre ASC y las vencidas hace meses agotaban el presupuesto, así que
+  // las que cierran hoy nunca se revisaban (caso 1080089-59-LP26: cierre movido 09→11-dic sin aviso).
+  // NO se filtran por cierre: una revocación/suspensión puede ocurrir con la licitación aún publicada.
   let filas: Array<{ codigo: string; estado_cache: string | null }> = [];
   try {
     const placeholders = PIPELINE_RESUELTOS.map(() => '?').join(',');
@@ -475,10 +477,12 @@ export async function refrescarEstadosAsignadas(
          AND (n.estado_pipeline IS NULL OR n.estado_pipeline NOT IN (${placeholders}))
          ${opts.clienteId ? 'AND n.cliente_id = ?' : ''}
        GROUP BY n.licitacion_codigo
-       ORDER BY MIN(n.licitacion_cierre) ASC
+       ORDER BY COALESCE(MIN(n.licitacion_cierre) < ?, 1) ASC,
+                CASE WHEN MIN(n.licitacion_cierre) >= ? THEN MIN(n.licitacion_cierre) END ASC,
+                MIN(n.licitacion_cierre) DESC
        LIMIT ${MAX_CODIGOS}`,
       // Multi-cliente: el refresco manual solo sondea los negocios de la empresa de quien lo pide; el cron (sin clienteId) sondea todos.
-      opts.clienteId ? [...PIPELINE_RESUELTOS, opts.clienteId] : PIPELINE_RESUELTOS,
+      [...PIPELINE_RESUELTOS, ...(opts.clienteId ? [opts.clienteId] : []), ahoraChileSQL(), ahoraChileSQL()],
     ) as any[];
     filas = rows as Array<{ codigo: string; estado_cache: string | null }>;
   } catch (e) {
