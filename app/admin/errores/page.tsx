@@ -37,6 +37,8 @@ interface Reporte {
   resuelto_por_nombre: string | null;
   resuelto_at: string | null;
   created_at: string;
+  cliente_id?: number;
+  empresa?: string | null;
 }
 
 const ESTADOS: { key: Estado; label: string; cls: string }[] = [
@@ -51,7 +53,13 @@ const GRAVEDAD_CLS: Record<Reporte['gravedad'], string> = {
   media: 'bg-amber-400 text-amber-950',
   baja: 'bg-slate-300 text-slate-800',
 };
+const GRAVEDADES: Reporte['gravedad'][] = ['bloqueante', 'alta', 'media', 'baja'];
+const PERIODOS = [{ k: 'todo', t: 'Todo el tiempo', dias: 0 }, { k: '7', t: 'Últimos 7 días', dias: 7 }, { k: '30', t: 'Últimos 30 días', dias: 30 }, { k: '90', t: 'Últimos 90 días', dias: 90 }];
+const ORDENES = [{ k: 'estado', t: 'Pendientes primero' }, { k: 'recientes', t: 'Más recientes' }, { k: 'antiguos', t: 'Más antiguos' }, { k: 'graves', t: 'Más graves' }];
+type Filtro = 'pendientes' | Estado | 'realizados' | 'todos';
+const SELECT = 'h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-[12.5px] text-slate-700 dark:bg-white/[0.04] dark:text-slate-200 dark:border-white/10';
 const estadoInfo = (e: Estado) => ESTADOS.find(x => x.key === e)!;
+const duracion = (h: number | null) => h == null ? '—' : h < 1 ? 'menos de 1 h' : h < 48 ? `${Math.round(h)} h` : `${(h / 24).toLocaleString('es-CL', { maximumFractionDigits: 1 })} días`;
 const fecha = (s: string | null) => s ? new Date(s).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '';
 const ctx = (r: Reporte) => (typeof r.contexto === 'string' ? (() => { try { return JSON.parse(r.contexto as string); } catch { return null; } })() : r.contexto) || {};
 
@@ -59,7 +67,12 @@ export default function ErroresReportadosPage() {
   const toast = useToast();
   const [reportes, setReportes] = useState<Reporte[]>([]);
   const [cargando, setCargando] = useState(true);
-  const [filtro, setFiltro] = useState<'pendientes' | Estado | 'todos'>('pendientes');
+  const [filtro, setFiltro] = useState<Filtro>('pendientes');
+  const [busqueda, setBusqueda] = useState('');
+  const [empresa, setEmpresa] = useState('');
+  const [gravedad, setGravedad] = useState('');
+  const [periodo, setPeriodo] = useState('todo');
+  const [orden, setOrden] = useState('estado');
   const [selId, setSelId] = useState<number | null>(null);
 
   const cargar = useCallback(async () => {
@@ -76,12 +89,49 @@ export default function ErroresReportadosPage() {
     });
   }, [cargar]);
 
-  const visibles = useMemo(() => reportes.filter(r =>
-    filtro === 'todos' ? true : filtro === 'pendientes' ? r.estado === 'abierto' || r.estado === 'en_revision' : r.estado === filtro,
-  ), [reportes, filtro]);
-  const sel = reportes.find(r => r.id === selId) ?? visibles[0] ?? null;
-  const cuenta = (f: typeof filtro) => reportes.filter(r =>
-    f === 'todos' ? true : f === 'pendientes' ? r.estado === 'abierto' || r.estado === 'en_revision' : r.estado === f).length;
+  const empresas = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const r of reportes) if (r.cliente_id != null) m.set(r.cliente_id, r.empresa || `Empresa ${r.cliente_id}`);
+    return [...m.entries()].sort((x, y) => x[1].localeCompare(y[1], 'es'));
+  }, [reportes]);
+  const estaEn = (r: Reporte, f: Filtro) =>
+    f === 'todos' ? true : f === 'pendientes' ? r.estado === 'abierto' || r.estado === 'en_revision' : f === 'realizados' ? r.estado === 'resuelto' || r.estado === 'descartado' : r.estado === f;
+  // Todos los filtros menos el de estado: así los contadores de las pestañas respetan lo demás que se haya elegido.
+  const base = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    const dias = PERIODOS.find(x => x.k === periodo)?.dias || 0;
+    const desde = dias ? Date.now() - dias * 86_400_000 : 0;
+    return reportes.filter(r =>
+      (!empresa || String(r.cliente_id) === empresa) && (!gravedad || r.gravedad === gravedad) && (!desde || new Date(r.created_at).getTime() >= desde)
+      && (!q || `#${r.id} ${r.titulo} ${r.usuario_nombre || ''} ${r.usuario_email || ''} ${r.url} ${r.empresa || ''}`.toLowerCase().includes(q)));
+  }, [reportes, busqueda, empresa, gravedad, periodo]);
+  const visibles = useMemo(() => {
+    const l = base.filter(r => estaEn(r, filtro));
+    const t = (r: Reporte) => new Date(r.created_at).getTime();
+    if (orden === 'recientes') l.sort((x, y) => t(y) - t(x));
+    else if (orden === 'antiguos') l.sort((x, y) => t(x) - t(y));
+    else if (orden === 'graves') l.sort((x, y) => GRAVEDADES.indexOf(x.gravedad) - GRAVEDADES.indexOf(y.gravedad) || t(y) - t(x));
+    return l;
+  }, [base, filtro, orden]);
+  const sel = visibles.find(r => r.id === selId) ?? visibles[0] ?? null;
+  const cuenta = (f: Filtro) => base.filter(r => estaEn(r, f)).length;
+  // KPIs de arriba: respetan solo la empresa elegida (no la búsqueda ni las pestañas) y cada uno lleva a su vista.
+  const kpis = useMemo(() => {
+    const l = reportes.filter(r => !empresa || String(r.cliente_id) === empresa);
+    const hace30 = Date.now() - 30 * 86_400_000;
+    const pend = l.filter(r => r.estado === 'abierto' || r.estado === 'en_revision');
+    const res30 = l.filter(r => r.estado === 'resuelto' && r.resuelto_at && new Date(r.resuelto_at).getTime() >= hace30);
+    const horas = res30.map(r => (new Date(r.resuelto_at!).getTime() - new Date(r.created_at).getTime()) / 3_600_000).filter(h => h >= 0);
+    const medio = horas.length ? horas.reduce((a, b) => a + b, 0) / horas.length : null;
+    return {
+      pendientes: pend.length, sinAtender: pend.filter(r => r.estado === 'abierto').length,
+      bloqueantes: pend.filter(r => r.gravedad === 'bloqueante').length, altas: pend.filter(r => r.gravedad === 'alta').length,
+      resueltos30: res30.length, recibidos30: l.filter(r => new Date(r.created_at).getTime() >= hace30).length, medio,
+    };
+  }, [reportes, empresa]);
+  const irA = (f: Filtro, g = '', per = 'todo') => { setFiltro(f); setGravedad(g); setPeriodo(per); setBusqueda(''); setSelId(null); };
+  const hayFiltros = !!(busqueda || empresa || gravedad || periodo !== 'todo');
+  const limpiar = () => { setBusqueda(''); setEmpresa(''); setGravedad(''); setPeriodo('todo'); setSelId(null); };
 
   return (
     <AppLayout breadcrumb={[{ label: 'Admin', href: '/admin/usuarios' }, { label: 'Errores reportados' }]}>
@@ -95,22 +145,53 @@ export default function ErroresReportadosPage() {
           </p>
         </div>
 
+        {!cargando && reportes.length > 0 && (
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+            <Kpi rotulo="Pendientes" valor={String(kpis.pendientes)} detalle={`${kpis.sinAtender} sin atender`} alerta={kpis.sinAtender > 0} onClick={() => irA('pendientes')} />
+            <Kpi rotulo="Bloqueantes pendientes" valor={String(kpis.bloqueantes)} detalle={`y ${kpis.altas} de gravedad alta`} alerta={kpis.bloqueantes > 0} onClick={() => irA('pendientes', 'bloqueante')} />
+            <Kpi rotulo="Resueltos en 30 días" valor={String(kpis.resueltos30)} detalle={`de ${kpis.recibidos30} recibidos en 30 días`} onClick={() => irA('resuelto', '', '30')} />
+            <Kpi rotulo="Tiempo medio de resolución" valor={duracion(kpis.medio)} detalle={kpis.medio == null ? 'Sin resueltos en 30 días' : `en ${kpis.resueltos30} reportes resueltos`} />
+          </div>
+        )}
+
         <div className="flex flex-wrap gap-1.5 mb-4">
-          {(['pendientes', 'abierto', 'en_revision', 'resuelto', 'descartado', 'todos'] as const).map(f => (
+          {(['pendientes', 'abierto', 'en_revision', 'realizados', 'resuelto', 'descartado', 'todos'] as const).map(f => (
             <button key={f} onClick={() => { setFiltro(f); setSelId(null); }}
               className={`px-3 py-1.5 rounded-lg text-[12.5px] font-semibold transition-colors ${filtro === f
                 ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
                 : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50 dark:bg-white/[0.04] dark:text-slate-300 dark:border-white/10'}`}>
-              {f === 'pendientes' ? 'Pendientes' : f === 'todos' ? 'Todos' : estadoInfo(f).label} <span className="opacity-60">({cuenta(f)})</span>
+              {f === 'pendientes' ? 'Pendientes' : f === 'realizados' ? 'Ya realizados' : f === 'todos' ? 'Todos' : estadoInfo(f).label} <span className="opacity-60">({cuenta(f)})</span>
             </button>
           ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          <input value={busqueda} onChange={e => { setBusqueda(e.target.value); setSelId(null); }} placeholder="Buscar por título, persona, página o N.º" aria-label="Buscar reportes"
+            className={`${SELECT} w-full sm:w-72`} />
+          {empresas.length > 1 && (
+            <select aria-label="Empresa" value={empresa} onChange={e => { setEmpresa(e.target.value); setSelId(null); }} className={SELECT}>
+              <option value="">Todas las empresas</option>
+              {empresas.map(([id, nombre]) => <option key={id} value={id}>{nombre}</option>)}
+            </select>
+          )}
+          <select aria-label="Gravedad" value={gravedad} onChange={e => { setGravedad(e.target.value); setSelId(null); }} className={SELECT}>
+            <option value="">Toda gravedad</option>
+            {GRAVEDADES.map(g => <option key={g} value={g}>{g.charAt(0).toUpperCase() + g.slice(1)}</option>)}
+          </select>
+          <select aria-label="Período" value={periodo} onChange={e => { setPeriodo(e.target.value); setSelId(null); }} className={SELECT}>
+            {PERIODOS.map(x => <option key={x.k} value={x.k}>{x.t}</option>)}
+          </select>
+          <select aria-label="Ordenar" value={orden} onChange={e => setOrden(e.target.value)} className={SELECT}>
+            {ORDENES.map(x => <option key={x.k} value={x.k}>{x.t}</option>)}
+          </select>
+          {hayFiltros && <button onClick={limpiar} className="text-[12.5px] font-semibold text-slate-600 hover:underline dark:text-slate-300">Quitar filtros</button>}
         </div>
 
         {cargando ? (
           <div className="flex justify-center py-16"><Loader2 className="animate-spin text-slate-400" /></div>
         ) : visibles.length === 0 ? (
           <div className="text-center py-16 text-slate-400 text-sm bg-white dark:bg-white/[0.03] rounded-xl border border-slate-200 dark:border-white/[0.07]">
-            <CheckCircle size={32} className="mx-auto mb-2 text-emerald-500" /> No hay reportes en esta vista.
+            <CheckCircle size={32} className="mx-auto mb-2 text-emerald-500" /> No hay reportes en esta vista.{hayFiltros && <> <button onClick={limpiar} className="font-semibold text-slate-600 hover:underline dark:text-slate-300">Quitar filtros</button></>}
           </div>
         ) : (
           <div className="grid grid-cols-1 xl:grid-cols-[360px_1fr] gap-4 items-start">
@@ -124,7 +205,7 @@ export default function ErroresReportadosPage() {
                     <span className="ml-auto text-[10.5px] text-slate-400">#{r.id} · {fecha(r.created_at)}</span>
                   </div>
                   <p className="text-[13px] font-semibold text-slate-800 dark:text-slate-100 line-clamp-1">{r.titulo}</p>
-                  <p className="text-[11.5px] text-slate-500 truncate">{r.usuario_nombre || r.usuario_email} · {new URL(r.url, 'http://x').pathname}</p>
+                  <p className="text-[11.5px] text-slate-500 truncate">{r.usuario_nombre || r.usuario_email}{r.empresa ? ` · ${r.empresa}` : ''} · {new URL(r.url, 'http://x').pathname}</p>
                 </button>
               ))}
             </div>
@@ -134,6 +215,21 @@ export default function ErroresReportadosPage() {
       </div>
     </AppLayout>
   );
+}
+
+/** KPI del sistema (skill licitank-ui): rótulo, número grande y contexto debajo; con onClick lleva a esa vista filtrada. */
+function Kpi({ rotulo, valor, detalle, alerta, onClick }: { rotulo: string; valor: string; detalle?: string; alerta?: boolean; onClick?: () => void }) {
+  const cuerpo = (
+    <>
+      <p className="text-[13px] text-tinta-2 dark:text-slate-400">{rotulo}</p>
+      <p className={`mt-1.5 text-[26px] leading-none font-semibold tracking-tight tabular-nums ${alerta ? 'text-urgente' : 'text-tinta dark:text-slate-50'}`}>{valor}</p>
+      {detalle && <p className="mt-2 text-xs text-tinta-2 dark:text-slate-400 tabular-nums">{detalle}</p>}
+    </>
+  );
+  const clases = 'rounded-xl border border-linea bg-white px-4 py-3.5 text-left shadow-tarjeta dark:bg-slate-900 dark:border-slate-800';
+  return onClick
+    ? <button onClick={onClick} className={`${clases} transition-shadow duration-150 hover:shadow-tarjeta-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60`}>{cuerpo}</button>
+    : <div className={clases}>{cuerpo}</div>;
 }
 
 function DetalleReporte({ r, onGuardado, toast }: { r: Reporte; onGuardado: () => Promise<void>; toast: ReturnType<typeof useToast> }) {
@@ -192,7 +288,7 @@ function DetalleReporte({ r, onGuardado, toast }: { r: Reporte; onGuardado: () =
           <span className={`text-[10.5px] font-bold uppercase px-2 py-1 rounded ${GRAVEDAD_CLS[r.gravedad]}`}>{r.gravedad}</span>
         </div>
         <p className="text-[12px] text-slate-500">
-          Reportado por <b className="text-slate-700 dark:text-slate-300">{r.usuario_nombre || r.usuario_email}</b> ({r.usuario_email}) · {fecha(r.created_at)}
+          Reportado por <b className="text-slate-700 dark:text-slate-300">{r.usuario_nombre || r.usuario_email}</b> ({r.usuario_email}){r.empresa ? <> · {r.empresa}</> : null} · {fecha(r.created_at)}
         </p>
         <a href={r.url} target="_blank" rel="noreferrer" className="text-[12px] text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1 break-all mt-1">
           {r.url} <ExternalLink size={12} className="flex-shrink-0" />

@@ -15,11 +15,11 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: true, pendientes: Number(r.n) });
     }
     const [rows] = await pool.query(
-      `SELECT id, usuario_id, usuario_nombre, usuario_email, url, titulo, que_paso, que_esperaba, pasos,
-              gravedad, imagen_url, contexto, estado, solucion, solucion_visible, resuelto_por_nombre, resuelto_at,
-              created_at, updated_at
-       FROM reportes_error
-       ORDER BY FIELD(estado, 'abierto', 'en_revision', 'resuelto', 'descartado'), created_at DESC
+      `SELECT e.id, e.usuario_id, e.usuario_nombre, e.usuario_email, e.url, e.titulo, e.que_paso, e.que_esperaba, e.pasos,
+              e.gravedad, e.imagen_url, e.contexto, e.estado, e.solucion, e.solucion_visible, e.resuelto_por_nombre, e.resuelto_at,
+              e.created_at, e.updated_at, e.cliente_id, c.nombre AS empresa
+       FROM reportes_error e LEFT JOIN clientes c ON c.id = e.cliente_id
+       ORDER BY FIELD(e.estado, 'abierto', 'en_revision', 'resuelto', 'descartado'), e.created_at DESC
        LIMIT 500`,
     );
     const ids = (rows as { id: number }[]).map(r => r.id);
