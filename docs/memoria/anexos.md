@@ -609,3 +609,12 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
   salto de página) con un set de casos etiquetados para medir, y confirmación de la persona. Pendiente de decidir si se usa el formato.
 - OJO: el commit `9a0ae939` salió con una versión intermedia (una línea entre paréntesis contaba como «nunca título»); la corrección
   está sin commit.
+
+### 9-dic-2026 — Corregidos los 3 de la segunda tanda y revisada 2427-115-LE26
+- 17212 (pie «USO EXCLUSIVO…» ya no es anexo), 9599 (título con aclaración entre paréntesis se une a su membrete), 25603 (membrete en tabla
+  y mismo número repetido con solo membrete entre medio: un anexo). Banco de 400 contra `66b352a9`: cambia 1 (mejora); muestra de 73: 0 cambios.
+- 2427-115-LE26: el original (doc 34451) hoy sale en 8 anexos correctos, sin aviso. En producción siguen los 8 archivos «NOMBRE_FIRMA_Y_TIMBRE*»
+  (ids 34532…34546 pares) de la versión vieja. Pendiente: desplegar, borrarlos y volver a pulsar «Separar anexos».
+- 9-dic-2026: borrados en producción (con el visto bueno del dueño) los 8 archivos «NOMBRE_FIRMA_Y_TIMBRE*» de 2427-115-LE26 (ids 34532…34546 pares,
+  con su archivo en R2 y su marca de «separado»). Quedan los 8 anexos buenos. «Anexo 7 - Garantía Adicional» quedó en la caja ANEXOS_OFERENTE
+  (la versión vieja no lo clasificaba); al volver a separar con la versión nueva debería ir a técnicos.
