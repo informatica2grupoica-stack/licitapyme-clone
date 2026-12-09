@@ -16,6 +16,7 @@ import { abrirDocx, verificarXmlBienFormado } from '@/app/lib/anexos-docx';
 import { dividirPorFormularios, clasificarAnexo, textoPlanoDeXml, CAJA_DOCUMENTOS_PROPIOS_POR_CATEGORIA } from '@/app/lib/anexos-dividir';
 import { registrarActividad } from '@/app/lib/actividad';
 import { yaCongelado } from '@/app/lib/congelamiento';
+import { completarMarcadoresDeDocx } from '@/app/lib/anexos-claude-extras';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -111,6 +112,9 @@ export async function POST(request: NextRequest) {
         { status: 500 },
       );
     }
+
+    // «ID (debe indicar Id de la licitación)» y «XX días del mes de…»: el motor no los ve, se completan acá.
+    resultado.buffer = await completarMarcadoresDeDocx(resultado.buffer, codigo, empresa);
 
     // GUARDARRAÍL DE FIRMA (8-sep-2026): este endpoint nunca estampa firma — el .docx sale tal
     // cual lo dejó el auto-relleno. Si el documento SÍ tiene al menos un lugar de firma detectado,

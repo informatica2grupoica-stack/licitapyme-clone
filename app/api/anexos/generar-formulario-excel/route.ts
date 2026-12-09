@@ -97,9 +97,15 @@ export async function POST(request: NextRequest) {
       [codigo],
     ) as any;
     const totalCosteoNeto = (costeoRows as any[])[0]?.total_precio_neto ?? null;
-    const verificacion = verificarTotalEconomico({
-      totalEnAnexo: totalNeto, totalCosteoNeto: totalCosteoNeto != null ? Number(totalCosteoNeto) : null, lineas: form.tabla.filas.length,
-    });
+    // Una licitación con varios listados (A, B, C…) reparte el costeo entre varios anexos: cada Excel cubre SOLO sus
+    // ítems. Si este anexo cubre todo el costeo se compara con el total aprobado; si cubre una parte, con la suma de
+    // los ítems del costeo que le tocaron (4.479.228 de la línea 1 no tiene por qué igualar los 7.298.749 del total).
+    const usados = new Set(matches.map(m => m.itemDescripcion));
+    const cubreTodo = costeo.every(i => usados.has(i.descripcion));
+    const totalReferencia = cubreTodo
+      ? (totalCosteoNeto != null ? Number(totalCosteoNeto) : null)
+      : costeo.filter(i => usados.has(i.descripcion)).reduce((s, i) => s + i.precioUnitario * (i.cantidad ?? 1), 0);
+    const verificacion = verificarTotalEconomico({ totalEnAnexo: totalNeto, totalCosteoNeto: totalReferencia, lineas: form.tabla.filas.length });
     if (!verificacion.calza) return NextResponse.json({ error: verificacion.mensaje, totalNoCalza: true }, { status: 409 });
 
     const buffer = Buffer.from(await wb.xlsx.writeBuffer());
@@ -114,6 +120,7 @@ export async function POST(request: NextRequest) {
     );
 
     const avisos: string[] = [];
+    if (!cubreTodo) avisos.push(`Este anexo cubre ${usados.size} de ${costeo.length} ítems del costeo: los demás van en los otros listados.`);
     if (!firmar) avisos.push('Va sin firma.');
     else if (!form.firma) avisos.push('No se encontró dónde firmar: hay que firmarlo a mano.');
     else if (!firma) avisos.push('No se pudo firmar: la empresa no tiene la imagen de la firma cargada.');

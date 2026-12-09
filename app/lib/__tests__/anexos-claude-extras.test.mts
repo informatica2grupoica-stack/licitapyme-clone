@@ -53,3 +53,20 @@ test('quita «(SI/NO)» solo cuando ya está respondido', () => {
     'Mi representada SÍ posee un programa', 'La empresa NO tiene', 'Mi representada _____ (SI/NO) posee',
   ]);
 });
+
+test('sobre un .docx sin ids de párrafo (como sale de la pantalla): pone ID y día; si no hay nada que poner, devuelve el mismo archivo', async () => {
+  const JSZip = (await import('jszip')).default;
+  const { completarMarcadoresDeDocx } = await import('../anexos-claude-extras');
+  const { abrirDocx } = await import('../anexos-docx');
+  const docx = async (cuerpo: string) => {
+    const zip = new JSZip();
+    zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body>${cuerpo}</w:body></w:document>`);
+    return zip.generateAsync({ type: 'nodebuffer' });
+  };
+  const sinIds = await docx('<w:p><w:r><w:t>Licitación </w:t></w:r><w:r><w:t>ID (debe indicar Id de la licitación)</w:t></w:r></w:p><w:p><w:r><w:t>Fecha: En Providencia a XX días del mes de diciembre de 2026</w:t></w:r></w:p>');
+  const listo = await completarMarcadoresDeDocx(sinIds, '1434-38-LE26', { fecha_hoy_dia: '9' });
+  assert.deepEqual(textos((await abrirDocx(listo)).xml), ['Licitación ID 1434-38-LE26', 'Fecha: En Providencia a 9 del mes de diciembre de 2026']);
+
+  const nada = await docx('<w:p><w:r><w:t>Nada que completar</w:t></w:r></w:p>');
+  assert.equal(await completarMarcadoresDeDocx(nada, '1-1-LE26', { fecha_hoy_dia: '9' }), nada);
+});

@@ -13,6 +13,7 @@ import { generarAnexoFinal } from '@/app/lib/anexos-rellenar';
 import { abrirDocx, verificarXmlBienFormado } from '@/app/lib/anexos-docx';
 import { convertirDocxAPdf } from '@/app/lib/anexos-doc-legacy';
 import { yaCongelado } from '@/app/lib/congelamiento';
+import { completarMarcadoresDeDocx } from '@/app/lib/anexos-claude-extras';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -73,6 +74,8 @@ export async function POST(request: NextRequest) {
         { status: 500 },
       );
     }
+    // Misma completación que /api/anexos/generar, para que la vista previa (y el PDF firmado) salgan iguales.
+    resultado.buffer = await completarMarcadoresDeDocx(resultado.buffer, codigo, empresa);
     const chequeo = verificarXmlBienFormado((await abrirDocx(resultado.buffer)).xml);
     if (!chequeo.valido) {
       return NextResponse.json({ error: `El documento quedó mal formado (${chequeo.error}).` }, { status: 500 });

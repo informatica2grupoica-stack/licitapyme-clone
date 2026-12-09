@@ -3,7 +3,7 @@
 // con X, las celdas de tabla que quedaron vacías, «(debe indicar el ID)», el día en «XX días» y el «(SI/NO)» que
 // sobra una vez respondido. Trabaja sobre el Word que ya salió del motor y solo toca texto: no agrega ni quita
 // párrafos, filas ni columnas.
-import { listarParrafos, rellenarCeldaVacia } from '@/app/lib/anexos-docx';
+import { listarParrafos, rellenarCeldaVacia, abrirDocx, guardarDocx, normalizarParaIds } from '@/app/lib/anexos-docx';
 import { extraerTablasCrudo } from '@/app/lib/anexos-detectar';
 import type { Pendiente } from '@/app/lib/anexos-claude-core';
 
@@ -60,6 +60,18 @@ export function completarMarcadores(xml: string, datos: { codigo: string; dia?: 
     if (RE_SI_NO_RESPONDIDO.test(p.texto)) xml = reemplazarEnParrafo(xml, p.paraId, RE_SI_NO_RESPONDIDO, '');
   }
   return { xml, completados };
+}
+
+/** Lo mismo sobre un .docx ya generado (pantalla de Pre-postulación y vista previa de firma, sin Claude): el ID de la
+ *  licitación y el día se escriben solos. El día es `fecha_hoy_dia`, que en cargarEmpresaEnriquecida se calcula con la
+ *  FECHA DE CIERRE de la licitación (regla del dueño); solo sin cierre disponible cae al reloj. Solo reescribe el archivo
+ *  si algo cambió. */
+export async function completarMarcadoresDeDocx(buffer: Buffer, codigo: string, empresa: object): Promise<Buffer> {
+  const { zip, xml } = await abrirDocx(buffer);
+  const base = normalizarParaIds(xml).xml;
+  const dia = String((empresa as { fecha_hoy_dia?: unknown }).fecha_hoy_dia ?? '');
+  const { xml: nuevo } = completarMarcadores(base, { codigo, dia });
+  return nuevo === base ? buffer : guardarDocx(zip, nuevo);
 }
 
 /** Rayas para marcar con X (id `marca:`) y celdas vacías junto a un texto (id `vacia:`). */
