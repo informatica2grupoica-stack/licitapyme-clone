@@ -48,7 +48,7 @@ const smtp = net.createServer(sock => {
 const EMP = 9920;
 const M = { staff: 'staff@correo-test.invalid', cliente: 'cliente@correo-test.invalid' };
 const ids: Record<string, number> = {};
-let vivo = true, ticket: any, publico: any, abrirDeReporte: any;
+let vivo = true, ticket: any, publico: any, lib: any;
 
 before(async () => {
   try { await pool.query('SELECT adjunto_url FROM soporte_mensajes LIMIT 1'); } catch { vivo = false; return; }
@@ -59,7 +59,7 @@ before(async () => {
   });
   ticket = await import('../../api/soporte/tickets/[id]/route');
   publico = await import('../../api/soporte/publico/route');
-  abrirDeReporte = (await import('../soporte')).abrirTicketDeReporte;
+  lib = await import('../soporte');
   await limpiar();
   await pool.query(`INSERT INTO clientes (id, nombre, rut, activo, plan, estado) VALUES (?, 'Empresa correo prueba', '9920-K', 1, 'BASICO', 'ACTIVO')`, [EMP]);
   for (const [k, cid] of [['staff', 1], ['cliente', EMP]] as const) {
@@ -90,19 +90,15 @@ async function req(url: string, quien: 'staff' | 'cliente', body?: unknown, meto
 const ctx = (id: number) => ({ params: Promise.resolve({ id: String(id) }) });
 let idTicket = 0;
 
-N('el botón «Reportar error» abre un ticket con la captura, a nombre de quien reportó y en su empresa; el equipo recibe el correo', async () => {
-  idTicket = (await abrirDeReporte({
-    usuario: { id: ids.cliente, nombre: 'Clienta Prueba', email: M.cliente }, titulo: 'El costeo no carga',
-    quePaso: 'Se queda en blanco al abrir el costeo de una licitación.', queEsperaba: 'Que mostrara las líneas', pasos: 'Abrí el negocio y fui a Costeo',
-    gravedad: 'alta', url: '/negocios/55', imagenUrl: 'https://archivos.test/captura.jpg', empresa: async () => 'Empresa correo prueba',
-  }))!;
-  assert.ok(idTicket > 0);
+N('un ticket de soporte queda a nombre de quien lo abrió y en SU empresa; el equipo recibe el correo con el nombre de la empresa', async () => {
+  const { crearTicket, avisarEquipo } = lib;
+  const r = await crearTicket({ clienteId: EMP, usuarioId: ids.cliente, nombre: 'Clienta Prueba', email: M.cliente, categoria: 'duda', asunto: 'Duda sobre el costeo',
+    mensaje: 'No encuentro dónde se cargan las líneas del costeo.', origen: 'app', url: '/negocios/55' });
+  idTicket = r.id;
+  await avisarEquipo({ id: idTicket, asunto: 'Duda sobre el costeo', empresa: 'Empresa correo prueba', quien: 'Clienta Prueba' }, 'No encuentro dónde se cargan las líneas del costeo.', true);
   const [[t]] = await pool.query('SELECT * FROM soporte_tickets WHERE id = ?', [idTicket]) as any;
-  assert.deepEqual([t.cliente_id, t.usuario_id, t.categoria, t.estado, t.url_origen], [EMP, ids.cliente, 'error', 'abierto', '/negocios/55']);
-  const hilo = await (await ticket.GET(await req(`/api/soporte/tickets/${idTicket}`, 'cliente'), ctx(idTicket))).json();
-  assert.equal(hilo.mensajes[0].adjunto_url, 'https://archivos.test/captura.jpg', 'la captura viaja en el mensaje');
-  assert.match(hilo.mensajes[0].cuerpo, /Qué pasó: Se queda en blanco/);
-  const m = await correo('equipo@correo-test.invalid', /Ticket nuevo #\d+/);
+  assert.deepEqual([t.cliente_id, t.usuario_id, t.categoria, t.estado], [EMP, ids.cliente, 'duda', 'abierto']);
+  const m = await correo('equipo@correo-test.invalid', /Ticket.nuevo.#[0-9]+/);
   assert.ok(m, 'el equipo recibió el aviso');
   assert.match(m!.texto, /Empresa correo prueba/);
 });

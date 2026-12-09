@@ -22,7 +22,10 @@ export async function GET(req: NextRequest) {
     if (alcance === 'empresa' && q.rol !== 'admin') return NextResponse.json({ error: 'Solo el admin de la empresa' }, { status: 403 });
 
     const donde: string[] = []; const vals: unknown[] = [];
-    if (alcance === 'todos') { /* sin filtro de empresa */ }
+    if (alcance === 'todos') {
+      // El equipo ve todas las empresas, pero puede acotar a una (?cliente=<id>): cada empresa-cliente queda separada de las demás.
+      const c = Number(p.get('cliente')); if (c > 0) { donde.push('t.cliente_id = ?'); vals.push(c); }
+    }
     else if (alcance === 'empresa') { donde.push('t.cliente_id = ?'); vals.push(q.clienteId); }
     else { donde.push('t.usuario_id = ?'); vals.push(q.id); }
 
@@ -49,7 +52,15 @@ export async function GET(req: NextRequest) {
               ${SQL_EMPRESA} AS empresa
        FROM soporte_tickets t ${donde.length ? 'WHERE ' + donde.join(' AND ') : ''}
        ORDER BY FIELD(t.estado, 'abierto', 'en_curso', 'esperando_cliente', 'resuelto', 'cerrado'), t.actualizado_en DESC LIMIT 300`, vals);
-    return NextResponse.json({ success: true, tickets: rows, puedeVerEmpresa: q.rol === 'admin', esEquipo: q.esStaff });
+    // Empresas con tickets (para el filtro del equipo), con cuántos tickets abiertos tiene cada una.
+    let empresas: unknown[] | undefined;
+    if (alcance === 'todos') {
+      const [e] = await pool.query(
+        `SELECT t.cliente_id AS id, COALESCE(c.nombre, CONCAT('Empresa ', t.cliente_id)) AS nombre, SUM(t.estado IN ('abierto','en_curso','esperando_cliente')) AS abiertos
+         FROM soporte_tickets t LEFT JOIN clientes c ON c.id = t.cliente_id GROUP BY t.cliente_id, c.nombre ORDER BY nombre`);
+      empresas = (e as any[]).map(x => ({ id: Number(x.id), nombre: x.nombre, abiertos: Number(x.abiertos || 0) }));
+    }
+    return NextResponse.json({ success: true, tickets: rows, empresas, puedeVerEmpresa: q.rol === 'admin', esEquipo: q.esStaff });
   } catch (e) {
     return NextResponse.json({ error: mensajeSeguro(e, 'No se pudieron cargar los tickets.') }, { status: 500 });
   }

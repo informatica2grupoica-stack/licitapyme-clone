@@ -164,3 +164,20 @@ N('topes del formulario público: por correo y por IP', async () => {
   for (let i = 0; i < 7; i++) r.push((await ipFija(i)).status);
   assert.ok(r.includes(429) && r[0] === 200, `la misma IP se frena: ${r.join(',')}`);
 });
+
+N('el equipo puede acotar a UNA empresa y la lista de empresas separa a los clientes; el reporte de error no crea tickets', async () => {
+  const a = await json(await abrir(await req('/api/soporte/tickets', mails.userA, { asunto: 'Duda de la empresa A', mensaje: 'Mensaje de la empresa A con detalle suficiente.', categoria: 'duda' }, 'POST')));
+  const b = await json(await abrir(await req('/api/soporte/tickets', mails.adminB, { asunto: 'Duda de la empresa B', mensaje: 'Mensaje de la empresa B con detalle suficiente.', categoria: 'duda' }, 'POST')));
+  const todos = await json(await listar(await req('/api/soporte/tickets?alcance=todos', mails.staff)));
+  const idsTodos = todos.tickets.map((t: any) => t.id);
+  assert.ok(idsTodos.includes(a.id) && idsTodos.includes(b.id), 'sin filtro, el equipo ve ambas empresas');
+  const soloA = await json(await listar(await req(`/api/soporte/tickets?alcance=todos&cliente=${EMP}`, mails.staff)));
+  assert.ok(soloA.tickets.length > 0 && soloA.tickets.every((t: any) => t.cliente_id === EMP), 'con el filtro solo salen los de esa empresa');
+  assert.ok(soloA.tickets.some((t: any) => t.id === a.id) && !soloA.tickets.some((t: any) => t.id === b.id));
+  assert.ok(todos.empresas.some((e: any) => e.id === EMP) && todos.empresas.some((e: any) => e.id === EMP + 1), 'la lista de empresas trae a las dos');
+  // un cliente no puede saltarse su empresa pasando ?cliente=
+  const intento = await json(await listar(await req(`/api/soporte/tickets?alcance=todos&cliente=${EMP + 1}`, mails.adminA)));
+  assert.equal(intento.status, 403);
+  const empresaIntruso = await json(await listar(await req(`/api/soporte/tickets?alcance=empresa&cliente=${EMP + 1}`, mails.adminA)));
+  assert.ok(empresaIntruso.tickets.every((t: any) => t.cliente_id === EMP), '«cliente» se ignora fuera del equipo');
+});

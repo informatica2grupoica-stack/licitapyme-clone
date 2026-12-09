@@ -149,21 +149,3 @@ export async function quienEs(req: NextRequest): Promise<(Quien & { nombre: stri
   if (!f) return null;
   return { id: u.id, rol: f.rol, clienteId: Number(f.cliente_id), nombre: f.nombre, email: f.email, esStaff: await esEquipoSoporte(u.id) };
 }
-
-/** «Reportar error» (botón rojo) abre además un ticket «Algo falla» con la captura, para conversar y que cada respuesta llegue por correo. Nunca lanza. */
-export async function abrirTicketDeReporte(p: {
-  usuario: { id: number; nombre: string | null; email: string }; titulo: string; quePaso: string; queEsperaba: string; pasos: string | null;
-  gravedad: string; url: string; imagenUrl: string | null; empresa?: (clienteId: number) => Promise<string | null>;
-}): Promise<number | null> {
-  try {
-    const [[cu]] = await pool.query('SELECT cliente_id FROM usuarios WHERE id = ?', [p.usuario.id]) as any;
-    const clienteId = Number(cu?.cliente_id ?? CLIENTE_ICA);
-    const texto = [`Qué pasó: ${p.quePaso}`, `Qué esperaba: ${p.queEsperaba}`, p.pasos ? `Qué estaba haciendo: ${p.pasos}` : '', `Gravedad: ${p.gravedad}`, p.url ? `Pantalla: ${p.url}` : ''].filter(Boolean).join('\n\n');
-    const { id } = await crearTicket({
-      clienteId, usuarioId: p.usuario.id, nombre: p.usuario.nombre, email: p.usuario.email, categoria: 'error', asunto: p.titulo.slice(0, MAX_ASUNTO),
-      mensaje: texto, origen: 'app', url: p.url, adjuntoUrl: p.imagenUrl,
-    });
-    void avisarEquipo({ id, asunto: p.titulo, empresa: clienteId === CLIENTE_ICA || !p.empresa ? null : await p.empresa(clienteId), quien: p.usuario.nombre || p.usuario.email }, texto.slice(0, 900), true);
-    return id;
-  } catch (e) { console.error('[soporte] no se pudo abrir el ticket del reporte:', String(e)); return null; }
-}

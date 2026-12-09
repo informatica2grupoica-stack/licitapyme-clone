@@ -43,6 +43,8 @@ export function BandejaSoporte({ modo }: { modo: Modo }) {
   const [filtro, setFiltro] = useState<'abiertos' | 'cerrados' | 'todos'>('abiertos');
   const [busqueda, setBusqueda] = useState('');
   const [tickets, setTickets] = useState<Ticket[] | null>(null);
+  const [empresas, setEmpresas] = useState<Array<{ id: number; nombre: string; abiertos: number }>>([]);
+  const [empresa, setEmpresa] = useState(0);
   const [sel, setSel] = useState<number | null>(Number(params.get('ticket')) || null);
   const [nuevo, setNuevo] = useState(false);
 
@@ -51,11 +53,13 @@ export function BandejaSoporte({ modo }: { modo: Modo }) {
     const q = new URLSearchParams({ alcance });
     if (filtro !== 'todos') q.set('estado', filtro);
     if (busqueda.trim()) q.set('q', busqueda.trim());
+    if (equipo && empresa) q.set('cliente', String(empresa));
     try {
       const d = await fetch(`/api/soporte/tickets?${q}`).then(r => r.json());
       setTickets(d.success ? d.tickets : []);
+      if (d.empresas) setEmpresas(d.empresas);
     } catch { setTickets([]); }
-  }, [alcance, filtro, busqueda]);
+  }, [alcance, filtro, busqueda, equipo, empresa]);
   useEffect(() => { const t = setTimeout(cargar, busqueda ? 250 : 0); return () => clearTimeout(t); }, [cargar, busqueda]);
 
   return (
@@ -64,7 +68,7 @@ export function BandejaSoporte({ modo }: { modo: Modo }) {
         <div>
           <h1 className="text-[22px] leading-tight font-semibold tracking-tight text-tinta dark:text-slate-50">{equipo ? 'Soporte técnico' : 'Soporte'}</h1>
           <p className="mt-1 max-w-2xl text-sm text-tinta-2 dark:text-slate-400">
-            {equipo ? 'Tickets de todas las empresas y de quienes escribieron sin poder entrar.' : 'Cuéntanos qué te pasa y te respondemos aquí mismo. Verás la conversación completa y te avisamos por correo.'}
+            {equipo ? 'Consultas de soporte de los clientes, separadas por empresa. Los errores de la plataforma están en «Errores reportados».' : 'Cuéntanos qué te pasa y te respondemos aquí mismo. Verás la conversación completa y te avisamos por correo.'}
           </p>
         </div>
         {!equipo && <Boton variante="primario" icono={<Plus size={16} stroke={1.75} />} onClick={() => { setNuevo(true); setSel(null); }}>Nuevo ticket</Boton>}
@@ -72,6 +76,12 @@ export function BandejaSoporte({ modo }: { modo: Modo }) {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         {esAdminEmpresa && <Pestanas id="soporte-vista" valor={vista} onCambio={v => { setVista(v); setSel(null); }} opciones={[{ valor: 'mios', etiqueta: 'Mis tickets' }, { valor: 'empresa', etiqueta: 'De mi empresa' }]} />}
+        {equipo && (
+          <select aria-label="Empresa" value={empresa} onChange={e => { setEmpresa(Number(e.target.value)); setSel(null); }} className={`${CAMPO} !w-auto`}>
+            <option value={0}>Todas las empresas</option>
+            {empresas.map(e => <option key={e.id} value={e.id}>{e.nombre}{e.abiertos ? ` (${e.abiertos} abiertos)` : ''}</option>)}
+          </select>
+        )}
         <Pestanas id="soporte-filtro" valor={filtro} onCambio={setFiltro} opciones={[{ valor: 'abiertos', etiqueta: 'Abiertos' }, { valor: 'cerrados', etiqueta: 'Cerrados' }, { valor: 'todos', etiqueta: 'Todos' }]} />
         <input value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder={equipo ? 'Buscar por asunto, persona o N.º' : 'Buscar por asunto o N.º'} aria-label="Buscar tickets" className={`${CAMPO} max-w-xs`} />
       </div>
@@ -143,7 +153,6 @@ function NuevoTicket({ onCreado, onCancelar }: { onCreado: (id: number) => void;
         <label htmlFor="t-msg" className="mb-1 block text-xs font-medium text-tinta-2 dark:text-slate-400">Cuéntanos qué pasó</label>
         <textarea id="t-msg" rows={6} value={f.mensaje} maxLength={5000} required onChange={e => setF(p => ({ ...p, mensaje: e.target.value }))} className={CAMPO}
           placeholder="Qué estabas haciendo, qué esperabas que pasara y qué pasó. Si es de una licitación, escribe su código." />
-        <p className="mt-1 text-xs text-tinta-3">Para un error con captura de pantalla usa el botón rojo de abajo a la derecha.</p>
       </div>
       <div className="flex justify-end gap-2">
         <Boton type="button" variante="fantasma" onClick={onCancelar}>Cancelar</Boton>
