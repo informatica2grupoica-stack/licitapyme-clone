@@ -195,6 +195,21 @@ async function persistirCambioFechaCierre(codigo: string, fechaCierreRaw: string
       [nueva, codigo],
     ).catch(() => {});
 
+    // Si el cierre se movió al FUTURO, el barrido por fecha (marcarCerradasPorFecha) ya la había
+    // dejado en 'Cerrada': se reabre, o la ficha seguiría diciendo «Cerrada» con plazo vigente
+    // (1080089-59-LP26: cierre 09→11-dic). Solo reabre las marcadas por fecha; si MP dijera otro
+    // estado terminal, lo corrige el flujo de estado más abajo.
+    if (nueva.getTime() > Date.now()) {
+      await pool.query(
+        `UPDATE negocios SET licitacion_estado = 'Publicada' WHERE licitacion_codigo = ? AND activo = TRUE AND licitacion_estado = 'Cerrada'`,
+        [codigo],
+      ).catch(() => {});
+      await pool.query(
+        `UPDATE alertas_licitaciones SET licitacion_estado = 'Publicada' WHERE licitacion_codigo = ? AND licitacion_estado = 'Cerrada'`,
+        [codigo],
+      ).catch(() => {});
+    }
+
     if (anterior) {
       console.log(`[refrescar-estados] ${codigo}: cierre ${anterior.toISOString()} → ${nueva.toISOString()}`);
       await notificarCambioFechaCierre(codigo, anterior, nueva).catch(e =>
