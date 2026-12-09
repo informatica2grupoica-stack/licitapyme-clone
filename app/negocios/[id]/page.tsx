@@ -46,6 +46,7 @@ import { AuditorOpcionesPanel } from './AuditorOpcionesPanel';
 import { PrePostulacionPanel } from './PrePostulacionPanel';
 import { EmpresaPostulacionCard } from './EmpresaPostulacionCard';
 import { PostulacionPanel } from './PostulacionPanel';
+import { PaqueteMercadoPublicoCard } from './PaqueteMercadoPublicoCard';
 import { ResumenAuditorPanel } from './ResumenAuditorPanel';
 import { SelectorLineasOferta } from './SelectorLineasOferta';
 import { tieneInformacionComercial } from '@/app/lib/checklist-comercial';
@@ -1166,6 +1167,7 @@ function DetalleContent() {
             {(seccion === 'postulacion' || seccion === 'resumen_auditor') && isAdmin && hayPrePostulacion && (
               <div className="space-y-4">
                 <PostulacionPanel negocioId={negocio.id} onIrAPrePostulacion={() => setSeccion('prepostulacion')} />
+                <PaqueteMercadoPublicoCard codigo={negocio.licitacion_codigo} />
                 <ResumenAuditorPanel negocioId={negocio.id} onIrAlAuditor={() => setSeccion('auditor_compra')} />
               </div>
             )}

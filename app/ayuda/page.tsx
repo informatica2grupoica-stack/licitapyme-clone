@@ -2,7 +2,7 @@
 
 // Ayuda para quien NO puede entrar (no le llega el correo de recuperación, cuenta bloqueada, no sabe con qué correo se registró…).
 // Abre un ticket sin sesión; el equipo responde al correo y la persona sigue la conversación con un enlace (/ayuda/seguimiento).
-import { useState, Suspense } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { IconCircleCheck as CheckCircle, IconAlertCircle as AlertCircle, IconLoader2 as Loader2, IconSend as Send } from '@tabler/icons-react';
@@ -10,6 +10,8 @@ import { Marco } from './Marco';
 
 const CAMPO = 'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[13px] shadow-sm outline-none transition-all focus:border-transparent focus:ring-2 focus:ring-teal-500';
 const ROTULO = 'mb-1.5 block text-[12px] font-semibold text-slate-600';
+
+declare global { interface Window { grecaptcha?: { render: (el: HTMLElement, o: Record<string, unknown>) => number; reset: (id?: number) => void; ready: (cb: () => void) => void }; } }
 
 function Contenido() {
   const params = useSearchParams();
@@ -21,12 +23,32 @@ function Contenido() {
   const [error, setError] = useState<string | null>(null);
   const [listo, setListo] = useState<{ ruta: string | null } | null>(null);
 
+  // reCAPTCHA: solo aparece si el servidor tiene las claves puestas. Se carga el script de Google una vez y se dibuja la casilla.
+  const [siteKey, setSiteKey] = useState<string | null>(null);
+  const [captcha, setCaptcha] = useState('');
+  const caja = useRef<HTMLDivElement>(null);
+  const widget = useRef<number | null>(null);
+  useEffect(() => { fetch('/api/soporte/publico/captcha').then(r => r.json()).then(d => setSiteKey(d.siteKey || null)).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!siteKey) return;
+    // grecaptcha existe antes de terminar de cargar: dibujar solo cuando Google avisa con ready().
+    const dibujar = () => {
+      if (!caja.current || widget.current !== null || !window.grecaptcha?.render) return;
+      widget.current = window.grecaptcha.render(caja.current, { sitekey: siteKey, callback: (t: string) => setCaptcha(t), 'expired-callback': () => setCaptcha(''), 'error-callback': () => setCaptcha('') });
+    };
+    const listo = () => window.grecaptcha?.ready(dibujar);
+    if (window.grecaptcha) { listo(); return; }
+    const s = document.createElement('script');
+    s.src = 'https://www.google.com/recaptcha/api.js?render=explicit'; s.async = true; s.defer = true; s.onload = listo;
+    document.head.appendChild(s);
+  }, [siteKey]);
+
   const enviar = async (e: React.FormEvent) => {
     e.preventDefault(); setError(null); setCargando(true);
     try {
-      const r = await fetch('/api/soporte/publico', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(f) });
+      const r = await fetch('/api/soporte/publico', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...f, captcha }) });
       const d = await r.json();
-      if (!r.ok) { setError(d.error || 'No se pudo enviar. Intenta de nuevo.'); return; }
+      if (!r.ok) { setError(d.error || 'No se pudo enviar. Intenta de nuevo.'); if (d.captcha || siteKey) { window.grecaptcha?.reset(widget.current ?? undefined); setCaptcha(''); } return; }
       setListo({ ruta: d.ruta || null });
     } catch { setError('Error de conexión. Intenta nuevamente.'); } finally { setCargando(false); }
   };
@@ -56,7 +78,8 @@ function Contenido() {
         <div><label htmlFor="ay-msg" className={ROTULO}>¿Qué pasa?</label><textarea id="ay-msg" required rows={5} maxLength={5000} value={f.mensaje} onChange={e => setF(p => ({ ...p, mensaje: e.target.value }))} className={CAMPO} placeholder="Con qué correo te registraste, el nombre de tu empresa y qué ves al intentar entrar." /></div>
         {/* Campo trampa: las personas no lo ven; los robots lo llenan y se descartan. */}
         <div aria-hidden className="absolute -left-[9999px] h-0 w-0 overflow-hidden"><label>No llenar<input tabIndex={-1} autoComplete="off" value={f.web} onChange={e => setF(p => ({ ...p, web: e.target.value }))} /></label></div>
-        <button type="submit" disabled={cargando || !f.email || f.asunto.trim().length < 4 || f.mensaje.trim().length < 15}
+        {siteKey && <div ref={caja} className="min-h-[78px]" />}
+        <button type="submit" disabled={cargando || (!!siteKey && !captcha) || !f.email || f.asunto.trim().length < 4 || f.mensaje.trim().length < 15}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-600 py-3 text-[14px] font-semibold text-white shadow-sm shadow-teal-200 transition-colors hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-slate-300">
           {cargando ? <><Loader2 size={15} className="animate-spin" />Enviando...</> : <><Send size={15} />Enviar</>}
         </button>

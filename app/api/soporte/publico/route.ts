@@ -2,7 +2,7 @@
 //   POST { nombre, email, categoria?, asunto, mensaje, web? } → abre un ticket sin cuenta y devuelve el enlace de seguimiento.
 //   GET  ?t=<token>            → el ticket y su conversación (sin notas internas).
 //   POST { t, texto }          → responde con el enlace de seguimiento.
-// Público (proxy.ts). Defensas: campo trampa `web`, tope por IP y por correo por hora, y el ticket queda SIEMPRE en la bandeja de LICITANK:
+// Público (proxy.ts). Defensas: reCAPTCHA (si hay claves; solo al abrir un ticket nuevo), campo trampa `web`, tope por IP y por correo por hora, y el ticket queda SIEMPRE en la bandeja de LICITANK:
 // quien escribe aquí no está verificado, así que nunca aparece en la bandeja de una empresa-cliente (nadie puede colar texto a su admin).
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
@@ -10,6 +10,7 @@ import { ipDeRequest } from '@/app/lib/login-rate-limit';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { validarTicket, emailValido, crearTicket, agregarMensaje, mensajesDe, avisarEquipo, MAX_MENSAJE, ESTADOS } from '@/app/lib/soporte';
 import { CLIENTE_ICA } from '@/app/lib/tenant';
+import { verificarRecaptcha } from '@/app/lib/recaptcha';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -61,6 +62,8 @@ export async function POST(req: NextRequest) {
     const nombre = String(b.nombre ?? '').trim().slice(0, 120) || null;
     const v = validarTicket(b);
     if ('error' in v) return NextResponse.json({ error: v.error }, { status: 400 });
+    const cap = await verificarRecaptcha(b.captcha, ip);
+    if (!cap.ok) return NextResponse.json({ error: cap.motivo === 'falta' ? 'Marca «No soy un robot» antes de enviar.' : 'No pudimos verificar que eres una persona. Marca la casilla de nuevo e inténtalo otra vez.', captcha: true }, { status: 400 });
 
     const [[a]] = await pool.query(
       `SELECT SUM(ip = ?) AS por_ip, SUM(contacto_email = ?) AS por_email FROM soporte_tickets WHERE origen = 'publico' AND creado_en > (NOW() - INTERVAL 1 HOUR)`, [ip, email]) as any;

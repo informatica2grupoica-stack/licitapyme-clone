@@ -90,7 +90,7 @@ test('archivos de la lista de Postulación: el bloque manda sobre el nombre; sin
 
 test('las hojas que no se ofertan salen para marcarlas «No oferto»', () => {
   const r = armarPaquete({ ...base, hojasNoOfertadas: ['LINEA3', 'LINEA4'] });
-  assert.deepEqual(r.paso_2_oferta_economica.lineas_que_se_marcan_no_oferto, [{ hoja: 'LINEA3', si_oferto: false }, { hoja: 'LINEA4', si_oferto: false }]);
+  assert.deepEqual(r.paso_2_oferta_economica.lineas_que_se_marcan_no_oferto, [{ hoja: 'LINEA3', linea_mercado_publico: 3, si_oferto: false }, { hoja: 'LINEA4', linea_mercado_publico: 4, si_oferto: false }]);
 });
 
 test('acortarTexto no corta si cabe', () => {
@@ -119,4 +119,30 @@ test('si un producto de la línea no tiene precio, la línea completa queda sin 
   ] });
   assert.equal(r.paso_2_oferta_economica.lineas[0].precio_unitario_neto, null);
   assert.ok(r.falta.some(f => /alguno de sus productos no tiene precio/.test(f)));
+});
+
+test('el paquete entrega el total de la línea y el número de línea de Mercado Público', () => {
+  const r = armarPaquete({
+    codigo: 'X-1-LE26', nombreLicitacion: 'Prueba', empresa: 'Empresa SpA', etapa: 'ANEXO_LISTO', yaPostulada: false,
+    lineas: [
+      { linea: 1, hoja: 'LINEA1', detalle: 'Refrigerador', unidad: 'unidades', cantidad: 3, precio_unitario_venta_neto: 1493076, precio_total_neto: 4479228 },
+    ],
+    archivos: [], hojasNoOfertadas: ['LINEA3', 'LINEA4'], puedeGenerarAnexos: true, causalesAbiertas: 0,
+  });
+  const l = r.paso_2_oferta_economica.lineas[0];
+  assert.equal(l.linea_mercado_publico, 1);
+  assert.equal(l.precio_total_neto, 4479228); // en Mercado Público la línea puede ser «1 Global»: se escribe el total
+  assert.equal(l.precio_unitario_neto, 1493076);
+  assert.deepEqual(r.paso_2_oferta_economica.lineas_que_se_marcan_no_oferto.map(x => x.linea_mercado_publico), [3, 4]);
+  assert.match(r.paso_2_oferta_economica.como_calcular_el_precio_unitario, /Cantidad Ofertada/);
+});
+
+test('las direcciones de los archivos solo salen cuando se piden (extensión), no para Claude', () => {
+  const e = {
+    codigo: 'X-1-LE26', nombreLicitacion: 'Prueba', empresa: 'Empresa SpA', etapa: null, yaPostulada: false, lineas: [],
+    archivos: [{ nombre: 'Anexo_E.docx', bloque: 'ADMINISTRATIVO', url: 'https://archivos.example/e.docx' }],
+    puedeGenerarAnexos: true, causalesAbiertas: 0,
+  };
+  assert.equal((armarPaquete(e).paso_3_documentacion_anexa.archivos[0] as { url?: string }).url, undefined);
+  assert.equal((armarPaquete(e, { conUrl: true }).paso_3_documentacion_anexa.archivos[0] as { url?: string }).url, 'https://archivos.example/e.docx');
 });

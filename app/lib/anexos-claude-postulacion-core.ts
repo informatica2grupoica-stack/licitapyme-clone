@@ -25,6 +25,8 @@ export interface ArchivoEntrada {
   bloque?: string | null;
   /** Documento que pide la oferta al que pertenece el archivo, y su estado (APROBADO, CARGADO, OBSERVADO…). */
   documento?: string; estado?: string;
+  /** Dirección del archivo en el almacenamiento de LICITANK; solo se entrega a la extensión, no a Claude. */
+  url?: string;
 }
 export interface EntradaPaquete {
   codigo: string;
@@ -77,9 +79,15 @@ export function categoriaSugerida(nombre: string): CategoriaArchivo | null {
 
 const CATEGORIA_POR_BLOQUE: Record<string, CategoriaArchivo> = { ADMINISTRATIVO: 'administrativo', TECNICO: 'tecnico', COMERCIAL: 'economico' };
 
+/** «LINEA3» → 3: el formulario de Mercado Público numera sus líneas por listado (visto en 1434-38-LE26: A=1, B=2, C=3, D=4). */
+export function lineaMercadoPublico(hoja: string | null | undefined): number | null {
+  const m = /^\s*l[ií]nea\s*0*(\d+)\s*$/i.exec(hoja ?? '');
+  return m ? Number(m[1]) : null;
+}
+
 const extensionDe =(nombre: string) => (nombre.match(/\.([A-Za-z0-9_]{1,5})$/)?.[1] ?? '').toLowerCase();
 
-export function armarPaquete(e: EntradaPaquete) {
+export function armarPaquete(e: EntradaPaquete, opciones: { conUrl?: boolean } = {}) {
   const falta: string[] = [];
   const avisos: string[] = [];
 
@@ -109,10 +117,14 @@ export function armarPaquete(e: EntradaPaquete) {
     if (!espec) falta.push(`Especificación del proveedor de la ${etiqueta}: el formulario la exige.`);
     if (detalleCompleto.length > MAX_ESPECIFICACION) avisos.push(`La especificación de la ${etiqueta} se acortó a ${MAX_ESPECIFICACION} caracteres: revisa que siga diciendo lo que ofertamos.`);
     if (varios) avisos.push(`La ${etiqueta} reúne ${items.length} productos del costeo: el precio es la suma de todos. Confirma en el formulario la cantidad ofertada de esa línea; si es 1 (Global), el precio unitario es este total.`);
+    // El formulario de Mercado Público muestra su PROPIA cantidad y medida por línea (p. ej. «Cantidad 1, Global» aunque el costeo traiga 3 unidades):
+    // el precio unitario que se escribe es el total de la línea ÷ esa cantidad. Por eso se entrega también el total neto de la línea.
+    const total = varios ? precio : (primera.precio_total_neto ?? (precio != null && primera.cantidad != null ? precio * primera.cantidad : null));
     return {
-      linea: primera.linea, hoja: primera.hoja, si_oferto: true,
+      linea: primera.linea, hoja: primera.hoja, linea_mercado_publico: lineaMercadoPublico(primera.hoja), si_oferto: true,
       cantidad: varios ? 1 : primera.cantidad, unidad: varios ? 'Global' : primera.unidad,
       especificacion_proveedor: espec, precio_unitario_neto: precio != null ? Math.round(precio) : null,
+      precio_total_neto: total != null ? Math.round(total) : null,
       moneda: 'Peso Chileno',
       ...(varios ? { suma_de_productos: items.map(i => ({ detalle: i.detalle, cantidad: i.cantidad, unidad: i.unidad, precio_total_neto: i.precio_total_neto })) } : {}),
     };
@@ -129,7 +141,7 @@ export function armarPaquete(e: EntradaPaquete) {
     if (para !== a.nombre.trim()) problemas.push(`El nombre pasa de ${MAX_NOMBRE_ARCHIVO} caracteres: se acortó.`);
     if (a.tamanoBytes != null && a.tamanoBytes > MAX_BYTES_ARCHIVO) problemas.push('Pesa más de 20 MB: Mercado Público lo rechaza.');
     if (!cat) problemas.push('No se sabe si es administrativo, técnico o económico: que lo decida la persona.');
-    return { nombre_original: a.nombre, nombre_para_mercado_publico: para, formato_actual: extensionDe(a.nombre) || null, categoria_sugerida: cat, documento_que_cubre: a.documento ?? null, problemas };
+    return { ...(opciones.conUrl && a.url ? { url: a.url } : {}), nombre_original: a.nombre, nombre_para_mercado_publico: para, formato_actual: extensionDe(a.nombre) || null, categoria_sugerida: cat, documento_que_cubre: a.documento ?? null, problemas };
   });
   for (const a of archivos) if ((usados.get(a.nombre_para_mercado_publico.toLowerCase()) ?? 0) > 1) a.problemas.push('Al acortar el nombre queda igual a otro archivo: renómbralo.');
   if (archivos.length === 0) falta.push('No hay archivos listos para subir en Documentación Anexa (se generan o se adjuntan en Pre-postulación).');
@@ -150,7 +162,8 @@ export function armarPaquete(e: EntradaPaquete) {
     },
     paso_2_oferta_economica: {
       precios: 'SIEMPRE netos (sin IVA)', lineas,
-      lineas_que_se_marcan_no_oferto: (e.hojasNoOfertadas ?? []).map(h => ({ hoja: h, si_oferto: false })),
+      lineas_que_se_marcan_no_oferto: (e.hojasNoOfertadas ?? []).map(h => ({ hoja: h, linea_mercado_publico: lineaMercadoPublico(h), si_oferto: false })),
+      como_calcular_el_precio_unitario: 'Escribe precio_total_neto ÷ la «Cantidad Ofertada» que muestra el formulario de Mercado Público en esa línea (si dice 1 / Global, es el total). Siempre neto, sin IVA.',
     },
     paso_3_documentacion_anexa: { archivos, limites: 'hasta 20 MB por archivo y 70 caracteres en el nombre' },
     declaracion_jurada: 'La firma el Representante Legal en Mercado Público (11 casillas y botón de firma). LICITANK y Claude NO la firman ni la envían.',

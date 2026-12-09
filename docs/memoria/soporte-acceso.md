@@ -15,3 +15,15 @@ Decisión del dueño: «Reportar error» (botón rojo, `reportes_error`, `/admin
 **Verificado:** 12 pruebas (`soporte-tickets`, `soporte-correo`) contra el Docker local, incluida la nueva del filtro por empresa. NO verificado en pantalla el selector de empresa.
 **Migración 221 aplicada en producción el 2026-12-09 (tablas de soporte, `google_sub`, `enviado`; script `scripts/aplicar-migration-221.mjs`).**
 **Pendiente:** la nota anterior sobre que el aviso de `/api/reportes-error` a admin de ICA podría descartarse entre empresas sigue sin probar.
+
+## Google activo en producción (2026-12-09)
+- Cliente OAuth «LICITANK web» creado en el proyecto de Google Cloud «proyecto licitank» (`gen-lang-client-0705202107`); app «En producción», usuarios externos. Redirección autorizada: `https://licitank.cl/api/auth/google/callback`.
+- `GOOGLE_CLIENT_ID` y `GOOGLE_CLIENT_SECRET` están en el `.env` del VPS (y en el `.env.local` del PC). Nunca al repositorio. Google no vuelve a mostrar la clave: si se pierde, se agrega un secreto nuevo en el cliente (máx. 2) y se borra el viejo.
+- Migración 221 ya aplicada en producción. Probado por el dueño: entró con su cuenta de Google. El cliente «n8n local» del mismo proyecto es de otra cosa: no tocar.
+
+## reCAPTCHA en /ayuda (2026-12-09)
+- Solo el formulario público `/ayuda` (abrir ticket nuevo). Responder con el enlace de seguimiento, el login y la recuperación NO lo llevan: ya tienen topes y el enlace es secreto. Decisión del dueño: «solo /ayuda».
+- reCAPTCHA v2 «No soy un robot». Se activa solo si el `.env` tiene `RECAPTCHA_SITE_KEY` y `RECAPTCHA_SECRET_KEY`; sin ellas el formulario funciona como antes (campo trampa + 6 por IP y 3 por correo por hora). Código: `app/lib/recaptcha.ts`, `app/api/soporte/publico/captcha/route.ts`, widget en `app/ayuda/page.tsx`.
+- Si Google no responde o el secreto del servidor está mal puesto, NO se bloquea el canal (es el que usa quien no puede entrar): queda el error en el log (`[recaptcha] …`) y siguen valiendo la trampa y los topes. Una marca vencida, repetida o falsa sí se rechaza.
+- La CSP de `next.config.ts` permite solo `https://www.google.com/recaptcha/` y `https://www.gstatic.com/recaptcha/` en `script-src`.
+- Prueba local con las claves públicas de prueba de Google (siempre aprueban; el widget muestra «solo para pruebas»). Detalle aprendido: hay que esperar `grecaptcha.ready()` antes de `render()`, si no falla con «render is not a function».
