@@ -27,6 +27,8 @@ export interface ArchivoEntrada {
   documento?: string; estado?: string;
   /** Dirección del archivo en el almacenamiento de LICITANK; solo se entrega a la extensión, no a Claude. */
   url?: string;
+  /** Caja que eligió una persona en la pestaña Postulación; manda sobre cualquier regla. */
+  caja?: CategoriaArchivo | null;
 }
 export interface EntradaPaquete {
   codigo: string;
@@ -85,6 +87,14 @@ export function lineaMercadoPublico(hoja: string | null | undefined): number | n
   return m ? Number(m[1]) : null;
 }
 
+/** Caja de Mercado Público cuando nadie la eligió. La oferta económica va a Económicos aunque su punto del checklist esté en
+ *  «Administrativo» (así quedan los Anexos A–D); después manda el bloque del punto y, sin bloque, el nombre del archivo. */
+export function cajaAutomatica(documento: string | null | undefined, bloque: string | null | undefined, nombre: string): CategoriaArchivo | null {
+  const porBloque = bloque ? CATEGORIA_POR_BLOQUE[bloque.toUpperCase()] : undefined;
+  if (porBloque === 'administrativo' && /oferta\s+econ[oó]mica/i.test(`${documento ?? ''} ${nombre}`)) return 'economico';
+  return porBloque ?? categoriaSugerida(nombre);
+}
+
 const extensionDe =(nombre: string) => (nombre.match(/\.([A-Za-z0-9_]{1,5})$/)?.[1] ?? '').toLowerCase();
 
 export function armarPaquete(e: EntradaPaquete, opciones: { conUrl?: boolean } = {}) {
@@ -135,7 +145,7 @@ export function armarPaquete(e: EntradaPaquete, opciones: { conUrl?: boolean } =
   const archivos = e.archivos.map(a => {
     const para = acortarNombreArchivo(a.nombre);
     usados.set(para.toLowerCase(), (usados.get(para.toLowerCase()) ?? 0) + 1);
-    const cat = (a.bloque ? CATEGORIA_POR_BLOQUE[a.bloque.toUpperCase()] : undefined) ?? categoriaSugerida(a.nombre);
+    const cat = a.caja ?? cajaAutomatica(a.documento, a.bloque, a.nombre);
     const problemas: string[] = [];
     if (a.estado && a.estado !== 'APROBADO') problemas.push(`Todavía no está aprobado en LICITANK (estado: ${a.estado.toLowerCase()}).`);
     if (para !== a.nombre.trim()) problemas.push(`El nombre pasa de ${MAX_NOMBRE_ARCHIVO} caracteres: se acortó.`);

@@ -2,7 +2,7 @@
 //   npx tsx --test app/lib/__tests__/anexos-claude-postulacion.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { armarPaquete, acortarNombreArchivo, acortarTexto, categoriaSugerida } from '../anexos-claude-postulacion-core';
+import { armarPaquete, cajaAutomatica, acortarNombreArchivo, acortarTexto, categoriaSugerida } from '../anexos-claude-postulacion-core';
 
 const base = {
   codigo: '1434-38-LE26', nombreLicitacion: 'EQUIPAMIENTO GASTRONOMICO CASINOS DGAC RM', empresa: 'Empresa X SpA',
@@ -145,4 +145,12 @@ test('las direcciones de los archivos solo salen cuando se piden (extensión), n
   };
   assert.equal((armarPaquete(e).paso_3_documentacion_anexa.archivos[0] as { url?: string }).url, undefined);
   assert.equal((armarPaquete(e, { conUrl: true }).paso_3_documentacion_anexa.archivos[0] as { url?: string }).url, 'https://archivos.example/e.docx');
+});
+
+test('caja: la oferta económica va a Económicos aunque su punto sea administrativo; lo elegido por la persona manda', () => {
+  const titulo = 'Anexo A: Listado A (Formulario de Identificación del proponente y presentación de oferta económica)';
+  assert.equal(cajaAutomatica(titulo, 'ADMINISTRATIVO', 'ANEXO_A.xlsx'), 'economico');
+  assert.equal(cajaAutomatica('Anexo E: Declaración de integridad', 'ADMINISTRATIVO', 'ANEXO_E.pdf'), 'administrativo');
+  assert.equal(cajaAutomatica('Oferta económica', 'TECNICO', 'x.pdf'), 'tecnico');
+  assert.equal(cajaAutomatica(null, null, 'ficha tecnica.pdf'), 'tecnico');
 });

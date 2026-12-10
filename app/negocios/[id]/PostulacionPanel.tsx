@@ -2,11 +2,13 @@
 
 // POSTULACIÓN: SOLO los documentos que se suben a Mercado Público — los PDF de los anexos ya generados y cargados.
 // Aquí no se genera ni se revisa nada: los anexos se generan en Pre-postulación («Generar anexo» en cada punto) y llegan solos a esta lista.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { IconLoader2 as Loader2, IconFileTypePdf as Pdf, IconEye as Eye, IconDownload as Download } from '@tabler/icons-react';
 import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import type { DocumentoOfertaDTO } from '@/app/lib/auditor-prepostulacion';
 import { pedirJson, ultimoJson } from '@/app/lib/pedir-json';
+import { cajaAutomatica, type CategoriaArchivo } from '@/app/lib/anexos-claude-postulacion-core';
+import { PostulacionAgregar, CAJAS_UI } from './PostulacionAgregar';
 
 const ESTADO: Record<string, { label: string; cls: string }> = {
   APROBADO: { label: 'Aprobado', cls: 'text-emerald-700' }, CARGADO: { label: 'Por aprobar', cls: 'text-teal-700' },
@@ -18,7 +20,7 @@ const docsDeCache = (negocioId: number): DocumentoOfertaDTO[] | null => {
   return d ? (d.migracionPendiente ? [] : (d.documentosOferta ?? [])) : null;
 };
 
-export function PostulacionPanel({ negocioId, onIrAPrePostulacion, documentosIniciales }: { negocioId: number; onIrAPrePostulacion: () => void; documentosIniciales?: DocumentoOfertaDTO[] }) {
+export function PostulacionPanel({ negocioId, codigo, onIrAPrePostulacion, documentosIniciales }: { negocioId: number; codigo: string; onIrAPrePostulacion: () => void; documentosIniciales?: DocumentoOfertaDTO[] }) {
   const [docs, setDocs] = useState<DocumentoOfertaDTO[] | null>(documentosIniciales ?? docsDeCache(negocioId));
   const [error, setError] = useState<string | null>(null);
   const [visor, setVisor] = useState<VisorDoc | null>(null);
@@ -33,6 +35,25 @@ export function PostulacionPanel({ negocioId, onIrAPrePostulacion, documentosIni
     }).catch(e => { if (vivo) setError(e instanceof Error ? e.message : String(e)); });
     return () => { vivo = false; };
   }, [negocioId, documentosIniciales]);
+
+  // Caja de Mercado Público de cada archivo: la elegida por una persona; si no hay, la que se deduce sola.
+  const [cajas, setCajas] = useState<Record<number, CategoriaArchivo>>({});
+  const [errorCaja, setErrorCaja] = useState<string | null>(null);
+  useEffect(() => {
+    fetch(`/api/negocios/${negocioId}/postulacion/cajas`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(d => { if (d?.cajas) setCajas(d.cajas); }).catch(() => {});
+  }, [negocioId]);
+  const recargar = useCallback(async () => {
+    const r = await fetch(`/api/negocios/${negocioId}/prepostulacion`, { cache: 'no-store' });
+    const d = await r.json();
+    if (d?.success) setDocs(d.migracionPendiente ? [] : (d.documentosOferta ?? []));
+  }, [negocioId]);
+  async function cambiarCaja(documentoId: number, caja: CategoriaArchivo) {
+    setErrorCaja(null);
+    const r = await fetch(`/api/negocios/${negocioId}/postulacion/cajas`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ documentoId, caja }) });
+    if (r.ok) { setCajas(c => ({ ...c, [documentoId]: caja })); return; }
+    const d = await r.json().catch(() => ({}));
+    setErrorCaja(d.error || 'No se pudo guardar la caja.');
+  }
 
   if (error) return <p className="text-[12.5px] text-rose-600">{error}</p>;
   if (!docs) return <div className="flex items-center gap-2 text-[12.5px] text-zinc-400 py-10 justify-center"><Loader2 size={14} className="animate-spin" /> Cargando documentos…</div>;
@@ -77,6 +98,11 @@ export function PostulacionPanel({ negocioId, onIrAPrePostulacion, documentosIni
                 <p className="text-[12.5px] font-semibold text-zinc-800 truncate" title={a.nombre}>{a.nombre}</p>
                 <p className="text-[11px] text-zinc-400 truncate">{a.titulo}</p>
               </div>
+              <select value={cajas[a.id] ?? cajaAutomatica(a.titulo, a.bloque, a.nombre) ?? ''} onChange={e => cambiarCaja(a.id, e.target.value as CategoriaArchivo)}
+                aria-label={`Caja de Mercado Público de ${a.nombre}`} title="Caja de Mercado Público" className="shrink-0 h-8 rounded-lg border border-linea bg-white dark:bg-slate-900 px-2 text-[11.5px] text-zinc-700 dark:text-slate-200">
+                {!(cajas[a.id] ?? cajaAutomatica(a.titulo, a.bloque, a.nombre)) && <option value="">Elegir caja</option>}
+                {CAJAS_UI.map(c => <option key={c.valor} value={c.valor}>{c.label}</option>)}
+              </select>
               <span className={`shrink-0 text-[10px] font-semibold ${(ESTADO[a.estado] || ESTADO.PENDIENTE).cls}`}>{(ESTADO[a.estado] || ESTADO.PENDIENTE).label}</span>
               <button onClick={() => setVisor({ nombre: a.nombre, url: a.url })} title="Ver" className="p-1.5 rounded text-zinc-400 hover:text-teal-600 hover:bg-teal-50"><Eye size={15} /></button>
               <a href={a.url} download={a.nombre} title="Descargar" className="p-1.5 rounded text-zinc-400 hover:text-emerald-600 hover:bg-emerald-50"><Download size={15} /></a>
@@ -90,6 +116,8 @@ export function PostulacionPanel({ negocioId, onIrAPrePostulacion, documentosIni
           <button onClick={onIrAPrePostulacion} className="text-teal-600 font-semibold hover:underline">Ir a Pre-postulación</button>
         </div>
       )}
+      {errorCaja && <p className="px-5 py-2 text-[12px] text-rose-600">{errorCaja}</p>}
+      <PostulacionAgregar negocioId={negocioId} codigo={codigo} onListo={recargar} />
       <DocumentViewerModal doc={visor} onClose={() => setVisor(null)} />
     </div>
     </div>

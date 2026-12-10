@@ -5,6 +5,7 @@
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { armarPaquete } from '@/app/lib/anexos-claude-postulacion-core';
+import { leerCajas } from '@/app/lib/postulacion-cajas';
 import { resumenCosteo } from '@/app/lib/anexos-claude-costeo-core';
 import { migracionAplicada, armarPrePostulacionCompartida } from '@/app/lib/auditor-prepostulacion';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
@@ -29,11 +30,12 @@ export async function paqueteDeNegocio(n: NegocioParaPaquete, opciones: { conUrl
   // Los archivos que se suben salen de la lista «Archivos listos» de la pestaña Postulación (misma lectura que esa pantalla).
   const dto = await armarPrePostulacionCompartida(n.id, n.licitacion_codigo);
   const candado = dto.activo ? dto.candado : null;
+  const cajas = await leerCajas(n.id);
   return armarPaquete({
     codigo: n.licitacion_codigo, nombreLicitacion: n.licitacion_nombre ?? '', empresa: n.razon_social ?? null,
     etapa: n.estado_pipeline ?? null, yaPostulada: n.estado_pipeline === 'POSTULADA',
     lineas: costeo.lineas.map(l => ({ linea: l.linea, hoja: l.hoja, detalle: l.detalle, unidad: l.unidad, cantidad: l.cantidad, precio_unitario_venta_neto: l.precio_unitario_venta_neto, precio_total_neto: l.precio_total_neto })),
-    archivos: dto.documentosOferta.flatMap(d => d.documentos.map(f => ({ nombre: f.nombre, bloque: d.bloque, documento: d.titulo, estado: d.estado, url: f.url }))),
+    archivos: dto.documentosOferta.flatMap(d => d.documentos.map(f => ({ nombre: f.nombre, bloque: d.bloque, documento: d.titulo, estado: d.estado, url: f.url, caja: cajas[f.id] }))),
     hojasNoOfertadas: estado.grupos.filter(g => g.ofertamos === false).map(g => g.nombre),
     documentosSinArchivo: dto.documentosOferta.filter(d => d.documentos.length === 0).map(d => d.titulo),
     puedeGenerarAnexos: candado ? candado.puedeGenerarAnexos : null,

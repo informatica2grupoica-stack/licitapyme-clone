@@ -1166,7 +1166,7 @@ function DetalleContent() {
             })()}
             {(seccion === 'postulacion' || seccion === 'resumen_auditor') && isAdmin && hayPrePostulacion && (
               <div className="space-y-4">
-                <PostulacionPanel negocioId={negocio.id} onIrAPrePostulacion={() => setSeccion('prepostulacion')} />
+                <PostulacionPanel negocioId={negocio.id} codigo={negocio.licitacion_codigo} onIrAPrePostulacion={() => setSeccion('prepostulacion')} />
                 <PaqueteMercadoPublicoCard codigo={negocio.licitacion_codigo} />
                 <ResumenAuditorPanel negocioId={negocio.id} onIrAlAuditor={() => setSeccion('auditor_compra')} />
               </div>

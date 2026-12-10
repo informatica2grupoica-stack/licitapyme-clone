@@ -2,6 +2,11 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 — Organismos observados en el radar (PEDIDO del dueño, diseño propuesto, SIN código)
+**Pedido:** todo lo que publiquen GORE Aysén, Municipalidad de Coyhaique y Municipalidad de Aysén entra al radar en un estado especial con etiqueta, saltándose palabras clave, negativas y prefiltro.
+**Verificado contra la API de MP:** CodigoOrganismo 7085 (GORE), 7071 (Coyhaique), 100049 (Aysén); `licitaciones.json?fecha=ddmmyyyy&CodigoOrganismo=` filtra bien. En 33 días hábiles: 7, 35 y 43 licitaciones.
+**Pendiente:** aprobación del dueño del diseño (tabla de organismos seguidos por empresa, alerta sin palabra clave, vista «Observadas»).
+
 ## 2026-11-25 — Usuarios desactivados: NO borrarlos (tsc ok; sin ver en navegador; sin desplegar)
 **Pregunta del dueño:** hay muchas cuentas que ya no están (desactivadas, no borradas); ¿borrarlas mancha el análisis?
 **Hallazgo (BD real, solo lectura):** 14 desactivadas tienen 778 de los 1.649 negocios activos. `negocios.asignado_a` es `ON DELETE CASCADE` (migration-3; también favoritos, alertas, análisis y comentarios): **borrar un usuario borra sus negocios** y el dashboard perdería casi la mitad del historial. Regla: desactivar sí, borrar no.
