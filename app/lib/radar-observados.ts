@@ -163,6 +163,13 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
             licitacion_estado, licitacion_region, licitacion_tipo, match_fuente)
          VALUES ?`, [filas]);
       stats.nuevas += faltan.length;
+      // Un solo aviso por captura (campana y teléfono) a los admin de la empresa. Sin código de licitación: aún no es un negocio.
+      const [adm] = await pool.query(`SELECT id, nombre FROM usuarios WHERE cliente_id = ? AND rol = 'admin' AND activo = 1`, [clienteId]) as any[];
+      const { registrarEvento } = await import('@/app/lib/historial');
+      for (const u of adm as Array<{ id: number; nombre: string }>) {
+        await registrarEvento({ tipo: 'RADAR_OBSERVADAS', usuarioId: u.id, usuarioNombre: u.nombre,
+          mensaje: faltan.length === 1 ? 'Un comprador que observas publicó 1 licitación nueva.' : `Los compradores que observas publicaron ${faltan.length} licitaciones nuevas.` });
+      }
     } catch (e) {
       stats.errores++;
       console.error(`[observados] cliente ${clienteId}:`, String(e));

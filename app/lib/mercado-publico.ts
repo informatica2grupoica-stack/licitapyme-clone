@@ -398,6 +398,19 @@ export class MercadoPublicoClient {
     return data.Listado || [];
   }
 
+  private compradores: { lista: Array<{ codigo: string; nombre: string }>; hasta: number } | null = null;
+
+  /** Todos los organismos compradores (código = CodigoOrganismo). La lista casi no cambia: se guarda 24 h. */
+  async listarCompradores(): Promise<Array<{ codigo: string; nombre: string }>> {
+    if (this.compradores && this.compradores.hasta > Date.now()) return this.compradores.lista;
+    const res = await fetch(`${API_BASE}/Empresas/BuscarComprador?ticket=${this.ticket}`, { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) throw new Error(`Mercado Público respondió ${res.status}`);
+    const j = await res.json() as { listaEmpresas?: Array<{ CodigoEmpresa: string | number; NombreEmpresa: string }> };
+    const lista = (j.listaEmpresas ?? []).map(e => ({ codigo: String(e.CodigoEmpresa), nombre: String(e.NombreEmpresa).trim() }));
+    if (lista.length) this.compradores = { lista, hasta: Date.now() + 86_400_000 };
+    return lista;
+  }
+
   // RUT → código interno de proveedor (el que exigen los listados por CodigoProveedor). Verificado:
   // el RUT con puntos y guion ("78.388.175-6") responde { listaEmpresas: [{ CodigoEmpresa, NombreEmpresa }] }.
   async buscarProveedorPorRut(rut: string): Promise<{ codigo: string; nombre: string } | null> {

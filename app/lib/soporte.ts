@@ -107,6 +107,13 @@ export async function correosDelEquipo(): Promise<string[]> {
 
 export async function avisarEquipo(t: { id: number; asunto: string; empresa?: string | null; quien: string }, texto: string, nuevo: boolean) {
   try {
+    // Campana y teléfono (app) de los admin de LICITANK. Sin actorId: quien escribe puede ser de otra empresa y la frontera lo frenaría.
+    const [adm] = await pool.query(`SELECT id, nombre FROM usuarios WHERE cliente_id = ? AND rol = 'admin' AND activo = 1`, [CLIENTE_ICA]) as any;
+    const { registrarEvento } = await import('@/app/lib/historial');
+    for (const u of adm as Array<{ id: number; nombre: string }>) {
+      await registrarEvento({ tipo: 'SOPORTE_TICKET', usuarioId: u.id, usuarioNombre: u.nombre, actorNombre: t.quien,
+        mensaje: `${nuevo ? 'Ticket nuevo' : 'Respondieron el ticket'} #${t.id} de ${t.quien}${t.empresa ? ` (${t.empresa})` : ''}: ${t.asunto}`, metadata: { ticketId: t.id } });
+    }
     const to = await correosDelEquipo();
     if (!to.length) return;
     await enviarCorreoSoporte({
@@ -120,6 +127,10 @@ export async function avisarEquipo(t: { id: number; asunto: string; empresa?: st
 
 export async function avisarCliente(t: TicketFila, texto: string) {
   try {
+    if (t.usuario_id != null) {
+      const { registrarEvento } = await import('@/app/lib/historial');
+      await registrarEvento({ tipo: 'SOPORTE_RESPUESTA', usuarioId: Number(t.usuario_id), actorNombre: 'Soporte LICITANK', mensaje: `Soporte respondió tu ticket #${t.id}: ${t.asunto}`, metadata: { ticketId: t.id } });
+    }
     const url = t.token ? `${baseUrl()}/ayuda/seguimiento?t=${t.token}` : `${baseUrl()}/soporte?ticket=${t.id}`;
     await enviarCorreoSoporte({
       to: t.contacto_email, asunto: `Respuesta a tu ticket #${t.id} · LICITANK`, titulo: 'Respondimos tu consulta',
