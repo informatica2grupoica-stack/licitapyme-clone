@@ -64,6 +64,7 @@ import { HITO_LABEL, NOTA_ACEPTACION_OC, calcularPlazoPrevio, detectarNegaciones
 import { calcularMulta, detectarTopeMultasPorcentaje, indicadorNecesario } from '@/app/lib/cv/v4/multa';
 import { extraerPasajesPlazosMultas, necesitaLecturaDirigida, aplicarLecturaDirigida, repararGarantiaPorTexto, repararFirmaPorTexto, SYSTEM_LECTURA_DIRIGIDA, promptUsuarioLecturaDirigida } from '@/app/lib/cv/v4/lectura-dirigida';
 import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, detectarToleranciaPresupuesto, notaTolerancia, corregirTextosDeTope, normalizarCaracter, sumaLineasCuadra, limpiarSinPresupuesto, detectarNotaDePedido, descartarLineasImposibles } from '@/app/lib/cv/v4/presupuesto';
+import { completarMontosPorLinea } from '@/app/lib/viabilidad-v4/presupuesto';
 import { barridoConsecuencias, consolidarVisitaYMuestras, decidirSuministro, detectarSenalesSuministro, esObviedad } from '@/app/lib/cv/v4/admisibilidad';
 import { corregirConsejos, reubicarCitaMultaAtraso } from '@/app/lib/viabilidad-v4/coherencia';
 import { normalizarTextosInforme } from '@/app/lib/cv/v4/textos';
@@ -2026,6 +2027,28 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     if (r.cambiado) {
       for (const m of manifiesto) m.presupuesto_linea = presupuestoDeLinea(m.linea);
       console.log(`[viabilidad-ia-v4] ${codigo}: líneas reasignadas por la tabla de montos de las bases — ${r.motivo}.`);
+    }
+  }
+
+  // Es por línea y faltan montos: se releen puntualmente y, si no se logran comprobar, queda avisado.
+  if (tipoCosteo === 'por_linea' && !(Array.isArray(ctx.itemsMP) && ctx.itemsMP.length === 1)) {
+    try {
+      const r = await completarMontosPorLinea({
+        lineas: manifiesto.map(m => m.linea), porLinea, totalBruto: _num(pres.bruto), exento: exentoPres,
+        textos: fuentes.map(d => d.texto || ''),
+        pedir: (s, u) => llamarGlmJSON(s, u, undefined, process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7'),
+      });
+      if (r.releido) {
+        porLinea = r.porLinea;
+        pres.por_linea_interpretado = porLinea;
+        pres.suma_lineas_cuadra = sumaLineasCuadra(porLinea, _num(pres.bruto));
+        for (const m of manifiesto) m.presupuesto_linea = presupuestoDeLinea(m.linea);
+        console.log(`[viabilidad-ia-v4] ${codigo}: montos por línea releídos (${porLinea.length}).`);
+      }
+      if (r.faltan.length) aRevision(`Presupuesto: es por línea y no se obtuvo el monto de la(s) línea(s) ${r.faltan.join(', ')}. Revisar en las bases si lo fijan antes de cotizar.`);
+    } catch (e) {
+      console.warn(`[viabilidad-ia-v4] ${codigo}: relectura de montos por línea falló:`, String(e).slice(0, 140));
+      aRevision('Presupuesto: no se pudieron releer los montos por línea. Revisarlos en las bases antes de cotizar.');
     }
   }
   const nombresDescartados = new Set<string>();

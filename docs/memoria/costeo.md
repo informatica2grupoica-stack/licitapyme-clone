@@ -3,6 +3,17 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 (9) — 3253-126-LE26 dejada en cero
+**Pedido del dueño:** dejarla en el radar como nueva y borrar todo lo hecho.
+**Hecho:** borrados negocio 1943, costeo, checklist, comentario, documentos, viabilidad, análisis IA, preguntas y el archivo de cotización. Se conservan historial_eventos, ia_uso y prefiltro. Las entradas anteriores de esta licitación quedan solo como antecedente.
+
+## 2026-12-10 (8) — Búsqueda de licitaciones en el radar
+**Regla del dueño:** proponer solo licitaciones fáciles de cotizar y de adjudicación total; las «por línea» no sirven.
+**Hecho:** 1057390-80-LE26 (insumos TIC, por línea) devuelta al radar (negocio 1944 desactivado). 1211839-95-LE26 (máquinas de ejercicio) no se cargó.
+
+## 2026-12-10 (7) — 3253-126-LE26 descartada por el dueño
+Negocio 1943 en DESCARTADA (sin campana ni correo): margen 18,6 % sin flete, bajo el 20 %. Sin pendientes de cotización.
+
 ## 2026-12-10 (6) — 3253-126-LE26: recargo 22,9 % (decisión del dueño)
 Versión 6: venta $13.810.445, bajo el tope de las bases ($13.816.784), margen 18,6 % sin flete. La app marca tope $13.732.750 (= $16.341.973 con IVA; las bases dicen $16.441.973): confirmar en Mercado Público; si manda el de la app, recargo 22,1 %.
 

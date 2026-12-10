@@ -2,6 +2,16 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 (noche, 3) — 1057390-80-LE26: tabla de presupuesto por línea escaneada no se leía
+El costeo quedaba «sin tope» en las 10 líneas (el chat sí las veía): flashx devolvió en `por_linea` solo un marcador y el
+respaldo en código no conocía la tabla suelta del escaneo. Arreglado en `extraerPresupuestoPorLineaTabla`: lee
+«Distribución del presupuesto por línea» fila a fila y solo la acepta si suma el total escrito (aquí $10.280.480 exacto).
+Con pruebas; tsc ok; falla 1 prueba ajena (radar/prefiltro). **Sin commit ni desplegar. El informe guardado sigue sin
+montos por línea** (falta desplegar y re-analizar, o reparar el dato con OK del dueño).
+**De raíz (pedido «que no vuelva a pasar»):** en los dos motores, si es por línea y faltan montos, `completarMontosPorLinea`
+relee SOLO eso (llamada extra con glm-4.7, solo si las bases hablan de montos por línea), comprueba cada cifra contra las bases
+y, si faltan, lo deja en revisión. Probado con IA simulada, **no con el modelo real**.
+
 ## 2026-12-10 (noche, 2) — Velocidad: glm-4.7 en bases grandes es rápido pero NO se activó
 A/B en 2831-51-LR26 (una corrida cada uno, sin guardar): flashx 431 s (grupos 106/109/157 s y uno cortado a 200 s);
 `glm-4.7` 112 s (21/41/60/76 s), ~US$0,32 contra ~0,12. **Peor calidad:** puso la ponderación efectiva como nominal (3 en vez

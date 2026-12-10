@@ -302,3 +302,56 @@ export function totalPorEscalaDeLineas(totalBruto: number | null, lineas: LineaP
   const r = totalBruto / suma;
   return r >= 300 && r <= 3000 ? suma : null;
 }
+
+// ─── Montos por línea que faltan: relectura puntual ─────────────────────────────────────────
+// 1057390-80-LE26: el análisis grande devolvió un marcador vacío en vez de la tabla (escaneada) y el costeo quedó
+// sin topes, aunque preguntando solo por el presupuesto el chat la leía. Si es por línea y faltan montos, se pide
+// SOLO eso, el código lo comprueba y, si no se puede, queda avisado.
+export const PROMPT_MONTOS_POR_LINEA = `Eres un lector de bases de licitación chilenas. El texto puede venir escaneado, con errores de OCR y tablas desarmadas.
+Responde SOLO JSON: {"lineas":[{"linea":1,"monto":1234567}]}
+"monto" es el presupuesto disponible o máximo que las bases fijan para ESA línea, en pesos, tal como aparece (no sumes, no restes IVA, no repartas el total).
+Si las bases no fijan un monto por línea, responde {"lineas":[]}. No inventes.`;
+
+/** Trozos de las bases que hablan de presupuesto o montos junto a «línea» (tolera «lfnea» del OCR). '' = no hablan de eso. */
+export function trozosDePresupuestoPorLinea(textos: string[], tope = 40_000): string {
+  const re = /(?:presupuesto|monto)[\s\S]{0,200}?\bl\S{1,2}neas?\b|\bl\S{1,2}neas?\b[\s\S]{0,200}?(?:presupuesto|monto\s+(?:disponible|m[aá]ximo))/gi;
+  const trozos: string[] = [];
+  for (const t of textos) {
+    let hasta = 0;
+    for (const m of t.matchAll(re)) {
+      if (m.index < hasta) continue;
+      hasta = m.index + 3000;
+      trozos.push(t.slice(Math.max(0, m.index - 500), hasta));
+    }
+  }
+  return trozos.join('\n---\n').slice(0, tope);
+}
+
+/**
+ * Completa los montos de las líneas del manifiesto. Lo releído solo se acepta si cada monto está escrito en las bases (se tolera
+ * uno ilegible cuando la suma da el total) y la suma no supera el total. `faltan` = líneas que siguen sin monto (hay que avisarlo).
+ */
+export async function completarMontosPorLinea(e: {
+  lineas: number[]; porLinea: LineaPresupuesto[]; totalBruto: number | null; exento: boolean; textos: string[];
+  pedir: (system: string, user: string) => Promise<any>;
+}): Promise<{ porLinea: LineaPresupuesto[]; faltan: number[]; releido: boolean }> {
+  const lineas = [...new Set(e.lineas)].sort((a, b) => a - b);
+  const sinMonto = (pl: LineaPresupuesto[]) => lineas.filter(n => !pl.some(l => l.numero === n && l.monto_pesos != null));
+  const previo = { porLinea: e.porLinea, faltan: sinMonto(e.porLinea), releido: false };
+  if (lineas.length < 2 || !previo.faltan.length) return { ...previo, faltan: [] };
+  const trozos = trozosDePresupuestoPorLinea(e.textos);
+  if (!trozos) return previo;
+  const r = await e.pedir(PROMPT_MONTOS_POR_LINEA, `La licitación tiene estas líneas: ${lineas.join(', ')}.\n${trozos}`);
+  const leidas = interpretarPorLinea((Array.isArray(r?.lineas) ? r.lineas : [])
+    .map((x: any) => ({ linea: `L${String(x?.linea ?? '').match(/\d+/)?.[0]}`, bruto: Number(x?.monto) }))
+    .filter((x: { linea: string; bruto: number }) => x.bruto >= MINIMO_PRESUPUESTO_LINEA), e.exento)
+    .filter((l, i, todas) => lineas.includes(l.numero) && todas.findIndex(o => o.numero === l.numero) === i);
+  if (!leidas.length) return previo;
+  const suma = leidas.reduce((a, l) => a + (l.monto_pesos as number), 0);
+  const escrito = e.textos.join('\n').replace(/(\d)[._ ]+(?=\d{3})/g, '$1');
+  const noEscritas = leidas.filter(l => !new RegExp('(?<!\\d)' + l.monto_pesos + '(?!\\d{3})').test(escrito)).length;
+  // Sumando el total se tolera UN monto ilegible en el escaneo (la suma lo fija); un reparto inventado falla en varios.
+  const sumaElTotal = !sinMonto(leidas).length && sumaLineasCuadra(leidas, e.totalBruto) === true;
+  if (noEscritas > (sumaElTotal ? 1 : 0) || (e.totalBruto != null && suma > e.totalBruto * 1.01)) return previo;
+  return { porLinea: leidas, faltan: sinMonto(leidas), releido: true };
+}

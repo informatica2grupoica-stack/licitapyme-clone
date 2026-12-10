@@ -816,7 +816,30 @@ export function extraerPresupuestoPorLineaTabla(docs: { texto: string }[]): Map<
       if (linea > 0 && monto > 0 && !mapa.has(linea)) mapa.set(linea, monto);
     }
   }
-  return mapa.size >= 2 ? mapa : null;
+  if (mapa.size >= 2) return mapa;
+  return tablaDistribucionPorFilas(docs);
+}
+
+// TABLA ESCANEADA SIN ETIQUETAS (1057390-80-LE26): bajo «Distribución del presupuesto por línea» cada fila
+// sale como texto suelto «N° · insumo · cantidad · $monto», con errores de OCR («par lfnea», «$175.oool»,
+// «$12_.000»). Solo se acepta si la suma de las filas aparece escrita en el mismo documento (el total):
+// así un monto mal leído no entra como presupuesto.
+function tablaDistribucionPorFilas(docs: { texto: string }[]): Map<number, number> | null {
+  for (const d of docs) {
+    const cab = /distribuci\S{1,4}\s+del\s+presupuesto\s+p[oa]r\s+l\S{1,2}nea/i.exec(d.texto || '');
+    if (!cab) continue;
+    let resto = d.texto.slice(cab.index + cab[0].length, cab.index + 4000);
+    const mapa = new Map<number, number>();
+    for (let n = 1; ; n++) {
+      const fila = new RegExp(`(?:^|\\n)[ \\t]*${n}\\s+(?=[A-Za-zÁÉÍÓÚÑ])[^$]{0,200}\\$\\s*(\\d{1,3}(?:_?\\.[\\dOo]{3})*)`).exec(resto);
+      if (!fila) break;
+      mapa.set(n, parseInt(fila[1].replace(/[Oo]/g, '0').replace(/\D/g, ''), 10));
+      resto = resto.slice(fila.index + fila[0].length);
+    }
+    const suma = [...mapa.values()].reduce((a, b) => a + b, 0);
+    if (mapa.size >= 2 && d.texto.includes(suma.toLocaleString('es-CL'))) return mapa;
+  }
+  return null;
 }
 
 // SECCIONES "LÍNEA DE PRODUCTO N°X" en las BASES TÉCNICAS: cada una es un lote independiente

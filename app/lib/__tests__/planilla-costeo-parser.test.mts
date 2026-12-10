@@ -933,3 +933,15 @@ test('tabla chica de un documento omnibus (decreto/bases administrativas) NO se 
     + '<tr><td>2</td><td>Reunión informativa</td><td>2</td></tr><tr><td>3</td><td>Entrega de muestras</td><td>3</td></tr></table>';
   assert.equal(parsearPlanillaCosteo([{ nombre: 'Decreto_aprueba_llamado.pdf', categoria: 'BASES_ADMINISTRATIVAS', texto: t }]), null);
 });
+
+// 1057390-80-LE26: tabla escaneada sin etiquetas «Línea N°»; solo vale si las filas suman el total escrito.
+const TABLA_ESCANEADA = 'Presupuesto disponible= $  10.280.480\n11.  Distribuci6n del presupuesto par lfnea:\nI\nrfhea, Insumo\nCant,Jt. Ppto.. Dit`sponjb[e\n1\nSSD 240 GB\n80\n$5.300.000\n2\nSSD 480 GB\n40\n$4.048.480\n3 Tester de red profesional\n1\n$220.000\n4 Herramienta de crimpeo\n1\n$30.000\n5 M6dulo  RI45 CAT6\n25\n$100.000\n6 Conector RJ45 CAT6\n100\n$12_.000\n7\nCable  UTP CAT6  100%  cobre\n1\n$145.000\n8 Patch Cord  CAT6\n50\n$175.000\nPagina 5 de 38\n\n[[PÁGINA 6]]\n9\nCable alimentaci6n  IEC C5\n50\n$175.oool\n10\nCable  HDMI  2.1\n5\n$  75.0001\nPublicar presupuesto\nSi.';
+
+test('extraerPresupuestoPorLineaTabla: tabla de distribución escaneada, filas sueltas (1057390-80-LE26)', () => {
+  const mapa = extraerPresupuestoPorLineaTabla([{ texto: TABLA_ESCANEADA }]);
+  assert.deepEqual([...mapa!.values()], [5300000, 4048480, 220000, 30000, 100000, 12000, 145000, 175000, 175000, 75000]);
+});
+
+test('extraerPresupuestoPorLineaTabla: si las filas no suman el total escrito, no se usa', () => {
+  assert.equal(extraerPresupuestoPorLineaTabla([{ texto: TABLA_ESCANEADA.replace('$220.000', '$229.000') }]), null);
+});
