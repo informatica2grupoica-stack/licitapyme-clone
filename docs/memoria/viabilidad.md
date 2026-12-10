@@ -2,12 +2,12 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-10 — Pantalla de análisis: avance real, sin tiempo estimado (sin commit ni desplegar)
+## 2026-12-10 — Pantalla de análisis: avance real, sin tiempo estimado (en producción)
 **Regla del dueño:** no mostrar tiempo estimado ni tope («1 a 3 minutos», «/ 20:00»): siempre tarda más. Mostrar con animación
 lo que de verdad está haciendo. Hecho: `app/lib/viabilidad-avance.ts` (en memoria, por empresa + código; documento que se lee y
 parte de las bases que se analiza), lo entregan las dos rutas en `avance` y lo pinta `components/ui/AvanceViabilidadIA.tsx`
 en los paneles ICA y clientes, con «Lleva m:ss». El tope duro del servidor no cambió.
-**Verificado:** tsc y el componente en navegador con datos de ejemplo (claro, 800 px). **Sin ver** con un análisis real.
+**Verificado:** tsc y el componente en navegador con datos de ejemplo (claro, 800 px). El dueño lo probó después en producción: funciona bien.
 
 ## 2026-12-10 (tarde, 2) — Regla del dueño: la viabilidad siempre se completa, sin errores y sin inventar
 Con su OK: VPS `VIABILIDAD_STREAM_IDLE_MS=90000` (antes 45 s), copia `~/env-licitapyme.bak-20261210-1620`. Air confirmado:
