@@ -3,6 +3,10 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 — «Compara y elige»: productos numerados (en código; sin commit ni desplegar)
+
+- Pedido del dueño: cada fila lleva su número (el de la lista completa; no cambia al buscar).
+
 ## 2026-12-10 — Tipo de cambio visible y editable por cotización (en código; sin commit ni desplegar; pantalla sin ver)
 
 - Pedido del dueño (611669-17-LE26, PanTai en USD): ver con qué dólar se calculó y poder cambiarlo.

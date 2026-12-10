@@ -487,7 +487,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
 
       {/* Encabezado de la tabla: los tres precios de cada producto, en columnas (costeo · costeo de Compras · cotización). */}
       <div className="hidden md:flex items-center gap-3 px-5 py-2 border-b border-linea dark:border-slate-800 text-[11px] text-tinta-3">
-        <span className="flex-1 pl-7">Producto</span>
+        <span className="flex-1 pl-16">Producto</span>
         <span className="w-[104px] text-right">Costeo</span>
         <span className="w-[124px] text-right">Costo real (Compras)</span>
         <span className="w-[260px]">Mejor cotización</span>
@@ -516,6 +516,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
               <button type="button" onClick={() => alternar(p.id)} aria-expanded={abierto}
                 className="w-full text-left px-5 py-3.5 flex items-center gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-marca outline-none">
                 {abierto ? <ChevronDown size={16} className="text-zinc-400 flex-shrink-0" /> : <ChevronRight size={16} className="text-zinc-400 flex-shrink-0" />}
+                <span className="w-6 flex-shrink-0 text-right text-xs tabular-nums text-tinta-3">{productos.indexOf(p) + 1}.</span>
                 <div className="min-w-0 flex-1">
                   <p className="text-[13.5px] font-semibold text-tinta dark:text-slate-100 truncate" title={p.descripcion}>{p.descripcion}</p>
                   <p className="text-xs text-tinta-2 dark:text-slate-400">
