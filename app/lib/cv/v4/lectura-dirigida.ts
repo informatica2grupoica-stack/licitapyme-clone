@@ -254,3 +254,33 @@ export function repararGarantiaPorTexto(hitos: any[], docs: { nombre: string; te
   Object.assign(h, { estado: 'EXISTE', plazo: r.plazo, unidad_original: r.unidad, desde: 'la fecha de adjudicación', cita, corregido_por_lectura_dirigida: 'plazo leído del texto de las bases' });
   return `GARANTIA_FIEL_CUMPLIMIENTO: ${r.plazo} ${r.unidad} (del texto)`;
 }
+
+// ─── Plazos de firma escritos en las bases (sin IA) ──────────────────────────────────────────
+// 2831-51-LR26: "no podrá suscribirse antes de … diez (10) días hábiles" y "el adjudicatario tendrá diez (10)
+// días hábiles para suscribir el contrato" quedaron «no indicado» y el plazo previo sumó 0 días.
+const NUM_DIAS = String.raw`((?:\d+|cinco|diez|quince|veinte|treinta)\s*(?:\(\s*\d+\s*\)\s*)?d[ií]as(?:\s+h[aá]biles|\s+corridos)?)`;
+const FIRMAS: [HitoClave, RegExp, string][] = [
+  ['FIRMA_CONTRATO_PROVEEDOR', new RegExp(String.raw`(?:adjudicatario|adjudicado|proveedor)\s+(?:tendr[aá]|dispondr[aá]\s+de)\s+(?:un\s+plazo\s+(?:m[aá]ximo\s+)?de\s+)?` + NUM_DIAS + String.raw`\s+(?:para\s+(?:suscribir|firmar)\s+el|para\s+la\s+(?:suscripci[oó]n|firma)\s+del)\s+contrato`, 'i'), 'la notificación de la adjudicación'],
+  ['FIRMA_CONTRATO_ORGANISMO', new RegExp(String.raw`contrato\s+no\s+podr[aá]\s+(?:suscribirse|firmarse)\s+antes\s+de\s+(?:transcurrido\s+)?(?:el\s+|un\s+)?(?:plazo\s+de\s+)?` + NUM_DIAS, 'i'), 'la notificación de la adjudicación (espera obligatoria)'],
+];
+
+export function repararFirmaPorTexto(hitos: any[], docs: { nombre: string; texto: string }[], localizar: Localizar): string[] {
+  const reparados: string[] = [];
+  for (const [clave, re, desde] of FIRMAS) {
+    const h = hitos.find(x => String(x.hito).toUpperCase() === clave);
+    if (!h || String(h.estado || '').toUpperCase() === 'NO_EXISTE') continue;
+    if (numeroPlazo(h.plazo) != null && interpretarUnidad(h.unidad_original) !== 'DESCONOCIDA') continue;
+    for (const d of docs) {
+      if (!d.texto || /^COSTEO_/i.test(d.nombre)) continue;
+      const m = d.texto.match(re);
+      const p = m ? plazoEnFrase(m[1]) : null;
+      if (!m || !p) continue;
+      const cita = localizar({ documento: d.nombre, numeral: '', frase: m[0].replace(/\s+/g, ' ').trim() });
+      if (!cita?.verificada) continue;
+      Object.assign(h, { estado: 'EXISTE', plazo: p.plazo, unidad_original: p.unidad, desde, cita, corregido_por_lectura_dirigida: 'plazo leído del texto de las bases' });
+      reparados.push(`${clave}: ${p.plazo} ${p.unidad} (del texto)`);
+      break;
+    }
+  }
+  return reparados;
+}

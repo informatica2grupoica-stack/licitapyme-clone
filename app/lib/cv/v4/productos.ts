@@ -96,6 +96,23 @@ const numLinea = (x: unknown) => { const m = String(x ?? '').match(/\d+/); retur
  * discrimina y se prefiere dejar la ficha vacía antes que mostrar la de otro producto — bug
  * 2920-30-LE26 / 1414396-21-LP26).
  */
+// Palabras del nombre que no identifican el producto.
+const RELLENO = new Set(['con', 'de', 'del', 'la', 'el', 'y', 'para', 'sus', 'segun', 'equipamiento', 'accesorios']);
+const claves = (s: unknown) => norm(s).split(' ').filter(w => w && !RELLENO.has(w));
+
+/** Ficha del modelo que nombra la fila de la planilla: todo lo que la fila dice antes de la primera coma está en el
+ *  nombre del modelo y ambos parten con la misma palabra. 2831-51-LR26: «Excavadora, con sus accesorios… según
+ *  Términos Técnicos» es la «Excavadora sobre orugas» del modelo; «Brazo Excavador» no es ninguna. */
+function fichaDeLaFila(descripcion: string, itemsModelo: any[]): any {
+  const fila = claves(String(descripcion).split(/[,(;]/)[0]);
+  if (!fila.length) return undefined;
+  const calzan = itemsModelo.filter(it => {
+    const ficha = claves(it?.nombre ?? it?.descripcion);
+    return ficha[0] === fila[0] && fila.every(w => ficha.includes(w));
+  });
+  return calzan.length === 1 ? calzan[0] : undefined;
+}
+
 export function construirListaUnica(manifiesto: FilaManifiesto[], itemsModelo: any[]): any[] {
   const porDesc = new Map<string, any>();
   const porLinea = new Map<number, any[]>();
@@ -110,7 +127,7 @@ export function construirListaUnica(manifiesto: FilaManifiesto[], itemsModelo: a
   for (const m of manifiesto) filasPorLinea.set(m.linea, (filasPorLinea.get(m.linea) || 0) + 1);
   const pos = new Map<number, number>();
   return manifiesto.map(m => {
-    let mod = porDesc.get(norm(m.descripcion));
+    let mod = porDesc.get(norm(m.descripcion)) ?? fichaDeLaFila(m.descripcion, itemsModelo);
     if (!mod) {
       const fichas = porLinea.get(m.linea) || [];
       if (fichas.length && (filasPorLinea.get(m.linea) || 0) <= fichas.length) {
@@ -142,13 +159,18 @@ export function construirListaUnica(manifiesto: FilaManifiesto[], itemsModelo: a
 // ─── Conteo cruzado (V-21) ────────────────────────────────────────────────────────────────
 export interface ConteoCruzado { final: number; declarado: number | null; fuentes: Array<{ documento: string; rol: string; n_items: number }>; api_lineas: number; cuadra: boolean; detalle: string }
 
-export function conteoCruzado(productos: any, final: number, apiLineas: number): ConteoCruzado {
+/** `itemsConDetalle`: cuántos productos del modelo aparecen en la planilla cuando ella además desglosa sus accesorios.
+ *  Si el modelo y las fuentes cuentan eso mismo, las filas de más son detalle y no un descuadre. */
+export function conteoCruzado(productos: any, final: number, apiLineas: number, itemsConDetalle?: number): ConteoCruzado {
   const mapa: any[] = Array.isArray(productos?.mapa_items) ? productos.mapa_items : [];
   const fuentes = mapa
     .filter(m => /principal|parcial|espejo/i.test(String(m?.rol || '')) && Number(m?.n_items) > 0)
     .map(m => ({ documento: String(m.documento || ''), rol: String(m.rol || ''), n_items: Number(m.n_items) }));
   const declarado = Number.isFinite(Number(productos?.total_items)) && Number(productos?.total_items) > 0 ? Number(productos.total_items) : null;
   const distintos = new Set(fuentes.map(f => f.n_items));
+  if (itemsConDetalle && final > itemsConDetalle && (declarado == null || declarado === itemsConDetalle) && [...distintos].every(n => n === itemsConDetalle)) {
+    return { final, declarado, fuentes, api_lineas: apiLineas, cuadra: true, detalle: '' };
+  }
   const cuadra = (declarado == null || declarado === final) && distintos.size <= 1 && (distintos.size === 0 || distintos.has(final));
   const partes: string[] = [];
   if (declarado != null && declarado !== final) partes.push(`el análisis declaró ${declarado} y la lista final tiene ${final}`);
@@ -275,4 +297,10 @@ export function extraerRequisitosGeneralesDeBases(docs: Array<{ nombre: string; 
     }
   }
   return out;
+}
+
+/** Nº de productos del modelo si TODOS aparecen como fila de la planilla; undefined si alguno falta. */
+export function productosDentroDe(manifiesto: FilaManifiesto[], itemsModelo: any[]): number | undefined {
+  const hallados = new Set(manifiesto.map(m => fichaDeLaFila(m.descripcion, itemsModelo)).filter(Boolean));
+  return itemsModelo.length && hallados.size === itemsModelo.length ? itemsModelo.length : undefined;
 }

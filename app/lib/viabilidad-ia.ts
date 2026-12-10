@@ -59,11 +59,12 @@ import { LocalizadorCitas, localizarCitasInforme } from '@/app/lib/viabilidad-v4
 import { CATALOGO, conservarConfirmacionAdjudicacion, decidirAdjudicacion, deduplicarEvidencias, evidenciasDeDetectores, evidenciasDelModelo, marcarEvidenciasQueCuentan, type EvidenciaAdj, type SenalesDetectores } from '@/app/lib/viabilidad-v4/adjudicacion';
 import { HITO_LABEL, NOTA_ACEPTACION_OC, calcularPlazoPrevio, detectarNegaciones, feriadosPara, normalizarHitos, type HitoInforme } from '@/app/lib/viabilidad-v4/plazo-previo';
 import { calcularMulta, detectarTopeMultasPorcentaje, indicadorNecesario } from '@/app/lib/viabilidad-v4/multa';
-import { extraerPasajesPlazosMultas, necesitaLecturaDirigida, aplicarLecturaDirigida, repararGarantiaPorTexto, SYSTEM_LECTURA_DIRIGIDA, promptUsuarioLecturaDirigida } from '@/app/lib/viabilidad-v4/lectura-dirigida';
+import { extraerPasajesPlazosMultas, necesitaLecturaDirigida, aplicarLecturaDirigida, repararGarantiaPorTexto, repararFirmaPorTexto, SYSTEM_LECTURA_DIRIGIDA, promptUsuarioLecturaDirigida } from '@/app/lib/viabilidad-v4/lectura-dirigida';
 import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, detectarToleranciaPresupuesto, notaTolerancia, corregirTextosDeTope, normalizarCaracter, sumaLineasCuadra, limpiarSinPresupuesto, detectarNotaDePedido, descartarLineasImposibles } from '@/app/lib/viabilidad-v4/presupuesto';
 import { barridoConsecuencias, consolidarVisitaYMuestras, decidirSuministro, detectarSenalesSuministro, esObviedad } from '@/app/lib/viabilidad-v4/admisibilidad';
+import { corregirConsejos, reubicarCitaMultaAtraso } from '@/app/lib/viabilidad-v4/coherencia';
 import { normalizarTextosInforme } from '@/app/lib/viabilidad-v4/textos';
-import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/viabilidad-v4/productos';
+import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, productosDentroDe, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/viabilidad-v4/productos';
 import { verificarSemantica, type ParSemantico } from '@/app/lib/viabilidad-v4/verificador-semantico';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
@@ -1658,6 +1659,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       }
       const res = aplicarLecturaDirigida(p3, hitosPlazo, salida, (c: any) => loc.localizar(c));
       p3._lectura_dirigida = { motivos, reparados: res.reparados, avisos: res.avisos, con_ia: !!salida };
+      for (const r of repararFirmaPorTexto(hitosPlazo, fuentes, (c: any) => loc.localizar(c))) console.log(`[viabilidad-ia-v4] ${codigo}: ${r}`);
       const repGar = repararGarantiaPorTexto(hitosPlazo, fuentes, (c: any) => loc.localizar(c));
       if (repGar) res.reparados.push(repGar);
       if (res.reparados.length) console.log(`[viabilidad-ia-v4] ${codigo}: lectura dirigida corrigió → ${res.reparados.join(' | ')}`);
@@ -1813,6 +1815,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   try {
     const mul = obj('multas');
     const atraso = mul.atraso && typeof mul.atraso === 'object' ? mul.atraso : null;
+    if (atraso && reubicarCitaMultaAtraso(atraso, fuentes, (c: any) => loc.localizar(c))) console.log(`[viabilidad-ia-v4] ${codigo}: la cita de la multa se cambió a la cláusula de atraso en la entrega.`);
     const ind = indicadorNecesario(atraso);
     const valorInd = ind ? await obtenerTipoCambio(ind) : null;
     const topePct = atraso && atraso.existe !== false ? detectarTopeMultasPorcentaje(fuentes) : null;
@@ -2040,7 +2043,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     prod.total_items = (prod.items as any[]).length;
     for (const m of Array.isArray(prod.mapa_items) ? prod.mapa_items : []) if (m?.rol === 'principal') m.n_items = (prod.items as any[]).length;
   }
-  prod.conteo_cruzado = conteoCruzado(prod, manifiesto.length, lineasApi);
+  prod.conteo_cruzado = conteoCruzado(prod, manifiesto.length, lineasApi, origenManifiesto === 'planilla' ? productosDentroDe(manifiesto, itemsFuente) : undefined);
   prod.problemas_calidad = problemasCalidadManifiesto(manifiesto);
   if (prod.problemas_calidad.length) console.warn(`[viabilidad-ia-v4] ${codigo}: calidad del manifiesto (V-23): ${prod.problemas_calidad.join('; ')}.`);
 
@@ -2169,6 +2172,12 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     for (const k of ['firma_puno_y_letra', 'marca_exclusiva', 'cotizar_100', 'presupuesto', 'boleta', 'bloqueantes', 'a_favor', 'plazo_entrega_rango', 'seriedad_oferta', 'fiel_cumplimiento', 'contrato', 'orden_anexos_propios']) delete adm[k];
   }
   completarAnexosPublicadosV4(p3, docs, codigo);
+
+  // Lo que la IA aconseja no puede contradecir las reglas del criterio ni las bases.
+  {
+    const corregidos = corregirConsejos(p3, fuentes);
+    if (corregidos.length) console.log(`[viabilidad-ia-v4] ${codigo}: consejos corregidos — ${corregidos.join('; ')}.`);
+  }
 
   // ─── P10 · Filtro de obviedades sobre acciones, advertencias y la tarjeta ─────────────────
   {

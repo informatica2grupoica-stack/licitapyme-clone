@@ -2,6 +2,24 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 (noche) — Corrida medida de 2831-51-LR26: errores pendientes de arreglar
+Pedido del dueño: viabilidad producto estrella, certera y rápida. Corrida real desde este PC (config local, no la del VPS;
+textos ya en caché): 431 s. 200 s perdidos por flashx sin responder (tope total) y 45 s por stream sin datos. **Pendiente:**
+1) `construirListaUnica`: si la planilla trae más filas (9) que ítems el modelo (3) y los nombres no son idénticos, se
+pierden TODAS las características; 2) hito de firma (10 + 10 días hábiles, escrito en las bases) salió «no indicado»;
+3) consejos falsos: «plazo máximo 90 días» en criterio de menor plazo y F8 «alternativa A» cuando vale A o B;
+4) la multa por atraso cita la cláusula de reposición; advertencia de oferta temeraria cita la frase de la UTP;
+5) V-21 falsa alarma 3 vs 9 (accesorios de la planilla) que baja la confianza del nivel.
+**Arreglados 1-5 (mismo día, «sí, arregla errores»)**, en los dos motores: ficha ↔ fila de planilla por nombre antes de la
+coma; `repararFirmaPorTexto`; `viabilidad-v4/coherencia.ts` (consejos y cita de multa, sin IA); V-21 no cuenta accesorios.
+Prueba `viabilidad-2831.test.mts`. **Sin commit ni desplegar; el informe guardado de 2831-51-LR26 sigue con los errores
+hasta re-analizar (pedir OK).** Pendiente: velocidad (flashx colgado en bases grandes).
+**Re-analizado con OK del dueño (mismo día):** informe guardado ya corregido. Apareció y se arregló otro: la segunda pasada
+dio al minicargador las características de las 3 máquinas (el nombre de la licitación partido en dos líneas se tomó como
+título de sección, `caracteristicas-seccion.ts`). **Pendiente:** si falla el guardado, `analizarYGuardarViabilidadIA`
+solo lo registra y la corrida figura como terminada (visto al caerse el túnel); el hito de garantía queda en revisión
+(V-25) por una cita que no nombra «fiel cumplimiento»; `glm-4.7-flashx` se cuelga 45 s en la 2.ª pasada.
+
 ## 2026-12-10 — Pantalla de análisis: avance real, sin tiempo estimado (en producción)
 **Regla del dueño:** no mostrar tiempo estimado ni tope («1 a 3 minutos», «/ 20:00»): siempre tarda más. Mostrar con animación
 lo que de verdad está haciendo. Hecho: `app/lib/viabilidad-avance.ts` (en memoria, por empresa + código; documento que se lee y

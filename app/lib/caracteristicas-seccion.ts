@@ -16,9 +16,13 @@ function candidatos(texto: string, nombre: string): number[] {
   if (clave.length < 4) return [];
   const out: number[] = [];
   let pos = 0;
+  let anterior = '';
   for (const linea of texto.split('\n')) {
     const limpia = norm(linea.replace(/^\s*(?:\d+(?:\.\d+)*\s*)?(?:[a-z]\)|\d+[.)])?\s*/i, ''));
-    if (limpia.startsWith(clave)) out.push(pos);
+    // Si la línea anterior quedó a media frase, esta no es un título sino su continuación (2831-51-LR26: el nombre de la
+    // licitación partido en «…Remolque Cama Baja y / Minicargador Frontal…» daba al minicargador las bases enteras).
+    if (limpia.startsWith(clave) && !/(?:,|\s(?:y|e|o|de|del|con))$/i.test(anterior)) out.push(pos);
+    if (linea.trim()) anterior = linea.trim();
     pos += linea.length + 1;
   }
   return out;
