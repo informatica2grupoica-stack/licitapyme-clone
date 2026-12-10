@@ -427,7 +427,7 @@ function LicitacionListItem({
         </div>
 
         <div className="flex-shrink-0 w-[250px] flex flex-col items-start gap-1 min-w-0">
-          <div className="flex items-center gap-3 min-h-[18px]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-h-[18px]">
             {alerta.organismo_observado && <EtiquetaObservado nombre={alerta.organismo_observado} />}
             {alerta.viabilidad_semaforo && (
               <ViabilidadBadge semaforo={alerta.viabilidad_semaforo} score={alerta.viabilidad_score} />
