@@ -226,7 +226,7 @@ export async function GET(request: NextRequest) {
       // viabilidad_informe recortado: mantiene el popover funcionando sin el JSON pesado.
       a.viabilidad_informe = mapResumen.get(a.licitacion_codigo) ?? null;
     }
-    // Organismos observados: etiqueta, y si la licitación está en el radar solo por eso (no calzó ninguna palabra clave).
+    // Organismos observados: la licitación con etiqueta se ve solo en la pestaña «Observadas».
     let observadasSinLeer = 0;
     try {
       if (codigosLista.length) {
@@ -236,23 +236,16 @@ export async function GET(request: NextRequest) {
              JOIN organismos_observados o ON o.cliente_id = lo.cliente_id AND o.codigo_organismo = lo.codigo_organismo
             WHERE lo.cliente_id = ? AND lo.licitacion_codigo IN (?)`, [clienteId, codigosLista]) as any[];
         const mapObs = new Map((obs as any[]).map(r => [r.codigo, r.nombre as string]));
-        // Consulta aparte (no JOIN): las tablas pueden tener collation distinta.
-        const [conKw] = mapObs.size ? await pool.query(
-          `SELECT DISTINCT licitacion_codigo AS codigo FROM alertas_licitaciones
-            WHERE cliente_id = ? AND keyword_texto IS NOT NULL AND licitacion_codigo IN (?)`, [clienteId, [...mapObs.keys()]]) as any[] : [[]];
-        const conPalabra = new Set((conKw as any[]).map(r => r.codigo));
         for (const a of lista) {
-          const nombre = mapObs.get(a.licitacion_codigo);
-          a.organismo_observado = nombre ?? null;
-          a.solo_observada = !!nombre && !conPalabra.has(a.licitacion_codigo);
-          if (a.solo_observada && !a.leida) observadasSinLeer++;
+          a.organismo_observado = mapObs.get(a.licitacion_codigo) ?? null;
+          if (a.organismo_observado && !a.leida) observadasSinLeer++;
         }
       }
     } catch { /* migración 223 pendiente */ }
 
     const noLeidas = countRes.status === 'fulfilled' ? (((countRes.value as any)[0] as any[])[0]?.total || 0) : 0;
 
-    // Las solo-observadas tienen su propia pestaña y su propio contador.
+    // Las observadas tienen su propia pestaña y su propio contador.
     return NextResponse.json({ success: true, alertas: rows, noLeidas: Math.max(0, noLeidas - observadasSinLeer), total: (rows as any[]).length });
   } catch (error) {
     console.error('[alertas:GET]', String(error));

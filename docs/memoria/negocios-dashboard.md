@@ -2,7 +2,16 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-10 — Organismos observados: pestaña «Observadas» del radar (probado en local; falta migration-223 en producción y deploy; sin commit)
+## 2026-12-10 (3) — Observadas en UN solo lugar, con las mismas herramientas (SIN commit ni desplegar)
+**Regla del dueño:** las observadas no se mezclan con «Licitaciones» y deben poder hacerse con ellas las mismas cosas (puente, asignar, descartar, filtros, Excel).
+**Cómo:** toda licitación de comprador observado (aunque calce palabra clave) va solo en la pestaña «Observadas», que usa el mismo panel que «Licitaciones» con sus propios filtros (sin tipo ni prefiltro) y selector de organismo. El dashboard no las cuenta. Reemplaza lo anterior de que las que calzaban palabra clave salían en ambas.
+
+## 2026-12-10 (2) — Observadas: TODA la Región de Aysén (datos cargados en producción; código SIN commit ni desplegar)
+**Regla del dueño:** no son solo los tres organismos: todo comprador de esa región o provincia (municipios, colegios, salud, etc.) va a «Observadas».
+**Cómo:** fila `R:ays` («Resto región Aysén») en `organismos_observados`; se reconoce por la región del caché y, si la licitación aún no está en él, por la unidad de compra (80 % o más de su historial en la región). Se cargaron 56 nuevas (72 observadas en total).
+**Pendiente:** hasta desplegar, el servidor solo captura sola la de los tres organismos (la fila `R:ays` le da un error inofensivo de la API en cada corrida). Una unidad de compra nueva entra cuando el caché la enriquece.
+
+## 2026-12-10 — Organismos observados: pestaña «Observadas» del radar (desplegado en 0eda9209; migration-223 APLICADA en producción el 2026-12-10 y primera captura hecha: 6 abiertas, 1 ya descartada; falta ver la primera corrida del intake en el servidor)
 **Pedido del dueño:** todo lo que publiquen GORE Aysén (7085), Muni Coyhaique (7071) y Muni Aysén (100049) entra al radar con etiqueta, saltándose palabras clave, negativas, prefiltro y filtros de tipo/estado. Pestaña aparte (elegida por él).
 **Cómo:** `app/lib/radar-observados.ts` lo corre el intake sobre el listado de abiertas ya descargado y reconoce cada organismo por el prefijo del código (unidad de compra; las nuevas se aprenden solas con la consulta del día). Consultar `CodigoOrganismo` día por día se probó y se descartó: varios segundos por consulta.
 **Reglas:** alerta sin palabra clave (`match_fuente=organismo`, una por admin). Si además calza una palabra, aparece también en «Licitaciones». Las solo observadas no cuentan en el radar general ni en el dashboard, no pasan por prefiltro ni viabilidad de oficio, y sí van en el correo/WhatsApp del radar. Borrada a mano no vuelve. Compra Ágil queda fuera.

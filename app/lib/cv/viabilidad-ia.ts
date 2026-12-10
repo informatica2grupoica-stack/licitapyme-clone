@@ -62,7 +62,7 @@ import { CATALOGO, decidirAdjudicacion, deduplicarEvidencias, evidenciasDeDetect
 import { HITO_LABEL, NOTA_ACEPTACION_OC, calcularPlazoPrevio, detectarNegaciones, feriadosPara, normalizarHitos, type HitoInforme } from '@/app/lib/cv/v4/plazo-previo';
 import { calcularMulta, detectarTopeMultasPorcentaje, indicadorNecesario } from '@/app/lib/cv/v4/multa';
 import { extraerPasajesPlazosMultas, necesitaLecturaDirigida, aplicarLecturaDirigida, repararGarantiaPorTexto, SYSTEM_LECTURA_DIRIGIDA, promptUsuarioLecturaDirigida } from '@/app/lib/cv/v4/lectura-dirigida';
-import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, detectarToleranciaPresupuesto, notaTolerancia, corregirTextosDeTope, normalizarCaracter, sumaLineasCuadra, limpiarSinPresupuesto, detectarNotaDePedido } from '@/app/lib/cv/v4/presupuesto';
+import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLineasEnMiles, interpretarPorLinea, totalPorEscalaDeLineas, totalQueEsUnaSolaLinea, detectarToleranciaPresupuesto, notaTolerancia, corregirTextosDeTope, normalizarCaracter, sumaLineasCuadra, limpiarSinPresupuesto, detectarNotaDePedido, descartarLineasImposibles } from '@/app/lib/cv/v4/presupuesto';
 import { barridoConsecuencias, consolidarVisitaYMuestras, decidirSuministro, detectarSenalesSuministro, esObviedad } from '@/app/lib/cv/v4/admisibilidad';
 import { normalizarTextosInforme } from '@/app/lib/cv/v4/textos';
 import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/cv/v4/productos';
@@ -1576,6 +1576,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       pres.monto_texto = 'Suma de los montos por línea: $' + t.toLocaleString('es-CL');
     }
   }
+  { const malas = descartarLineasImposibles(porLinea); if (malas.length) aRevision(`No se pudo leer bien el presupuesto de ${malas.join(', ')}: revísalo en las bases.`); }
   // Sin total en el texto (las bases remiten a "el monto de cada línea"), el total es la suma de las líneas.
   if (!(_num(pres.bruto) && Number(pres.bruto) > 0) && porLinea.length >= 2 && porLinea.every(l => l.monto_pesos != null)) {
     pres.bruto = porLinea.reduce((a, l) => a + (l.monto_pesos as number), 0);

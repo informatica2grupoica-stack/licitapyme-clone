@@ -10,6 +10,7 @@
 
 import { lineasTecnicasDelInforme, numeroDeLinea } from '@/app/lib/auditor-tecnico-core';
 import { citaATexto } from '@/app/lib/viabilidad-v4/citas';
+import { MINIMO_PRESUPUESTO_LINEA } from './viabilidad-v4/presupuesto';
 
 export type BloqueChecklist = 'ADMINISTRATIVO' | 'TECNICO' | 'COMERCIAL';
 export type TipoItem = 'documento' | 'dato' | 'precio' | 'linea_tecnica';
@@ -514,7 +515,8 @@ export function lineasDelInforme(informe: any): Array<{ linea: number; descripci
       // detecta como señal de modalidad), cada sub-ítem del manifiesto trae el MISMO
       // presupuesto_linea — tomar el del primero (el mismo dedupe de arriba) es exacto, no una
       // aproximación. null si las bases no fijan presupuesto por línea (queda solo el global).
-      presupuestoLinea: num(it?.presupuesto_linea),
+      // Informes ya guardados con una mala lectura («$11»): sin tope antes que uno falso.
+      presupuestoLinea: (num(it?.presupuesto_linea) ?? 0) >= MINIMO_PRESUPUESTO_LINEA ? num(it?.presupuesto_linea) : null,
     });
   });
   return out.sort((a, b) => a.linea - b.linea);

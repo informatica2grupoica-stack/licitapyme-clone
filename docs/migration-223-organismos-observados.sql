@@ -25,4 +25,5 @@ ALTER TABLE alertas_licitaciones MODIFY palabra_clave_id INT NULL;
 INSERT IGNORE INTO organismos_observados (cliente_id, codigo_organismo, nombre, unidades) VALUES
   (1, '7085',   'GORE Aysén',     '1095439,868'),
   (1, '7071',   'Muni Coyhaique', '2494,2495,1195'),
-  (1, '100049', 'Muni Aysén',     '2713');
+  (1, '100049', 'Muni Aysén',     '2713'),
+  (1, 'R:ays',  'Resto región Aysén', ''); -- toda la Región de Aysén (municipios, salud, educación, etc.)

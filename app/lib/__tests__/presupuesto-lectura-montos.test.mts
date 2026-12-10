@@ -2,7 +2,7 @@
 //   npx tsx --test app/lib/__tests__/presupuesto-lectura-montos.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { interpretarMonto, interpretarPorLinea, escalarLineasEnMiles, brutoDesdeTexto, sumaLineasCuadra, totalPorEscalaDeLineas } from '../viabilidad-v4/presupuesto';
+import { interpretarMonto, interpretarPorLinea, escalarLineasEnMiles, brutoDesdeTexto, sumaLineasCuadra, totalPorEscalaDeLineas, descartarLineasImposibles } from '../viabilidad-v4/presupuesto';
 import * as cv from '../cv/v4/presupuesto';
 
 test('una frase sin cifra no es un monto: el N° del numeral no es el presupuesto (2905-52-LE26)', () => {
@@ -87,4 +87,24 @@ test('total y suma de líneas con escala distinta (×1.000): manda la suma de la
   assert.equal(totalPorEscalaDeLineas(1_790_636, l), null);
   assert.equal(totalPorEscalaDeLineas(2_500_000, l), null);   // descuadre normal, no de escala
   assert.equal(totalPorEscalaDeLineas(null, l), null);
+});
+
+test('miles separados con coma: «$11,200,000.-» son once millones, no $11 (2585-174-LE26)', () => {
+  for (const f of [interpretarMonto, cv.interpretarMonto]) {
+    assert.equal(f('$11,200,000.- IVA INCLUIDO').pesos, 11_200_000);
+    assert.equal(f('$910,000.- IVA INCLUIDO').pesos, 910_000);
+    assert.equal(f('11,200,000').pesos, 11_200_000);
+    // La coma decimal de siempre no cambia.
+    assert.equal(f('$ 1.970.640,50').pesos, 1_970_641);
+    assert.equal(f('M$ 28,5').pesos, 28_500);
+  }
+  assert.equal(brutoDesdeTexto('Línea 1 $11,200,000 y línea 2 $11,500,000', null, false), null);
+});
+
+test('una línea con un monto imposible queda sin presupuesto, no con uno falso (2585-174-LE26)', () => {
+  for (const m of [{ interpretar: interpretarPorLinea, descartar: descartarLineasImposibles }, { interpretar: cv.interpretarPorLinea, descartar: cv.descartarLineasImposibles }]) {
+    const l = m.interpretar([{ linea: 'L1', bruto: 11 }, { linea: 'L2', monto_texto: '$10.202.000.-' }], false);
+    assert.equal(m.descartar(l).length, 1);
+    assert.deepEqual(l.map(x => [x.monto_pesos, x.neto]), [[null, null], [10_202_000, 8_573_109]]);
+  }
 });

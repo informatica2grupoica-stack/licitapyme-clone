@@ -1,5 +1,6 @@
 // app/lib/radar-observados.ts
 // Organismos observados (por empresa-cliente): TODO lo que publican entra al radar, sin palabras clave, negativas ni prefiltro.
+// Una fila con código «R:<patrón>» observa una REGIÓN entera (cualquier comprador cuya unidad esté en esa región, según el caché).
 // La captura la corre el intake (cron/alertas) sobre el listado de TODAS las abiertas que ya descargó: se reconocen por el prefijo del
 // código (la unidad de compra). Preguntar organismo por organismo y día por día era demasiado lento (varios segundos por consulta).
 import pool from '@/app/lib/db';
@@ -15,6 +16,7 @@ export const sqlNoSoloObservada = (alias: string) =>
 interface Organismo { id: number; cliente_id: number; codigo_organismo: string; nombre: string; unidades: string }
 
 const unidadDe = (codigo: string) => codigo.split('-')[0];
+const esRegion = (codigo: string) => codigo.startsWith('R:');
 
 function hoyMP(): string {
   const [y, m, d] = ahoraChileSQL().slice(0, 10).split('-');
@@ -48,6 +50,7 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
   }
   const deHoy: Licitacion[] = [];
   for (const [org, set] of unidades) {
+    if (esRegion(org)) continue;
     if (Date.now() - inicio > maxMs * 0.6) break;
     try {
       for (const lic of await client.listarPorOrganismo(org, hoyMP())) { set.add(unidadDe(lic.Codigo)); deHoy.push(lic); }
@@ -57,6 +60,7 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
     }
   }
   for (const o of organismos) {
+    if (esRegion(o.codigo_organismo)) continue;
     const lista = [...unidades.get(o.codigo_organismo)!].join(',');
     if (lista !== o.unidades) await pool.query(`UPDATE organismos_observados SET unidades = ? WHERE id = ?`, [lista, o.id]);
   }
@@ -64,20 +68,47 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
 
   // 2) Las abiertas (publicadas y sin cierre vencido) de esas unidades.
   const ahora = ahoraChileSQL();
-  const abiertas = new Map<string, { lic: Licitacion; org: string }>();
+  const publicadas = new Map<string, Licitacion>();
   for (const lic of [...deHoy, ...abiertasMP]) {
-    const org = orgDeUnidad.get(unidadDe(lic.Codigo));
     const cierre = (lic.FechaCierre || '').replace('T', ' ');
-    if (org && lic.CodigoEstado === 5 && (!cierre || cierre >= ahora)) abiertas.set(lic.Codigo, { lic, org });
+    if (lic.CodigoEstado === 5 && (!cierre || cierre >= ahora)) publicadas.set(lic.Codigo, lic);
+  }
+
+  // Regiones observadas. Manda la región de la propia licitación (si ya está en el caché); si no, la de su unidad de compra
+  // cuando al menos el 80 % de lo que ha publicado es de esa región (hay unidades nacionales que compran para varias).
+  const regiones = new Map<string, { unidades: Set<string>; si: Set<string>; no: Set<string> }>();
+  for (const clave of new Set(organismos.map(o => o.codigo_organismo).filter(esRegion))) {
+    const patron = `%${clave.slice(2)}%`;
+    const [us] = await pool.query(
+      `SELECT SUBSTRING_INDEX(codigo, '-', 1) AS u FROM licitaciones_cache WHERE region <> ''
+        GROUP BY u HAVING SUM(region LIKE ?) >= 0.8 * COUNT(*)`, [patron]) as any[];
+    const [cs] = publicadas.size ? await pool.query(
+      `SELECT codigo, region LIKE ? AS es FROM licitaciones_cache WHERE codigo IN (?) AND region <> ''`, [patron, [...publicadas.keys()]]) as any[] : [[]];
+    regiones.set(clave, {
+      unidades: new Set((us as Array<{ u: string }>).map(r => r.u)),
+      si: new Set((cs as any[]).filter(r => Number(r.es)).map(r => r.codigo)),
+      no: new Set((cs as any[]).filter(r => !Number(r.es)).map(r => r.codigo)),
+    });
+  }
+
+  // `orgs`: primero el organismo puntual (su etiqueta manda sobre la de la región).
+  const abiertas = new Map<string, { lic: Licitacion; orgs: string[] }>();
+  for (const lic of publicadas.values()) {
+    const puntual = orgDeUnidad.get(unidadDe(lic.Codigo));
+    const orgs = puntual ? [puntual] : [];
+    for (const [clave, r] of regiones) {
+      if (r.si.has(lic.Codigo) || (!r.no.has(lic.Codigo) && r.unidades.has(unidadDe(lic.Codigo)))) orgs.push(clave);
+    }
+    if (orgs.length) abiertas.set(lic.Codigo, { lic, orgs });
   }
 
   // 3) Por empresa: qué códigos le faltan en el radar.
   const codigos = [...abiertas.keys()];
-  const porCliente: Array<{ clienteId: number; propios: string[]; faltan: string[] }> = [];
+  const porCliente: Array<{ clienteId: number; propios: string[]; orgDe: Map<string, string>; faltan: string[] }> = [];
   if (codigos.length) {
     for (const clienteId of new Set(organismos.map(o => o.cliente_id))) {
       const orgs = new Set(organismos.filter(o => o.cliente_id === clienteId).map(o => o.codigo_organismo));
-      const propios = codigos.filter(c => orgs.has(abiertas.get(c)!.org));
+      const propios = codigos.filter(c => abiertas.get(c)!.orgs.some(x => orgs.has(x)));
       if (!propios.length) continue;
       // Dos consultas (no UNION): las tablas pueden tener collation distinta.
       const [enRadar] = await pool.query(
@@ -85,7 +116,8 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
       const [borradas] = await pool.query(
         `SELECT licitacion_codigo AS c FROM licitaciones_observadas WHERE cliente_id = ? AND eliminada = 1 AND licitacion_codigo IN (?)`, [clienteId, propios]) as any[];
       const set = new Set([...(enRadar as Array<{ c: string }>), ...(borradas as Array<{ c: string }>)].map(r => r.c));
-      porCliente.push({ clienteId, propios, faltan: propios.filter(c => !set.has(c)) });
+      const orgDe = new Map(propios.map(c => [c, abiertas.get(c)!.orgs.find(x => orgs.has(x))!]));
+      porCliente.push({ clienteId, propios, orgDe, faltan: propios.filter(c => !set.has(c)) });
     }
   }
 
@@ -103,11 +135,11 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
   }
 
   // 5) Marcar como observadas e insertar una alerta por administrador (así les llega en el resumen del radar).
-  for (const { clienteId, propios, faltan } of porCliente) {
+  for (const { clienteId, propios, orgDe, faltan } of porCliente) {
     try {
       await pool.query(
         `INSERT IGNORE INTO licitaciones_observadas (cliente_id, licitacion_codigo, codigo_organismo) VALUES ?`,
-        [propios.map(c => [clienteId, c, abiertas.get(c)!.org])]);
+        [propios.map(c => [clienteId, c, orgDe.get(c)!])]);
       if (!faltan.length) continue;
       const [admins] = await pool.query(
         `SELECT id FROM usuarios WHERE cliente_id = ? AND activo = TRUE AND rol = 'admin'`, [clienteId]) as any[];
@@ -116,11 +148,11 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
         const lic = detalle.get(c) ?? base.lic;
         const cierre = lic.FechaCierre || base.lic.FechaCierre;
         const publicada = lic.FechaPublicacion || base.lic.FechaPublicacion;
-        const nombreOrg = organismos.find(o => o.cliente_id === clienteId && o.codigo_organismo === base.org)!.nombre;
+        const nombreOrg = organismos.find(o => o.cliente_id === clienteId && o.codigo_organismo === orgDe.get(c))!.nombre;
         return [
           u.id, clienteId, null, null, c,
           (lic.Nombre || base.lic.Nombre || '').substring(0, 500),
-          (lic.Organismo || nombreOrg).substring(0, 500),
+          (lic.Organismo || (esRegion(orgDe.get(c)!) ? '' : nombreOrg)).substring(0, 500),
           lic.MontoEstimado || null,
           cierre ? new Date(cierre) : null,
           publicada ? new Date(publicada) : null,

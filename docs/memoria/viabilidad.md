@@ -2,6 +2,15 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 — 2585-174-LE26: miles con coma («$11,200,000» leído como $11)
+La línea 1 venía en las bases con comas y `interpretarMonto` tomaba «11,200» como decimal: tope $11 c/IVA
+($9 neto) y `suma_lineas_cuadra=false`. Ahora coma seguida de tres cifras = miles (`viabilidad-v4/presupuesto.ts` y
+`cv/v4/presupuesto.ts`, con prueba). Informe del 1926 reparado a mano en producción (solo ese de 557 informes ICA
+estaba afectado). Pendiente: desplegar; antes de eso, re-analizar vuelve a traer el error.
+Control de respaldo (pedido del dueño): una línea con menos de $10.000 queda sin presupuesto y el informe va a
+revisión (`descartarLineasImposibles`, también al leer informes guardados en `lineasDelInforme`). Que la suma de las
+líneas no cuadre con el total NO se usa como filtro: pasa en 21 de 316 informes, varios legítimos (neto o parcial).
+
 ## 2026-12-01 (7) — Detector de tabla con columna «PTJ MAX» corregido (sin commit ni desplegar)
 `criterios-en-anexo.ts`: `hayTablaConColumnaDePuntaje` (HTML del OCR): encabezado «PTJ/PTOS/PUNTAJE/PUNTOS MAX», fila
 «PUNTAJE/PORCENTAJE FINAL|TOTAL … 100» y ≥3 filas cuya última celda sume exactamente 100. No reconoce tablas en texto

@@ -19,17 +19,20 @@ export function interpretarMonto(texto: unknown): MontoInterpretado {
   const con_iva = /iva\s+inclu|impuestos?\s+inclu|con\s+iva/i.test(s) ? true : /\bneto\b|sin\s+iva|\+\s*iva/i.test(s) ? false : null;
   // La cifra pegada al "$" manda ("2 motoniveladoras: $872.079.000" no es 2); si no hay "$", la
   // cifra más larga del texto.
-  const reCifra = /\d{1,3}(?:[.\s]\d{3})+(?:,\d+)?|\d+(?:,\d+)?/g;
-  const trasPeso = s.match(/\$\s*(\d{1,3}(?:[.\s]\d{3})+(?:,\d+)?|\d+(?:,\d+)?)/);
+  // Las bases (o el OCR) a veces separan los miles con coma: "$11,200,000.-" se leía como $11
+  // (2585-174-LE26). Coma seguida de tres cifras = miles: en pesos no hay tres decimales.
+  const CIFRA = String.raw`\d{1,3}(?:,\d{3}(?!\d))+(?:\.\d{1,2}(?!\d))?|\d{1,3}(?:[.\s]\d{3})+(?:,\d+)?|\d+(?:,\d+)?`;
+  const reCifra = new RegExp(CIFRA, 'g');
+  const trasPeso = s.match(new RegExp(String.raw`\$\s*(${CIFRA})`));
   const cifra = trasPeso?.[1] ?? (s.match(reCifra) || []).sort((a, b) => b.length - a.length)[0];
   if (!cifra) return { pesos: null, miles, con_iva };
-  let t = cifra.replace(/[.\s](?=\d{3}\b)/g, '');
-  t = t.replace(',', '.');
+  const milesConComa = /^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(cifra);
+  const t = milesConComa ? cifra.replace(/,/g, '') : cifra.replace(/[.\s](?=\d{3}\b)/g, '').replace(',', '.');
   let n = Number(t);
   if (!Number.isFinite(n)) return { pesos: null, miles, con_iva };
   // Una cifra suelta, sin "$", sin puntos de miles y chica no es un monto: es un numeral o un N°
   // ("…se encuentra especificado en el numeral 13 de las presentes Bases", 2905-52-LE26 → $13).
-  if (!trasPeso && !miles && !millones && !/[.\s]\d{3}/.test(cifra) && n < 100_000) return { pesos: null, miles, con_iva };
+  if (!trasPeso && !miles && !millones && !/[.,\s]\d{3}/.test(cifra) && n < 100_000) return { pesos: null, miles, con_iva };
   // Un "M$" con una cifra ya de 10+ dígitos ("M$ 1.158.670.000", total que el modelo sumó en pesos y
   // rotuló M$) multiplicado por 1.000 daría más de un billón de pesos: ya viene en pesos. Ninguna
   // licitación de este negocio se acerca a ese monto (golden Cholchol 4993-70-LR26, 07-oct-2026).
@@ -98,13 +101,30 @@ export function escalarLineasEnMiles(lineas: LineaPresupuesto[], totalBruto: num
 export function brutoDesdeTexto(montoTexto: unknown, brutoModelo: number | null, exento: boolean): { bruto: number; cambia: boolean; miles: boolean } | null {
   // Con dos montos distintos en el texto no se sabe cuál es el total: "LINEA 1 … $36.419.000.- LINEA 2 …
   // $46.882.000.-" (4697-25-LP26) o "$20.168.067.- Valor neto $24.000.000.- con impuestos" (948354-149-LE26).
-  const montos = new Set((String(montoTexto ?? '').match(/\$\s*\d[\d.\s]*\d/g) || []).map(m => m.replace(/\D/g, '')));
+  const montos = new Set((String(montoTexto ?? '').match(/\$\s*\d(?:[\d.\s]|,(?=\d{3}))*\d/g) || []).map(m => m.replace(/\D/g, '')));
   if (montos.size >= 2) return null;
   const it = interpretarMonto(montoTexto);
   if (!it.pesos) return null;
   const bruto = it.con_iva === false && !exento ? Math.round(it.pesos * 1.19) : it.pesos;
   const cambia = brutoModelo == null || brutoModelo <= 0 || Math.abs(brutoModelo - bruto) / bruto > 0.01;
   return { bruto, cambia, miles: it.miles };
+}
+
+/** Ningún presupuesto de una línea baja de esto: una cifra menor es una mala lectura (decimal, miles, un numeral). */
+export const MINIMO_PRESUPUESTO_LINEA = 10_000;
+
+/**
+ * Último control, venga como venga escrito el monto: una línea con una cifra imposible queda SIN presupuesto (mejor
+ * sin tope que con uno falso: 2585-174-LE26 mostraba $11 en vez de $11.200.000). Muta; devuelve las descartadas.
+ */
+export function descartarLineasImposibles(lineas: LineaPresupuesto[]): string[] {
+  const malas: string[] = [];
+  for (const l of lineas) {
+    if (l.monto_pesos == null || l.monto_pesos >= MINIMO_PRESUPUESTO_LINEA) continue;
+    malas.push(`${l.linea} («${l.monto_texto}»)`);
+    l.monto_pesos = null; l.neto = null;
+  }
+  return malas;
 }
 
 /** ¿La suma de las líneas cuadra con el total (±1 %)? null si no hay con qué comparar. */

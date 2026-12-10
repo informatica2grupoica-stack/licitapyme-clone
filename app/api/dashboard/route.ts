@@ -5,7 +5,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { sqlNoSoloObservada } from '@/app/lib/radar-observados';
+
 import { permisosDeUsuario } from '@/app/lib/api-auth';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { clienteDeHeader, usaViabilidadDeICA } from '@/app/lib/tenant';
@@ -90,8 +90,12 @@ export async function GET(request: NextRequest) {
       //
       // El total y las distribuciones (viabilidad, prefiltro) comparten el fragmento a
       // propósito: así cada corte es siempre un subconjunto real del total mostrado.
-      const UNIVERSO_RADAR = `al.cliente_id = ? AND (al.licitacion_cierre >= ? OR al.licitacion_cierre IS NULL) AND ${sqlNoSoloObservada('al')}`;
-      const pRadar = [clienteId, ahoraChileSQL()];
+      const UNIVERSO_RADAR = `al.cliente_id = ? AND (al.licitacion_cierre >= ? OR al.licitacion_cierre IS NULL) AND al.licitacion_codigo NOT IN (?)`;
+      // Las de compradores observados viven en su propia pestaña del radar: aquí no se cuentan.
+      const [obs] = await pool.query(`SELECT licitacion_codigo AS c FROM licitaciones_observadas WHERE cliente_id = ?`, [clienteId])
+        .catch(() => [[]]) as any[]; // migración 223 pendiente
+      const observadas: string[] = (obs as Array<{ c: string }>).length ? (obs as Array<{ c: string }>).map(r => r.c) : ['-'];
+      const pRadar = [clienteId, ahoraChileSQL(), observadas];
       // Viabilidad y prefiltro son análisis de IA de Grupo ICA: un cliente los ve solo si contrató el módulo.
       const conViabilidad = await usaViabilidadDeICA(clienteId);
 
@@ -142,8 +146,8 @@ export async function GET(request: NextRequest) {
       const porDia = await q(
         `SELECT DATE(created_at) AS dia, COUNT(DISTINCT licitacion_codigo) AS n
          FROM alertas_licitaciones
-         WHERE cliente_id = ? AND created_at >= DATE_SUB(CURDATE(), INTERVAL 13 DAY) AND ${sqlNoSoloObservada('alertas_licitaciones')}
-         GROUP BY DATE(created_at) ORDER BY dia ASC`, [clienteId]);
+         WHERE cliente_id = ? AND created_at >= DATE_SUB(CURDATE(), INTERVAL 13 DAY) AND licitacion_codigo NOT IN (?)
+         GROUP BY DATE(created_at) ORDER BY dia ASC`, [clienteId, observadas]);
 
       // Desglose POR PERFIL: seguimiento de cada usuario (asignadas, monto, descartadas y
       // distribución por etapa del pipeline). Una sola query agrupada usuario × etapa; el

@@ -63,7 +63,6 @@ interface Alerta {
     riesgos?: string[];
   } | string | null;
   organismo_observado?: string | null; // etiqueta del organismo observado
-  solo_observada?: boolean;            // no calzó ninguna palabra clave: solo va en «Observadas»
   prefiltro_decision?: string | null;
   prefiltro_categoria?: string | null;
   prefiltro_motivo?: string | null;
@@ -920,9 +919,7 @@ export default function RadarPage() {
   const [faseActual,    setFaseActual]     = useState<string | null>(null);
   const [ultimaAct,     setUltimaAct]     = useState<string | null>(null);
   const [tab,           setTab]           = useState<'radar' | 'observadas' | 'keywords'>('radar');
-  const [orgObservado,  setOrgObservado]  = useState('');       // '' = todos
-  const [textoObservado, setTextoObservado] = useState('');
-  const [obsDescartadas, setObsDescartadas] = useState(false);
+  const [orgObservado,  setOrgObservado]  = useState('');       // «Observadas»: '' = todos los organismos
   // El panel arranca PLEGADO: la barra de mando + chips activos ya dicen qué está filtrando.
   const [filtrosOpen,   setFiltrosOpen]   = useState(false);
   const [exportando,    setExportando]    = useState(false);
@@ -949,7 +946,15 @@ export default function RadarPage() {
     fechaDesde: '', fechaHasta: '',
     gestion: '', // '' = activas (oculta descartadas) | sin_asignar | asignadas | descartadas
   };
-  const [filtros, setFiltros] = useState(FILTROS_DEFAULT);
+  // Cada pestaña guarda sus filtros. «Observadas» no parte filtrando por tipo: ahí se ve todo lo que publican.
+  const FILTROS_OBS = { ...FILTROS_DEFAULT, tipos: [] as string[], ocultarExcluidas: false };
+  const [filtrosRadar, setFiltrosRadar] = useState(FILTROS_DEFAULT);
+  const [filtrosObs, setFiltrosObs] = useState(FILTROS_OBS);
+  const enObs = tab === 'observadas';
+  const filtros = enObs ? filtrosObs : filtrosRadar;
+  const setFiltros = enObs ? setFiltrosObs : setFiltrosRadar;
+  const filtrosBase = enObs ? FILTROS_OBS : FILTROS_DEFAULT;
+  const conPref = conPrefiltroIA && !enObs; // las observadas no pasan por el prefiltro
   // Hidratado = ya leímos los filtros guardados; evita persistir el default antes de hidratar.
   const [hidratado, setHidratado] = useState(false);
 
@@ -968,9 +973,9 @@ export default function RadarPage() {
 
   const setFiltro = useCallback((key: string, val: unknown) => {
     setFiltros(prev => ({ ...prev, [key]: val }));
-  }, []);
+  }, [setFiltros]);
 
-  const limpiarFiltros = useCallback(() => setFiltros(FILTROS_DEFAULT), []); // eslint-disable-line
+  const limpiarFiltros = useCallback(() => setFiltros(filtrosBase), [setFiltros, enObs]); // eslint-disable-line
 
   // Debounce del buscador → el filtro real (filtros.texto) se actualiza 250 ms después
   // de la última tecla. La sincronización inversa cubre "limpiar filtros" y los chips.
@@ -980,10 +985,10 @@ export default function RadarPage() {
       setFiltros(prev => (prev.texto === textoInput ? prev : { ...prev, texto: textoInput }));
     }, 250);
     return () => clearTimeout(t);
-  }, [textoInput]);
+  }, [textoInput]); // eslint-disable-line
 
   // ¿El filtro difiere del default? (los tipos y estados por defecto NO cuentan como filtro activo)
-  const tiposEsDefault   = useMemo(() => JSON.stringify([...filtros.tipos].sort()) === JSON.stringify([...FILTROS_DEFAULT.tipos].sort()), [filtros.tipos]); // eslint-disable-line
+  const tiposEsDefault   = useMemo(() => JSON.stringify([...filtros.tipos].sort()) === JSON.stringify([...filtrosBase.tipos].sort()), [filtros.tipos, enObs]); // eslint-disable-line
   const estadosEsDefault = useMemo(() => JSON.stringify([...filtros.estados].sort()) === JSON.stringify([...ESTADOS_ACTIVOS_DEFAULT].sort()), [filtros.estados]);
 
   // Cuántos filtros están activos (para el badge del toggle, visible aun con el panel plegado).
@@ -1043,7 +1048,7 @@ export default function RadarPage() {
     // 1) Filtros persistidos (sessionStorage) → se conservan al volver de una licitación.
     try {
       const raw = sessionStorage.getItem(SS_FILTROS);
-      if (raw) setFiltros(prev => ({ ...prev, ...JSON.parse(raw) }));
+      if (raw) setFiltrosRadar(prev => ({ ...prev, ...JSON.parse(raw) }));
     } catch { /* sin persistencia */ }
 
     // Filtros que vienen en la URL (p. ej. desde el Dashboard: /radar?gestion=sin_asignar o /radar?decision=PASA).
@@ -1058,7 +1063,7 @@ export default function RadarPage() {
       if (gestionOk || decisiones.length) {
         // Sin filtro de estado ni de tipo: el Dashboard cuenta TODAS las activas del radar (ver /api/dashboard,
         // UNIVERSO_RADAR), así que al llegar desde ahí la lista tiene que ser el mismo universo y dar el mismo número.
-        setFiltros({ ...FILTROS_DEFAULT, estados: [], tipos: [], gestion: gestionOk ? gestion : (decisiones.length ? 'todas' : ''), decisiones });
+        setFiltrosRadar({ ...FILTROS_DEFAULT, estados: [], tipos: [], gestion: gestionOk ? gestion : (decisiones.length ? 'todas' : ''), decisiones });
         setFiltrosOpen(true); // el panel abierto muestra qué filtros están puestos
       }
     } catch { /* URL sin parámetros válidos */ }
@@ -1076,7 +1081,7 @@ export default function RadarPage() {
       }
     } catch { /* sin persistencia */ }
 
-    try { if (sessionStorage.getItem('radar:tab') === 'observadas') setTab('observadas'); } catch { /* sin persistencia */ }
+    try { if (!/[?&](gestion|decision)=/.test(window.location.search) && sessionStorage.getItem('radar:tab') === 'observadas') setTab('observadas'); } catch { /* sin persistencia */ }
 
     setHidratado(true);
 
@@ -1105,8 +1110,8 @@ export default function RadarPage() {
   // Persistir filtros cada vez que cambian (después de hidratar, para no pisar lo guardado).
   useEffect(() => {
     if (!hidratado) return;
-    try { sessionStorage.setItem(SS_FILTROS, JSON.stringify(filtros)); } catch { /* cuota llena */ }
-  }, [filtros, hidratado]);
+    try { sessionStorage.setItem(SS_FILTROS, JSON.stringify(filtrosRadar)); } catch { /* cuota llena */ }
+  }, [filtrosRadar, hidratado]);
 
   // Persistir selección múltiple y modo de vista (mismo criterio que los filtros).
   useEffect(() => {
@@ -1277,19 +1282,22 @@ export default function RadarPage() {
   };
 
   const marcarTodasLeidas = async () => {
+    const ids = alertas.filter(a => !a.leida && !!a.organismo_observado === enObs).map(a => a.id);
+    if (ids.length === 0) return;
     try {
-      await fetch('/api/alertas', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ all: true }) });
-      setAlertas(prev => prev.map(a => ({ ...a, leida: true })));
-      setNoLeidas(0);
-      toast.success('Todas marcadas como leídas');
+      await fetch('/api/alertas', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+      const set = new Set(ids);
+      setAlertas(prev => prev.map(a => set.has(a.id) ? { ...a, leida: true } : a));
+      if (!enObs) setNoLeidas(0);
+      toast.success(`${ids.length} marcadas como leídas`);
     } catch { toast.error('Error'); }
   };
 
   // useCallback: estas dos bajan a cada tarjeta memoizada (React.memo) — si cambiaran
   // de identidad en cada render, la memoización no serviría de nada.
-  // Las solo-observadas no cuentan en la burbuja del título (tienen su propio contador).
+  // Las observadas no cuentan en la burbuja del título (tienen su propio contador).
   const soloObsRef = useRef(new Set<number>());
-  useEffect(() => { soloObsRef.current = new Set(alertas.filter(a => a.solo_observada).map(a => a.id)); }, [alertas]);
+  useEffect(() => { soloObsRef.current = new Set(alertas.filter(a => a.organismo_observado).map(a => a.id)); }, [alertas]);
 
   const marcarLeida = useCallback(async (id: number) => {
     try {
@@ -1402,7 +1410,7 @@ export default function RadarPage() {
       const codigosOk = new Set(objetivo.map(a => a.licitacion_codigo));
       // Asignar = revisar: el backend marca la alerta como leída para todos, así que aquí
       // reflejamos lo mismo al instante (tarjeta leída + contador de no leídas hacia abajo).
-      const reciénLeidas = objetivo.filter(a => !a.leida && !a.solo_observada).length;
+      const reciénLeidas = objetivo.filter(a => !a.leida && !a.organismo_observado).length;
       setAlertas(prev => prev.map(a => codigosOk.has(a.licitacion_codigo)
         ? { ...a, asignada: true, asignado_a: usuarioId, asignado_nombre: nombre, leida: true }
         : a));
@@ -1465,25 +1473,23 @@ export default function RadarPage() {
   // ── Derivados por alerta (UNA vez por carga, no por render/filtro) ────────────
   // tipo / estado efectivo / días al cierre se usaban en el filtro, los conteos y el
   // orden — recalculándose decenas de veces por alerta. Aquí quedan precalculados.
-  const alertasRadar = useMemo(() => alertas.filter(a => !a.solo_observada), [alertas]);
-  const alertasDeriv = useMemo(() => alertasRadar.map(a => ({
+  // Cada licitación vive en UNA sola pestaña: las de compradores observados, en «Observadas»; el resto, en «Licitaciones».
+  const observadas = useMemo(() => alertas.filter(a => a.organismo_observado), [alertas]);
+  const delRadar = useMemo(() => alertas.filter(a => !a.organismo_observado), [alertas]);
+  const alertasVista = useMemo(
+    () => !enObs ? delRadar : observadas.filter(a => !orgObservado || a.licitacion_organismo === orgObservado),
+    [enObs, delRadar, observadas, orgObservado],
+  );
+  const organismosVistos = useMemo(
+    () => [...new Set(observadas.map(a => a.licitacion_organismo).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')),
+    [observadas],
+  );
+  const alertasDeriv = useMemo(() => alertasVista.map(a => ({
     a,
     tipo: extractTipoFromCodigo(a.licitacion_codigo),
     estado: (estadoEfectivoNombre(a.licitacion_estado, a.licitacion_cierre) || '').trim(),
     dias: diasAlCierre(a.licitacion_cierre),
-  })), [alertasRadar]);
-
-  // «Observadas»: sin los filtros por defecto del radar (ni tipo, ni estado, ni prefiltro).
-  const observadas = useMemo(() => alertas.filter(a => a.organismo_observado), [alertas]);
-  const observadasVisibles = useMemo(() => {
-    const q = textoObservado.trim().toLowerCase();
-    return observadas
-      .filter(a => !!a.descartada === obsDescartadas
-        && (!orgObservado || a.organismo_observado === orgObservado)
-        && (!q || `${a.licitacion_nombre} ${a.licitacion_codigo}`.toLowerCase().includes(q)))
-      .sort((a, b) => new Date(b.licitacion_fecha_publicacion || b.created_at).getTime()
-        - new Date(a.licitacion_fecha_publicacion || a.created_at).getTime());
-  }, [observadas, textoObservado, orgObservado, obsDescartadas]);
+  })), [alertasVista]);
   const observadasSinLeer = observadas.filter(a => !a.leida && !a.descartada).length;
 
   // Conteos para el panel de filtros — UNA sola pasada del arreglo.
@@ -1617,8 +1623,8 @@ export default function RadarPage() {
     if (desglose.descartadas)   partes.push(`${desglose.descartadas.toLocaleString('es-CL')} descartadas del radar`);
     if (desglose.excluidasPref) partes.push(`${desglose.excluidasPref.toLocaleString('es-CL')} excluidas por el prefiltro`);
     if (desglose.otrosFiltros)  partes.push(`${desglose.otrosFiltros.toLocaleString('es-CL')} por los demás filtros activos`);
-    return `El radar tiene ${alertasRadar.length.toLocaleString('es-CL')} licitaciones detectadas por tus palabras clave, pero la vista base muestra solo lo trabajable hoy. Ocultas: ${partes.join(' · ')}. Cambia los filtros o los cortes de gestión para verlas.`;
-  }, [desglose, alertasRadar.length]);
+    return `El radar tiene ${alertasVista.length.toLocaleString('es-CL')} licitaciones ${enObs ? 'de compradores observados' : 'detectadas por tus palabras clave'}, pero la vista base muestra solo lo trabajable hoy. Ocultas: ${partes.join(' · ')}. Cambia los filtros o los cortes de gestión para verlas.`;
+  }, [desglose, alertasVista.length]);
 
   // Paginación de la visualización (sobre el resultado ya filtrado/ordenado).
   const totalPaginas = Math.max(1, Math.ceil(alertasFiltradas.length / POR_PAGINA));
@@ -1826,7 +1832,7 @@ export default function RadarPage() {
                   <>
                     <span className="text-xs font-semibold tabular-nums text-tinta-2 dark:text-slate-400"
                       title={`${noLeidas.toLocaleString('es-CL')} licitaciones sin revisar`}>{noLeidas}</span>
-                    <InfoHint texto={`Ojo: aquí hay DOS números distintos que cambian con cada actualización. El ${noLeidas.toLocaleString('es-CL')} de esta burbuja son las licitaciones VIGENTES que nadie ha revisado aún: baja al abrirlas, al asignarlas a un perfil o con "Marcar todas leídas", y las que vencen dejan de contar solas. El ${alertas.length.toLocaleString('es-CL')} de la pestaña "Licitaciones" es TODO lo detectado por tus palabras clave, incluidas cerradas, descartadas y excluidas; la lista de abajo muestra solo las trabajables hoy.`} />
+                    <InfoHint texto={`Ojo: aquí hay DOS números distintos que cambian con cada actualización. El ${noLeidas.toLocaleString('es-CL')} de esta burbuja son las licitaciones VIGENTES que nadie ha revisado aún: baja al abrirlas, al asignarlas a un perfil o con "Marcar todas leídas", y las que vencen dejan de contar solas. El ${delRadar.length.toLocaleString('es-CL')} de la pestaña "Licitaciones" es TODO lo detectado por tus palabras clave, incluidas cerradas, descartadas y excluidas; la lista de abajo muestra solo las trabajables hoy.`} />
                   </>
                 )}
               </div>
@@ -1919,8 +1925,8 @@ export default function RadarPage() {
         {/* ── Tabs ── */}
         <div className="flex gap-0 mb-0 border-b border-slate-200">
           {([
-            { key: 'radar',    label: 'Licitaciones', count: alertasRadar.length },
-            ...(observadas.length > 0 ? [{ key: 'observadas' as const, label: 'Observadas', count: observadas.filter(a => !a.descartada).length }] : []),
+            { key: 'radar',    label: 'Licitaciones', count: delRadar.length },
+            ...(observadas.length > 0 ? [{ key: 'observadas' as const, label: 'Observadas', count: observadas.length }] : []),
             { key: 'keywords', label: 'Palabras clave', count: keywords.length },
           ] as const).map(t => (
             <button key={t.key} onClick={() => {
@@ -1930,7 +1936,7 @@ export default function RadarPage() {
               title={t.key === 'observadas'
                 ? `Todo lo publicado por los organismos observados. ${observadasSinLeer} sin revisar.`
                 : t.key === 'radar'
-                ? `${alertas.length.toLocaleString('es-CL')} licitaciones detectadas en total por tus palabras clave (incluye cerradas, vencidas, descartadas y excluidas). La burbuja junto al título "Radar" es otro número: las nuevas sin revisar.`
+                ? `${delRadar.length.toLocaleString('es-CL')} licitaciones detectadas en total por tus palabras clave (incluye cerradas, vencidas, descartadas y excluidas). La burbuja junto al título "Radar" es otro número: las nuevas sin revisar.`
                 : `${keywords.length} palabras clave configuradas (positivas + de exclusión). Aquí se administran y se ve cuántas licitaciones encontró cada una.`}
               className={`relative flex items-center gap-2 px-4 py-2.5 text-[13px] font-medium transition-colors pb-[11px] ${
                 tab === t.key ? 'text-tinta dark:text-slate-50' : 'text-tinta-2 hover:text-tinta dark:text-slate-400'
@@ -1948,13 +1954,13 @@ export default function RadarPage() {
         </div>
 
         {/* ──────── TAB RADAR ──────── */}
-        {tab === 'radar' && (
+        {(tab === 'radar' || tab === 'observadas') && (
           <div className="pt-4 space-y-4">
             {loadingAlerts ? (
               <div className="space-y-3">
                 {[1,2,3,4].map(i => <CardSkeleton key={i} />)}
               </div>
-            ) : alertasRadar.length === 0 ? (
+            ) : alertasVista.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 text-center bg-white rounded-xl border border-slate-200">
                 <div className="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mb-4">
                   <BellOff size={26} className="text-slate-400" />
@@ -1975,8 +1981,18 @@ export default function RadarPage() {
               </div>
             ) : (
               <>
+                {enObs && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Select value={orgObservado} onChange={v => { setOrgObservado(v); limpiarSel(); }} icon={<Building2 size={13} />}
+                      options={[{ value: '', label: 'Todos los organismos' }, ...organismosVistos.map(o => ({ value: o, label: o }))]} minWidth={320} />
+                    <p className="text-xs text-tinta-2 dark:text-slate-400">
+                      Todo lo que publican los compradores que observas, sin palabras clave ni prefiltro. No se repite en «Licitaciones».
+                    </p>
+                  </div>
+                )}
+
                 {/* ── Explicador: qué hace cada pieza del radar (colapsable) ── */}
-                <div className="bg-white border border-slate-200 rounded-xl">
+                <div className={`bg-white border border-slate-200 rounded-xl ${enObs ? 'hidden' : ''}`}>
                   <button onClick={() => setAyudaOpen(o => !o)}
                     className="w-full flex items-center gap-2 px-4 py-2.5 text-left">
                     <Sparkles size={14} className="text-teal-500 flex-shrink-0" />
@@ -2007,10 +2023,10 @@ export default function RadarPage() {
                   <span>Mostrando</span>
                   <strong className="text-slate-800 text-[14px] tabular-nums">{alertasFiltradas.length.toLocaleString('es-CL')}</strong>
                   <span>licitación{alertasFiltradas.length !== 1 ? 'es' : ''}</span>
-                  {alertasFiltradas.length < alertasRadar.length && (
+                  {alertasFiltradas.length < alertasVista.length && (
                     <>
                       <span>de las</span>
-                      <strong className="text-slate-700 tabular-nums">{alertasRadar.length.toLocaleString('es-CL')}</strong>
+                      <strong className="text-slate-700 tabular-nums">{alertasVista.length.toLocaleString('es-CL')}</strong>
                       <span>detectadas en el radar</span>
                       <InfoHint texto={desgloseTexto} />
                       <span className="text-slate-400 text-xs">— pasa el mouse por el "?" para ver qué se oculta y por qué</span>
@@ -2019,12 +2035,12 @@ export default function RadarPage() {
                 </div>
 
                 {/* ── Embudo del radar: KPIs CLICABLES (aplican su filtro al tablero) ── */}
-                <div className={`grid grid-cols-2 sm:grid-cols-3 gap-3 ${conPrefiltroIA ? 'lg:grid-cols-5' : 'lg:grid-cols-3'}`}>
+                <div className={`grid grid-cols-2 sm:grid-cols-3 gap-3 ${conPref ? 'lg:grid-cols-5' : 'lg:grid-cols-3'}`}>
                   <KpiFiltro icon={<Eye size={20} />} label="No leídas" value={embudo.noLeidas} color="#0891b2"
                     sub="sin revisar aún" hint="Ver solo las licitaciones que nadie ha abierto"
                     activo={filtros.gestion === 'no_leidas'}
                     onClick={() => setFiltro('gestion', filtros.gestion === 'no_leidas' ? '' : 'no_leidas')} />
-                  {conPrefiltroIA && <>
+                  {conPref && <>
                   <KpiFiltro icon={<CheckCheck size={20} />} label="Pasan prefiltro" value={embudo.pasan} color="#10b981"
                     sub="calzan con el perfil" hint="Ver solo las que la Fase 0 marcó como PASA"
                     activo={filtros.decisiones.length === 1 && filtros.decisiones[0] === 'PASA'}
@@ -2096,7 +2112,7 @@ export default function RadarPage() {
                       { key: 'asignadas',      label: 'Asignadas',       color: 'emerald' },
                       { key: 'descartadas',    label: 'Descartadas',     color: 'slate'  },
                       { key: 'excluidas_pref', label: 'Excluidas (prefiltro)', color: 'amber'  },
-                    ] as const).filter(g => conPrefiltroIA || g.key !== 'excluidas_pref').map(g => {
+                    ] as const).filter(g => conPref || g.key !== 'excluidas_pref').map(g => {
                       const TITULOS_GESTION: Record<string, string> = {
                         no_leidas:      'Solo las que nadie ha abierto ni asignado todavía',
                         sin_asignar:    'Solo las que no están asignadas a ningún perfil del equipo',
@@ -2113,14 +2129,14 @@ export default function RadarPage() {
                         </button>
                       );
                     })}
-                    <InfoHint texto={`Cortes rápidos de gestión: 'Activas' es la vista base (todo lo no descartado). 'Descartadas' muestra lo que sacaste del radar${conPrefiltroIA ? " y 'Excluidas (prefiltro)' lo que la Fase 0 dejó fuera automáticamente" : ''}.`} />
+                    <InfoHint texto={`Cortes rápidos de gestión: 'Activas' es la vista base (todo lo no descartado). 'Descartadas' muestra lo que sacaste del radar${conPref ? " y 'Excluidas (prefiltro)' lo que la Fase 0 dejó fuera automáticamente" : ''}.`} />
 
                     <div className="ml-auto flex items-center gap-3 flex-wrap">
                       <p className="text-xs text-tinta-2 dark:text-slate-400">
                         <strong className="font-semibold text-tinta dark:text-slate-100 text-[13px] tabular-nums">{alertasFiltradas.length}</strong>
                         {' '}licitación{alertasFiltradas.length !== 1 ? 'es' : ''}
-                        {alertasFiltradas.length < alertasRadar.length && (
-                          <span className="text-tinta-2"> de {alertasRadar.length}</span>
+                        {alertasFiltradas.length < alertasVista.length && (
+                          <span className="text-tinta-2"> de {alertasVista.length}</span>
                         )}
                       </p>
                       <button onClick={() => setIncluirVencidas(v => !v)} disabled={loadingAlerts}
@@ -2128,7 +2144,7 @@ export default function RadarPage() {
                         className="flex items-center gap-1.5 text-[13px] text-tinta-2 hover:text-marca transition-colors disabled:opacity-50">
                         <History size={13} /> {incluirVencidas ? 'Solo activas' : 'Ver histórico'}
                       </button>
-                      {noLeidas > 0 && (
+                      {alertasVista.some(a => !a.leida) && (
                         <button onClick={marcarTodasLeidas}
                           title="Marca como revisadas TODAS las no leídas del radar (deja la burbuja del título en 0). No las descarta ni las asigna: solo apaga el aviso de 'nueva'."
                           className="flex items-center gap-1.5 text-[13px] text-tinta-2 hover:text-marca transition-colors">
@@ -2174,7 +2190,7 @@ export default function RadarPage() {
                         </button>
                       )}
                       {!tiposEsDefault && (
-                        <button onClick={() => setFiltro('tipos', FILTROS_DEFAULT.tipos)}
+                        <button onClick={() => setFiltro('tipos', filtrosBase.tipos)}
                           className={CHIP}>
                           Tipo: {filtros.tipos.length ? filtros.tipos.join(', ') : 'todos'} <X size={14} stroke={1.75} className="text-slate-400" />
                         </button>
@@ -2338,42 +2354,6 @@ export default function RadarPage() {
                   </>
                 )}
               </>
-            )}
-          </div>
-        )}
-
-        {/* ──────── TAB OBSERVADAS ──────── */}
-        {tab === 'observadas' && (
-          <div className="pt-4 space-y-3">
-            <p className="text-xs text-tinta-2 dark:text-slate-400">
-              Todo lo que publican estos organismos, sin palabras clave, prefiltro ni filtros de tipo.
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {['', ...[...new Set(observadas.map(a => a.organismo_observado!))].sort()].map(o => (
-                <button key={o} onClick={() => setOrgObservado(o)} aria-pressed={orgObservado === o}
-                  className={`${BTN_CORTE} ${orgObservado === o ? CORTE_ON : CORTE_OFF}`}>
-                  {o || 'Todos'}
-                </button>
-              ))}
-              <span className="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
-              <button onClick={() => { setObsDescartadas(v => !v); limpiarSel(); }} aria-pressed={obsDescartadas}
-                className={`${BTN_CORTE} ${obsDescartadas ? CORTE_ON : CORTE_OFF}`}>
-                Descartadas
-              </button>
-              <input type="search" value={textoObservado} onChange={e => setTextoObservado(e.target.value)}
-                placeholder="Buscar por título o código…" aria-label="Buscar en observadas"
-                className="h-9 flex-1 min-w-[220px] px-3 border border-linea rounded-lg text-[13px] text-tinta placeholder:text-tinta-3 outline-none focus-visible:ring-2 focus-visible:ring-marca/60 bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" />
-            </div>
-            {barraSeleccion}
-            {observadasVisibles.length === 0 ? (
-              <p className="text-[13px] text-tinta-2 text-center py-12 bg-white rounded-xl border border-linea dark:bg-slate-900 dark:border-slate-800">No hay licitaciones con este corte.</p>
-            ) : (
-              <div className="space-y-2">
-                {observadasVisibles.map(a => (
-                  <LicitacionListItem key={a.id} alerta={a} selected={sel.has(a.id)} onDelete={eliminarAlerta}
-                    onMarcarLeida={marcarLeida} onDescartar={onDescartarUna} onToggleSelect={toggleSel} onAsignar={abrirAsignarUna} />
-                ))}
-              </div>
             )}
           </div>
         )}
