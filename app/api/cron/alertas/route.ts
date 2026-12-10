@@ -25,6 +25,7 @@ import { registrarActividad } from '@/app/lib/actividad';
 import { indexarLicitacion, evaluarKeyword, normalizar, tokenizar, type LicitacionIndexada } from '@/app/lib/text-match';
 import { leerCache, planificarEnriquecimiento, enriquecerYCachear } from '@/app/lib/licitaciones-cache';
 import { matchearEInsertar } from '@/app/lib/radar-matching';
+import { capturarObservados } from '@/app/lib/radar-observados';
 import { enviarDigestRadar } from '@/app/lib/email';
 import { encolarAvisoWhatsapp } from '@/app/lib/whatsapp-avisos';
 import { avisarCierresProximos } from '@/app/lib/cierres-proximos';
@@ -174,6 +175,7 @@ async function batchInsertAlertas(
             licitacion_tipo, match_fuente, match_contexto, match_score)
          VALUES ${placeholders}
          ON DUPLICATE KEY UPDATE
+           keyword_texto              = COALESCE(keyword_texto, VALUES(keyword_texto)),
            licitacion_organismo       = IF(licitacion_organismo IS NULL OR licitacion_organismo = '', VALUES(licitacion_organismo), licitacion_organismo),
            licitacion_monto           = IF(licitacion_monto IS NULL, VALUES(licitacion_monto), licitacion_monto),
            licitacion_region          = IF(licitacion_region IS NULL OR licitacion_region = '', VALUES(licitacion_region), licitacion_region),
@@ -220,6 +222,7 @@ async function batchInsertAlertas(
               licitacion_tipo, match_fuente, match_contexto)
            VALUES ${placeholders}
            ON DUPLICATE KEY UPDATE
+             keyword_texto              = COALESCE(keyword_texto, VALUES(keyword_texto)),
              licitacion_organismo       = IF(licitacion_organismo IS NULL OR licitacion_organismo = '', VALUES(licitacion_organismo), licitacion_organismo),
              licitacion_monto           = IF(licitacion_monto IS NULL, VALUES(licitacion_monto), licitacion_monto),
              licitacion_region          = IF(licitacion_region IS NULL OR licitacion_region = '', VALUES(licitacion_region), licitacion_region),
@@ -304,6 +307,7 @@ export async function GET(request: NextRequest) {
     cerradasPorFecha:       0,   // filas marcadas Cerrada por fecha (barrido determinista, sin API)
     estadosRadar:           0,   // radar (no asignadas) refrescadas desde la API (rodante)
     errores:                0,
+    observadasNuevas:       0,   // de organismos observados (sin palabras clave)
     duracionMs:             0,
   };
 
@@ -312,6 +316,12 @@ export async function GET(request: NextRequest) {
 
   try {
     const client = getMercadoPublicoClient();
+
+    // Organismos observados: van primero para que siempre tengan presupuesto. Un fallo aquí no corta el intake.
+    try {
+      stats.observadasNuevas = (await capturarObservados({ maxMs: 18_000 })).nuevas;
+      stats.alertasNuevas += stats.observadasNuevas;
+    } catch (e) { console.error('[Cron] organismos observados:', String(e)); }
 
     // ── Paso 1: Descarga batch en paralelo ────────────────────────────────────
     console.log('[Cron] 🔍 Descargando licitaciones activas + últimos días (paralelo)...');
@@ -557,7 +567,7 @@ export async function GET(request: NextRequest) {
           if (g.items.length > 5) lista.push(`… y ${g.items.length - 5} más`);
           await encolarAvisoWhatsapp({
             tipo: 'radar', codigo: 'RADAR', nombre: null, asignadoId: uid, clienteId: g.clienteId, destinoIds: [uid],
-            detalle: `${g.items.length} licitación${g.items.length !== 1 ? 'es' : ''} nueva${g.items.length !== 1 ? 's' : ''} que calza${g.items.length !== 1 ? 'n' : ''} con tus palabras clave:\n${lista.join('\n')}`,
+            detalle: `${g.items.length} licitación${g.items.length !== 1 ? 'es' : ''} nueva${g.items.length !== 1 ? 's' : ''} en tu radar:\n${lista.join('\n')}`,
             claveExtra: `radar-${corrida}`,
           });
           if (!emailActivo || !g.email) continue;

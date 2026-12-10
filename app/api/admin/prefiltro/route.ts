@@ -13,6 +13,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
+import { sqlNoSoloObservada } from '@/app/lib/radar-observados';
 import { igualSecreto } from '@/app/lib/cron-secret';
 import { prefiltrarYGuardar } from '@/app/lib/prefiltro';
 import { getMercadoPublicoClient } from '@/app/lib/mercado-publico';
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
     const [rows] = await pool.query(
       `SELECT DISTINCT al.licitacion_codigo
        FROM alertas_licitaciones al
-       WHERE al.cliente_id = 1 AND NOT EXISTS (
+       WHERE al.cliente_id = 1 AND ${sqlNoSoloObservada('al')} AND NOT EXISTS (
          SELECT 1 FROM prefiltro_licitacion pf WHERE pf.licitacion_codigo = al.licitacion_codigo
        )
        ORDER BY COALESCE(al.licitacion_fecha_publicacion, al.licitacion_cierre, al.created_at) DESC

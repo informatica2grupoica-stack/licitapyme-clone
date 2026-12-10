@@ -164,6 +164,7 @@ export async function insertarAlertas(kw: KwRow, coincidencias: Coincidencia[]):
             licitacion_tipo, match_fuente, match_contexto, match_score)
          VALUES ${placeholders}
          ON DUPLICATE KEY UPDATE
+           keyword_texto              = COALESCE(keyword_texto, VALUES(keyword_texto)),
            licitacion_organismo       = IF(licitacion_organismo IS NULL OR licitacion_organismo = '', VALUES(licitacion_organismo), licitacion_organismo),
            licitacion_monto           = IF(licitacion_monto IS NULL, VALUES(licitacion_monto), licitacion_monto),
            licitacion_region          = IF(licitacion_region IS NULL OR licitacion_region = '', VALUES(licitacion_region), licitacion_region),
@@ -204,6 +205,7 @@ export async function insertarAlertas(kw: KwRow, coincidencias: Coincidencia[]):
               licitacion_tipo, match_fuente, match_contexto)
            VALUES ${placeholders}
            ON DUPLICATE KEY UPDATE
+             keyword_texto              = COALESCE(keyword_texto, VALUES(keyword_texto)),
              licitacion_organismo = IF(licitacion_organismo IS NULL OR licitacion_organismo = '', VALUES(licitacion_organismo), licitacion_organismo),
              licitacion_estado    = COALESCE(VALUES(licitacion_estado), licitacion_estado),
              match_contexto       = IF(match_contexto IS NULL, VALUES(match_contexto), match_contexto)`,

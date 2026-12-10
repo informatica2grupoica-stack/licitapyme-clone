@@ -226,9 +226,31 @@ export async function GET(request: NextRequest) {
       // viabilidad_informe recortado: mantiene el popover funcionando sin el JSON pesado.
       a.viabilidad_informe = mapResumen.get(a.licitacion_codigo) ?? null;
     }
+    // Organismos observados: etiqueta, y si la licitación está en el radar solo por eso (no calzó ninguna palabra clave).
+    let observadasSinLeer = 0;
+    try {
+      if (codigosLista.length) {
+        const [obs] = await pool.query(
+          `SELECT lo.licitacion_codigo AS codigo, o.nombre,
+                  EXISTS (SELECT 1 FROM alertas_licitaciones k WHERE k.cliente_id = lo.cliente_id
+                           AND k.licitacion_codigo = lo.licitacion_codigo AND k.keyword_texto IS NOT NULL) AS con_palabra
+             FROM licitaciones_observadas lo
+             JOIN organismos_observados o ON o.cliente_id = lo.cliente_id AND o.codigo_organismo = lo.codigo_organismo
+            WHERE lo.cliente_id = ? AND lo.licitacion_codigo IN (?)`, [clienteId, codigosLista]) as any[];
+        const mapObs = new Map((obs as any[]).map(r => [r.codigo, r]));
+        for (const a of lista) {
+          const o = mapObs.get(a.licitacion_codigo);
+          a.organismo_observado = o?.nombre ?? null;
+          a.solo_observada = !!o && !Number(o.con_palabra);
+          if (a.solo_observada && !a.leida) observadasSinLeer++;
+        }
+      }
+    } catch { /* migración 223 pendiente */ }
+
     const noLeidas = countRes.status === 'fulfilled' ? (((countRes.value as any)[0] as any[])[0]?.total || 0) : 0;
 
-    return NextResponse.json({ success: true, alertas: rows, noLeidas, total: (rows as any[]).length });
+    // Las solo-observadas tienen su propia pestaña y su propio contador.
+    return NextResponse.json({ success: true, alertas: rows, noLeidas: Math.max(0, noLeidas - observadasSinLeer), total: (rows as any[]).length });
   } catch (error) {
     console.error('[alertas:GET]', String(error));
     return NextResponse.json({ error: 'No se pudieron cargar las alertas.' }, { status: 500 });
@@ -309,6 +331,8 @@ export async function DELETE(request: NextRequest) {
       const codigo = (rs as any[])[0]?.licitacion_codigo;
       if (codigo) {
         await pool.query(`DELETE FROM alertas_licitaciones WHERE licitacion_codigo = ? AND cliente_id = ?`, [codigo, clienteId]);
+        await pool.query(`UPDATE licitaciones_observadas SET eliminada = 1 WHERE licitacion_codigo = ? AND cliente_id = ?`, [codigo, clienteId])
+          .catch(() => { /* migración 223 pendiente */ });
       }
     } else {
       await pool.query(

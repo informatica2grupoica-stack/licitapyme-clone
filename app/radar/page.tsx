@@ -62,6 +62,8 @@ interface Alerta {
     ventaja_competitiva?: string;
     riesgos?: string[];
   } | string | null;
+  organismo_observado?: string | null; // etiqueta del organismo observado
+  solo_observada?: boolean;            // no calzó ninguna palabra clave: solo va en «Observadas»
   prefiltro_decision?: string | null;
   prefiltro_categoria?: string | null;
   prefiltro_motivo?: string | null;
@@ -357,6 +359,15 @@ function claseSuperficie(selected: boolean, descartada: boolean) {
   return `${SUPERFICIE} ${selected ? 'border-marca ring-2 ring-marca/40' : 'border-linea dark:border-slate-800'} ${descartada ? 'opacity-70' : ''}`;
 }
 
+function EtiquetaObservado({ nombre }: { nombre: string }) {
+  return (
+    <span title="Todo lo que publica este organismo entra al radar, sin palabras clave ni prefiltro"
+      className="inline-flex items-center gap-1 rounded-md bg-marca-suave px-1.5 py-0.5 text-xs font-medium text-marca whitespace-nowrap">
+      <Eye size={12} strokeWidth={1.75} /> Observado · {nombre}
+    </span>
+  );
+}
+
 // ── Fila lista compacta ──────────────────────────────────────────────────────
 function LicitacionListItem({
   alerta, onDelete, onMarcarLeida, onDescartar, onToggleSelect, onAsignar, selected = false, keywords = [],
@@ -418,6 +429,7 @@ function LicitacionListItem({
 
         <div className="flex-shrink-0 w-[250px] flex flex-col items-start gap-1 min-w-0">
           <div className="flex items-center gap-3 min-h-[18px]">
+            {alerta.organismo_observado && <EtiquetaObservado nombre={alerta.organismo_observado} />}
             {alerta.viabilidad_semaforo && (
               <ViabilidadBadge semaforo={alerta.viabilidad_semaforo} score={alerta.viabilidad_score} />
             )}
@@ -519,6 +531,7 @@ function LicitacionCard({
             <TipoBadge codigo={alerta.licitacion_codigo} />
             <EstadoBadge estado={alerta.licitacion_estado} cierre={alerta.licitacion_cierre} />
             <span className="text-xs font-mono text-tinta-3">{alerta.licitacion_codigo}</span>
+            {alerta.organismo_observado && <EtiquetaObservado nombre={alerta.organismo_observado} />}
             {alerta.descartada && (
               <span className="inline-flex items-center gap-1 text-xs text-tinta-3"><EyeOff size={13} strokeWidth={1.75} /> Descartada</span>
             )}
@@ -906,7 +919,10 @@ export default function RadarPage() {
   // Texto de la fase en curso del botón "Actualizar" (intake → enriquecer → prefiltro).
   const [faseActual,    setFaseActual]     = useState<string | null>(null);
   const [ultimaAct,     setUltimaAct]     = useState<string | null>(null);
-  const [tab,           setTab]           = useState<'radar' | 'keywords'>('radar');
+  const [tab,           setTab]           = useState<'radar' | 'observadas' | 'keywords'>('radar');
+  const [orgObservado,  setOrgObservado]  = useState('');       // '' = todos
+  const [textoObservado, setTextoObservado] = useState('');
+  const [obsDescartadas, setObsDescartadas] = useState(false);
   // El panel arranca PLEGADO: la barra de mando + chips activos ya dicen qué está filtrando.
   const [filtrosOpen,   setFiltrosOpen]   = useState(false);
   const [exportando,    setExportando]    = useState(false);
@@ -1059,6 +1075,8 @@ export default function RadarPage() {
         if (Array.isArray(ids) && ids.length) setSel(new Set(ids.filter((n: unknown) => typeof n === 'number')));
       }
     } catch { /* sin persistencia */ }
+
+    try { if (sessionStorage.getItem('radar:tab') === 'observadas') setTab('observadas'); } catch { /* sin persistencia */ }
 
     setHidratado(true);
 
@@ -1269,11 +1287,15 @@ export default function RadarPage() {
 
   // useCallback: estas dos bajan a cada tarjeta memoizada (React.memo) — si cambiaran
   // de identidad en cada render, la memoización no serviría de nada.
+  // Las solo-observadas no cuentan en la burbuja del título (tienen su propio contador).
+  const soloObsRef = useRef(new Set<number>());
+  useEffect(() => { soloObsRef.current = new Set(alertas.filter(a => a.solo_observada).map(a => a.id)); }, [alertas]);
+
   const marcarLeida = useCallback(async (id: number) => {
     try {
       await fetch('/api/alertas', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [id] }) });
       setAlertas(prev => prev.map(a => a.id === id ? { ...a, leida: true } : a));
-      setNoLeidas(prev => Math.max(0, prev - 1));
+      if (!soloObsRef.current.has(id)) setNoLeidas(prev => Math.max(0, prev - 1));
     } catch { /* silencioso */ }
   }, []);
 
@@ -1380,7 +1402,7 @@ export default function RadarPage() {
       const codigosOk = new Set(objetivo.map(a => a.licitacion_codigo));
       // Asignar = revisar: el backend marca la alerta como leída para todos, así que aquí
       // reflejamos lo mismo al instante (tarjeta leída + contador de no leídas hacia abajo).
-      const reciénLeidas = objetivo.filter(a => !a.leida).length;
+      const reciénLeidas = objetivo.filter(a => !a.leida && !a.solo_observada).length;
       setAlertas(prev => prev.map(a => codigosOk.has(a.licitacion_codigo)
         ? { ...a, asignada: true, asignado_a: usuarioId, asignado_nombre: nombre, leida: true }
         : a));
@@ -1443,12 +1465,26 @@ export default function RadarPage() {
   // ── Derivados por alerta (UNA vez por carga, no por render/filtro) ────────────
   // tipo / estado efectivo / días al cierre se usaban en el filtro, los conteos y el
   // orden — recalculándose decenas de veces por alerta. Aquí quedan precalculados.
-  const alertasDeriv = useMemo(() => alertas.map(a => ({
+  const alertasRadar = useMemo(() => alertas.filter(a => !a.solo_observada), [alertas]);
+  const alertasDeriv = useMemo(() => alertasRadar.map(a => ({
     a,
     tipo: extractTipoFromCodigo(a.licitacion_codigo),
     estado: (estadoEfectivoNombre(a.licitacion_estado, a.licitacion_cierre) || '').trim(),
     dias: diasAlCierre(a.licitacion_cierre),
-  })), [alertas]);
+  })), [alertasRadar]);
+
+  // «Observadas»: sin los filtros por defecto del radar (ni tipo, ni estado, ni prefiltro).
+  const observadas = useMemo(() => alertas.filter(a => a.organismo_observado), [alertas]);
+  const observadasVisibles = useMemo(() => {
+    const q = textoObservado.trim().toLowerCase();
+    return observadas
+      .filter(a => !!a.descartada === obsDescartadas
+        && (!orgObservado || a.organismo_observado === orgObservado)
+        && (!q || `${a.licitacion_nombre} ${a.licitacion_codigo}`.toLowerCase().includes(q)))
+      .sort((a, b) => new Date(b.licitacion_fecha_publicacion || b.created_at).getTime()
+        - new Date(a.licitacion_fecha_publicacion || a.created_at).getTime());
+  }, [observadas, textoObservado, orgObservado, obsDescartadas]);
+  const observadasSinLeer = observadas.filter(a => !a.leida && !a.descartada).length;
 
   // Conteos para el panel de filtros — UNA sola pasada del arreglo.
   const conteos = useMemo<ConteosFiltros>(() => {
@@ -1581,8 +1617,8 @@ export default function RadarPage() {
     if (desglose.descartadas)   partes.push(`${desglose.descartadas.toLocaleString('es-CL')} descartadas del radar`);
     if (desglose.excluidasPref) partes.push(`${desglose.excluidasPref.toLocaleString('es-CL')} excluidas por el prefiltro`);
     if (desglose.otrosFiltros)  partes.push(`${desglose.otrosFiltros.toLocaleString('es-CL')} por los demás filtros activos`);
-    return `El radar tiene ${alertas.length.toLocaleString('es-CL')} licitaciones detectadas por tus palabras clave, pero la vista base muestra solo lo trabajable hoy. Ocultas: ${partes.join(' · ')}. Cambia los filtros o los cortes de gestión para verlas.`;
-  }, [desglose, alertas.length]);
+    return `El radar tiene ${alertasRadar.length.toLocaleString('es-CL')} licitaciones detectadas por tus palabras clave, pero la vista base muestra solo lo trabajable hoy. Ocultas: ${partes.join(' · ')}. Cambia los filtros o los cortes de gestión para verlas.`;
+  }, [desglose, alertasRadar.length]);
 
   // Paginación de la visualización (sobre el resultado ya filtrado/ordenado).
   const totalPaginas = Math.max(1, Math.ceil(alertasFiltradas.length / POR_PAGINA));
@@ -1729,6 +1765,36 @@ export default function RadarPage() {
     } finally { setExportando(false); }
   };
 
+  const barraSeleccion = sel.size > 0 && (
+                    <div className="flex items-center justify-between gap-3 flex-wrap bg-teal-600 text-white rounded-lg px-3.5 py-2">
+                      <span className="text-[13px] font-semibold">{sel.size} seleccionada{sel.size !== 1 ? 's' : ''}</span>
+                      <div className="flex items-center gap-2">
+                        <button onClick={abrirAsignar} disabled={accionMasiva}
+                          title="Asignar TODAS las seleccionadas a un mismo perfil del equipo (descarga docs + viabilidad IA + quedan como revisadas)"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-teal-700 text-[12px] font-semibold rounded-lg hover:bg-teal-50 disabled:opacity-60">
+                          <UserPlus size={13} /> Asignar
+                        </button>
+                        {puedeUsarPuente && (
+                          <button onClick={enviarAlPuente} disabled={accionMasiva}
+                            title="Mandarlas al puente para repartirlas entre VARIOS perfiles (equitativo, por carga, por categoría, por monto). No asigna nada todavía."
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-teal-700 text-[12px] font-semibold rounded-lg hover:bg-teal-50 disabled:opacity-60">
+                            <Shuffle size={13} /> Al puente
+                          </button>
+                        )}
+                        <button onClick={() => descartarCodigos(alertas.filter(a => sel.has(a.id)).map(a => a.licitacion_codigo), true)} disabled={accionMasiva}
+                          title="Descartar TODAS las seleccionadas del radar (reversible desde el corte 'Descartadas')"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-500 text-white text-[12px] font-semibold rounded-lg hover:bg-teal-400 disabled:opacity-60">
+                          <EyeOff size={13} /> Descartar
+                        </button>
+                        <button onClick={limpiarSel}
+                          title="Deseleccionar todo (no cambia nada en las licitaciones)"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-white/80 text-[12px] font-semibold rounded-lg hover:bg-white/10">
+                          <X size={13} /> Limpiar
+                        </button>
+                      </div>
+                    </div>
+  );
+
   // Acceso restringido: el Radar es para admin o usuarios con permiso acceso_radar.
   if (usuario && usuario.rol !== 'admin' && !usuario.permisos?.acceso_radar) {
     return (
@@ -1853,11 +1919,17 @@ export default function RadarPage() {
         {/* ── Tabs ── */}
         <div className="flex gap-0 mb-0 border-b border-slate-200">
           {([
-            { key: 'radar',    label: 'Licitaciones', count: alertas.length },
+            { key: 'radar',    label: 'Licitaciones', count: alertasRadar.length },
+            ...(observadas.length > 0 ? [{ key: 'observadas' as const, label: 'Observadas', count: observadas.filter(a => !a.descartada).length }] : []),
             { key: 'keywords', label: 'Palabras clave', count: keywords.length },
           ] as const).map(t => (
-            <button key={t.key} onClick={() => setTab(t.key)}
-              title={t.key === 'radar'
+            <button key={t.key} onClick={() => {
+              setTab(t.key); limpiarSel(); // que no quede selección oculta de la otra pestaña
+              try { sessionStorage.setItem('radar:tab', t.key); } catch { /* sin persistencia */ }
+            }}
+              title={t.key === 'observadas'
+                ? `Todo lo publicado por los organismos observados. ${observadasSinLeer} sin revisar.`
+                : t.key === 'radar'
                 ? `${alertas.length.toLocaleString('es-CL')} licitaciones detectadas en total por tus palabras clave (incluye cerradas, vencidas, descartadas y excluidas). La burbuja junto al título "Radar" es otro número: las nuevas sin revisar.`
                 : `${keywords.length} palabras clave configuradas (positivas + de exclusión). Aquí se administran y se ve cuántas licitaciones encontró cada una.`}
               className={`relative flex items-center gap-2 px-4 py-2.5 text-[13px] font-medium transition-colors pb-[11px] ${
@@ -1867,7 +1939,7 @@ export default function RadarPage() {
               {t.label}
               {t.count > 0 && (
                 <span className={`text-xs px-1.5 py-px rounded-full font-semibold tabular-nums ${
-                  t.key === 'radar' && noLeidas > 0 ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-500'
+                  (t.key === 'radar' && noLeidas > 0) || (t.key === 'observadas' && observadasSinLeer > 0) ? 'bg-teal-600 text-white' : 'bg-slate-100 text-slate-500'
                 }`}>{t.count}</span>
               )}
               {tab === t.key && <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-teal-600 rounded-full" />}
@@ -1882,7 +1954,7 @@ export default function RadarPage() {
               <div className="space-y-3">
                 {[1,2,3,4].map(i => <CardSkeleton key={i} />)}
               </div>
-            ) : alertas.length === 0 ? (
+            ) : alertasRadar.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 text-center bg-white rounded-xl border border-slate-200">
                 <div className="w-16 h-16 bg-slate-100 rounded-2xl flex items-center justify-center mb-4">
                   <BellOff size={26} className="text-slate-400" />
@@ -1935,10 +2007,10 @@ export default function RadarPage() {
                   <span>Mostrando</span>
                   <strong className="text-slate-800 text-[14px] tabular-nums">{alertasFiltradas.length.toLocaleString('es-CL')}</strong>
                   <span>licitación{alertasFiltradas.length !== 1 ? 'es' : ''}</span>
-                  {alertasFiltradas.length < alertas.length && (
+                  {alertasFiltradas.length < alertasRadar.length && (
                     <>
                       <span>de las</span>
-                      <strong className="text-slate-700 tabular-nums">{alertas.length.toLocaleString('es-CL')}</strong>
+                      <strong className="text-slate-700 tabular-nums">{alertasRadar.length.toLocaleString('es-CL')}</strong>
                       <span>detectadas en el radar</span>
                       <InfoHint texto={desgloseTexto} />
                       <span className="text-slate-400 text-xs">— pasa el mouse por el "?" para ver qué se oculta y por qué</span>
@@ -2047,8 +2119,8 @@ export default function RadarPage() {
                       <p className="text-xs text-tinta-2 dark:text-slate-400">
                         <strong className="font-semibold text-tinta dark:text-slate-100 text-[13px] tabular-nums">{alertasFiltradas.length}</strong>
                         {' '}licitación{alertasFiltradas.length !== 1 ? 'es' : ''}
-                        {alertasFiltradas.length < alertas.length && (
-                          <span className="text-tinta-2"> de {alertas.length}</span>
+                        {alertasFiltradas.length < alertasRadar.length && (
+                          <span className="text-tinta-2"> de {alertasRadar.length}</span>
                         )}
                       </p>
                       <button onClick={() => setIncluirVencidas(v => !v)} disabled={loadingAlerts}
@@ -2174,36 +2246,7 @@ export default function RadarPage() {
                     </div>
                   )}
 
-                  {/* Fila selección múltiple (acciones en lote) */}
-                  {sel.size > 0 && (
-                    <div className="flex items-center justify-between gap-3 flex-wrap bg-teal-600 text-white rounded-lg px-3.5 py-2">
-                      <span className="text-[13px] font-semibold">{sel.size} seleccionada{sel.size !== 1 ? 's' : ''}</span>
-                      <div className="flex items-center gap-2">
-                        <button onClick={abrirAsignar} disabled={accionMasiva}
-                          title="Asignar TODAS las seleccionadas a un mismo perfil del equipo (descarga docs + viabilidad IA + quedan como revisadas)"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-teal-700 text-[12px] font-semibold rounded-lg hover:bg-teal-50 disabled:opacity-60">
-                          <UserPlus size={13} /> Asignar
-                        </button>
-                        {puedeUsarPuente && (
-                          <button onClick={enviarAlPuente} disabled={accionMasiva}
-                            title="Mandarlas al puente para repartirlas entre VARIOS perfiles (equitativo, por carga, por categoría, por monto). No asigna nada todavía."
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white text-teal-700 text-[12px] font-semibold rounded-lg hover:bg-teal-50 disabled:opacity-60">
-                            <Shuffle size={13} /> Al puente
-                          </button>
-                        )}
-                        <button onClick={() => descartarCodigos(alertas.filter(a => sel.has(a.id)).map(a => a.licitacion_codigo), true)} disabled={accionMasiva}
-                          title="Descartar TODAS las seleccionadas del radar (reversible desde el corte 'Descartadas')"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-teal-500 text-white text-[12px] font-semibold rounded-lg hover:bg-teal-400 disabled:opacity-60">
-                          <EyeOff size={13} /> Descartar
-                        </button>
-                        <button onClick={limpiarSel}
-                          title="Deseleccionar todo (no cambia nada en las licitaciones)"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-white/80 text-[12px] font-semibold rounded-lg hover:bg-white/10">
-                          <X size={13} /> Limpiar
-                        </button>
-                      </div>
-                    </div>
-                  )}
+                  {barraSeleccion}
                 </div>
 
                 {/* Panel de filtros completo (mismos filtros de siempre, compactos) */}
@@ -2295,6 +2338,42 @@ export default function RadarPage() {
                   </>
                 )}
               </>
+            )}
+          </div>
+        )}
+
+        {/* ──────── TAB OBSERVADAS ──────── */}
+        {tab === 'observadas' && (
+          <div className="pt-4 space-y-3">
+            <p className="text-xs text-tinta-2 dark:text-slate-400">
+              Todo lo que publican estos organismos, sin palabras clave, prefiltro ni filtros de tipo.
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {['', ...[...new Set(observadas.map(a => a.organismo_observado!))].sort()].map(o => (
+                <button key={o} onClick={() => setOrgObservado(o)} aria-pressed={orgObservado === o}
+                  className={`${BTN_CORTE} ${orgObservado === o ? CORTE_ON : CORTE_OFF}`}>
+                  {o || 'Todos'}
+                </button>
+              ))}
+              <span className="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+              <button onClick={() => { setObsDescartadas(v => !v); limpiarSel(); }} aria-pressed={obsDescartadas}
+                className={`${BTN_CORTE} ${obsDescartadas ? CORTE_ON : CORTE_OFF}`}>
+                Descartadas
+              </button>
+              <input type="search" value={textoObservado} onChange={e => setTextoObservado(e.target.value)}
+                placeholder="Buscar por título o código…" aria-label="Buscar en observadas"
+                className="h-9 flex-1 min-w-[220px] px-3 border border-linea rounded-lg text-[13px] text-tinta placeholder:text-tinta-3 outline-none focus-visible:ring-2 focus-visible:ring-marca/60 bg-white dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" />
+            </div>
+            {barraSeleccion}
+            {observadasVisibles.length === 0 ? (
+              <p className="text-[13px] text-tinta-2 text-center py-12 bg-white rounded-xl border border-linea dark:bg-slate-900 dark:border-slate-800">No hay licitaciones con este corte.</p>
+            ) : (
+              <div className="space-y-2">
+                {observadasVisibles.map(a => (
+                  <LicitacionListItem key={a.id} alerta={a} selected={sel.has(a.id)} onDelete={eliminarAlerta}
+                    onMarcarLeida={marcarLeida} onDescartar={onDescartarUna} onToggleSelect={toggleSel} onAsignar={abrirAsignarUna} />
+                ))}
+              </div>
             )}
           </div>
         )}

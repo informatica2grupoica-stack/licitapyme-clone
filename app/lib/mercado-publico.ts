@@ -313,6 +313,14 @@ export class MercadoPublicoClient {
     }
   }
 
+  // Como obtenerPorOrganismo, pero el error sube: la captura de organismos observados debe distinguir «no publicó» de «falló».
+  async listarPorOrganismo(codigoOrganismo: string, fecha: string): Promise<Licitacion[]> {
+    const url = `${API_BASE}/licitaciones.json?CodigoOrganismo=${codigoOrganismo}&fecha=${fecha}&ticket=${this.ticket}`;
+    const data: LicitacionAPIResponse = await this.fetch(url);
+    const publicada = `${fecha.slice(4, 8)}-${fecha.slice(2, 4)}-${fecha.slice(0, 2)}T00:00:00`;
+    return (data.Listado || []).map(i => this.normalizar(i, publicada));
+  }
+
   async obtenerPorProveedor(codigoProveedor: string, fecha?: string): Promise<Licitacion[]> {
     try {
       const fechaParam = fecha ? `&fecha=${fecha}` : '';
