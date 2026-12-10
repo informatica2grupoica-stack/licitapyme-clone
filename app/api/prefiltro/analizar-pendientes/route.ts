@@ -5,7 +5,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { sqlNoSoloObservada } from '@/app/lib/radar-observados';
 import { prefiltrarYGuardar } from '@/app/lib/prefiltro';
 import { getAuthedUser } from '@/app/lib/api-auth';
 
@@ -33,7 +32,6 @@ async function pendientesQuery(where: string, scopeParams: number[], limit?: num
     `SELECT DISTINCT al.licitacion_codigo
      FROM alertas_licitaciones al
      WHERE ${where}
-       AND ${sqlNoSoloObservada('al')}
        AND NOT EXISTS (SELECT 1 FROM prefiltro_licitacion pf WHERE pf.licitacion_codigo = al.licitacion_codigo)
      ORDER BY COALESCE(al.licitacion_fecha_publicacion, al.licitacion_cierre, al.created_at) DESC`
     + (limit ? ` LIMIT ?` : '');

@@ -14,6 +14,7 @@ import { normalizarTextosInforme } from '@/app/lib/cv/v4/textos';
 import { validarInformeViabilidad, validarNivelV27 } from '@/app/lib/cv/validador-viabilidad';
 import { estadoCupo, enSeriePorEmpresa } from '@/app/lib/cliente-viabilidad';
 import { conTurno } from '@/app/lib/viabilidad-turnos';
+import { iniciarAvance, leerAvance, terminarAvance } from '@/app/lib/viabilidad-avance';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -65,7 +66,7 @@ export async function GET(req: NextRequest, { params }: Params) {
   return NextResponse.json({
     success: true, informeIA: conValidadorFresco(await leerInforme(u.clienteId, codigo)),
     enProceso: job?.estado === 'procesando', error: job?.estado === 'error' ? job.error : null, errorPuedeSerTemporal: false,
-    fase: job?.estado === 'procesando' ? job.fase : null, elapsedMs: job ? Number(job.elapsed_seg) * 1000 : null, timeoutMs: TOPE_MS,
+    fase: job?.estado === 'procesando' ? job.fase : null, avance: job?.estado === 'procesando' ? leerAvance(u.clienteId, codigo) : null, elapsedMs: job ? Number(job.elapsed_seg) * 1000 : null, timeoutMs: TOPE_MS,
     puedeReanalizar: u.rol === 'admin' || cupo.usados < cupo.cupo, motivoNoPuedeReanalizar: null, cupo,
   });
 }
@@ -113,6 +114,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     void pool.query(`UPDATE cliente_viabilidad_jobs SET actualizado_at = UTC_TIMESTAMP() WHERE cliente_id = ? AND licitacion_codigo = ? AND run_id = ? AND estado = 'procesando'`, [cid, codigo, runId]).catch(() => {});
   }, LATIDO_MS);
   let settled = false;
+  iniciarAvance(cid, codigo);
   const deadline = () => new Promise<never>((_, rej) => setTimeout(() => { settled = true; rej(new Error('TOPE_DURO')); }, TOPE_MS));
 
   conTurno(codigo, cid, () => Promise.race([
@@ -132,7 +134,7 @@ export async function POST(req: NextRequest, { params }: Params) {
       console.error('[cv-viabilidad]', codigo, msg.slice(0, 300));
       await marcarError(cid, codigo, runId, msg.startsWith('TOPE_DURO') ? 'El análisis superó el tiempo máximo. Vuelve a intentarlo.' : `No se pudo completar el análisis. Reintenta en unos minutos. (${msg.slice(0, 300)})`).catch(() => {});
     })
-    .finally(() => { clearInterval(latido); void liberarLock(lockKey); });
+    .finally(() => { clearInterval(latido); terminarAvance(cid, codigo); void liberarLock(lockKey); });
 
   return NextResponse.json({ success: true, status: 'procesando' }, { status: 202 });
 }

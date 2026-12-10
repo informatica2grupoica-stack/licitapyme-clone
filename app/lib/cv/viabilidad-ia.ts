@@ -18,6 +18,7 @@
 // añade el veredicto IA encima (decisión del usuario: "IA manda, score como control").
 
 import { createHash } from 'crypto';
+import { avanceDocumentos, avanceDocumento, avanceParte } from '../viabilidad-avance';
 import { mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, unlinkSync } from 'fs';
 import { tmpdir } from 'os';
 import { join, dirname } from 'path';
@@ -292,10 +293,12 @@ async function cargarDocumentos(codigo: string): Promise<DocLeido[]> {
   // a la consola, indistinguible de un proceso colgado. Estas dos líneas (inicio/fin de CADA
   // documento) no dependen de ninguna env var — son el rastro mínimo para saber, mirando el log en
   // vivo, en qué documento puntual está el análisis y si avanza.
+  avanceDocumentos(ctxCv.getStore()?.clienteId ?? 1, codigo, docs.map(d => d.documento_nombre));
   for (let i = 0; i < docs.length; i += 2) {
     const batch = docs.slice(i, i + 2);
     const res = await Promise.all(batch.map(async (d, j) => {
       const pos = i + j + 1;
+      avanceDocumento(ctxCv.getStore()?.clienteId ?? 1, codigo, d.documento_nombre, 'en_curso');
       const cacheTxt = (d.texto_extraido || '').trim();
       // CACHÉ: si ya leímos este documento antes, reusamos el texto (no re-OCR) → rápido.
       // EXCEPCIÓN (auto-sanación): si el OCR cacheado quedó INCOMPLETO (marca de hueco) o
@@ -308,6 +311,7 @@ async function cargarDocumentos(codigo: string): Promise<DocLeido[]> {
         || (d.metodo_extraccion !== 'pdf-glm-ocr' && numeracionTablaIncompleta(cacheTxt)));
       if (largoTextoReal(cacheTxt) >= 50 && !ocrTieneHuecos(cacheTxt) && !esTextoBasuraOCR(cacheTxt) && !sospechoso) {
         console.log(`[viabilidad-ia] ${codigo}: [${pos}/${docs.length}] "${d.documento_nombre}" — ya está en caché (${cacheTxt.length} chars), no se vuelve a leer.`);
+        avanceDocumento(ctxCv.getStore()?.clienteId ?? 1, codigo, d.documento_nombre, 'listo');
         return { nombre: d.documento_nombre, categoria: d.categoria, texto: cacheTxt, metodo: d.metodo_extraccion || 'cache', ok: true } as DocLeido;
       }
       const omiteOCR = noRequiereOCR(d.documento_nombre);
@@ -320,11 +324,13 @@ async function cargarDocumentos(codigo: string): Promise<DocLeido[]> {
       // Re-lectura por "sospechoso" que falló: no se pierde el texto que ya había.
       if (sospechoso && largoTextoReal(texto) < 50 && largoTextoReal(cacheTxt) >= 50) {
         console.warn(`[viabilidad-ia] ${codigo}: [${pos}/${docs.length}] "${d.documento_nombre}" — la re-lectura falló, se conserva el texto en caché.`);
+        avanceDocumento(ctxCv.getStore()?.clienteId ?? 1, codigo, d.documento_nombre, 'listo');
         return { nombre: d.documento_nombre, categoria: d.categoria, texto: cacheTxt, metodo: d.metodo_extraccion || 'cache', ok: true } as DocLeido;
       }
       console.log(largoTextoReal(texto) >= 50
         ? `[viabilidad-ia] ${codigo}: [${pos}/${docs.length}] "${d.documento_nombre}" leído en ${segs}s → ${texto.length} chars (método=${metodo}).`
         : `[viabilidad-ia] ${codigo}: [${pos}/${docs.length}] "${d.documento_nombre}" NO se pudo leer (${segs}s, método=${metodo}) — queda sin texto.`);
+      avanceDocumento(ctxCv.getStore()?.clienteId ?? 1, codigo, d.documento_nombre, largoTextoReal(texto) >= 50 ? 'listo' : 'error');
       // Persistir SIEMPRE el resultado de la lectura — el éxito con su texto, y el FALLO con su
       // método. (26-ago-2026.) Antes esto solo se guardaba cuando había ≥50 chars: un documento
       // que no se pudo leer quedaba con metodo_extraccion=NULL, indistinguible de uno que nunca
@@ -365,9 +371,11 @@ async function cargarDocumentos(codigo: string): Promise<DocLeido[]> {
       const url = porNombre.get(doc.nombre);
       if (!url) continue;
       const t0 = Date.now();
+      avanceDocumento(ctxCv.getStore()?.clienteId ?? 1, codigo, doc.nombre, 'en_curso');
       const r = await descargarYExtraerTexto(url, doc.nombre, {}).catch(() => null);
       const texto = (r?.texto || '').replace(/\s+\n/g, '\n').trim();
       const segs = ((Date.now() - t0) / 1000).toFixed(1);
+      avanceDocumento(ctxCv.getStore()?.clienteId ?? 1, codigo, doc.nombre, largoTextoReal(texto) >= 50 ? 'listo' : 'error');
       if (largoTextoReal(texto) >= 50) {
         doc.texto = texto; doc.metodo = r?.metodo || 'reintento'; doc.ok = true;
         console.log(`[viabilidad-ia] ${codigo}: ✔ recuperado en 2ª pasada "${doc.nombre}" → ${texto.length} chars (${doc.metodo}, ${segs}s).`);
@@ -552,19 +560,21 @@ function escribirCheckpoint(ruta: string, dato: { valor: any; modelo?: string; r
   } catch { /* el checkpoint es una optimización: si no se puede escribir, se sigue sin él */ }
 }
 
-async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, traza?: TrazaLlamada, opts: OpcionesAnalisis = {}): Promise<any> {
+async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, traza?: TrazaLlamada, opts: OpcionesAnalisis = {}, codigo = ''): Promise<any> {
   const modelos = new Set<string>();
   let reparado = false;
   const fallidos: string[] = [];
   let sinSaldo = false;
   const resultados = await Promise.all(GRUPOS_ANALISIS.map(async g => {
     let ultimo = '';
+    avanceParte(ctxCv.getStore()?.clienteId ?? 1, codigo, g.nombre, 'en_curso');
     const ruta = rutaCheckpoint(systemPrompt, userPrompt, g.claves);
     const previo = opts.fresco ? null : leerCheckpoint(ruta);
     if (previo?.valor && g.claves.some(k => previo.valor[k] !== undefined && previo.valor[k] !== null)) {
       console.log(`[viabilidad-ia] grupo "${g.nombre}" reutilizado de un intento anterior (checkpoint, sin gastar IA).`);
       if (previo.modelo) modelos.add(previo.modelo);
       if (previo.reparado) reparado = true;
+      avanceParte(ctxCv.getStore()?.clienteId ?? 1, codigo, g.nombre, 'listo');
       return { claves: g.claves, valor: previo.valor };
     }
     const MAX_INTENTOS_GRUPO = g.critico ? 3 : 2; // un grupo crítico que falla tumba todo el análisis: un intento más antes de rendirse
@@ -603,6 +613,7 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
           if (repar) reparado = true;
           console.log(`[viabilidad-ia] grupo "${g.nombre}" listo en ${((Date.now() - t0) / 1000).toFixed(0)}s (${modelo || '?'}${repar ? ', reparado' : ''}).`);
           escribirCheckpoint(ruta, { valor, modelo, reparado: repar });
+          avanceParte(ctxCv.getStore()?.clienteId ?? 1, codigo, g.nombre, 'listo');
           return { claves: g.claves, valor };
         }
         ultimo = 'respuesta sin ninguna de sus claves';
@@ -610,6 +621,7 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
       console.warn(`[viabilidad-ia] grupo "${g.nombre}" falló (intento ${intento + 1}/${MAX_INTENTOS_GRUPO}): ${ultimo}`);
     }
     fallidos.push(g.nombre);
+    avanceParte(ctxCv.getStore()?.clienteId ?? 1, codigo, g.nombre, 'error');
     return { claves: g.claves, valor: null, critico: g.critico };
   }));
   const criticoFallo = resultados.some((r: any) => r.valor === null && r.critico);
@@ -1500,7 +1512,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   const traza: TrazaLlamada = {};
   // Solo ESTA llamada (el informe completo) se divide; las auxiliares (verificadores, extracciones) son chicas.
   const parsed = (IA_TEXT_PROVIDER !== 'gemini' && process.env.VIABILIDAD_DIVIDIR !== '0')
-    ? await llamarAnalisisDividido(systemPrompt, userPrompt, traza, opts)
+    ? await llamarAnalisisDividido(systemPrompt, userPrompt, traza, opts, codigo)
     : await llamarGeminiJSON(systemPrompt, userPrompt, traza);
   console.log(`[viabilidad-ia] ${codigo}: modelo ${traza.modelo || '?'} respondió en ${((Date.now() - tIA0) / 1000).toFixed(1)}s${parsed ? '' : ' — SIN respuesta utilizable'}${traza.reparado ? ' — JSON REPARADO' : ''}.`);
   if (!parsed || typeof parsed !== 'object') return null;

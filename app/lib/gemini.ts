@@ -188,6 +188,8 @@ const PROVEEDORES_TEXTO: Record<string, ProveedorTexto> = {
   kimi_rapido: { baseURL: 'https://api.moonshot.ai/v1', keyEnv: 'KIMI_API_KEY', model: process.env.KIMI_MODELO_RAPIDO || 'kimi-k2.6', sinThinking: true, kimi: true },
   // Respaldo fijo de las fichas y cotizaciones cuando Kimi falla (ver KIMI_CON_RESPALDO_GLM).
   zai_glm52:   { baseURL: 'https://api.z.ai/api/paas/v4', keyEnv: 'ZAI_API_KEY', model: 'glm-5.2', sinThinking: true },
+  // Último GLM de la cadena de la viabilidad (ver cfgViabilidadRespaldos).
+  zai_glm5:    { baseURL: 'https://api.z.ai/api/paas/v4', keyEnv: 'ZAI_API_KEY', model: 'glm-5', sinThinking: true },
 };
 export const IA_TEXT_PROVIDER = (process.env.IA_TEXT_PROVIDER ?? 'zai').toLowerCase();
 
@@ -571,16 +573,21 @@ export const KIMI_CON_RESPALDO_GLM = { proveedorPreferido: 'kimi', respaldoUnico
 
 // CADENA DE LA VIABILIDAD (25-nov-2026, pedido del dueño): todos los GLM de la más barata a la más cara SIN glm-5.2,
 // después Kimi y al final Gemini. DeepSeek NO entra. Se activa con opts.cadenaViabilidad. `add` descarta el activo y repetidos.
-// Orden por precio (entrada/salida por 1M): flashx 0,07/0,40 → air 0,20/1,10 → glm-4.7 0,60/2,20.
-function cfgViabilidadRespaldos(activo: ProveedorTexto): ProveedorTexto[] {
+// Orden por precio (entrada/salida por 1M): flashx 0,07/0,40 → air 0,20/1,10 → glm-4.7 0,60/2,20 → glm-5 1,40/4,40.
+// 10-dic-2026 (pedido del dueño): glm-5 queda como último GLM, fijo (no depende de las variables de entorno).
+// glm-4.5-air no admite bases grandes (400 código 1261 «Prompt exceeds max length», medido el 10-dic-2026 con ~106k tokens
+// de entrada y 32k de salida): con prompts así se salta. El corte va en caracteres, ~3,7 por token.
+const MAX_CHARS_GLM_AIR = 320_000;
+export function cfgViabilidadRespaldos(activo: ProveedorTexto, chars = 0): ProveedorTexto[] {
   const chain: ProveedorTexto[] = [];
   const add = (cfg?: ProveedorTexto) => {
     if (!cfg || !process.env[cfg.keyEnv]) return;
+    if (cfg.model === 'glm-4.5-air' && chars > MAX_CHARS_GLM_AIR) return;
     if (cfg.keyEnv === activo.keyEnv && cfg.model === activo.model) return;
     if (chain.some((c) => c.keyEnv === cfg.keyEnv && c.model === cfg.model)) return;
     chain.push(cfg);
   };
-  add(PROVEEDORES_TEXTO.zai); add(PROVEEDORES_TEXTO.zai_alt2); add(PROVEEDORES_TEXTO.zai_alt);
+  add(PROVEEDORES_TEXTO.zai); add(PROVEEDORES_TEXTO.zai_alt2); add(PROVEEDORES_TEXTO.zai_alt); add(PROVEEDORES_TEXTO.zai_glm5);
   add(PROVEEDORES_TEXTO.kimi);
   if (geminiTextoHabilitado()) add(PROVEEDORES_TEXTO.gemini);
   return chain;
@@ -629,7 +636,7 @@ export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeo
     if (opts.geminiUltimoRecurso && geminiTextoHabilitado()) respaldos = [...respaldos, PROVEEDORES_TEXTO.gemini];
   }
 
-  if (opts.cadenaViabilidad && !(opts.sinRespaldo || sinRespaldoGlobal)) respaldos = cfgViabilidadRespaldos(activo);
+  if (opts.cadenaViabilidad && !(opts.sinRespaldo || sinRespaldoGlobal)) respaldos = cfgViabilidadRespaldos(activo, JSON.stringify(params?.messages ?? '').length);
 
   // opts.respaldoUnico: la cadena queda en ese solo proveedor de PROVEEDORES_TEXTO (sin DeepSeek/Gemini automáticos).
   if (opts.respaldoUnico && !(opts.sinRespaldo || sinRespaldoGlobal)) {

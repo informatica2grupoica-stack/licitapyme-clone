@@ -16,7 +16,6 @@
 import { igualSecreto } from '@/app/lib/cron-secret';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { sqlNoSoloObservada } from '@/app/lib/radar-observados';
 import { prefiltrarYGuardar } from '@/app/lib/prefiltro';
 
 export const runtime = 'nodejs';
@@ -40,7 +39,6 @@ async function pendientes(limit?: number): Promise<string[]> {
     `SELECT DISTINCT al.licitacion_codigo
      FROM alertas_licitaciones al
      WHERE al.cliente_id = 1  -- multi-cliente: el prefiltro de IA es del criterio de Grupo ICA; las alertas de una empresa-cliente no gastan su IA
-       AND ${sqlNoSoloObservada('al')}
        AND NOT EXISTS (SELECT 1 FROM prefiltro_licitacion pf WHERE pf.licitacion_codigo = al.licitacion_codigo)
      ORDER BY COALESCE(al.licitacion_fecha_publicacion, al.licitacion_cierre, al.created_at) DESC`
     + (limit ? ` LIMIT ${Math.max(1, Math.min(limit, 90))}` : '');

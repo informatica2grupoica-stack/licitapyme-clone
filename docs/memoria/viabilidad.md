@@ -2,6 +2,35 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 — Pantalla de análisis: avance real, sin tiempo estimado (sin commit ni desplegar)
+**Regla del dueño:** no mostrar tiempo estimado ni tope («1 a 3 minutos», «/ 20:00»): siempre tarda más. Mostrar con animación
+lo que de verdad está haciendo. Hecho: `app/lib/viabilidad-avance.ts` (en memoria, por empresa + código; documento que se lee y
+parte de las bases que se analiza), lo entregan las dos rutas en `avance` y lo pinta `components/ui/AvanceViabilidadIA.tsx`
+en los paneles ICA y clientes, con «Lleva m:ss». El tope duro del servidor no cambió.
+**Verificado:** tsc y el componente en navegador con datos de ejemplo (claro, 800 px). **Sin ver** con un análisis real.
+
+## 2026-12-10 (tarde, 2) — Regla del dueño: la viabilidad siempre se completa, sin errores y sin inventar
+Con su OK: VPS `VIABILIDAD_STREAM_IDLE_MS=90000` (antes 45 s), copia `~/env-licitapyme.bak-20261210-1620`. Air confirmado:
+400 código 1261 «Prompt exceeds max length» con ~106k tokens; ahora se salta con prompts > 320.000 caracteres
+(`cfgViabilidadRespaldos`, prueba `cadena-viabilidad.test.mts`; **sin commit ni desplegar**). Desde la recarga del 30-11
+no hay análisis guardados en error; los 4 últimos (29 y 30-11) fueron por falta de saldo → vigilar saldo.
+
+## 2026-12-10 (tarde) — Regla del dueño: GLM-5 no se saca, queda como ÚLTIMO GLM
+Corrige la entrada de abajo: quería sumar GLM-4.7, no perder GLM-5. Cadena de viabilidad: flashx → air → glm-4.7 →
+glm-5 → Kimi → Gemini (`gemini.ts`, `zai_glm5`; **sin commit ni desplegar**: en el VPS la viabilidad aún salta de 4.7 a
+Kimi). VPS: se agregó `GLM_TEXT_MODEL_FALLBACK3=glm-5` (resto de llamadas), copia `~/env-licitapyme.bak-20261210-1613`.
+Por qué fallan (registros del 10-12, 3791-108-LP26, ~106k tokens): flashx «stream sin datos 45s»; air error 400,
+probable por tamaño (106k + 32k de salida > 128k del modelo). 4.7 respondió las 3 veces. Pendiente: desplegar;
+decidir si se sube `VIABILIDAD_STREAM_IDLE_MS` o se salta air con bases grandes. Pruebas: falla 1 de 2460
+(«radar de un cliente… prefiltro», del cambio sin commit en `radar/page.tsx`).
+
+## 2026-12-10 — GLM-5 sacado del respaldo en el VPS (con OK del dueño)
+`ia_uso` del 5 al 10-12: flashx 280, air de respaldo 121, **glm-5 de respaldo 20 (US$3,11 de 5,35)**. Causa: el `.env`
+del VPS tenía `GLM_TEXT_MODEL_FALLBACK=glm-5` (el diseño del 25-nov es flashx → air → glm-4.7 → Kimi). Se cambió a
+`glm-4.7`, copia en `~/env-licitapyme.bak-20261210-1605`, recreada solo la app sin análisis en curso (sana).
+Afecta también el 1.er respaldo del resto de llamadas GLM. Pendiente: ver en `ia_uso` que ya no aparezca glm-5 y
+mirar los avisos `[ia]` para saber por qué fallan flashx y air (al recrear se perdieron los registros anteriores).
+
 ## 2026-12-10 — 2585-174-LE26: miles con coma («$11,200,000» leído como $11)
 La línea 1 venía en las bases con comas y `interpretarMonto` tomaba «11,200» como decimal: tope $11 c/IVA
 ($9 neto) y `suma_lineas_cuadra=false`. Ahora coma seguida de tres cifras = miles (`viabilidad-v4/presupuesto.ts` y

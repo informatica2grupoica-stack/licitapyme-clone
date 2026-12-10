@@ -10,6 +10,8 @@ import { createPortal } from 'react-dom';
 import { IconWand as Sparkles, IconFileSearch as FileSearch, IconLoader2 as Loader2, IconAlertTriangle as AlertTriangle, IconChevronDown as ChevronDown, IconBan as Ban, IconShieldCheck as ShieldCheck, IconPackage as Package, IconScale as Scale, IconGavel as Gavel, IconTarget as Target, IconListCheck as ListChecks, IconExternalLink as ExternalLink, IconSchool as GraduationCap, IconTrash as Trash2, IconSend as Send, IconSquare as Square, IconEye as Eye, IconX as X, IconClipboardCheck as ClipboardCheck, IconCompass as Compass, IconSwords as Swords, IconShip as Ship } from '@tabler/icons-react';
 import { useSession } from '@/app/lib/session-context';
 import { DocScanLoader } from '@/app/components/ui/DocScanLoader';
+import { AvanceViabilidadIA } from '@/app/components/ui/AvanceViabilidadIA';
+import type { AvanceViabilidad } from '@/app/lib/viabilidad-avance-tipos';
 import { registrarVerCita } from '@/app/lib/actividad-cliente';
 import { esFilaNoProducto } from '@/app/lib/fila-no-producto';
 import { FuenteDocsContext, VisorContext, Seccion, PanelValidador, HintOjo, BotonBuscarEquipo, type DocRef, type VisorOpts } from './viabilidad-ui-comun';
@@ -18,14 +20,6 @@ import { VistaV4 } from './VistaViabilidadV4';
 // Copia local del tipo de app/lib/viabilidad-ia.ts (server-only por gemini.ts/node:async_hooks —
 // ver [[project_gemini_server_only_boundary]] — no se puede importar directo en un Client Component).
 type FaseAnalisisIA = 'en_cola' | 'leyendo_documentos' | 'analizando_ia' | 'verificando' | 'guardando';
-const FASE_LABEL: Record<FaseAnalisisIA, string> = {
-  en_cola: 'En fila: hay otros análisis corriendo; este parte solo apenas se libere un turno…',
-  leyendo_documentos: 'Leyendo los documentos de la licitación…',
-  analizando_ia: 'La IA está analizando las bases (puede encadenar un modelo de respaldo si el principal está lento)…',
-  verificando: 'Verificando el informe generado…',
-  guardando: 'Guardando el resultado…',
-};
-
 interface Feedback {
   id: number;
   veredicto_ia?: string | null;
@@ -167,26 +161,6 @@ const SEM: Record<string, { label: string; ring: string; text: string; bg: strin
   ROJO:      { label: 'Baja',            ring: '#ef4444', text: 'text-red-700',     bg: 'bg-red-500',     soft: 'bg-red-50 border-red-200' },
   ROJO_DURO: { label: 'Descartar',       ring: '#b91c1c', text: 'text-red-800',     bg: 'bg-red-700',     soft: 'bg-red-100 border-red-300' },
 };
-
-// Barra de progreso del análisis en curso. `pct` es aproximado (tiempo transcurrido / tope del
-// servidor, NO un progreso real de trabajo hecho — no hay forma de medir eso dentro de una sola
-// llamada IA), tope 97% para no dar la falsa sensación de "listo" justo antes de terminar.
-function BarraProgreso({ elapsedMs, timeoutMs, fase }: { elapsedMs: number | null; timeoutMs: number; fase: FaseAnalisisIA | null }) {
-  const pct = elapsedMs != null ? Math.min(97, Math.round((elapsedMs / timeoutMs) * 100)) : 8;
-  const segs = elapsedMs != null ? Math.round(elapsedMs / 1000) : null;
-  const mmss = segs != null ? `${Math.floor(segs / 60)}:${String(segs % 60).padStart(2, '0')}` : null;
-  return (
-    <div className="mt-2">
-      <div className="h-1.5 w-full bg-sky-100 rounded-full overflow-hidden">
-        <div className="h-full bg-sky-500 rounded-full transition-all duration-1000 ease-linear" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="flex items-center justify-between mt-1">
-        <p className="text-[11px] text-sky-600">{fase ? FASE_LABEL[fase] : 'Analizando…'}</p>
-        {mmss && <p className="text-[11px] text-sky-500 flex-shrink-0 ml-2">{mmss} / {Math.round(timeoutMs / 60_000)}:00</p>}
-      </div>
-    </div>
-  );
-}
 
 function Gauge({ score, sem }: { score: number; sem: { ring: string } }) {
   const r = 34, c = 2 * Math.PI * r, off = c - (Math.max(0, Math.min(100, score)) / 100) * c;
@@ -1058,7 +1032,7 @@ export function ViabilidadIAPanel({ codigo, onTambienAnalizar, onComplete }: { c
   // no se desincronice si la pestaña queda en segundo plano (los timers del browser se frenan).
   const [fase, setFase] = useState<FaseAnalisisIA | null>(null);
   const [elapsedMs, setElapsedMs] = useState<number | null>(null);
-  const [timeoutMsServidor, setTimeoutMsServidor] = useState<number>(10 * 60_000);
+  const [avance, setAvance] = useState<AvanceViabilidad | null>(null);
   const [docs, setDocs] = useState<DocRef[]>([]);
   const [visor, setVisor] = useState<VisorOpts | null>(null);   // modal de fuente (página + resaltado)
   // Abre el visor de una cita y lo deja en la bitácora: qué fuente concreta fue a verificar el
@@ -1087,13 +1061,13 @@ export function ViabilidadIAPanel({ codigo, onTambienAnalizar, onComplete }: { c
   // de detección de huérfanos) para no cortar antes de que el server tenga chance de reportar.
   const LIMITE_INTENTOS_POLL = 168; // 168 × 5s = 14 min
   const iniciarPolling = useCallback((previo: string) => {
-    setAvisoProceso('Analizando las bases… puede tardar 1 a 3 minutos (más si hace falta un modelo de respaldo). Esta pantalla se actualizará sola cuando termine — puedes seguir navegando.');
+    setAvisoProceso('Analizando las bases…');
     setAvisoLargo(null);
     setError(null);
     setCargando(true);
     let intentos = 0;
     let huboInforme = !!previo;
-    const parar = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } setCargando(false); setFase(null); setElapsedMs(null); };
+    const parar = () => { if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; } setCargando(false); setFase(null); setElapsedMs(null); setAvance(null); };
     if (pollRef.current) clearInterval(pollRef.current);
     pollRef.current = setInterval(async () => {
       intentos++;
@@ -1104,8 +1078,8 @@ export function ViabilidadIAPanel({ codigo, onTambienAnalizar, onComplete }: { c
         setMotivoNoReanalizar(rr?.motivoNoPuedeReanalizar ?? null);
         if (rr?.enProceso) {
           setFase(rr.fase ?? null);
+          setAvance(rr.avance ?? null);
           setElapsedMs(typeof rr.elapsedMs === 'number' ? rr.elapsedMs : null);
-          if (typeof rr.timeoutMs === 'number') setTimeoutMsServidor(rr.timeoutMs);
         }
         // 1) Resultado nuevo listo → mostrarlo (y refrescar documentos: aparece el Excel de costeo).
         if (nuevo && fpInforme(nuevo) !== previo) {
@@ -1178,8 +1152,8 @@ export function ViabilidadIAPanel({ codigo, onTambienAnalizar, onComplete }: { c
         // ciegas. Ahora retoma el polling apenas detecta que sigue en curso.
         if (r?.enProceso) {
           setFase(r.fase ?? null);
+          setAvance(r.avance ?? null);
           setElapsedMs(typeof r.elapsedMs === 'number' ? r.elapsedMs : null);
-          if (typeof r.timeoutMs === 'number') setTimeoutMsServidor(r.timeoutMs);
           iniciarPolling(fpInforme(r?.informeIA ?? null));
         } else if (r?.error && !r?.informeIA) {
           // BUG REAL (14-ago-2026, 1261-27-LP26): este GET inicial corre cada vez que el panel se
@@ -1270,6 +1244,7 @@ export function ViabilidadIAPanel({ codigo, onTambienAnalizar, onComplete }: { c
     setAvisoLargo(null);
     setFase(null);
     setElapsedMs(null);
+    setAvance(null);
   };
 
   const analizar = async () => {
@@ -1462,16 +1437,7 @@ export function ViabilidadIAPanel({ codigo, onTambienAnalizar, onComplete }: { c
 
       {/* Aviso "Analizando…" (segundo plano): NO es un error. El análisis dura más que el límite del
           túnel, así que corre en el server y esta pantalla se actualiza sola por polling. */}
-      {avisoProceso && !error && (
-        <div className="flex items-start gap-2 text-[13px] text-sky-800 bg-sky-50 border border-sky-200 rounded-lg p-3">
-          <Loader2 size={15} className="flex-shrink-0 mt-0.5 animate-spin text-sky-600" />
-          <div className="flex-1 min-w-0">
-            <p className="font-semibold">Analizando…</p>
-            <p className="text-sky-700">{avisoProceso}</p>
-            <BarraProgreso elapsedMs={elapsedMs} timeoutMs={timeoutMsServidor} fase={fase} />
-          </div>
-        </div>
-      )}
+      {avisoProceso && !error && <AvanceViabilidadIA fase={fase} avance={avance} elapsedMs={elapsedMs} />}
 
       {/* El polling se rindió sin ver el resultado — a diferencia de antes, esto NO desaparece
           en silencio: el análisis puede seguir corriendo en el server (ver iniciarPolling). */}

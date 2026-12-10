@@ -1,5 +1,5 @@
 // app/lib/radar-observados.ts
-// Organismos observados (por empresa-cliente): TODO lo que publican entra al radar, sin palabras clave, negativas ni prefiltro.
+// Organismos observados (por empresa-cliente): TODO lo que publican entra al radar, sin palabras clave ni negativas (el prefiltro sí las evalúa).
 // Una fila con código «R:<patrón>» observa una REGIÓN entera (cualquier comprador cuya unidad esté en esa región, según el caché).
 // La captura la corre el intake (cron/alertas) sobre el listado de TODAS las abiertas que ya descargó: se reconocen por el prefijo del
 // código (la unidad de compra). Preguntar organismo por organismo y día por día era demasiado lento (varios segundos por consulta).
@@ -8,10 +8,6 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { getMercadoPublicoClient } from '@/app/lib/mercado-publico';
 import { leerCache, enriquecerYCachear } from '@/app/lib/licitaciones-cache';
 import type { Licitacion } from '@/app/types/mercado-publico.types';
-
-/** Condición SQL: deja fuera las alertas que están en el radar SOLO por ser de un organismo observado. */
-export const sqlNoSoloObservada = (alias: string) =>
-  `NOT (COALESCE(${alias}.match_fuente, '') = 'organismo' AND ${alias}.keyword_texto IS NULL)`;
 
 interface Organismo { id: number; cliente_id: number; codigo_organismo: string; nombre: string; unidades: string }
 

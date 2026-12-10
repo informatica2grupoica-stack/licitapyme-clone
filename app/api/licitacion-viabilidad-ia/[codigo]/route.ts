@@ -16,6 +16,7 @@ import { analizarYGuardarViabilidadIA, calcularDocsHash } from '@/app/lib/viabil
 import { conUsuarioIA } from '@/app/lib/ia-uso';
 import { MENSAJE_SIN_SALDO } from '@/app/lib/ia-saldo';
 import { conTurno } from '@/app/lib/viabilidad-turnos';
+import { iniciarAvance, leerAvance, terminarAvance } from '@/app/lib/viabilidad-avance';
 import { getAuthedUser, tomarLock, liberarLock, permitido, puedeVerLicitacion } from '@/app/lib/api-auth';
 import { iaTextoConfigurada } from '@/app/lib/gemini';
 import { registrarActividad } from '@/app/lib/actividad';
@@ -264,6 +265,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       errorPuedeSerTemporal: !!errorCrudo?.startsWith(PREFIJO_ERROR_TEMPORAL),
       // Para la barra de progreso del front: fase actual + segundos transcurridos + tope duro.
       fase: job?.estado === 'procesando' ? job.fase : null,
+      avance: job?.estado === 'procesando' ? leerAvance(1, codigoDecoded) : null,
       elapsedMs: job ? job.elapsed_seg * 1000 : null,
       timeoutMs: VIABILIDAD_JOB_TIMEOUT_MS,
       puedeReanalizar: reanalisis.puede,
@@ -350,6 +352,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await marcarJobProcesando(codigoDecoded, runId);
   JOBS_EN_ESTE_PROCESO.add(runId);
+  iniciarAvance(1, codigoDecoded);
   // Bitácora: corrió (o re-corrió) el análisis de viabilidad IA (best-effort, aparece en el Historial).
   registrarActividad({
     usuarioId: usuario.id, accion: 'viabilidad',
@@ -400,7 +403,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       if (esTopeDuro) console.error(`[licitacion-viabilidad-ia] ${codigoDecoded}: TOPE DURO de ${VIABILIDAD_JOB_TIMEOUT_MS}ms alcanzado — marcado error (la llamada de fondo puede seguir corriendo, no se cancela).`);
       void marcarJobError(codigoDecoded, runId, msg);
     })
-    .finally(() => { clearInterval(latido); JOBS_EN_ESTE_PROCESO.delete(runId); void liberarLock(lockKey); });
+    .finally(() => { clearInterval(latido); JOBS_EN_ESTE_PROCESO.delete(runId); terminarAvance(1, codigoDecoded); void liberarLock(lockKey); });
 
   return NextResponse.json({ success: true, status: 'procesando' }, { status: 202 });
 }

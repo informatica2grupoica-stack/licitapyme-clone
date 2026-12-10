@@ -360,7 +360,7 @@ function claseSuperficie(selected: boolean, descartada: boolean) {
 
 function EtiquetaObservado({ nombre }: { nombre: string }) {
   return (
-    <span title="Todo lo que publica este organismo entra al radar, sin palabras clave ni prefiltro"
+    <span title="Todo lo que publica este organismo entra al radar, sin palabras clave"
       className="inline-flex items-center gap-1 rounded-md bg-marca-suave px-1.5 py-0.5 text-xs font-medium text-marca whitespace-nowrap">
       <Eye size={12} strokeWidth={1.75} /> Observado · {nombre}
     </span>
@@ -954,7 +954,7 @@ export default function RadarPage() {
   const filtros = enObs ? filtrosObs : filtrosRadar;
   const setFiltros = enObs ? setFiltrosObs : setFiltrosRadar;
   const filtrosBase = enObs ? FILTROS_OBS : FILTROS_DEFAULT;
-  const conPref = conPrefiltroIA && !enObs; // las observadas no pasan por el prefiltro
+  const conPref = conPrefiltroIA;
   // Hidratado = ya leímos los filtros guardados; evita persistir el default antes de hidratar.
   const [hidratado, setHidratado] = useState(false);
 
@@ -1986,7 +1986,7 @@ export default function RadarPage() {
                     <Select value={orgObservado} onChange={v => { setOrgObservado(v); limpiarSel(); }} icon={<Building2 size={13} />}
                       options={[{ value: '', label: 'Todos los organismos' }, ...organismosVistos.map(o => ({ value: o, label: o }))]} minWidth={320} />
                     <p className="text-xs text-tinta-2 dark:text-slate-400">
-                      Todo lo que publican los compradores que observas, sin palabras clave ni prefiltro. No se repite en «Licitaciones».
+                      Todo lo que publican los compradores que observas, sin palabras clave. No se repite en «Licitaciones».
                     </p>
                   </div>
                 )}
