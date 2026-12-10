@@ -84,6 +84,32 @@ export function pesoRespaldado(c: CriterioAVerificar, n: number, textosPlanos: s
   return false;
 }
 
+/**
+ * Con pauta en MÓDULOS («técnicos 60 %», adentro «currículum 20 %») un modelo puede entregar el peso FINAL (12) como
+ * si fuera el escrito (2831-51-LR26 con glm-4.7: el control borraba la pauta entera, que estaba bien). Si el final
+ * resulta de un peso escrito junto al criterio por el de un módulo escrito en las bases, se repone el escrito.
+ * Solo cuando los finales suman 100 y los módulos también; modifica la lista.
+ */
+export function reponerPesoEscrito(criterios: CriterioAVerificar[], textos: string[]): void {
+  const planos = textos.map(textoPlano);
+  const total = (criterios || []).reduce((a, c) => a + (Number(c?.ponderacion_efectiva) || 0), 0);
+  if (Math.abs(total - 100) > 0.5) return;
+  const modulos = [...new Set(planos.flatMap(t => [...t.matchAll(/modulo[^\n%]{0,60}?(?<![\d.,])(\d{1,2}) ?%/g)].map(m => Number(m[1]))))];
+  if (!modulos.some(a => modulos.some(b => a + b === 100))) return;
+  const posibles = criterios.map(c => {
+    const final = Number(c.ponderacion_efectiva) || 0;
+    const dicho = Number(c.ponderacion_nominal) || 0;
+    if (final <= 0 || (dicho > 0 && dicho !== final)) return null;
+    const escritos = [...new Set(modulos.map(m => Math.round((final * 10000) / m) / 100))]
+      .filter(k => k !== final && k <= 100 && Number.isInteger(k) && pesoRespaldado(c, k, planos));
+    return escritos.length === 1 ? { c, escrito: escritos[0], suelto: !pesoRespaldado(c, final, planos) } : null;
+  });
+  // Basta un peso que no esté escrito para saber que se entregaron los finales: entonces se reponen todos (un «3» suelto
+  // aparece en cualquier documento y dejaba ese criterio con el final).
+  if (!posibles.some(p => p?.suelto)) return;
+  for (const p of posibles) if (p) p.c.ponderacion_nominal = p.escrito;
+}
+
 export interface VerificacionCriterios {
   /** true = todas las ponderaciones declaradas (> 0) están escritas en las bases junto a su criterio. */
   ok: boolean;
@@ -245,6 +271,7 @@ export async function comprobarCriterios(
 ): Promise<ResultadoComprobacion> {
   const ce = criteriosEvaluacion || {};
   const criterios: any[] = Array.isArray(ce.criterios) ? ce.criterios : [];
+  reponerPesoEscrito(criterios, textos);
   const v = verificarPonderaciones(criterios, textos);
   if (v.ok) return { estado: 'ok', criterios_evaluacion: criteriosEvaluacion, motivo: null };
   const dichos = v.sin_respaldo.map(s => `«${s.nombre}»`).join(', ');

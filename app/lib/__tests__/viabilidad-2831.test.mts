@@ -1,6 +1,7 @@
 // Errores del informe de 2831-51-LR26 (excavadora), 10-12-2026: cada caso salió mal en una corrida real.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { comprobarCriterios } from '@/app/lib/criterios-verificacion';
 import { seccionesDeEquipos } from '@/app/lib/caracteristicas-seccion';
 import { construirListaUnica, productosDentroDe, conteoCruzado } from '@/app/lib/viabilidad-v4/productos';
 import { repararFirmaPorTexto } from '@/app/lib/viabilidad-v4/lectura-dirigida';
@@ -68,4 +69,17 @@ test('los consejos no contradicen el criterio ni las bases', () => {
 test('el nombre de la licitación partido en dos líneas no es la sección de un equipo', () => {
   const texto = `“Adquisición Excavadora, Remolque Cama Baja y\nMinicargador Frontal con Equipamiento”\nrequisitos de las bases\n${'Cláusula administrativa\n'.repeat(60)}`;
   assert.equal(seccionesDeEquipos(texto, ['Minicargador Frontal con equipamiento']).size, 0);
+});
+
+test('el peso final entregado como escrito se repone desde los módulos de las bases', async () => {
+  const texto = 'A) MÓDULO ANEXOS TÉCNICOS: 60%\nA.1 Currículum del Proponente (20%)\nA.2 Plazo de entrega (80%)\n'
+    + `${'relleno administrativo sin cifras\n'.repeat(20)}B) MÓDULO ANEXOS ECONÓMICOS: 40%\nOferta Económica (100%)`;
+  const criterios = [
+    { nombre: 'Currículum del Proponente', ponderacion_nominal: 12, ponderacion_efectiva: 12 },
+    { nombre: 'Plazo de entrega', tema: 'PLAZO_ENTREGA', ponderacion_nominal: 48, ponderacion_efectiva: 48 },
+    { nombre: 'Oferta Económica', tema: 'PRECIO', ponderacion_nominal: 40, ponderacion_efectiva: 40 },
+  ];
+  const r = await comprobarCriterios({ criterios }, [texto], async () => []);
+  assert.equal(r.estado, 'ok');
+  assert.deepEqual(criterios.map(c => c.ponderacion_nominal), [20, 80, 100]);
 });

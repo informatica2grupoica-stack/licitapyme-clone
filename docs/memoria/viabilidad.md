@@ -2,6 +2,13 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 (noche, 2) — Velocidad: glm-4.7 en bases grandes es rápido pero NO se activó
+A/B en 2831-51-LR26 (una corrida cada uno, sin guardar): flashx 431 s (grupos 106/109/157 s y uno cortado a 200 s);
+`glm-4.7` 112 s (21/41/60/76 s), ~US$0,32 contra ~0,12. **Peor calidad:** puso la ponderación efectiva como nominal (3 en vez
+de 5), el control borró TODA la pauta; plazo previo 43 días contra 29; conteo de productos dudoso. Queda el interruptor
+`VIABILIDAD_MODELO_GRANDE` **apagado** (sin commit). **Pendiente:** arreglar eso y repetir en más licitaciones antes de activar.
+Activarlo cambia la regla del 20-08 (probar siempre la escalera desde el barato): requiere OK del dueño.
+
 ## 2026-12-10 (noche) — Corrida medida de 2831-51-LR26: errores pendientes de arreglar
 Pedido del dueño: viabilidad producto estrella, certera y rápida. Corrida real desde este PC (config local, no la del VPS;
 textos ya en caché): 431 s. 200 s perdidos por flashx sin responder (tope total) y 45 s por stream sin datos. **Pendiente:**
@@ -16,8 +23,8 @@ Prueba `viabilidad-2831.test.mts`. **Sin commit ni desplegar; el informe guardad
 hasta re-analizar (pedir OK).** Pendiente: velocidad (flashx colgado en bases grandes).
 **Re-analizado con OK del dueño (mismo día):** informe guardado ya corregido. Apareció y se arregló otro: la segunda pasada
 dio al minicargador las características de las 3 máquinas (el nombre de la licitación partido en dos líneas se tomó como
-título de sección, `caracteristicas-seccion.ts`). **Pendiente:** si falla el guardado, `analizarYGuardarViabilidadIA`
-solo lo registra y la corrida figura como terminada (visto al caerse el túnel); el hito de garantía queda en revisión
+título de sección, `caracteristicas-seccion.ts`). **Arreglado (OK del dueño):** si falla el guardado, la corrida termina en error en los dos
+motores (antes figuraba como terminada; visto al caerse el túnel). Probado simulando la base caída. **Pendiente:** el hito de garantía queda en revisión
 (V-25) por una cita que no nombra «fiel cumplimiento»; `glm-4.7-flashx` se cuelga 45 s en la 2.ª pasada.
 
 ## 2026-12-10 — Pantalla de análisis: avance real, sin tiempo estimado (en producción)

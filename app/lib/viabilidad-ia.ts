@@ -822,6 +822,10 @@ const UMBRAL_PROMPT_GRANDE_CHARS = Math.max(50_000, Number(process.env.VIABILIDA
 async function llamarGlmJSON(systemPrompt: string, userPrompt: string, traza?: TrazaLlamada, modeloPreferido?: string): Promise<any> {
   const MAX_INTENTOS_JSON = 2; // 1 reintento si el modelo respondió pero el JSON salió roto
   const promptTotalChars = systemPrompt.length + userPrompt.length;
+  // 10-dic-2026, medido en ia_uso (14 días, entradas > 80k tokens): flashx 113 s en promedio y se corta a los 200 s;
+  // glm-4.7 52 s, pero ~10 veces más caro. Apagado salvo que se defina VIABILIDAD_MODELO_GRANDE (p. ej. glm-4.7).
+  const modeloGrande = process.env.VIABILIDAD_MODELO_GRANDE?.trim();
+  if (!modeloPreferido && modeloGrande && promptTotalChars > 250_000) modeloPreferido = modeloGrande;
   // 20-ago-2026 (pedido explícito del usuario tras 3459-24-LE26): YA NO se salta directo a un
   // modelo "grande" cuando el prompt supera UMBRAL_PROMPT_GRANDE_CHARS. Ese salto (a glm-5.2, vía
   // GLM_TEXT_MODEL_FALLBACK3) dejaba afuera a los eslabones intermedios de la escalera —incluido
@@ -2511,8 +2515,13 @@ async function analizarYGuardarViabilidadIAImpl(codigo: string, onFase?: (fase: 
       await aplicarNivel(rv3, codigo);
     }
   } catch (e) { console.warn(`[viabilidad-ia-v4] ${codigo}: no se pudo conservar la confirmación:`, String(e).slice(0, 160)); }
+  // Sin informe guardado no hay análisis: tragarse el error lo daba por terminado y la pantalla no mostraba nada
+  // (2831-51-LR26, base caída a mitad de la corrida). El reintento reutiliza lo que la IA ya respondió.
   try { await guardarViabilidadIAV4(codigo, rv3); }
-  catch (e) { console.error('[viabilidad-ia-v4] guardar falló:', String(e).slice(0, 200)); }
+  catch (e) {
+    console.error('[viabilidad-ia-v4] guardar falló:', String(e).slice(0, 200));
+    throw new Error('El análisis terminó, pero el informe no se pudo guardar.');
+  }
   // Vuelca ítems al negocio. Ya NO se genera el Excel COSTEO_*.xlsx en los documentos (pedido del dueño, 25-nov-2026).
   try { await volcarManifiestoAItems(codigo, rv3 as any); }
   catch (e) { console.error('[viabilidad-ia-v3] volcar ítems falló:', String(e).slice(0, 200)); }

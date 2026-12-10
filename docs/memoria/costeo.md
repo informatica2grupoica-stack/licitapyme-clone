@@ -3,6 +3,34 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 (6) — 3253-126-LE26: recargo 22,9 % (decisión del dueño)
+Versión 6: venta $13.810.445, bajo el tope de las bases ($13.816.784), margen 18,6 % sin flete. La app marca tope $13.732.750 (= $16.341.973 con IVA; las bases dicen $16.441.973): confirmar en Mercado Público; si manda el de la app, recargo 22,1 %.
+
+## 2026-12-10 (5) — 3253-126-LE26: revisión contra la ficha técnica (negocio 1943)
+**Regla del dueño:** cotizar exactamente lo que pide la ficha técnica, porque hay que entregar eso mismo.
+**Hecho:** 7 ítems cambiados (versión 5): costo neto $11.239.864. El dueño dejó el recargo en 23,4 % (venta $13.866.946, $50.162 sobre el tope; con 22,9 % entra). Margen al tope 18,7 % sin flete.
+**Ojo:** en Sodimac «Fierro A-63 12x12» no es seguro que sea estriado; abrir la ficha antes de cotizar fierro, madera, discos o barniz.
+
+## 2026-12-10 (4) — 3253-126-LE26: segunda búsqueda de precios (negocio 1943)
+**Hecho:** 6 ítems más baratos cargados (versión 3 del costeo): costo neto $11.071.392; al tope de las bases margen 19,9 % sin flete.
+**Ojo:** Proexi e Intupac no indican si el precio trae IVA (a Proexi se le sumó). Ferretería El Dato y Puntomaestro sirven como fuentes nuevas.
+**Pendiente:** llamar a Intupac por fierro 8 mm, cotizar flete, decidir recargo u ofertar.
+
+## 2026-12-10 (3) — 3253-126-LE26: costeo digital cargado (negocio 1943)
+**Hecho:** a pedido del dueño, con la extensión de Chrome (su sesión): 30 ítems con costo y Link 1 (versión 2). Recargo 27 % sin tocar: costo neto $11.192.704, venta $14.211.039, margen 21,2 %, sin flete.
+**Ojo:** queda sobre el presupuesto. La app usa $13.732.750 neto; las bases dicen $16.441.973 con IVA ($13.816.784 neto): revisar el dato. Dentro del tope el margen baja de 20 % (menos aún con flete).
+**Pendiente:** cotizar por volumen fierro y ladrillo, cotizar flete a Curanipe, decidir recargo o no ofertar.
+
+## 2026-12-10 (2) — 3253-126-LE26 (ferretería Pelluhue, negocio 1943): precios web listos, no dan 20 %
+**Aclaración del dueño:** la licitación que pidió era esta, no la de Castro.
+**Resultado:** los 30 ítems con precio y link en `docs/cotizaciones/3253-126-LE26-ferreteria-pelluhue.md`. Al tope del presupuesto el margen queda bajo 20 % (más aún con flete a Curanipe). Costeo digital aún sin cargar: falta que el dueño inicie sesión en el navegador de la app.
+**Pendiente:** cargar el costeo; cotizar por volumen fierro 8 mm y ladrillo; cotizar flete; decidir si se oferta.
+
+## 2026-12-10 — 966131-82-LR26 (maquinaria Castro, negocio 1882): sin precios web válidos, costeo sin cargar
+**Pedido del dueño:** buscar en la web los precios más baratos, comprar en la RM, cargarlos en el costeo digital; no cotizar bajo 20 % de margen sobre la venta (idealmente 25 % o más).
+**Resultado:** 7 líneas de maquinaria pesada (M$1.823.352 con IVA). No se encontraron precios publicados de equipo nuevo que cumpla; el costeo digital NO se cargó. Costos máximos por línea, referencias y texto de cotización en `docs/cotizaciones/966131-82-LR26-maquinaria-castro.md`.
+**Pendiente:** consultas hasta el 11-12; confirmar si hay certificados de venta de maquinaria a organismos de Los Lagos (sin eso es inadmisible); pedir cotizaciones a distribuidores; que el dueño decida qué líneas van.
+
 ## 2026-12-04 — Cotización 1434-38-LE26 (líneas 1 y 2) y regla de qué empresa postula
 **Regla del dueño:** si las bases piden experiencia, se postula con Inversiones Claro; si no la piden, con Comercial MP.
 **1434-38-LE26:** las bases no puntúan experiencia (económica 60 %, plazo 34 %, administrativa 6 %) → Comercial MP. Se postulan solo líneas 1 y 2.
