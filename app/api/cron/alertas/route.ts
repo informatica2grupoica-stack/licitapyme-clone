@@ -317,12 +317,6 @@ export async function GET(request: NextRequest) {
   try {
     const client = getMercadoPublicoClient();
 
-    // Organismos observados: van primero para que siempre tengan presupuesto. Un fallo aquí no corta el intake.
-    try {
-      stats.observadasNuevas = (await capturarObservados({ maxMs: 18_000 })).nuevas;
-      stats.alertasNuevas += stats.observadasNuevas;
-    } catch (e) { console.error('[Cron] organismos observados:', String(e)); }
-
     // ── Paso 1: Descarga batch en paralelo ────────────────────────────────────
     console.log('[Cron] 🔍 Descargando licitaciones activas + últimos días (paralelo)...');
     const [licitacionesActivas, licitacionesRecientes] = await Promise.all([
@@ -356,6 +350,12 @@ export async function GET(request: NextRequest) {
       stats.duracionMs = elapsed();
       return NextResponse.json({ success: false, error: 'Sin licitaciones', ...stats }, { status: 503 });
     }
+
+    // ── Organismos observados: sobre las abiertas ya descargadas. Un fallo aquí no corta el intake.
+    try {
+      stats.observadasNuevas = (await capturarObservados(licitacionesActivas)).nuevas;
+      stats.alertasNuevas += stats.observadasNuevas;
+    } catch (e) { console.error('[Cron] organismos observados:', String(e)); }
 
     // ── Paso 2: Cargar keywords (antes del enrichment, para priorizar) ────────
     // Se separan POSITIVAS (generan alertas) de NEGATIVAS (es_negativa=1, excluyen).

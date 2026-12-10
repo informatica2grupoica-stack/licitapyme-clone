@@ -14,6 +14,7 @@ import { mismaCapacidad } from '@/app/lib/compras-cotizacion-emparejar';
 import { fichaPorValidar } from '@/app/lib/compras-cotizacion-specs-core';
 import type { SetGuardado } from '@/app/lib/compras-sets-core';
 import { numerosDeCotizacion, textoDescuento } from '@/app/lib/compras-vinculos-core';
+import { parsearMontoCL } from '@/app/lib/numeros';
 import { useToast } from '@/app/components/ui/toast';
 import { IconEye as Eye, IconListCheck as ListChecks, IconWand as Sparkles, IconPencil as Pencil, IconTrash as Trash, IconLoader2 as Loader2, IconAlertTriangle as Alerta, IconChevronRight as Flecha, IconCheck as Check, IconFileText as Doc } from '@tabler/icons-react';
 
@@ -29,6 +30,7 @@ export interface CotizacionFilaUI {
   /** Notas de la lectura (incluye «IVA sin confirmar: …» cuando el documento no dice si sus precios llevan IVA). */
   notas?: string | null;
   tipoCambioUsado?: number | null;
+  tipoCambioFecha?: string | null; tipoCambioFuente?: string | null;
   items: Array<{ productoId: number; precioUnitario: number | null; precioBase?: number | null; adicionales: unknown[]; set?: SetGuardado | null; vinculos?: Array<{ texto: string; cantidad: number; precioUnitario: number }> }>;
 }
 
@@ -166,6 +168,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
   const [quitando, setQuitando] = useState<string | null>(null);
   const [quitandoFlete, setQuitandoFlete] = useState<number | null>(null);
   const [filtro, setFiltro] = useState('');
+  const [cambio, setCambio] = useState<{ id: number; valor: string; guardando: boolean } | null>(null);   // tipo de cambio en edición
   const [leyendoSpecs, setLeyendoSpecs] = useState<number | null>(null);
   const numeroDe = numerosDeCotizacion(cotizaciones);
   /** «Leer specs»: si la cotización trae especificaciones técnicas, esos productos pasan también a Fichas técnicas. */
@@ -271,6 +274,24 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
       toast.success('Flete quitado', 'Ya no se suma al total de esta cotización.');
       await onCambio?.();
     } catch (e: any) { toast.error('No se pudo quitar el flete', e.message); } finally { setQuitandoFlete(null); }
+  };
+  const guardarCambio = async () => {
+    if (negocioId == null || !cambio) return;
+    const valor = parsearMontoCL(cambio.valor);
+    if (valor == null || valor <= 0) { toast.error('Valor no válido', 'Escribe los pesos por unidad, con coma para los decimales.'); return; }
+    if (!window.confirm(`¿Usar $${valor.toLocaleString('es-CL')} como tipo de cambio de esta cotización? Se recalculan en pesos sus precios, extras y flete, y las aprobaciones de compra del negocio quedan por aprobar de nuevo.`)) return;
+    setCambio({ ...cambio, guardando: true });
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/cotizaciones/${cambio.id}/tipo-cambio`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ valor }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo cambiar');
+      toast.success('Tipo de cambio actualizado', 'Los precios en pesos se recalcularon.');
+      setCambio(null);
+      await onCambio?.();
+    } catch (e: any) {
+      toast.error('No se pudo cambiar el tipo de cambio', e.message);
+      setCambio(x => x && { ...x, guardando: false });
+    }
   };
   const pasarANeto = async (c: CotizacionFilaUI, modo: 'neto' | 'con_iva' = 'con_iva') => {
     if (negocioId == null) return;
@@ -409,7 +430,23 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                       <dd className="mt-0.5 text-zinc-700 tabular-nums">Productos {clp(subtotal)} + flete {clp(flete)}</dd></div>}
                     {c.descuentoPct != null && c.precioUnitarioBruto != null && <div className="min-w-0"><dt className="text-[11px] text-zinc-500">Descuento</dt>
                       <dd className="mt-0.5 text-emerald-700 tabular-nums">bruto {clp(c.precioUnitarioBruto)} − {c.descuentoPct} %</dd></div>}
-                    {c.moneda !== 'CLP' && <div className="min-w-0"><dt className="text-[11px] text-zinc-500">Moneda</dt><dd className="mt-0.5 text-sky-700">{c.moneda}</dd></div>}
+                    {c.moneda !== 'CLP' && <div className="min-w-0" data-testid={`cotizacion-cambio-${c.id}`}><dt className="text-[11px] text-zinc-500">Tipo de cambio</dt>
+                      <dd className="mt-0.5 text-zinc-700 tabular-nums">
+                        {cambio?.id === c.id ? (
+                          <form className="flex flex-wrap items-center gap-1.5" onSubmit={e => { e.preventDefault(); void guardarCambio(); }}>
+                            <span>1 {c.moneda} = $</span>
+                            <input autoFocus inputMode="decimal" value={cambio.valor} onChange={e => setCambio({ ...cambio, valor: e.target.value })} aria-label={`Pesos por 1 ${c.moneda}`}
+                              className="w-24 border border-zinc-200 rounded-md px-2 py-0.5 outline-none focus:ring-1 focus:ring-teal-500" />
+                            <button type="submit" disabled={cambio.guardando} className="font-semibold text-teal-700 hover:text-teal-900 disabled:opacity-50">{cambio.guardando ? 'Guardando…' : 'Guardar'}</button>
+                            <button type="button" disabled={cambio.guardando} onClick={() => setCambio(null)} className="text-zinc-500 hover:text-zinc-700">Cancelar</button>
+                          </form>
+                        ) : (<>
+                          {c.tipoCambioUsado ? <b className="font-semibold">1 {c.moneda} = ${c.tipoCambioUsado.toLocaleString('es-CL')}</b> : <span className="text-amber-700">{c.moneda} sin convertir a pesos</span>}
+                          {puedeOperar && negocioId != null && onCambio != null && <button type="button" onClick={() => setCambio({ id: c.id, valor: c.tipoCambioUsado ? String(c.tipoCambioUsado).replace('.', ',') : '', guardando: false })}
+                            className="ml-2 inline-flex items-center gap-1 font-semibold text-teal-700 hover:text-teal-900"><Pencil size={12} /> Cambiar</button>}
+                          {c.tipoCambioUsado != null && <span className="block text-[11px] text-zinc-400">{c.tipoCambioFecha ? `Valor del ${fmtFecha(c.tipoCambioFecha)} · ${c.tipoCambioFuente}` : 'Puesto a mano'}</span>}
+                        </>)}
+                      </dd></div>}
                   </dl>
 
                   {String(c.notas || '').includes('IVA sin confirmar:') && !String(c.notas || '').includes('÷ 1,19') && (

@@ -1,35 +1,34 @@
 // app/lib/radar-observados.ts
 // Organismos observados (por empresa-cliente): TODO lo que publican entra al radar, sin palabras clave, negativas ni prefiltro.
-// La captura la corre el intake (cron/alertas). La primera carga (45 días) avanza por tramos en corridas sucesivas.
+// La captura la corre el intake (cron/alertas) sobre el listado de TODAS las abiertas que ya descargó: se reconocen por el prefijo del
+// código (la unidad de compra). Preguntar organismo por organismo y día por día era demasiado lento (varios segundos por consulta).
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { getMercadoPublicoClient } from '@/app/lib/mercado-publico';
 import { leerCache, enriquecerYCachear } from '@/app/lib/licitaciones-cache';
 import type { Licitacion } from '@/app/types/mercado-publico.types';
 
-const DIAS_HISTORIA = 45;
-const DIAS_RECIENTES = 4; // se repasan en cada corrida (cubre el fin de semana)
-
 /** Condición SQL: deja fuera las alertas que están en el radar SOLO por ser de un organismo observado. */
 export const sqlNoSoloObservada = (alias: string) =>
   `NOT (COALESCE(${alias}.match_fuente, '') = 'organismo' AND ${alias}.keyword_texto IS NULL)`;
 
-interface Organismo { id: number; cliente_id: number; codigo_organismo: string; nombre: string; dias_cubiertos: number }
+interface Organismo { id: number; cliente_id: number; codigo_organismo: string; nombre: string; unidades: string }
 
-function fechaMP(diasAtras: number): string {
-  const [y, m, d] = ahoraChileSQL().slice(0, 10).split('-').map(Number);
-  const f = new Date(Date.UTC(y, m - 1, d - diasAtras)).toISOString();
-  return f.slice(8, 10) + f.slice(5, 7) + f.slice(0, 4);
+const unidadDe = (codigo: string) => codigo.split('-')[0];
+
+function hoyMP(): string {
+  const [y, m, d] = ahoraChileSQL().slice(0, 10).split('-');
+  return d + m + y;
 }
 
-export async function capturarObservados({ maxMs = 20_000 } = {}): Promise<{ nuevas: number; consultas: number; errores: number }> {
-  const stats = { nuevas: 0, consultas: 0, errores: 0 };
+export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_000 } = {}): Promise<{ nuevas: number; errores: number }> {
+  const stats = { nuevas: 0, errores: 0 };
   const inicio = Date.now();
 
   let organismos: Organismo[];
   try {
     const [rows] = await pool.query(
-      `SELECT o.id, o.cliente_id, o.codigo_organismo, o.nombre, o.dias_cubiertos FROM organismos_observados o
+      `SELECT o.id, o.cliente_id, o.codigo_organismo, o.nombre, o.unidades FROM organismos_observados o
         WHERE o.activo = 1 AND (o.cliente_id = 1 OR EXISTS (SELECT 1 FROM clientes cl WHERE cl.id = o.cliente_id
           AND cl.activo = 1 AND cl.estado = 'ACTIVO' AND (cl.vence_at IS NULL OR DATE(cl.vence_at) >= UTC_DATE())))`);
     organismos = rows as Organismo[];
@@ -39,34 +38,40 @@ export async function capturarObservados({ maxMs = 20_000 } = {}): Promise<{ nue
   if (organismos.length === 0) return stats;
 
   const client = getMercadoPublicoClient();
-  const codigosOrg = [...new Set(organismos.map(o => o.codigo_organismo))];
-  const cubiertos = new Map(codigosOrg.map(c => [c, Math.min(...organismos.filter(o => o.codigo_organismo === c).map(o => o.dias_cubiertos))]));
-  const fallidos = new Set<string>();
-  const abiertas = new Map<string, { lic: Licitacion; org: string }>();
 
-  // 1) Listados por organismo y día: primero lo reciente de todos, después la historia pendiente (de nueva a antigua).
-  const ahora = ahoraChileSQL();
-  for (let dia = 0; dia < DIAS_HISTORIA; dia++) {
-    for (const org of codigosOrg) {
-      if (dia >= DIAS_RECIENTES && (dia < cubiertos.get(org)! || fallidos.has(org))) continue;
-      if (Date.now() - inicio > maxMs * 0.6) break; // el resto del presupuesto es para los detalles
-      try {
-        stats.consultas++;
-        for (const lic of await client.listarPorOrganismo(org, fechaMP(dia))) {
-          const cierre = (lic.FechaCierre || '').replace('T', ' ');
-          if (lic.CodigoEstado === 5 && (!cierre || cierre >= ahora)) abiertas.set(lic.Codigo, { lic, org });
-        }
-        if (dia >= cubiertos.get(org)!) cubiertos.set(org, dia + 1);
-      } catch (e) {
-        stats.errores++;
-        fallidos.add(org);
-        console.warn(`[observados] organismo ${org} día ${dia}:`, String(e));
-      }
-      await new Promise(r => setTimeout(r, 600));
+  // 1) Unidades de compra de cada organismo (código MP → prefijos). Lo publicado hoy revela las unidades que aún no conocemos.
+  const unidades = new Map<string, Set<string>>();
+  for (const o of organismos) {
+    const set = unidades.get(o.codigo_organismo) ?? new Set<string>();
+    o.unidades.split(',').filter(Boolean).forEach(u => set.add(u));
+    unidades.set(o.codigo_organismo, set);
+  }
+  const deHoy: Licitacion[] = [];
+  for (const [org, set] of unidades) {
+    if (Date.now() - inicio > maxMs * 0.6) break;
+    try {
+      for (const lic of await client.listarPorOrganismo(org, hoyMP())) { set.add(unidadDe(lic.Codigo)); deHoy.push(lic); }
+    } catch (e) {
+      stats.errores++;
+      console.warn(`[observados] unidades del organismo ${org}:`, String(e));
     }
   }
+  for (const o of organismos) {
+    const lista = [...unidades.get(o.codigo_organismo)!].join(',');
+    if (lista !== o.unidades) await pool.query(`UPDATE organismos_observados SET unidades = ? WHERE id = ?`, [lista, o.id]);
+  }
+  const orgDeUnidad = new Map([...unidades].flatMap(([org, set]) => [...set].map(u => [u, org] as const)));
 
-  // 2) Por empresa: qué códigos le faltan en el radar.
+  // 2) Las abiertas (publicadas y sin cierre vencido) de esas unidades.
+  const ahora = ahoraChileSQL();
+  const abiertas = new Map<string, { lic: Licitacion; org: string }>();
+  for (const lic of [...deHoy, ...abiertasMP]) {
+    const org = orgDeUnidad.get(unidadDe(lic.Codigo));
+    const cierre = (lic.FechaCierre || '').replace('T', ' ');
+    if (org && lic.CodigoEstado === 5 && (!cierre || cierre >= ahora)) abiertas.set(lic.Codigo, { lic, org });
+  }
+
+  // 3) Por empresa: qué códigos le faltan en el radar.
   const codigos = [...abiertas.keys()];
   const porCliente: Array<{ clienteId: number; propios: string[]; faltan: string[] }> = [];
   if (codigos.length) {
@@ -74,16 +79,17 @@ export async function capturarObservados({ maxMs = 20_000 } = {}): Promise<{ nue
       const orgs = new Set(organismos.filter(o => o.cliente_id === clienteId).map(o => o.codigo_organismo));
       const propios = codigos.filter(c => orgs.has(abiertas.get(c)!.org));
       if (!propios.length) continue;
-      const [ya] = await pool.query(
-        `SELECT licitacion_codigo AS c FROM alertas_licitaciones WHERE cliente_id = ? AND licitacion_codigo IN (?)
-         UNION SELECT licitacion_codigo FROM licitaciones_observadas WHERE cliente_id = ? AND eliminada = 1 AND licitacion_codigo IN (?)`,
-        [clienteId, propios, clienteId, propios]) as any[];
-      const set = new Set((ya as Array<{ c: string }>).map(r => r.c));
+      // Dos consultas (no UNION): las tablas pueden tener collation distinta.
+      const [enRadar] = await pool.query(
+        `SELECT licitacion_codigo AS c FROM alertas_licitaciones WHERE cliente_id = ? AND licitacion_codigo IN (?)`, [clienteId, propios]) as any[];
+      const [borradas] = await pool.query(
+        `SELECT licitacion_codigo AS c FROM licitaciones_observadas WHERE cliente_id = ? AND eliminada = 1 AND licitacion_codigo IN (?)`, [clienteId, propios]) as any[];
+      const set = new Set([...(enRadar as Array<{ c: string }>), ...(borradas as Array<{ c: string }>)].map(r => r.c));
       porCliente.push({ clienteId, propios, faltan: propios.filter(c => !set.has(c)) });
     }
   }
 
-  // 3) Detalle (organismo, monto, fecha de publicación) solo de lo que se va a insertar.
+  // 4) Detalle (monto, fecha de publicación) de lo nuevo, lo que alcance: sin detalle entra igual y se completa después desde el caché.
   const pendientes = [...new Set(porCliente.flatMap(p => p.faltan))];
   const detalle = new Map<string, Licitacion>();
   if (pendientes.length) {
@@ -96,7 +102,7 @@ export async function capturarObservados({ maxMs = 20_000 } = {}): Promise<{ nue
     }
   }
 
-  // 4) Marcar como observadas e insertar una alerta por administrador (así les llega en el resumen del radar).
+  // 5) Marcar como observadas e insertar una alerta por administrador (así les llega en el resumen del radar).
   for (const { clienteId, propios, faltan } of porCliente) {
     try {
       await pool.query(
@@ -131,17 +137,9 @@ export async function capturarObservados({ maxMs = 20_000 } = {}): Promise<{ nue
       stats.nuevas += faltan.length;
     } catch (e) {
       stats.errores++;
-      codigosOrg.forEach(c => fallidos.add(c));
       console.error(`[observados] cliente ${clienteId}:`, String(e));
     }
   }
 
-  // 5) Avance de la primera carga (si algo falló, se reintenta en la próxima corrida).
-  for (const o of organismos) {
-    const hasta = cubiertos.get(o.codigo_organismo)!;
-    if (!fallidos.has(o.codigo_organismo) && hasta > o.dias_cubiertos) {
-      await pool.query(`UPDATE organismos_observados SET dias_cubiertos = ? WHERE id = ?`, [hasta, o.id]);
-    }
-  }
   return stats;
 }

@@ -3,6 +3,15 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-10 — Tipo de cambio visible y editable por cotización (en código; sin commit ni desplegar; pantalla sin ver)
+
+- Pedido del dueño (611669-17-LE26, PanTai en USD): ver con qué dólar se calculó y poder cambiarlo.
+- Detalle de la cotización → «Tipo de cambio»: «1 USD = $X», día y fuente («Puesto a mano» si no es el de ningún día guardado) y «Cambiar».
+- `cambiarTipoCambio` (compras-auditor.ts), `PUT …/cotizaciones/[id]/tipo-cambio`: recalcula cabecera, flete, precios por producto, extras, líneas y sets; anula aprobaciones. Frena valores a más del doble o menos de la mitad.
+- Regla: «Editar datos» ya no reemplaza el tipo de cambio guardado por el de hoy.
+- Arreglado de paso en «Editar datos»: en moneda extranjera el flete se volvía a multiplicar, y un precio con decimales (1187.5) se leía 11875. Cotizaciones ya editadas antes podrían tener esos montos inflados: no se revisaron.
+- Probado contra la BD local de Docker (fila temporal); `tsc` sin errores.
+
 ## RELEVO SKU Y OC (2026-12-07): empieza aquí
 Pedido del dueño: QA completo de la creación automática de SKU y OC, sin duplicar en Obuma, simple de usar; se retoma desde otra cuenta.
 

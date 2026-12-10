@@ -572,14 +572,17 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
   };
 
   const iniciarEdicion = (c: Cotizacion) => {
+    // El formulario lee en formato chileno («1187.5» sería 11875): decimales con coma. El flete se guarda en pesos y se edita en la moneda de la cotización.
+    const campo = (n: number) => String(n).replace('.', ',');
+    const flete = c.fleteMonto != null && c.moneda !== 'CLP' && c.tipoCambioUsado ? Math.round(c.fleteMonto / c.tipoCambioUsado * 100) / 100 : c.fleteMonto;
     setForm({
       proveedorNombre: c.proveedorNombre, proveedorRut: c.proveedorRut || '',
       origen: c.origen, descripcionLibre: c.descripcionLibre || '',
-      precioUnitario: c.precioUnitarioBruto != null ? String(c.precioUnitarioBruto) : (c.precioUnitario != null ? String(c.precioUnitario) : ''),
-      descuentoPct: c.descuentoPct != null ? String(c.descuentoPct) : '',
+      precioUnitario: c.precioUnitarioBruto != null ? campo(c.precioUnitarioBruto) : (c.precioUnitario != null ? campo(c.precioUnitario) : ''),
+      descuentoPct: c.descuentoPct != null ? campo(c.descuentoPct) : '',
       moneda: c.moneda, plazoEntregaTexto: c.plazoEntregaTexto || '',
       incluyeFlete: c.incluyeFlete == null ? '' : (c.incluyeFlete ? 'true' : 'false'),
-      fleteMonto: c.fleteMonto != null ? String(c.fleteMonto) : '',
+      fleteMonto: flete != null ? campo(flete) : '',
       despacho: c.despachoModalidad ?? '', condicion: c.fleteCondicion ?? '',
       vigenciaAt: c.vigenciaAt ?? '', ivaIncluido: false, ivaNeto: false,
     });

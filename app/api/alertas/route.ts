@@ -231,17 +231,20 @@ export async function GET(request: NextRequest) {
     try {
       if (codigosLista.length) {
         const [obs] = await pool.query(
-          `SELECT lo.licitacion_codigo AS codigo, o.nombre,
-                  EXISTS (SELECT 1 FROM alertas_licitaciones k WHERE k.cliente_id = lo.cliente_id
-                           AND k.licitacion_codigo = lo.licitacion_codigo AND k.keyword_texto IS NOT NULL) AS con_palabra
+          `SELECT lo.licitacion_codigo AS codigo, o.nombre
              FROM licitaciones_observadas lo
              JOIN organismos_observados o ON o.cliente_id = lo.cliente_id AND o.codigo_organismo = lo.codigo_organismo
             WHERE lo.cliente_id = ? AND lo.licitacion_codigo IN (?)`, [clienteId, codigosLista]) as any[];
-        const mapObs = new Map((obs as any[]).map(r => [r.codigo, r]));
+        const mapObs = new Map((obs as any[]).map(r => [r.codigo, r.nombre as string]));
+        // Consulta aparte (no JOIN): las tablas pueden tener collation distinta.
+        const [conKw] = mapObs.size ? await pool.query(
+          `SELECT DISTINCT licitacion_codigo AS codigo FROM alertas_licitaciones
+            WHERE cliente_id = ? AND keyword_texto IS NOT NULL AND licitacion_codigo IN (?)`, [clienteId, [...mapObs.keys()]]) as any[] : [[]];
+        const conPalabra = new Set((conKw as any[]).map(r => r.codigo));
         for (const a of lista) {
-          const o = mapObs.get(a.licitacion_codigo);
-          a.organismo_observado = o?.nombre ?? null;
-          a.solo_observada = !!o && !Number(o.con_palabra);
+          const nombre = mapObs.get(a.licitacion_codigo);
+          a.organismo_observado = nombre ?? null;
+          a.solo_observada = !!nombre && !conPalabra.has(a.licitacion_codigo);
           if (a.solo_observada && !a.leida) observadasSinLeer++;
         }
       }

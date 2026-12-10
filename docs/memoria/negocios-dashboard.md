@@ -2,10 +2,11 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-10 — Organismos observados en el radar (PEDIDO del dueño, diseño propuesto, SIN código)
-**Pedido:** todo lo que publiquen GORE Aysén, Municipalidad de Coyhaique y Municipalidad de Aysén entra al radar en un estado especial con etiqueta, saltándose palabras clave, negativas y prefiltro.
-**Verificado contra la API de MP:** CodigoOrganismo 7085 (GORE), 7071 (Coyhaique), 100049 (Aysén); `licitaciones.json?fecha=ddmmyyyy&CodigoOrganismo=` filtra bien. En 33 días hábiles: 7, 35 y 43 licitaciones.
-**Pendiente:** aprobación del dueño del diseño (tabla de organismos seguidos por empresa, alerta sin palabra clave, vista «Observadas»).
+## 2026-12-10 — Organismos observados: pestaña «Observadas» del radar (probado en local; falta migration-223 en producción y deploy; sin commit)
+**Pedido del dueño:** todo lo que publiquen GORE Aysén (7085), Muni Coyhaique (7071) y Muni Aysén (100049) entra al radar con etiqueta, saltándose palabras clave, negativas, prefiltro y filtros de tipo/estado. Pestaña aparte (elegida por él).
+**Cómo:** `app/lib/radar-observados.ts` lo corre el intake sobre el listado de abiertas ya descargado y reconoce cada organismo por el prefijo del código (unidad de compra; las nuevas se aprenden solas con la consulta del día). Consultar `CodigoOrganismo` día por día se probó y se descartó: varios segundos por consulta.
+**Reglas:** alerta sin palabra clave (`match_fuente=organismo`, una por admin). Si además calza una palabra, aparece también en «Licitaciones». Las solo observadas no cuentan en el radar general ni en el dashboard, no pasan por prefiltro ni viabilidad de oficio, y sí van en el correo/WhatsApp del radar. Borrada a mano no vuelve. Compra Ágil queda fuera.
+**Multiempresa:** la lista es por cliente (`organismos_observados`); falta una pantalla para que cada empresa elija los suyos (hoy solo ICA, sembrado en la migración).
 
 ## 2026-11-25 — Usuarios desactivados: NO borrarlos (tsc ok; sin ver en navegador; sin desplegar)
 **Pregunta del dueño:** hay muchas cuentas que ya no están (desactivadas, no borradas); ¿borrarlas mancha el análisis?

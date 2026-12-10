@@ -322,7 +322,9 @@ export async function actualizarCotizacion(
   let precioTotalClp = datos.precioTotal ?? null;
   let fleteMontoClp = datos.fleteMonto ?? null;
   if (moneda !== 'CLP') {
-    const tc = await obtenerTipoCambio(moneda);
+    // El tipo de cambio ya guardado se mantiene (el del día en que se subió, o el puesto a mano): editar datos no lo cambia por el de hoy.
+    const [[guardado]]: any = await pool.query(`SELECT moneda, tipo_cambio_usado FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]);
+    const tc = guardado?.moneda === moneda && Number(guardado.tipo_cambio_usado) > 0 ? { valor: Number(guardado.tipo_cambio_usado) } : await obtenerTipoCambio(moneda);
     if (tc) {
       tipoCambioUsado = tc.valor;
       precioUnitarioClp = datos.precioUnitario != null ? Math.round(datos.precioUnitario * tc.valor) : null;
@@ -376,6 +378,55 @@ export async function actualizarCotizacion(
     tipo: 'COMPRAS_COTIZACION_EDITADA', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
     mensaje: `Se editó la cotización de "${proveedorNombre}"${datos.precioUnitario ? ` — ${fmtMonto(datos.precioUnitario)}` : ''}.`,
     metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId },
+  });
+}
+
+/** Cambia a mano el tipo de cambio de UNA cotización en moneda extranjera y recalcula en pesos todo lo que salió de él:
+ *  cabecera, flete, precio de cada producto, extras, líneas repartidas y sets. Todo o nada. */
+export async function cambiarTipoCambio(
+  negocioId: number, cotizacionId: number, valor: number, actorId: number, actorNombre: string | null,
+): Promise<void> {
+  const nuevo = Math.round(valor * 100) / 100;
+  if (!Number.isFinite(nuevo) || nuevo <= 0) throw new Error('Escribe cuántos pesos vale 1 unidad de la moneda (con coma para los decimales).');
+  const conn = await pool.getConnection();
+  let proveedor = '', moneda = '', anterior: number | null = null;
+  try {
+    await conn.beginTransaction();
+    const [[c]]: any = await conn.query(
+      `SELECT proveedor_nombre, moneda, tipo_cambio_usado, flete_monto FROM compras_cotizacion WHERE id = ? AND negocio_id = ? FOR UPDATE`, [cotizacionId, negocioId]);
+    if (!c) throw new Error('Cotización no encontrada.');
+    if (!c.moneda || c.moneda === 'CLP') throw new Error('Esa cotización está en pesos: no usa tipo de cambio.');
+    proveedor = c.proveedor_nombre; moneda = c.moneda;
+    anterior = Number(c.tipo_cambio_usado) > 0 ? Number(c.tipo_cambio_usado) : null;
+    // Freno al error de tipeo («950.5» se lee 9505): más del doble o menos de la mitad no es un tipo de cambio corregido.
+    if (anterior && (nuevo > anterior * 2 || nuevo < anterior / 2)) throw new Error(`$${nuevo.toLocaleString('es-CL')} está muy lejos de $${anterior.toLocaleString('es-CL')}. Revísalo (los decimales van con coma).`);
+    await conn.query(
+      `UPDATE compras_cotizacion SET tipo_cambio_usado = ?, precio_unitario_clp = ROUND(precio_unitario * ?), precio_total_clp = ROUND(precio_total * ?),
+          flete_monto = ${anterior ? 'ROUND(flete_monto * ? / ?)' : 'flete_monto'} WHERE id = ?`,
+      [nuevo, nuevo, nuevo, ...(anterior ? [nuevo, anterior] : []), cotizacionId]);
+    // Los precios por producto ya están en pesos: se llevan en la misma proporción.
+    if (anterior) {
+      const escalar = async (tabla: string, columnas: string[]) => {
+        await conn.query(`UPDATE ${tabla} SET ${columnas.map(k => `${k} = ROUND(${k} * ? / ?, 2)`).join(', ')} WHERE cotizacion_id = ?`,
+          [...columnas.flatMap(() => [nuevo, anterior]), cotizacionId]).catch((e: any) => { if (e?.code !== 'ER_NO_SUCH_TABLE') throw e; });
+      };
+      await escalar('compras_cotizacion_item', ['precio_unitario', 'precio_base']);
+      await escalar('compras_cotizacion_adicional', ['precio_unitario']);
+      await escalar('compras_cotizacion_vinculo', ['precio_unitario']);
+      await escalar('compras_cotizacion_set', ['precio_set', 'precio_resultante']);
+    }
+    await conn.commit();
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally { conn.release(); }
+
+  await invalidarAprobacionesCompras(negocioId, 'Cambió el tipo de cambio de una cotización.');
+  auditarCotizacionEnSegundoPlano(negocioId, cotizacionId, { id: actorId, nombre: actorNombre });
+  await registrarEvento({
+    tipo: 'COMPRAS_COTIZACION_EDITADA', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
+    mensaje: `Cambió el tipo de cambio (${moneda}) de la cotización de "${proveedor}": ${anterior ? `$${anterior.toLocaleString('es-CL')}` : 'sin valor'} → $${nuevo.toLocaleString('es-CL')}.`,
+    metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId, anterior, nuevo, moneda },
   });
 }
 
@@ -531,6 +582,8 @@ export interface CotizacionFila {
   /** true = piezas a precio de lista y el descuentoPct se aplica una vez al total de cada producto (migration-195). */
   descuentoSobreTotal?: boolean;
   moneda: string; tipoCambioUsado: number | null; precioUnitarioClp: number | null; precioTotalClp: number | null;
+  /** Día y fuente del tipo de cambio usado. null = el valor no es el de ningún día guardado (puesto a mano). */
+  tipoCambioFecha?: string | null; tipoCambioFuente?: string | null;
   plazoEntregaTexto: string | null; plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null;
   /** migration-141. null = cotización anterior a la separación «quién despacha» / «cuánto cuesta el flete». */
   despachoModalidad?: string | null; fleteCondicion?: string | null;
@@ -564,7 +617,10 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
             DATE_FORMAT(vigencia_at, '%Y-%m-%d') AS vigencia_at,
             DATE_FORMAT(homologada_at, '%Y-%m-%d %H:%i:%s') AS homologada_at,
             DATE_FORMAT(tomada_at, '%Y-%m-%d %H:%i:%s') AS tomada_at,
-            registrado_por_nombre, archivo_nombre, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS registrado_at
+            registrado_por_nombre, archivo_nombre, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS registrado_at,
+            (SELECT CONCAT(DATE_FORMAT(t.fecha, '%Y-%m-%d'), '|', t.fuente) FROM compras_tipo_cambio t
+              WHERE t.moneda = compras_cotizacion.moneda AND t.valor = compras_cotizacion.tipo_cambio_usado
+              ORDER BY ABS(DATEDIFF(t.fecha, compras_cotizacion.created_at)) LIMIT 1) AS tc_origen
        FROM compras_cotizacion WHERE negocio_id = ? ORDER BY created_at DESC`,
     [negocioId],
   ) as any;
@@ -601,6 +657,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
     precioUnitarioBruto: c.precio_unitario_bruto == null ? null : Number(c.precio_unitario_bruto),
     descuentoPct: c.descuento_pct == null ? null : Number(c.descuento_pct),
     moneda: c.moneda || 'CLP', tipoCambioUsado: c.tipo_cambio_usado == null ? null : Number(c.tipo_cambio_usado),
+    tipoCambioFecha: c.tc_origen?.split('|')[0] ?? null, tipoCambioFuente: c.tc_origen?.split('|')[1] ?? null,
     precioUnitarioClp: c.precio_unitario_clp == null ? null : Number(c.precio_unitario_clp),
     precioTotalClp: c.precio_total_clp == null ? null : Number(c.precio_total_clp),
     plazoEntregaTexto: c.plazo_entrega_texto, plazoEntregaDias: c.plazo_entrega_dias,
