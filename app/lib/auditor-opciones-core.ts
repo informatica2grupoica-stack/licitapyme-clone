@@ -670,14 +670,15 @@ export function modelosParecidos(a: { marca?: string | null; modelo?: string | n
 export const esLinkDeArchivo = (url: string): boolean => /\.(pdf|png|jpe?g|webp)(\?|#|$)/i.test(url);
 
 const RE_FICHA = /ficha|datasheet|data sheet|especificaci|manual|brochure|cat[aá]logo|hoja t[eé]cnica|technical/i;
-const RE_NO_FICHA = /pol[ií]tica|t[eé]rminos|condiciones|devoluci|garant[ií]a|privacidad|reclamos|cambios|despacho|bases|boleta|factura/i;
+// 11-dic-2026 (3017-105-LE26): Easy y Sodimac enlazan en TODAS sus páginas un «protocolo-ingreso-mascotas», el código de ética y una «guía como calcular m2».
+const RE_NO_FICHA = /pol[ií]tica|t[eé]rminos|condiciones|devoluci|garant[ií]a|privacidad|reclamos|cambios|despacho|bases|boleta|factura|protocolo|c[oó]digo[-_ ]?(?:digital|de[-_ ]?[eé]tica|[eé]tica)|como[-_ ]calcular/i;
 const ultimoTramo = (href: string) => { try { return decodeURIComponent(href).split('/').pop() || ''; } catch { return href.split('/').pop() || ''; } };
 /** ¿Este enlace de una página de producto es una ficha técnica descargable? WordPress enlaza el PDF como «/?attachment_id=4112» (redirige al archivo):
  *  sin reconocerlo, «Buscar ficha en la página del link» decía que la página no ofrecía ninguna (RAC Chile). */
 export function esEnlaceDeFicha(href: string, texto: string): boolean {
   const esPdf = /\.pdf(\?|#|$)/i.test(href);
   const pareceFicha = RE_FICHA.test(texto) || RE_FICHA.test(ultimoTramo(href));
-  if (!(esPdf || pareceFicha) || RE_NO_FICHA.test(texto)) return false;
+  if (!(esPdf || pareceFicha) || RE_NO_FICHA.test(texto) || RE_NO_FICHA.test(ultimoTramo(href))) return false;
   return esPdf || /\.(pdf|docx?)/i.test(href) || /download|descarg|file|archivo|media|uploads|assets|attachment_id=\d+/i.test(href);
 }
 

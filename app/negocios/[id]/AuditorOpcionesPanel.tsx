@@ -95,6 +95,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const [traiendo, setTraiendo] = useState<{ actual: number; total: number } | null>(null);
   const [agregandoLink, setAgregandoLink] = useState<string | null>(null);
   const [verificando, setVerificando] = useState<Set<number>>(new Set());
+  const [enviandoLote, setEnviandoLote] = useState<{ actual: number; total: number } | null>(null);
   const [modal, setModal] = useState<{ tipo: 'descartar' | 'rechazar' | 'no_ofertar' | 'anular_costo'; ref: number | string } | null>(null);
   const [texto, setTexto] = useState('');
 
@@ -563,7 +564,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const aceptarRequisitosEM = async (items: Array<{ opcionId: number; n: number }>) => {
     const si = await confirmar({
       titulo: items.length === 1 ? '¿Dar este requisito por cumplido?' : `¿Dar ${items.length} requisitos por cumplidos?`,
-      mensaje: 'Queda como cumplido a tu nombre, con el complemento del asistente como respaldo. Después el asistente puede firmar la opción.',
+      mensaje: 'Queda como cumplido a tu nombre, con el complemento del asistente como respaldo. Después el asistente puede enviar la opción a aprobar.',
       confirmarLabel: items.length === 1 ? 'Dar por cumplido' : `Dar por cumplidos (${items.length})`,
     });
     if (si) await enLoteEM(items.map(it => () => post(negocioId, { accion: 'confirmar_celda', opcionId: it.opcionId, n: it.n, confirmada: true, exigirValor: false, motivo: 'Aceptado por el EM con el complemento del asistente.' })),
@@ -631,6 +632,39 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const fichasSinAsignar = panel.fichasSinAsignar ?? [];   // ?? []: un panel guardado en caché de antes de este campo
   const ocupadoGeneral = !!subiendo || leyendo.size > 0 || analizando || verificando.size > 0 || !!traiendo;
   const pendientesComparar = panel.lineas.filter(l => l.opciones.some(o => o.via === 'completa' && o.estado !== 'descartada' && o.tecnico.estado === 'NO_CORRIDO' && o.tecnico.requisitosTotal > 0 && o.respaldos.some(r => r.extraccionId != null))).length;
+  // 11-dic-2026 (3017-105-LE26, 88 líneas de ferretería): enviar a aprobar de a una era un clic por línea. En lote solo van las
+  // líneas con UNA opción que ya cumple todo (comparada, sin ❓ ni bloqueos de costo); con dos o más candidatas se elige a mano.
+  const listasParaEnviar = panel.lineas.filter(l => !l.noOfertada).flatMap(l => {
+    const elegida = l.opciones.find(o => o.estado === 'definitiva');
+    if (elegida) return (elegida.tecnico.resultado?.bloqueos.length ?? 0) === 0 && !(elegida.verificacion?.bloqueos.length) ? [{ opcionId: elegida.id, accion: 'solicitar_aprobacion' }] : [];
+    if (l.opcionDefinitivaId != null) return [];
+    const listas = l.opciones.filter(o => ['tanteo', 'formalizada', 'verificada'].includes(o.estado) && !motivoNoFirmable(o) && !precioPendiente(o)
+      && (o.via === 'liviana' || sinRequisitos(o) || (!!o.tecnico.resultado && o.tecnico.resultado.bloqueos.length === 0)));
+    return listas.length === 1 ? [{ opcionId: listas[0].id, accion: 'firmar_y_enviar' }] : [];
+  });
+  const enviarListasAAprobar = async () => {
+    const total = listasParaEnviar.length;
+    const si = await confirmar({
+      titulo: puedeAprobar ? `¿Aprobar ${total} línea${total === 1 ? '' : 's'}?` : `¿Enviar a aprobar ${total} línea${total === 1 ? '' : 's'}?`,
+      mensaje: 'Solo van las líneas cuya opción cumple todo lo de las bases y tiene el precio confirmado. Las que no cumplen o tienen más de una opción quedan para revisarlas a mano.',
+      confirmarLabel: puedeAprobar ? `Aprobar ${total}` : `Enviar ${total}`,
+    });
+    if (!si) return;
+    let bien = 0; const errores: string[] = [];
+    for (const [i, p] of listasParaEnviar.entries()) {
+      setEnviandoLote({ actual: i + 1, total });
+      try {
+        const r = await post(negocioId, { accion: p.accion, opcionId: p.opcionId });
+        // Una opción ya elegida pasa a «en aprobación»: si quien envía es EM, la aprueba en el mismo paso (como «Aprobar» de una opción).
+        if (p.accion === 'solicitar_aprobacion' && puedeAprobar && !r.aprobada) await post(negocioId, { accion: 'aprobar', opcionId: p.opcionId });
+        bien++;
+      } catch (e: any) { errores.push(e.message); }
+    }
+    setEnviandoLote(null);
+    const ok = `${bien} línea${bien === 1 ? '' : 's'} ${puedeAprobar ? 'aprobada' : 'enviada'}${bien === 1 ? '' : 's'}${puedeAprobar ? '' : ' a aprobar'}`;
+    if (errores.length) toast.error(`${ok}, ${errores.length} con problema`, errores[0]); else toast.success(ok);
+    await cargar(true);
+  };
   const recorrido = recorridoAuditor(panel, puedeAprobar);
 
   const sinLineaTodos = panel.documentos.flatMap(d => d.productos.filter(p => !p.filaId && !p.complementoDe && !p.esCargo && p.precio != null).map(p => ({ d, p })));   // lo sumado como complemento ya tiene dueño
@@ -648,7 +682,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     const activas = l.opciones.filter(o => o.estado !== 'descartada');
     if (l.noOfertada) return { color: 'bg-slate-400', texto: 'No ofertada' };
     const def = l.opciones.find(o => o.id === l.opcionDefinitivaId);
-    if (def) return { color: def.estado === 'aprobada' ? 'bg-emerald-600' : 'bg-teal-600', texto: def.estado === 'aprobada' ? 'Aprobada' : def.estado === 'en_aprobacion' ? 'En aprobación' : 'Firmada' };
+    if (def) return { color: def.estado === 'aprobada' ? 'bg-emerald-600' : 'bg-teal-600', texto: def.estado === 'aprobada' ? 'Aprobada' : def.estado === 'en_aprobacion' ? 'En aprobación' : 'Elegida' };
     const f = resumenDeLinea.get(l.filaId);
     if (!f?.mejor) {
       if (!activas.length) return { color: 'bg-slate-300', texto: 'Sin cotización' };
@@ -1142,7 +1176,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       <section id="lineas-auditor" className="scroll-mt-4">
         <div className="px-1 pb-2.5 flex items-center gap-2 flex-wrap">
           <h3 className="text-[14px] font-medium text-zinc-900">3 · Líneas</h3>
-          <span className="hidden sm:inline text-[13px] text-slate-600">— elige una línea para ver lo cotizado, su ficha y firmar</span>
+          <span className="hidden sm:inline text-[13px] text-slate-600">— elige una línea para ver lo cotizado, su ficha y enviarla a aprobar</span>
           {(() => {
             const pend = pendientesComparar;
             return pend > 0 ? (
@@ -1152,6 +1186,13 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               </button>
             ) : null;
           })()}
+          {(listasParaEnviar.length > 0 || enviandoLote) && (
+            <button data-no-pdf onClick={enviarListasAAprobar} disabled={!!enviandoLote || ocupadoGeneral}
+              className={`${(panel.linksPendientes?.length ?? 0) > 0 || pendientesComparar > 0 ? '' : 'ml-auto'} flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 text-white text-[13px] font-semibold hover:bg-teal-800 disabled:opacity-60`}>
+              {enviandoLote ? <><Loader2 size={13} className="animate-spin" /> {puedeAprobar ? 'Aprobando' : 'Enviando'} {enviandoLote.actual} de {enviandoLote.total}…</>
+                : <>{puedeAprobar ? 'Aprobar' : 'Enviar a aprobar'} {listasParaEnviar.length === 1 ? 'la línea que cumple' : `las ${listasParaEnviar.length} líneas que cumplen`}</>}
+            </button>
+          )}
           {(panel.linksPendientes?.length ?? 0) > 0 && (
             <button onClick={traerLinksDelCosteo} disabled={!!traiendo || leyendo.size > 0}
               className="ml-auto flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 text-[13px] font-semibold hover:bg-zinc-50 disabled:opacity-60">
@@ -1436,7 +1477,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           no_ofertar: { titulo: `¿Sacar la línea ${lineaModal ?? ''} de la oferta?`, boton: `Sí, sacar la línea ${lineaModal ?? ''}`,
             aviso: 'La línea no se oferta: sale del resumen, del margen y de Pre-postulación, y no se le genera anexo. Si la licitación es global (suma alzada) no se puede postular sin ella. Se puede volver a ofertar después.' },
           descartar: { titulo: '¿Descartar esta opción?', boton: 'Sí, descartarla', aviso: 'La opción sale de la comparación de la línea. Queda en «opciones descartadas» y se puede restaurar.' },
-          rechazar: { titulo: '¿Rechazar esta opción?', boton: 'Rechazar y devolver', aviso: 'Vuelve al asistente sin firma, con tu comentario. Tendrá que corregirla y volver a firmarla.' },
+          rechazar: { titulo: '¿Rechazar esta opción?', boton: 'Rechazar y devolver', aviso: 'Vuelve al asistente con tu comentario. Tendrá que corregirla y volver a enviarla a aprobar.' },
           anular_costo: { titulo: '¿Anular este costo asociado?', boton: 'Sí, anularlo', aviso: 'Deja de sumarse al costo. Se puede restaurar.' },
         } as Record<string, { titulo: string; boton: string; aviso: string }>)[modal?.tipo || 'descartar'];
         return (
@@ -1645,7 +1686,7 @@ function EsperanAlEM({ panel, etiquetaItem, ocupado, onIrALinea, onAprobar, onRe
         <div className="min-w-0 flex-1">
           <h3 className="text-[14px] font-medium text-slate-900">Esperan tu aprobación</h3>
           <p className="text-[13px] text-slate-600">
-            {[porAprobar.length && `${porAprobar.length} opción${porAprobar.length === 1 ? '' : 'es'} firmada${porAprobar.length === 1 ? '' : 's'}`,
+            {[porAprobar.length && `${porAprobar.length} opción${porAprobar.length === 1 ? '' : 'es'} por aprobar`,
               complementados.length && `${complementados.length} requisito${complementados.length === 1 ? '' : 's'} complementado${complementados.length === 1 ? '' : 's'} por el asistente`].filter(Boolean).join(' · ')}
           </p>
         </div>
@@ -1664,7 +1705,7 @@ function EsperanAlEM({ panel, etiquetaItem, ocupado, onIrALinea, onAprobar, onRe
                 <dl className="mt-1.5 flex flex-wrap gap-x-6 gap-y-1">
                   <div><dt className="text-xs text-slate-500">Costo neto unitario</dt><dd className="text-[13px] font-semibold tabular-nums text-slate-900">{fmtCLP(c)}<DifCosteo costo={c} costeo={l.costeadoNeto} /></dd></div>
                   <div><dt className="text-xs text-slate-500">En el costeo</dt><dd className="text-[13px] tabular-nums text-slate-800">{fmtCLP(l.costeadoNeto)}</dd></div>
-                  {o.firmadaPorNombre && <div><dt className="text-xs text-slate-500">Firmada por</dt><dd className="text-[13px] text-slate-800">{o.firmadaPorNombre}</dd></div>}
+                  {o.firmadaPorNombre && <div><dt className="text-xs text-slate-500">Enviada por</dt><dd className="text-[13px] text-slate-800">{o.firmadaPorNombre}</dd></div>}
                 </dl>
               </div>
               <div className="flex items-center gap-2">
@@ -1748,7 +1789,7 @@ function recorridoAuditor(panel: PanelAuditorDTO, puedeAprobar: boolean) {
   const pasos = [
     { titulo: 'Cotizaciones', hechas: conOpcion.length },
     { titulo: 'Comparar', hechas: comparadas.length },
-    { titulo: 'Firmar', hechas: firmadas.length },
+    { titulo: 'Enviar a aprobar', hechas: firmadas.length },
     { titulo: 'Aprobar', hechas: aprobadas.length },
   ];
   const total = ofertadas.length;
@@ -1772,13 +1813,13 @@ function recorridoAuditor(panel: PanelAuditorDTO, puedeAprobar: boolean) {
     // Si ninguna opción de la línea se puede firmar todavía, se dice por qué (la primera razón de la opción más avanzada).
     const motivos = l.opciones.filter(o => ['tanteo', 'formalizada', 'verificada'].includes(o.estado)).map(motivoNoFirmable);
     const traba = motivos.length && motivos.every(Boolean) ? motivos[0] : null;
-    texto = traba ? `Línea ${et.get(l.filaId)}: ${traba}. Ábrela para resolverlo y firmar la opción que se oferta.`
-      : `Elige la opción que se oferta en la línea ${et.get(l.filaId)} y fírmala. Si algo no cumple o falta un dato, se resuelve dentro de la línea.`;
+    texto = traba ? `Línea ${et.get(l.filaId)}: ${traba}. Ábrela para resolverlo y enviar a aprobar la opción que se oferta.`
+      : `Elige la opción que se oferta en la línea ${et.get(l.filaId)} y envíala a aprobar. Si algo no cumple o falta un dato, se resuelve dentro de la línea.`;
     accion = { tipo: 'linea', filaId: l.filaId };
   } else if (actual === 3) {
     const porSolicitar = ofertadas.find(x => x.opciones.some(o => o.estado === 'definitiva'));
     const porAprobar = ofertadas.find(x => x.opciones.some(o => o.estado === 'en_aprobacion'));
-    if (porSolicitar) { texto = `La línea ${et.get(porSolicitar.filaId)} está firmada: solicita su aprobación.`; accion = { tipo: 'linea', filaId: porSolicitar.filaId }; }
+    if (porSolicitar) { texto = `La línea ${et.get(porSolicitar.filaId)} tiene su opción elegida: envíala a aprobar.`; accion = { tipo: 'linea', filaId: porSolicitar.filaId }; }
     else if (porAprobar && puedeAprobar) { texto = `La línea ${et.get(porAprobar.filaId)} espera tu aprobación.`; accion = { tipo: 'linea', filaId: porAprobar.filaId }; }
     else { texto = `${n(total - aprobadas.length)} en aprobación: esperando al EM.`; accion = { tipo: 'esperar' }; }
   } else {
@@ -1940,7 +1981,7 @@ function PosicionPrecioCard({ posicion, calculando, onCalcular }: { posicion: im
             {p.margen.con_precio_venta != null && <> · margen con el precio de venta registrado: <b className={p.margen.con_precio_venta < 20 ? 'text-red-600' : ''}>{p.margen.con_precio_venta}%</b></>}
             {p.orden_sano != null && <> · {p.orden_sano ? '✅ orden sano' : '⚠️ el orden presupuesto ≥ público > privado ≥ costo no se cumple'}</>}
           </p>
-          {posicion.provisorias > 0 && <p className="text-[12.5px] text-amber-700">{posicion.provisorias} línea{posicion.provisorias === 1 ? '' : 's'} sin opción firmada: su costo es PROVISORIO (la opción más avanzada).</p>}
+          {posicion.provisorias > 0 && <p className="text-[12.5px] text-amber-700">{posicion.provisorias} línea{posicion.provisorias === 1 ? '' : 's'} sin opción elegida: su costo es PROVISORIO (la opción más avanzada).</p>}
           {p.alertas.length > 0 && <ul className="space-y-0.5">{p.alertas.map((a, i) => <li key={i} className={`text-[13px] ${color[a.nivel]}`}>{icono[a.nivel]} {a.detalle}{a.lineas_que_mas_aportan.length > 0 && <> (líneas que más aportan: {a.lineas_que_mas_aportan.join(', ')})</>}</li>)}</ul>}
           {p.lectura && <p className="text-[13.5px] text-zinc-700 bg-zinc-50 rounded-lg px-3 py-2 whitespace-pre-line">{p.lectura}</p>}
           <p className="text-xs text-slate-500">Calculada {posicion.creadoAt.slice(0, 16).replace('T', ' ')}. No es el precio de venta: es la referencia para fijarlo (lo aprueba el jefe de ventas o el EM).</p>
@@ -2742,7 +2783,7 @@ function CuadroTecnico({ negocioId, linea, vista = 'todo', onIrAFicha, onVerific
                 {/* 2 · Qué falta para poder firmarla */}
                 <div className={`px-4 py-3 ${ancha ? 'border-t @3xl:border-t-0' : 'border-t'} border-zinc-100`}>
                   <p className={rotulo}>Qué falta</p>
-                  {nadaFalta && <p className="mt-1 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700"><span aria-hidden className="w-1.5 h-1.5 rounded-full bg-emerald-600" />Nada: lista para firmar</p>}
+                  {nadaFalta && <p className="mt-1 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700"><span aria-hidden className="w-1.5 h-1.5 rounded-full bg-emerald-600" />Nada: lista para enviar a aprobar</p>}
                   {precioPendiente && (o.producto!.precioAmbiguo
                     ? <PrecioPorConfirmar o={o} editable={editable(o)} ocupado={ocupado === o.id} onAccion={onAccion} />
                     : <p className="mt-1 text-[12.5px] text-amber-700">Precio del documento · {o.producto!.iva === 'no_declarado' ? 'IVA sin definir, aún no hay costo neto' : 'sin verificar'}
@@ -3184,13 +3225,13 @@ function Acciones({ o, exigeViaCompleta, ocupado, puedeAprobar, onAccion, onModa
       {o.estado === 'descartada' && <button className={`${btn} border border-zinc-200 text-zinc-600`} onClick={() => onAccion(o.id, 'restaurar')}>Restaurar</button>}
       {['tanteo', 'formalizada', 'verificada'].includes(o.estado) && (
         <button className={`${btn} bg-teal-700 text-white hover:bg-teal-800`} disabled={!!motivo}
-          title={motivo ?? (puedeAprobar ? 'Firma la opción a ofertar, hace la pasada final y la deja aprobada' : 'Firma la opción a ofertar, hace la pasada final y la manda al EM')}
-          onClick={() => pendTec ? onAccion(o.id, 'firmar', {}, 'Opción firmada: confirma lo que falta para aprobarla') : onAccion(o.id, 'firmar_y_enviar', {}, puedeAprobar ? 'Opción firmada y aprobada' : 'Opción firmada y enviada al EM')}>{pendTec ? 'Firmar' : puedeAprobar ? 'Firmar y aprobar' : 'Firmar y enviar al EM'}</button>
+          title={motivo ?? (pendTec ? 'Deja esta opción como la que se oferta; se envía a aprobar cuando se confirme lo que falta' : puedeAprobar ? 'Deja esta opción como la que se oferta, hace la pasada final y la aprueba' : 'Deja esta opción como la que se oferta, hace la pasada final y la manda al EM')}
+          onClick={() => pendTec ? onAccion(o.id, 'firmar', {}, 'Opción elegida: confirma lo que falta para enviarla a aprobar') : onAccion(o.id, 'firmar_y_enviar', {}, puedeAprobar ? 'Opción aprobada' : 'Opción enviada a aprobar')}>{pendTec ? 'Elegir esta opción' : puedeAprobar ? 'Aprobar' : 'Enviar a aprobar'}</button>
       )}
       {pendTec > 0 && ['tanteo', 'formalizada', 'verificada', 'definitiva'].includes(o.estado) && <span className="basis-full text-xs text-amber-800">Para aprobar falta confirmar {pendTec} requisito{pendTec === 1 ? '' : 's'} (❓).</span>}
       {o.estado === 'definitiva' && <>
-        <button className={`${btn} bg-amber-600 text-white hover:bg-amber-700`} onClick={() => onAccion(o.id, 'solicitar_aprobacion', {}, 'Pasada final correcta: en aprobación')}>Solicitar aprobación</button>
-        <button className={`${btn} border border-zinc-200 text-zinc-600`} onClick={() => onAccion(o.id, 'quitar_firma')}>Quitar firma</button>
+        <button className={`${btn} bg-amber-600 text-white hover:bg-amber-700`} onClick={() => onAccion(o.id, 'solicitar_aprobacion', {}, 'Pasada final correcta: en aprobación')}>Enviar a aprobar</button>
+        <button className={`${btn} border border-zinc-200 text-zinc-600`} onClick={() => onAccion(o.id, 'quitar_firma')}>Cambiar de opción</button>
       </>}
       {o.estado === 'en_aprobacion' && puedeAprobar && <>
         <button className={`${btn} bg-emerald-600 text-white hover:bg-emerald-700`} onClick={() => onAccion(o.id, 'aprobar', {}, 'Opción aprobada')}>Aprobar</button>
@@ -3203,8 +3244,8 @@ function Acciones({ o, exigeViaCompleta, ocupado, puedeAprobar, onAccion, onModa
           onClick={() => onAccion(o.id, 'generar_ficha_propia')}>Generar nuestra ficha técnica</button>
       )}
       {!['descartada', 'aprobada', 'en_aprobacion'].includes(o.estado) && <button className={`${btn} border border-zinc-200 text-slate-600 hover:text-red-600`} onClick={() => onModal('descartar', o.id)}>Descartar</button>}
-      {motivo && <p className="w-full text-xs text-slate-500">Aún no se puede firmar: {motivo.charAt(0).toLowerCase()}{motivo.slice(1)}</p>}
-      {o.firmadaPorNombre && <p className="w-full text-xs text-slate-500">Firmada por {o.firmadaPorNombre}</p>}
+      {motivo && <p className="w-full text-xs text-slate-500">Aún no se puede enviar a aprobar: {motivo.charAt(0).toLowerCase()}{motivo.slice(1)}</p>}
+      {o.firmadaPorNombre && <p className="w-full text-xs text-slate-500">Elegida por {o.firmadaPorNombre}</p>}
     </div>
   );
 }

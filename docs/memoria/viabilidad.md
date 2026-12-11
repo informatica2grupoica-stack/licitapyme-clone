@@ -12,6 +12,13 @@ montos por línea** (falta desplegar y re-analizar, o reparar el dato con OK del
 relee SOLO eso (llamada extra con glm-4.7, solo si las bases hablan de montos por línea), comprueba cada cifra contra las bases
 y, si faltan, lo deja en revisión. Probado con IA simulada, **no con el modelo real**.
 
+## 2026-12-10 (noche, 3) — glm-4.7 en bases grandes: comparado en 3 más, sigue apagado
+Corregido `reponerPesoEscrito` (el peso final ya no borra la pauta por módulos). Sin guardar, flashx → glm-4.7:
+966131-89 440→238 s (US$0,21→0,33) · 1057448-59 736→271 s (0,36→0,49) · 1233623-58 362 s → **sin informe en 900 s**
+(glm-4.7 y flashx cortados por tope, glm-5 JSON inválido). **No se activa.**
+**Pendiente (afecta al modelo actual):** flashx deja «No indicado» plazos de firma que sí están: 966131-89 (15 días hábiles,
+plazo previo 1 día vs 43) y 1057448-59 (15 corridos y 3 hábiles de aceptar OC, 0 vs 32). No revisados los informes guardados.
+
 ## 2026-12-10 (noche, 2) — Velocidad: glm-4.7 en bases grandes es rápido pero NO se activó
 A/B en 2831-51-LR26 (una corrida cada uno, sin guardar): flashx 431 s (grupos 106/109/157 s y uno cortado a 200 s);
 `glm-4.7` 112 s (21/41/60/76 s), ~US$0,32 contra ~0,12. **Peor calidad:** puso la ponderación efectiva como nominal (3 en vez

@@ -241,7 +241,8 @@ export async function buscarFichasEnPagina(url: string): Promise<EnlaceFicha[]> 
     await page.goto(url, { waitUntil: 'networkidle2', timeout: 30_000 }).catch(() => page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20_000 }));
     await new Promise(r => setTimeout(r, 1200));
     const crudos: Array<{ href: string; texto: string }> = await page.evaluate(() =>
-      [...document.querySelectorAll('a[href]')].map(a => ({ href: (a as HTMLAnchorElement).href, texto: (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) })));
+      // El pie de la tienda (catálogo general, políticas) no es la ficha del producto.
+      [...document.querySelectorAll('a[href]')].filter(a => !a.closest('footer')).map(a => ({ href: (a as HTMLAnchorElement).href, texto: (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) })));
     const vistos = new Set<string>(), out: EnlaceFicha[] = [];
     for (const c of crudos) {
       if (!/^https?:/i.test(c.href)) continue;

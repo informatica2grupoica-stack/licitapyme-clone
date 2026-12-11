@@ -3,6 +3,28 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-11 — 3017-105-LE26: links a la ficha del producto y tienda en Tienda-SKU (versión 5 guardada)
+**Pedido del dueño:** el costeo de la versión 3 es lo mejor posible; en «Tienda-SKU» va el nombre de la tienda y cada link debe llevar a la ficha del producto, no a una búsqueda ni a la portada.
+**Hecho:** revisados los 88 ítems; los 83 links distintos abren su ficha (comprobado uno por uno). Tiendas: Sodimac, Easy, Servimetal, Vitel Energía y Paris. Sodimac: los códigos viejos (/product/…) que caían en la portada se cambiaron por /articulo/…; Falabella, Ripley y Mercado Libre se sacaron (bloquean o son listados). Link 1 = producto; Link 2 = descripción, o la 2ª pieza cuando el ítem son varias (34 perno + tuerca + golilla, 68 tubo EMT + copla + terminal, 73 tuerca + perno).
+**Cambios de precio por cambiar de producto:** terciado 18 mm vuelve a Sodimac $22.450 (Reus no tiene ficha web); gravilla y arena a $66.640/m3 (56 sacos de 18 L en Easy; a granel en zona sale más barato pero no hay ficha web); varios bajan (chapa, puntas, Legrand 2P → Bticino bipolar, repartidor, conduit RMC, luminaria Vitel). Costo neto $11.971.794 (+$97 mil).
+**Ojo:** no hay en la web: tineta de esmalte en amarillo, azul, verde y negro (link al BMAC blanco, pedir color), esmalte dorado 1/4 gal (2 spray dorado), pomel 1 1/2 (pomel industrial 1"), perno 3/4 x 8 (3/4 x 5 1/2), luminaria colonial (luminaria vial 60 W 2700 K DS1), borne Viking (borne riel DIN 2,5 mm2).
+**Guardado:** versión 5, sobre la versión 4 de Alexis Tobar (recargo general 27 %, terciado y pino 24 %), sin tocar sus recargos. Costo neto $11.971.794, venta neta $15.109.599 (margen 20,8 %, 33,2 % sobre el presupuesto de $11.344.538). El terciado subió a $22.450 después de que Alexis le puso 24 % pensando en $20.990.
+**Versión 6 (mismo día):** el dueño pidió volver el recargo general a 33,4 %. Venta neta $15.677.925; margen total 23,6 %, no 25 %, porque terciado y pino siguen con el 24 % propio que puso Alexis (no se tocaron). 38,2 % sobre el presupuesto.
+**Versión 7 (mismo día):** el dueño pidió quitar el 24 % propio de terciado y pino; todas las filas usan el 33,4 % general. Venta neta $15.967.862 ($19.001.756 con IVA), margen 25,0 %, 40,8 % sobre el presupuesto.
+**Versión 8 (mismo día):** se borraron las 86 descripciones de Link 2 (el Auditor las tomaba como links; ver auditor.md); quedan 93 links, totales iguales.
+
+## 2026-12-10 (11) — 3017-105-LE26: segunda búsqueda, sigue sin entrar en el presupuesto
+**Pedido del dueño:** bajar la venta al presupuesto ($11.344.538 neto).
+**Hecho:** versión 3 del costeo con 11 ítems más baratos: terciado 18 mm en Importaciones Reus ($20.990), pino 2x3 «Volumen» de Sodimac ($2.438), tinetas de esmalte sintético Brizz en Mercado Libre ($76.990, antes estimadas en $129.990), y perfiles y ángulo de Servimetal. El ítem 37 pasó a 50x20x2 mm porque 20x50x3 no se fabrica (falta confirmarlo con el organismo). Costo neto $11.874.549 y venta $15.838.092 con recargo 33,4 % (margen 25 %).
+**Conclusión:** el costo solo ya supera el presupuesto (−4,7 % al tope). Para 25 % de margen dentro del presupuesto, el costo neto tendría que ser ≤ $8.508.404 (−28 % más). Con precios web no se llega; haría falta precio mayorista o no postular.
+
+## 2026-12-10 (10) — 3017-105-LE26 (materiales Lota, negocio 1945): costeo cargado, 55 % sobre el presupuesto
+**Pedido del dueño:** cotizar desde cero con precios web de la RM (acopio en Talagante) y cargar el costeo digital; **margen mínimo 25 % sobre el total de venta**.
+**Hecho:** versión 2 del costeo (88 ítems; se agregó la 2ª línea «Borne Viking» ×2 que el costeo no traía), recargo 33,4 % → margen 25,0 %. Costo neto $13.204.503, venta neta $17.611.960; presupuesto $11.344.538 neto ($13,5 M con IVA). La versión 1 era un guardado vacío de Alexis Tobar a las 17:40.
+**Fuentes:** Sodimac casi todo; planchas y pletina en Servimetal (precio con IVA); eléctricos Legrand en Sodimac/Falabella. 20 ítems son ESTIMADO (sin precio publicado: tinetas de esmalte, luminaria colonial, chapa SL802, repartidor 80 A, riel RUC, áridos a granel, puntas tiburón, etc.); van marcados así en Link 1.
+**Ojo:** la ficha `/compras/1356` que pasó el dueño es otra licitación (727202-72-LP26). Se adjudica por línea (88 líneas en MP), contra la regla de preferir adjudicación total. Perfiles «20x50x3», «20x20x3», «20x25» y plancha 0,3 mm no son medidas comerciales: se cotizó lo más cercano. Sin flete a Lota.
+**Pendiente:** que el dueño decida si oferta sobre el presupuesto, solo las líneas que dan margen, o no oferta; pedir cotización por volumen de terciado 18 mm y pino (más de un tercio del costo); confirmar los estimados.
+
 ## 2026-12-10 (9) — 3253-126-LE26 dejada en cero
 **Pedido del dueño:** dejarla en el radar como nueva y borrar todo lo hecho.
 **Hecho:** borrados negocio 1943, costeo, checklist, comentario, documentos, viabilidad, análisis IA, preguntas y el archivo de cotización. Se conservan historial_eventos, ia_uso y prefiltro. Las entradas anteriores de esta licitación quedan solo como antecedente.

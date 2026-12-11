@@ -15,6 +15,7 @@ import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-
 import { compartirEnVuelo } from '@/app/lib/en-vuelo';
 import { leerYGuardarDocumento, leerYGuardarPaginaWeb, extraccionPorId, extraccionesPorIds, type ExtraccionGuardada, type SalidaLector } from '@/app/lib/auditor-lector';
 import { visitarLinks, normalizarUrl, buscarFichasEnPagina, urlPublicaSegura, type EnlaceFicha } from '@/app/lib/auditor-compras-captura';
+import { esLinkDeProducto } from '@/app/lib/costeo-comparativo';
 import { createHash } from 'node:crypto';
 import { mensajesUnificadosPorProveedor, type MensajeProveedor } from '@/app/lib/auditor-proveedor';
 import {
@@ -839,20 +840,20 @@ export async function verificacionActual(negocioId: number, licitacionCodigo: st
 export async function firmarOpcion(negocioId: number, licitacionCodigo: string, opcionId: number, actor: Actor, esEM: boolean): Promise<void> {
   const o = await opcionDe(negocioId, opcionId);
   if (o.estado === 'descartada') throw new Error('La opción está descartada.');
-  if (['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado)) throw new Error('La opción ya está firmada.');
+  if (['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado)) throw new Error('La opción ya está elegida para ofertar.');
   const [otras] = await pool.query(`SELECT id FROM auditor_opcion WHERE negocio_id = ? AND fila_id = ? AND id <> ? AND estado IN ('definitiva','en_aprobacion','aprobada')`, [negocioId, o.fila_id, opcionId]) as any;
-  if ((otras as any[]).length) throw new Error('Esta línea ya tiene otra opción definitiva: quítale la firma primero.');
+  if ((otras as any[]).length) throw new Error('Esta línea ya tiene otra opción elegida: usa «Cambiar de opción» en esa primero.');
   const actual = await verificacionActual(negocioId, licitacionCodigo, opcionId);
   const v = actual.verificacion;
   if (!v) throw new Error('La opción no tiene verificación.');
-  if (v.bloqueos.length) throw new Error(`No se puede firmar con bloqueos abiertos: ${v.bloqueos.map(b => b.codigo).join(', ')}.`);
+  if (v.bloqueos.length) throw new Error(`No se puede enviar a aprobar con bloqueos abiertos: ${v.bloqueos.map(b => b.codigo).join(', ')}.`);
   const t = actual.tecnico;
-  if (t.estado === 'NO_CORRIDO') throw new Error('La verificación técnica todavía no corrió sobre esta opción: córrela antes de firmar (o pásala a vía liviana si la línea lo permite).');
+  if (t.estado === 'NO_CORRIDO') throw new Error('La verificación técnica todavía no corrió sobre esta opción: compara la línea antes de enviarla a aprobar (o pásala a vía liviana si la línea lo permite).');
   // 12-nov-2026: firmar ya no espera los ❓ (por confirmar): se firma y se siguen respaldando. Solo frena un NO CUMPLE.
   // La aprobación (solicitarAprobacion) sigue exigiendo que TODO cumpla.
   const noCumple = (t.resultado?.bloqueos ?? []).filter(b => b.codigo === 'T_NO_CUMPLE');
-  if (noCumple.length) throw new Error(`No se puede firmar con requisitos que no cumplen: ${noCumple.slice(0, 4).map(b => `ítem ${b.item}`).join(', ')}${noCumple.length > 4 ? '…' : ''}.`);
-  if (v.requiereHabilitacion && !esEM) throw new Error('El respaldo es informal: la firma requiere habilitación del EM (jefe de ventas o admin).');
+  if (noCumple.length) throw new Error(`No se puede enviar a aprobar con requisitos que no cumplen: ${noCumple.slice(0, 4).map(b => `ítem ${b.item}`).join(', ')}${noCumple.length > 4 ? '…' : ''}.`);
+  if (v.requiereHabilitacion && !esEM) throw new Error('El respaldo es informal: enviarla a aprobar requiere habilitación del EM (jefe de ventas o admin).');
   await pool.query(`UPDATE auditor_opcion SET estado = 'definitiva', firmada_por = ?, firmada_por_nombre = ?, firmada_at = ?, actualizado_at = ? WHERE id = ?`,
     [actor.id, actor.nombre, ahoraChileSQL(), ahoraChileSQL(), opcionId]);
   await evento(negocioId, opcionId, 'firmada', 'asistente', `Firmada por ${actor.nombre}`);
@@ -1297,7 +1298,8 @@ export async function linksPendientesDelCosteo(negocioId: number, lineasYa?: Lin
     `SELECT o.fila_id, r.url FROM auditor_opcion o JOIN auditor_respaldo r ON r.opcion_id = o.id WHERE o.negocio_id = ? AND r.url IS NOT NULL`, [negocioId]) as any;
   const usados = new Set((regs as any[]).map(r => `${r.fila_id}|${r.url}`));
   const out: Array<{ filaId: string; item: number; url: string }> = [];
-  for (const l of lineas) for (const raw of l.links) {
+  // Link 2/3 suelen traer un comentario («cotizado por mail», una descripción): solo se traen los que son un link.
+  for (const l of lineas) for (const raw of l.links.filter(esLinkDeProducto)) {
     const url = normalizarUrl(raw);
     if (!usados.has(`${l.id}|${url}`)) out.push({ filaId: l.id, item: l.item, url });
   }

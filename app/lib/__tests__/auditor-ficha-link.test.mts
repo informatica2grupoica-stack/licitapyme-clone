@@ -12,6 +12,13 @@ test('esEnlaceDeFicha: reconoce un adjunto de WordPress con «ficha técnica» y
   assert.equal(esEnlaceDeFicha('https://tienda.cl/politica-de-privacidad', 'Política de privacidad'), false);
 });
 
+test('esEnlaceDeFicha: descarta los PDF de la tienda que salen en todas sus páginas (3017-105-LE26)', () => {
+  assert.equal(esEnlaceDeFicha('https://www.easy.cl/files/protocolo-ingreso-mascotas-easy.pdf', ''), false);
+  assert.equal(esEnlaceDeFicha('https://www.easy.cl/files/cencosud_codigo_digital_espanol.pdf', 'Código de ética'), false);
+  assert.equal(esEnlaceDeFicha('https://www.sodimac.cl/static/Guia_como_calcular_m2.pdf', ''), false);
+  assert.equal(esEnlaceDeFicha('https://vitel.cl/media/ficha-luminaria-60w.pdf', 'Descargar ficha'), true);
+});
+
 test('esLinkDeArchivo', () => {
   assert.equal(esLinkDeArchivo('https://x.cl/f/ficha.pdf'), true);
   assert.equal(esLinkDeArchivo('https://x.cl/f/ficha.PDF?v=2'), true);

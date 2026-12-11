@@ -111,7 +111,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         await firmarOpcion(negocio.id, negocio.licitacion_codigo, opcionId, actor, perm.esEM);
         let r: { cambios: string[] };
         try { r = await solicitarAprobacion(negocio.id, negocio.licitacion_codigo, opcionId, actor); }
-        catch (e) { throw new Error(`Quedó firmada, pero no pasó a aprobación: ${e instanceof Error ? e.message : String(e)}`); }
+        catch (e) { throw new Error(`Quedó elegida, pero no pasó a aprobación: ${e instanceof Error ? e.message : String(e)}`); }
         if (perm.esEM || sinAprobaciones) await resolverAprobacion(negocio.id, opcionId, 'aprobar', perm.esEM ? 'Firmada y aprobada en un paso por el EM.' : 'Firmada y aprobada en un paso: la empresa no usa aprobaciones.', actor);
         else await avisarAlEM(negocio.id, `${actor.nombre} pidió aprobar una opción del Auditor (${negocio.licitacion_codigo}). Está en Aprobaciones → Opciones del Auditor.`, actor);
         return NextResponse.json({ success: true, cambios: r.cambios, aprobada: perm.esEM || sinAprobaciones });
