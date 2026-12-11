@@ -7,6 +7,10 @@
 **Para activarlo:** commit del dueño → `node scripts/aplicar-migration-224.mjs --produccion` → deploy. En local no se pudo probar contra la BD (Docker apagado): tsc limpio y las pruebas del match pasan. Primera prueba real: licitación con OC pagadas a Security el 10-dic.
 **Aclaración:** la entrada (2) de abajo (robot descartado por reCAPTCHA) quedó superada: el robot sí entra desde el PC y desde el VPS.
 
+## 2026-12-11 (6) — Migration-224 aplicada en producción; cartola histórica revisada: el banco NO entrega el mes anterior
+**Migration-224** (`banco_movimiento`, `banco_lectura`) APLICADA en producción el 2026-12-11 (túnel SSH 3307; `scripts/aplicar-migration-224.mjs` corregido para ejecutar las dos sentencias por separado). Falta commit y deploy del código.
+**Cartola histórica** (menú izquierdo → Cuenta corriente → «Cartola histórica», `/empresas/newhome/cartola_historica/cartola_corriente.asp`): lista de 24 meses y «Consultar»; NO hay tabla en pantalla, solo documento por mes en PDF/TXT/XLS (enlaces `Llama_Altiuz_New.asp?ID_Doc=…`, código distinto por sesión). Con el dueño autorizando, se pidió el TXT de noviembre-2026 (por fetch y por clic): el banco respondió «No podemos entregar esta información… restricciones… comuníquese con su ejecutivo» (puede ser un permiso del usuario, que sí puede ver «Saldos y movimientos»). **No se intentó por otro camino** (restricción del banco). Mientras tanto el robot solo cubre el mes en curso; pagos de OC del mes anterior no se leerán (se registran a mano, o se pide al ejecutivo habilitar las descargas de cartola histórica a ese usuario).
+
 ## 2026-12-11 (4) — BICE Connect descartado por caro; prueba de ingreso automático a Security
 **Decisión del dueño:** no usar la API de BICE (muy cara); la clave de Security puede quedar en el `.env` (`SECURITY_RUT`, `SECURITY_CLAVE`).
 Se escribió `scripts/banco-security-prueba.mts`: navegador visible SIN plugin stealth, un solo intento, solo lee «Saldos y movimientos» y cierra sesión; no guarda nada. Lo corre el dueño en su PC.
