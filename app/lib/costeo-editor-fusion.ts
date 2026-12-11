@@ -295,7 +295,12 @@ export function fusionarConViabilidad(
         && new Set(frescas.filter(x => mismoProducto(x.detalle, f.detalle)).map(x => x.lineaReal ?? null)).size > 1;
       // El mismo nombre en dos líneas del documento son dos filas: ahí solo cuenta lo que ya está en SU línea.
       const contra = enVariasLineas ? existentes.filter(e => e.lineaReal == null || e.lineaReal === f.lineaReal) : existentes;
-      if (!f.detalle?.trim() || yaEstan.has(f) || buscarMismoProducto(contra, f.detalle)) continue;
+      // Cada copia del documento es una fila: el mismo producto pedido para varios destinos (727202-72-LP26,
+      // 11-dic-2026: «Pozómetro de 100 m» en 4 SSR) quedaba una sola vez. Se agrega la N-ésima copia solo si
+      // el costeo tiene menos de N; así «Actualizar» dos veces no duplica. Solo copias de la MISMA línea: el
+      // mismo nombre en dos líneas ya lo resuelve enVariasLineas.
+      const copia = frescas.slice(0, frescas.indexOf(f) + 1).filter(x => x.lineaReal === f.lineaReal && mismoProducto(x.detalle, f.detalle)).length;
+      if (!f.detalle?.trim() || yaEstan.has(f) || contra.filter(e => mismoProducto(e.detalle, f.detalle)).length >= copia) continue;
 
       let destino = (f.lineaReal != null ? porLinea.get(f.lineaReal) : undefined) ?? porNombre.get(gNuevo.nombre);
       if (!destino) {

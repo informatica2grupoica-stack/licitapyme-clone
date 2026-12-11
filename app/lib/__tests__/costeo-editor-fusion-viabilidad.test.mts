@@ -320,3 +320,16 @@ test('re-análisis: una fila sin línea (agregada a mano, sin precio todavía) N
   // «Actualizar» (pregunta antes) sí la ofrece.
   assert.ok(filasQueViabilidadYaNoTrae(sucio, frescoUapo()).quitables.some(f => f.id === 'manual'));
 });
+
+test('727202-72-LP26: el mismo producto pedido para varios SSR queda una fila por copia, y Actualizar otra vez no duplica', () => {
+  const fresco = estado([
+    fila('Pozómetro de 100 m.', 1), fila('Rotomartillo.Solo entrega', 1),
+    fila('Pozómetro de 100 m.', 1), fila('Rotomartillo.Solo entrega', 1), fila('Pozómetro de 100 m.', 1),
+  ]);
+  const desdeCero = fusionarConViabilidad(estado([]), fresco);
+  assert.equal(desdeCero.agregados, 5);
+  const guardado = estado([fila('Pozómetro de 100 m.', 1), fila('Rotomartillo.Solo entrega', 1)]);
+  const r = fusionarConViabilidad(guardado, fresco);
+  assert.equal(r.agregados, 3);
+  assert.equal(fusionarConViabilidad(r.estado, fresco).agregados, 0);
+});

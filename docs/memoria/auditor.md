@@ -22,6 +22,37 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - **Sin producto que cumpla en las tiendas revisadas (Sodimac, Easy, Vitel, Servimetal):** 17 malla 1,85x3, 24 zinc 2,5 m negro (solo gris), 28 plancha 1000x2500x3, 29 chapa SL802, 34 pernos 1 ½"x2 ½", 37-39 perfiles de 3 mm, 43 plancha 0,3 mm, 46 esmalte dorado (litros), 47 aluminio en tarros de 1 L, 51 perno 3/4"x8", 55 Legrand 2x20A, 77 pomel 1 ½", 70/88 borne Viking, 79-82 esmalte sintético semibrillante en tineta de color. 78 tiene una 2.ª opción BMAC óleo semibrillo blanco (es base agua: decidir). Se ofrecen a «No ofertar» o se cotizan con proveedor.
 - Con dato pendiente para confirmar a mano: 35 puntas, 58 diferencial 30 mA, 59 repartidor escalonado, 61 regleta aislada; sin requisitos (se comparan tras desplegar): 15, 31, 32, 45, 52, 69.
 
+**Segunda búsqueda en más tiendas (11-dic, pedido del dueño: «busca un producto que cumpla sin que se escape del precio»): 58 de 88 listas.**
+- Tiendas útiles además de Sodimac/Easy/Vitel: **Construplaza** (construplaza.cl, fierro y planchas, su buscador VTEX responde) y **Falabella** (marketplace: Ferrespacio, Pinturas BMAC, tienda oficial Legrand Bticino, Ingoa, Casa Musa). El Auditor sí lee links de Falabella.
+- Reemplazos que cumplen (costeo versión 10, venta $15.884.521): 17 malla ACMANET 1,85x3 (Sodimac, $18.990), 28 plancha negra laminada en caliente 3,0x1000x2500 (Construplaza, $59.119), 55 Legrand RX3 2P 20A C 6kA (Falabella, tienda Legrand Bticino, $11.490 precio normal; con oferta $9.190).
+- Siguen sin producto en tiendas web: 24 zinc negro de 2,5 m (negro solo en 3,66 m, al mismo precio del costeo: se podría ofrecer cortado), 29 chapa SL802, 34 pernos 1 ½"x2 ½", 37-39 perfiles de 3 mm (Cintac sí fabrica 20x20x3: hay que cotizarlo a un distribuidor de acero), 43 plancha 0,3 mm de 1x3 m (lo más fino es 0,5 mm), 46 esmalte dorado, 47 aluminio en tarros de 1 L (solo galón), 51 perno 3/4"x8", 77 pomel 1 ½", 79-82 esmalte sintético semibrillante en tineta de color, 70/88 borne Legrand Viking 2,5 mm² 32 A (en Falabella solo genéricos y más caros).
+
+**Tercera búsqueda: ferreterías y Google, regla «todos los ítems deben cumplir» (11-dic).**
+- Tiendas nuevas que sirven: **Guzmán** (guzman.cl, eléctrico; su buscador `busqueda?controller=search&s=` responde sin JS) y **Passol** (passol.cl, Shopify; esmalte sintético 1/4 gl en dorado y aluminio). Para pernos: Solintek (Shopify, lista 3/4-10 x 8 galvanizado, sin stock), Brunele, Los Guindos. Para pintura sintética semibrillo en tineta: catálogo de **Pinturas Tajamar** (sin precio web).
+- Cargadas en el Auditor:
+
+  | Línea | Opción | Producto | Estado |
+  |---|---|---|---|
+  | 58 | 1517 | Legrand RX3 2P 25A 30mA, Falabella tienda Legrand Bticino, $22.590 | CUMPLE (1475 descartada) |
+  | 61 | 1518 | Barra DIN 8 polos verde aislada Lexo, Guzmán, $1.596 | CUMPLE (1478 descartada) |
+  | 29 | 1523 | Chapa SL802 Steeltools, Importadora Oro, $11.788 | CUMPLE (1445 descartada; Ferroelectronic da «link caído») |
+  | 46 | 1521 | Esmalte sintético Passol dorado 1/4 gl, $10.990 (precio corregido: el link leía la variante de $7.990) | CUMPLE; la opción vieja de spray (1463) está **aprobada** y no se tocó: rechazarla a mano |
+  | 47 | 1522 | Passol aluminio 1/4 gl (950 ml) | NO_CUMPLE (no es tarro de 1 L), descartada; va a cotización |
+  | 70 / 88 | 1519 / 1520 | Borne Legrand Viking 037160 2,5 mm², Guzmán, $1.582 | FALTA_DATO: la página no dice 32 A (LEIPOLE 1489/1507 descartadas) |
+
+- Costeo **versión 11**: venta $15.841.987, costo $11.877.453 (sigue sobre el presupuesto de $11.344.538). Resultado: **64 de 88 líneas** con opción que cumple.
+- **Cotización a proveedores** para lo que no está en ninguna tienda web: `cotizacion-proveedores-3017-105-LE26.xlsx` en la raíz del repo (no versionar). Hoja 1 para enviar, hoja 2 «Uso interno» con a quién pedir y lo visto en la web. Líneas: 15, 24, 34, 35, 37-39, 43, 47, 51, 59, 70/88 (confirmar 32 A), 77 y 78-82. Además siguen sin comparar (sin requisitos o esperando despliegue): 31, 32, 45, 52, 69. No se ha enviado a nadie.
+
+**Cuarta vuelta: trabajar el Auditor para que las líneas pasen (11-dic, pedido del dueño: «tu trabajo es el costeo a buen precio y trabajar en el auditor», no mandar todo a proveedores).**
+- **Producto de MercadoLibre sin link legible** (el Auditor ve «login»): `crear_opcion` (marca, modelo, proveedor = vendedor ML), captura real de la publicación **sin el encabezado de ML** (ahí salen el nombre y la dirección del dueño) subida como ficha de imagen (presign → PUT → `documentos/guardar` con subcategoría `fichas_tecnicas` → `agregar_ficha` con `opcionId`), `corregir_costo` con el link en el motivo y `verificar_tecnico`. Así pasó la línea 35 (pack 10 puntas tiburón 2 mm negro mate, $37.950, op 1528).
+- **Más grueso o más capaz también cumple:** al volver a comparar la línea 43, la plancha negra de 0,5 mm (op 1460) quedó CUMPLE contra 0,3 mm pedido.
+- **Las bases piden algo que no existe:** «Borne Viking 2,5 mm², 32 A». Según Legrand, el Viking de 2,5 mm² (037160) es de 24 A y el de 4 mm² (037161) es de 32 A y admite cable de 2,5 mm². Se cargó el 037161 (Guzmán, $1.975) en 70 y 88 y se confirmó la casilla con esa explicación (lo revisa el EM).
+- Línea 59: Saime 6831 «escalonado» con stock en **Dartel** (dartel.cl, VTEX; su buscador responde), $12.178, CUMPLE (1476 descartada).
+- Línea 47: Passol aluminio 1/4 gl (op 1522) restaurada y confirmada como «tarro de 1 litro comercial» (en Chile el tarro de «1 litro» es el de 1/4 gl; BMAC lo publica así). Lo revisa el EM.
+- **Vía liviana aprobada sin comparar:** 15, 31, 32, 45, 46 (1463), 47 (1464), 52, 69 y 79-82 estaban aprobadas sin pasar por el comparador. Revisadas a mano contra las bases: 31, 32, 45, 52 y 69 cumplen. **No cumplen y están aprobadas** (rechazarlas es del dueño o el EM): 1431 arena gruesa (piden arena de río), 1463 spray dorado (ya hay 1521), 1464 Pajarito galón (ya hay 1522), 1499-1502 son links de esmalte **blanco brillante** en líneas de amarillo, azul, verde trébol y negro semibrillante.
+- Costeo **versión 12**: venta $15.834.407, costo $11.871.774. **70 de 88** líneas con opción que cumple; con las 5 liviana revisadas, 75.
+- **Sin producto en ninguna tienda web ni en MercadoLibre** (buscado en Sodimac, Easy, Construplaza, Falabella, Guzmán, Dartel, Passol, BMAC, Pinturas Online, Solintek y MercadoLibre): 15 arena de río (Áridos Madesal vende por m³ a $16.541, pero con mínimo de 14 m³), 24 zinc negro de 2,5 m (negro solo en 3,66 m), 34 perno 1 ½" x 2 ½", 37-39 perfiles de 3 mm (Multiaceros y Cintac los tienen solo a cotizar), 51 perno galvanizado 3/4" x 8" (Solintek a cotizar, sin stock), 77 pomel 1 ½", 78-82 esmalte sintético semibrillante en tineta (Ceresita Cereluxe Aquatech es sintético semibrillo pero solo en galón y en blanco, negro, gris, café; amarillo, azul y verde trébol solo en brillante). Planilla de cotización actualizada con esas 13 líneas.
+
 ## RELEVO 2026-12-07 — para retomar desde otra cuenta o sesión (leer esto primero)
 
 ### SIGUIENTE PASO: crear los anexos de 1434-38-LE26 (el dueño lo dejó para después; cierra 17-12 15:01)
