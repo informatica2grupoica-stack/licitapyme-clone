@@ -173,7 +173,7 @@ export async function leerSecurity(o: OpcionesSecurity): Promise<LecturaSecurity
     const saldos: Record<string, number | null> = {};
     for (const [k, v] of Object.entries(crudo.saldos)) saldos[k] = montoOpcional(v);
     const movimientos = crudo.filas
-      .filter(f => fechaCl(f.fecha))
+      .filter(f => fechaCl(f.fecha) && !/^SALDO INICIAL$/i.test(f.descripcion))   // «SALDO INICIAL» no es un movimiento (el banco no lo cuenta)
       .map(f => ({ fecha: fechaCl(f.fecha), descripcion: f.descripcion, documento: f.documento, cargo: montoCl(f.cargo), abono: montoCl(f.abono), saldo: montoOpcional(f.saldo) }));
     return { periodo: crudo.periodo, saldos, totalRegistrosBanco, movimientos };
   } finally {
