@@ -14,7 +14,7 @@ import { obtenerReparto } from '@/app/lib/compras-reparto';
 import { puedeOperarCompras } from '@/app/api/compras/[negocioId]/route';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { sincronizarComprasObuma } from '@/app/lib/obuma-compras';
-import { buscarCentroCostoPorLicitacion, centrosDeCostoCompleto, listarMonedasExtranjerasObuma, catalogoObumaCompleto } from '@/app/lib/obuma';
+import { buscarCentroCostoPorLicitacion, centrosDeCostoCompleto, listarMonedasExtranjerasObuma, catalogoObumaCompleto, datosProductosObuma } from '@/app/lib/obuma';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 
 export const runtime = 'nodejs';
@@ -71,6 +71,9 @@ export async function GET(request: NextRequest, { params }: Params) {
     // La tarjeta muestra cada producto con el nombre de su SKU en Obuma (catálogo en caché; con tope de 3 s, si tarda queda el nombre de la licitación).
     const catalogo = await Promise.race([catalogoObumaCompleto(), new Promise<never[]>(r => setTimeout(() => r([]), 3_000))]).catch(() => []);
     const nombrePorSku = new Map(catalogo.map(p => [String(p.producto_id), String(p.producto_nombre || '').trim()]));
+    // Los SKU creados hace poco pueden faltar en la caché del catálogo: esos se piden directo a Obuma (una consulta por SKU).
+    const faltan = [...new Set(proveedores.flatMap(g => g.items).map(it => it.obumaProductoId ? String(it.obumaProductoId) : '').filter(id => /^\d+$/.test(id) && !nombrePorSku.get(id)))];
+    if (faltan.length > 0 && faltan.length <= 12) for (const [id, d] of await datosProductosObuma(faltan).catch(() => new Map<string, { nombre: string }>())) if (d.nombre) nombrePorSku.set(id, d.nombre);
     for (const g of proveedores) for (const it of g.items) { const n = it.obumaProductoId ? nombrePorSku.get(String(it.obumaProductoId)) : undefined; if (n) it.nombreSku = n; }
     // Recién sincronizado con Obuma: lo que ya tiene OC pasa a «Comprado».
     await marcarCompradosConOc(id, proveedores).catch(e => console.warn('[compras/orden-compra-obuma] marcar Comprado por OC:', String(e).slice(0, 150)));
