@@ -102,5 +102,31 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
     const { orden: _o, ...p } = c;
     res.push(p);
   }
+  // Segunda pasada — ABONOS: una OC que se paga en partes no cuadra todavía con un monto exacto. Los pagos al mismo proveedor
+  // que quedan libres y no completan lo que falta se proponen como anticipo/abono (en orden de fecha, mientras no pasen de lo que falta).
+  for (const oc of ocs) {
+    if (oc.debido == null || oc.debido <= 0 || vistas.has(oc.folio)) continue;
+    const falta = oc.debido - oc.pagado;
+    if (falta <= TOLERANCIA) continue;
+    const libres = cargos
+      .filter(m => !usados.has(m.id) && (!oc.desde || m.fecha >= oc.desde))
+      .map(m => ({ m, p: parecido(destinatario(m.descripcion), oc.proveedorNombre) }))
+      .filter(x => x.p >= umbralNombre)
+      .sort((x, y) => x.m.fecha.localeCompare(y.m.fecha) || x.m.id - y.m.id);
+    const elegidos: MovimientoBanco[] = [];
+    let suma = 0;
+    for (const x of libres) {
+      if (suma + x.m.cargo > falta - TOLERANCIA) continue; // pasaría de lo que falta: no es un abono de esta OC
+      elegidos.push(x.m); suma += x.m.cargo;
+    }
+    if (!elegidos.length) continue;
+    elegidos.forEach(m => usados.add(m.id));
+    vistas.add(oc.folio);
+    res.push({
+      ocFolio: oc.folio, proveedorNombre: oc.proveedorNombre, movimientos: elegidos, monto: suma,
+      confianza: 'media', tipos: elegidos.map(() => 'ANTICIPO' as const),
+      motivo: `Abono parcial: queda por pagar ${Math.round(falta - suma)}.`,
+    });
+  }
   return res;
 }

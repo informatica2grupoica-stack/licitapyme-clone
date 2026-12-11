@@ -314,7 +314,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
     nombre: c.archivoNombre || nombreDeArchivo(c.archivoUrl!), url: c.archivoUrl!, titulo: c.proveedorNombre,
     detalle: `#${c.id}${c.registradoAt ? ` · ${fmtFecha(c.registradoAt.slice(0, 10))}` : ''} · ${c.archivoNombre || nombreDeArchivo(c.archivoUrl!)}`,
   }));
-  // Excel comparativo: una fila por ítem, un proveedor por columna (precio unitario; si cotizó más de una vez, el más bajo), y cuántos proveedores cotizaron cada ítem.
+  // Excel comparativo: una fila por ítem, un proveedor por columna (precio unitario; si cotizó más de una vez, el más bajo; el más barato de cada ítem va en verde), y cuántos proveedores cotizaron cada ítem.
   const exportarExcel = async () => {
     try {
       const claveProv = (c: CotizacionFilaUI) => (c.proveedorRut || c.proveedorNombre).trim().toLowerCase();
@@ -329,12 +329,33 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
         const cant = Number(p.cantidad);
         return [n + 1, p.descripcion, Number.isFinite(cant) && cant > 0 ? cant : '', celdas.filter(v => v != null).length, ...celdas.map(v => v ?? '')];
       });
-      const XLSX = await import('xlsx');
-      const ws = XLSX.utils.aoa_to_sheet([['Ítem', 'Detalle', 'Cantidad', 'N° proveedores', ...provs.map(p => (p.moneda && p.moneda !== 'CLP' ? `${p.nombre} (${p.moneda})` : p.nombre))], ...filas]);
-      ws['!cols'] = [{ wch: 6 }, { wch: 60 }, { wch: 10 }, { wch: 15 }, ...provs.map(() => ({ wch: 22 }))];
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Cotizaciones');
-      XLSX.writeFile(wb, `cotizaciones-por-item${negocioId ? `-${negocioId}` : ''}.xlsx`);
+      const ExcelJS = (await import('exceljs')).default;
+      const wb = new ExcelJS.Workbook();
+      const ws = wb.addWorksheet('Cotizaciones', { views: [{ state: 'frozen', xSplit: 2, ySplit: 1 }] });
+      ws.addRow(['Ítem', 'Detalle', 'Cantidad', 'N° proveedores', ...provs.map(p => (p.moneda && p.moneda !== 'CLP' ? `${p.nombre} (${p.moneda})` : p.nombre))]);
+      ws.getRow(1).font = { bold: true };
+      ws.getRow(1).alignment = { wrapText: true, vertical: 'middle' };
+      ws.columns = [{ width: 6 }, { width: 60 }, { width: 10 }, { width: 15 }, ...provs.map(() => ({ width: 22 }))];
+      filas.forEach(f => {
+        const r = ws.addRow(f);
+        // El más barato de cada ítem en verde. Solo se comparan precios en CLP (no se mezclan monedas) y solo si hay dos o más.
+        const cmp = provs.map((pv, k) => ({ k, v: pv.moneda === 'CLP' ? f[4 + k] : '' })).filter(x => typeof x.v === 'number') as Array<{ k: number; v: number }>;
+        if (cmp.length >= 2) {
+          const min = Math.min(...cmp.map(x => x.v));
+          for (const x of cmp) if (x.v === min) {
+            const c = r.getCell(5 + x.k);
+            c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC6EFCE' } };
+            c.font = { bold: true, color: { argb: 'FF006100' } };
+          }
+        }
+        for (let k = 0; k < provs.length; k++) r.getCell(5 + k).numFmt = '#,##0';
+      });
+      const buf = await wb.xlsx.writeBuffer();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = `cotizaciones-por-item${negocioId ? `-${negocioId}` : ''}.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
     } catch (e: any) { toast.error('No se pudo exportar', e.message); }
   };
   const q = filtro.trim().toLowerCase();

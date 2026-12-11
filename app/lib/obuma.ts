@@ -1122,7 +1122,7 @@ export interface CambiosOcObuma {
 /** Arma el documento de `comprasOc.update.json` (puro, sin tocar Obuma): la OC actual con los cambios aplicados y los montos recalculados. */
 export function armarDocActualizacionOc(
   actual: OcObumaActual, cambios: CambiosOcObuma, ctx: { proveedorRut: string | null; proveedorRazonSocial: string; centroCostoCodigo: string | null },
-): { doc: Record<string, unknown>; subtotal: number; neto: number; iva: number; total: number; lineas: { codId: string; cantidad: number; precio: number }[] } {
+): { doc: Record<string, unknown>; subtotal: number; neto: number; iva: number; total: number; lineas: { codId: string; cantidad: number; precio: number; nombre: string; nombreCambiado: boolean }[] } {
   if (/anulad/i.test(actual.estado)) throw new Error(`La OC ${actual.folio ?? actual.id} está anulada: no se puede modificar.`);
   if (!cambios.forzarFacturada && actual.lineas.some(l => l.cantidadFacturada > 0 || l.cantidadDespachada > 0)) throw new Error(`La OC ${actual.folio ?? actual.id} ya tiene productos facturados o despachados: no se modifica desde Licitank.`);
   if (actual.lineas.some(l => l.descuento !== 0) || Number(actual.filas[0]?.compra_oc_descuento_pesos) > 0 || Number(actual.filas[0]?.compra_oc_descuento_porciento) > 0)
@@ -1204,7 +1204,7 @@ export function armarDocActualizacionOc(
   if (fechaEntrega) doc.oc_fecha_entrega_productos = fechaEntrega;
   if (metodo) doc.oc_metodo_despacho = metodo;
   if (ctx.centroCostoCodigo) doc.oc_centro_costo = ctx.centroCostoCodigo;
-  return { doc, subtotal, neto, iva, total, lineas: lineas.map(x => ({ codId: x.l.codId, cantidad: x.cantidad, precio: x.precio })) };
+  return { doc, subtotal, neto, iva, total, lineas: lineas.map(x => ({ codId: x.l.codId, cantidad: x.cantidad, precio: x.precio, nombre: x.l.nombre, nombreCambiado: !!porCod.get(x.l.codId)?.nombre })) };
 }
 
 /** Modifica una OC YA creada en Obuma (escritura real; con OBUMA_SIMULAR=1 solo lee y muestra lo que mandaría). Relee y verifica
@@ -1237,6 +1237,7 @@ export async function modificarOrdenCompraObuma(
     if (!real) return;
     if (Math.abs(real.cantidad - esp.cantidad) > 0.001) dif.push(`cantidad de «${real.nombre.slice(0, 30)}»: ${real.cantidad} en vez de ${esp.cantidad}`);
     if (Math.abs(real.precio - esp.precio) > 0.01) dif.push(`precio de «${real.nombre.slice(0, 30)}»: ${real.precio} en vez de ${esp.precio}`);
+    if (esp.nombreCambiado && real.nombre.trim().toUpperCase() !== esp.nombre.trim().toUpperCase()) dif.push(`nombre: Obuma dejó «${real.nombre.slice(0, 30)}» en vez de «${esp.nombre.slice(0, 30)}»`);
   });
   if (Math.abs(despues.total - armado.total) > 1) dif.push(`total: ${despues.total} en vez de ${armado.total}`);
   if (dif.length) throw new Error(`Obuma respondió OK pero la OC ${antes.folio ?? compraOcId} no quedó como se pidió (${dif.join('; ')}). Revísala en Obuma.`);

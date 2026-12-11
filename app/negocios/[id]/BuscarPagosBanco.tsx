@@ -73,7 +73,8 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
             <li key={p.ocFolio} className="py-2.5 flex items-start gap-3 flex-wrap">
               <div className="flex-1 min-w-[240px]">
                 <p className="text-[13px] text-slate-900"><b className="font-semibold">OC {p.ocFolio}</b> · {p.proveedorNombre ?? 'proveedor'} · <b className="tabular-nums">{fmt(p.monto)}</b>
-                  <span className={`ml-2 text-[11px] font-medium ${p.confianza === 'alta' ? 'text-emerald-700' : 'text-amber-700'}`}>{p.confianza === 'alta' ? 'Calza bien' : 'Revisa el nombre'}</span></p>
+                  <span className={`ml-2 text-[11px] font-medium ${p.confianza === 'alta' ? 'text-emerald-700' : 'text-amber-700'}`}>{p.confianza === 'alta' ? 'Calza bien' : 'Revísalo'}</span></p>
+                <p className="mt-0.5 text-[11px] text-slate-500">{p.motivo}</p>
                 <ul className="mt-1 space-y-0.5">
                   {p.movimientos.map((m, i) => (
                     <li key={m.id} className="text-xs text-slate-600"><span className="font-medium text-slate-800">{ETIQ[p.tipos[i]] ?? p.tipos[i]}</span> · {fmt(m.cargo)} · {fecha(m.fecha)} · <span className="text-slate-500">{m.descripcion}</span></li>

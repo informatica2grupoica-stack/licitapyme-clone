@@ -38,9 +38,9 @@ test('con un anticipo ya registrado se busca solo el saldo', () => {
   assert.deepEqual(r[0].tipos, ['SALDO']);
 });
 
-test('no propone si el monto no cuadra, el proveedor es otro o el pago es anterior a la OC', () => {
+test('un monto que no cuadra queda como abono; no propone si el proveedor es otro o el pago es anterior a la OC', () => {
   const oc = { folio: '1', proveedorNombre: 'Ferretería Prat SpA', debido: 100000, pagado: 0, desde: '2026-12-05' };
-  assert.equal(proponerPagos([mov(1, '2026-12-10', 99000, 'Ferretería Prat SpA')], [oc]).length, 0);
+  assert.deepEqual(proponerPagos([mov(1, '2026-12-10', 99000, 'Ferretería Prat SpA')], [oc])[0].tipos, ['ANTICIPO']);
   assert.equal(proponerPagos([mov(1, '2026-12-10', 100000, 'Otra Empresa SpA')], [oc]).length, 0);
   assert.equal(proponerPagos([mov(1, '2026-12-01', 100000, 'Ferretería Prat SpA')], [oc]).length, 0);
 });
@@ -55,4 +55,25 @@ test('abonos y OC ya pagadas se ignoran', () => {
   const abono: MovimientoBanco = { id: 9, fecha: '2026-12-10', cargo: 0, descripcion: 'TRANSFERENCIA DE Cliente PARA Ferretería Prat' };
   assert.equal(proponerPagos([abono], [{ folio: '1', proveedorNombre: 'Ferretería Prat', debido: 1000, pagado: 0 }]).length, 0);
   assert.equal(proponerPagos([mov(1, '2026-12-10', 1000, 'Ferretería Prat')], [{ folio: '1', proveedorNombre: 'Ferretería Prat', debido: 1000, pagado: 1000 }]).length, 0);
+});
+
+test('abono parcial: un pago menor al total se propone como anticipo y queda saldo por pagar', () => {
+  const r = proponerPagos([mov(1, '2026-12-10', 300000, 'Ferretería Prat SpA')], [{ folio: '7', proveedorNombre: 'Ferretería Prat', debido: 1000000, pagado: 0 }]);
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0].tipos, ['ANTICIPO']);
+  assert.equal(r[0].monto, 300000);
+  assert.equal(r[0].confianza, 'media');
+});
+
+test('abono: no se propone un pago que pasa de lo que falta ni de otro proveedor', () => {
+  const oc = { folio: '7', proveedorNombre: 'Ferretería Prat', debido: 100000, pagado: 0 };
+  assert.equal(proponerPagos([mov(1, '2026-12-10', 150000, 'Ferretería Prat SpA')], [oc]).length, 0);
+  assert.equal(proponerPagos([mov(1, '2026-12-10', 30000, 'Otra Empresa')], [oc]).length, 0);
+});
+
+test('el pago exacto de una OC no se gasta como abono de otra', () => {
+  const ocs = [{ folio: 'A', proveedorNombre: 'Ferretería Prat', debido: 50000, pagado: 0 }, { folio: 'B', proveedorNombre: 'Ferretería Prat', debido: 900000, pagado: 0 }];
+  const r = proponerPagos([mov(1, '2026-12-10', 50000, 'Ferretería Prat SpA')], ocs);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].ocFolio, 'A');
 });
