@@ -1316,6 +1316,10 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   const porNumero = new Map<number, ItemPlanilla>();
   const vistosSinNumero = new Set<string>();
   const fichas = new Map<ItemPlanilla, string>();
+  // Destino que nombra el encabezado de la tabla («Elemento·APR La Calera»): el mismo producto pedido para
+  // otro destino es otra fila, no una copia de la tabla (727202-72-LP26: 146 renglones en 16 SSR, salían 133).
+  let destino = '';
+  const destinos = new Map<ItemPlanilla, string>();
   const items: ItemPlanilla[] = [];
   // CATÁLOGO DE SUMINISTRO SIN CANTIDADES (caso real 2731-21-LE26: "Solicitud de Compra" municipal
   // con ~290 productos de ferretería, columna Cantidad VACÍA en todas las filas): las filas con
@@ -1326,7 +1330,12 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   for (const celdas of filas) {
     if (esHeaderEspecificaciones(celdas)) { col = null; continue; }
     const h = detectarHeader(celdas);
-    if (h) { col = h; vistoHeader = true; numEsLinea = h.num >= 0 && /^l[ií]nea/.test(normalizar(celdas[h.num] || '')); continue; }
+    if (h) {
+      col = h; vistoHeader = true; numEsLinea = h.num >= 0 && /^l[ií]nea/.test(normalizar(celdas[h.num] || ''));
+      const m = (celdas[h.desc] || '').match(/^\s*[\p{L} ]{3,30}?\s*(?:·|\s[-–—]\s)\s*(.{3,})$/u);
+      destino = m ? normalizar(m[1]).replace(/[^a-z0-9]/g, '') : '';
+      continue;
+    }
     if (!col) continue; // fuera de una tabla de cotización (p.ej. tablas de puntajes de evaluación)
 
     const desc = limpiarCelda(celdas[col.desc] || '');
@@ -1373,8 +1382,9 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
       // cuatrimoto). Una copia de la misma tabla trae la misma ficha, aunque cambie el espaciado.
       const ficha = celdas.reduce((x, c, i) => (i !== col!.desc && c.length > x.length ? c : x), '');
       const huella = ficha.length > 60 ? normalizar(ficha).replace(/[^a-z0-9]/g, '').slice(0, 80) : '';
-      const k = `${desc.toUpperCase()}|${cantidad ?? ''}|${unidad.toUpperCase()}|${huella}`;
+      const k = `${desc.toUpperCase()}|${cantidad ?? ''}|${unidad.toUpperCase()}|${huella}|${destino}`;
       fichas.set(item, huella);
+      destinos.set(item, destino);
       if (!vistosSinNumero.has(k)) { vistosSinNumero.add(k); items.push(item); }
     }
   }
@@ -1452,6 +1462,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     if (items[i].numero != null) continue;
     const t = tokensProducto(items[i].descripcion);
     const igual = items.slice(0, i).some(o => o.numero == null && o.cantidad === items[i].cantidad
+      && destinos.get(o) === destinos.get(items[i])
       && !(fichas.get(o) && fichas.get(items[i]) && fichas.get(o) !== fichas.get(items[i]))
       && (() => { const u = tokensProducto(o.descripcion); return u.length === t.length && t.filter((w, k) => !mismaPalabra(w, u[k])).length === 0; })());
     if (igual) items.splice(i, 1);

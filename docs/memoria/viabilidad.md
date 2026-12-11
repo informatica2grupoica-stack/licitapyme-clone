@@ -2,6 +2,18 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-11 — 727202-72-LP26: el lector de tablas juntaba el mismo producto de distintos SSR (146 → 133)
+**Pedido del dueño:** revisar por qué la viabilidad dejaba 133 productos si las Bases Técnicas declaran 146 (alerta V-21).
+**Causa:** `parsearPlanillaCosteo` (tablas HTML sin correlativo) quitaba como «copia de la tabla» toda fila con la misma
+descripción + cantidad + unidad, y un segundo filtro juntaba las de distinto espaciado. Las bases traen una tabla por SSR
+(«Elemento·APR La Calera») y el mismo rotomartillo, sierra sable, pozómetro o geófono de 1 un. en varios SSR se perdía (5 + 8).
+**Arreglado:** el destino del encabezado de la tabla («Elemento·X» o «Elemento - X») entra en los dos filtros; la misma
+tabla repetida sigue contando una vez. Test nuevo en `planilla-costeo-parser.test.mts` (falla con el lector anterior).
+Barrido de solo lectura sobre 400 licitaciones con documentos (`scripts/scratch/_barrido-planilla-destinos.mts`, HEAD vs
+nuevo): solo cambia 727202-72-LP26 (133 → 146). Tests de `app/lib/__tests__` verdes salvo el del radar en
+`correcciones-cliente.test.mts`, que ya fallaba antes. `tsc` limpio. Sin commit ni desplegar.
+**No hecho:** no se re-analizó la viabilidad de 727202 (gasta IA y está adjudicada; el costeo ya se completó a mano, ver costeo.md).
+
 ## 2026-12-10 (noche, 3) — 1057390-80-LE26: tabla de presupuesto por línea escaneada no se leía
 El costeo quedaba «sin tope» en las 10 líneas (el chat sí las veía): flashx devolvió en `por_linea` solo un marcador y el
 respaldo en código no conocía la tabla suelta del escaneo. Arreglado en `extraerPresupuestoPorLineaTabla`: lee

@@ -945,3 +945,18 @@ test('extraerPresupuestoPorLineaTabla: tabla de distribución escaneada, filas s
 test('extraerPresupuestoPorLineaTabla: si las filas no suman el total escrito, no se usa', () => {
   assert.equal(extraerPresupuestoPorLineaTabla([{ texto: TABLA_ESCANEADA.replace('$220.000', '$229.000') }]), null);
 });
+
+// 727202-72-LP26 (11-dic-2026): 146 renglones en una tabla por SSR, sin correlativo. El mismo producto pedido para
+// otro SSR («Rotomartillo. Solo entrega | 1 un.») se tomaba como copia de la tabla y salían 133.
+test('tablas por destino sin correlativo: el mismo producto en dos destinos son dos filas; una copia de la tabla no (727202-72-LP26)', () => {
+  const tabla = (destino: string, filas: [string, string][]) =>
+    `<table border="1"><tr><td>Elemento·${destino}</td><td>Cantidad</td><td>E</td></tr>${filas.map(([d, c]) => `<tr><td>${d}</td><td>${c}</td><td>E</td></tr>`).join('')}</table>`;
+  const punta = tabla('APR Punta Azul', [['Pozómetro SEP100.', '1 un.'], ['Rotomartillo.Solo entrega', '1 un.'], ['Sierra sable.Solo entrega', '1 un.']]);
+  const calera = tabla('APR La Calera', [['Geófono para detección de fugas.', '1 un.'], ['Pozómetro de100m.', '1 un.'], ['Rotomartillo.Solo entrega', '1 un.']]);
+  const huanta = tabla('APR Huanta', [['Pozómetro de 100 m.', '1 un.'], ['Sierra sable. Solo entrega', '1 un.'], ['Esmeril. Solo entrega', '1 un.']]);
+  const r = parsearPlanillaCosteo([{ nombre: 'BASEST.PDF', categoria: 'BASES_TECNICAS', texto: punta + calera + huanta, metodo: 'ocr' }]);
+  assert.equal(r?.items.length, 9);
+  // La misma tabla de un destino repetida (resumen + anexo) sigue contando una vez.
+  const copia = parsearPlanillaCosteo([{ nombre: 'BASEST.PDF', categoria: 'BASES_TECNICAS', texto: punta + calera + huanta + calera, metodo: 'ocr' }]);
+  assert.equal(copia?.items.length, 9);
+});
