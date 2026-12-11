@@ -3,6 +3,13 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-11 (2) — 727202-72-LP26 (negocio 1356, adjudicada): faltaban 5 renglones repetidos entre SSR
+**Pedido del dueño:** el costeo tenía 141 ítems y el chat decía 146.
+**Causa:** las Bases Técnicas traen 146 filas; faltaban 5 productos que se repiten con el mismo nombre en otro SSR: Rotomartillo (La Calera), Sierra sable (El Arenal), Pozómetro (Diaguitas), Geófono y Pozómetro (Andacollito). Dos fallas: (1) `fusionarConViabilidad` («Actualizar») en suma alzada saltaba todo producto cuyo nombre ya estaba en el costeo; con el informe actual dejaba 128 de 133. (2) La viabilidad misma deja 133 de 146 en `manifiesto_productos` (junta los repetidos; es la alerta «declaró 146 y la lista final tiene 133»). **Sin arreglar**.
+**Arreglado (1):** ahora se agrega la copia N de un producto si el costeo tiene menos de N en la misma línea. «Actualizar» dos veces no duplica. Test nuevo en `costeo-editor-fusion-viabilidad.test.mts`; 100/100 tests de costeo, `tsc` limpio. La falla en `correcciones-cliente.test.mts` (radar) ya estaba antes. Sin desplegar, sin commit.
+**Producción (con OK del dueño):** `scripts/scratch/_727202-agregar-5-items.mts --aplicar` insertó las 5 filas sin precio en su posición (32, 88, 104, 124, 125), quedaron 146 y calzan 1 a 1 con las bases. Evento COMPRAS_COSTEO_ACTUALIZADO y sincronización de Compras (5 productos agregados). Sin versión nueva del Motor Comercial: sin precio, el total ofertado ($188.643.195) no cambia.
+**Pendiente:** cotizar y comprar esos 5 (es suma alzada: van con el mismo monto ofertado); revisar si otros negocios en suma alzada perdieron repetidos.
+
 ## 2026-12-11 — 3017-105-LE26: links a la ficha del producto y tienda en Tienda-SKU (versión 5 guardada)
 **Pedido del dueño:** el costeo de la versión 3 es lo mejor posible; en «Tienda-SKU» va el nombre de la tienda y cada link debe llevar a la ficha del producto, no a una búsqueda ni a la portada.
 **Hecho:** revisados los 88 ítems; los 83 links distintos abren su ficha (comprobado uno por uno). Tiendas: Sodimac, Easy, Servimetal, Vitel Energía y Paris. Sodimac: los códigos viejos (/product/…) que caían en la portada se cambiaron por /articulo/…; Falabella, Ripley y Mercado Libre se sacaron (bloquean o son listados). Link 1 = producto; Link 2 = descripción, o la 2ª pieza cuando el ítem son varias (34 perno + tuerca + golilla, 68 tubo EMT + copla + terminal, 73 tuerca + perno).

@@ -1,5 +1,12 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-11 (4) — BICE Connect descartado por caro; prueba de ingreso automático a Security
+**Decisión del dueño:** no usar la API de BICE (muy cara); la clave de Security puede quedar en el `.env` (`SECURITY_RUT`, `SECURITY_CLAVE`).
+Se escribió `scripts/banco-security-prueba.mts`: navegador visible SIN plugin stealth, un solo intento, solo lee «Saldos y movimientos» y cierra sesión; no guarda nada. Lo corre el dueño en su PC.
+**Regla:** si el reCAPTCHA rechaza o desafía al navegador automático, no se intenta pasarlo (ni stealth ni resolvedores): se va a cartola por correo o a un agregador.
+**Verificado:** compila (tsc). NO se ha corrido contra el banco.
+**Pendiente:** resultado de la prueba; si entra, el botón «Buscar pagos» corre en el VPS con la clave en su `.env`.
+
 ## 2026-12-11 (3) — Lo que pide el dueño: botón «Buscar pagos» en las OC, sin clave cada vez
 **Decisión del dueño:** el botón «Buscar pagos», donde están las OC de la licitación, debe traer los pagos del banco y hacer el match con cada OC sin que nadie escriba la clave del banco al apretarlo (no quiere que el equipo tenga la clave). No hace falta que sea en tiempo real. Se usan las dos cuentas (BancoEstado y Security); las pruebas parten con Security. Por eso la extensión que lee tras el ingreso de una persona no le sirve como camino principal.
 Vías que cumplen eso:
