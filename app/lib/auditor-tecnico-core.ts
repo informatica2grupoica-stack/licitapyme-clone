@@ -188,7 +188,9 @@ export function lineasTecnicasDelInforme(informe: any): LineaTecnica[] {
 /** Exigencias que el informe de viabilidad dejó SOLO dentro del nombre de la línea. El nombre es el texto de las bases («14 piezas que incluyen: brocas de
  *  5; 6; 7 y 8 mm x 110 mm», «Brocha multiuso 2"», «rendimiento de 9,7 m2 por capa»), pero a veces `caracteristicas` queda vacía o sin la medida y el Auditor
  *  decía «las bases no traen exigencias» (2446-307-LE26 L2, L6, L37). Devuelve los tramos del nombre con un número que NINGUNA característica cubre
- *  (el 1 suelto es cantidad, no medida). Un nombre cuyas cifras ya están en las características no agrega nada. */
+ *  (el 1 suelto es cantidad, no medida). Un nombre cuyas cifras ya están en las características no agrega nada.
+ *  Sin características y sin ninguna medida en el nombre, el nombre ENTERO es la exigencia (3017-105-LE26, 11-dic-2026: «ESMALTE SINTETICO
+ *  TINETA SEMIBRILLANTE», «EN TARROS DE 1 LITRO» quedaban con 0 requisitos, contaban como «cumple» y pasaban un brillante o un galón). */
 export function exigenciasDelNombre(nombre: string, caracteristicas: string[]): string[] {
   const nums = (s: string) => (s.match(/\d+(?:[.,]\d+)?/g) || []).map(n => Number(n.replace(',', '.'))).filter(n => Number.isFinite(n) && n !== 1);
   const cubiertos = new Set(caracteristicas.flatMap(nums));
@@ -200,6 +202,8 @@ export function exigenciasDelNombre(nombre: string, caracteristicas: string[]): 
     out.push(t);
     nuevos.forEach(n => cubiertos.add(n));
   }
+  const entero = nombre.trim().replace(/[.;,]+$/, '');
+  if (!out.length && !caracteristicas.some(c => String(c || '').trim()) && entero) out.push(entero);
   return out;
 }
 

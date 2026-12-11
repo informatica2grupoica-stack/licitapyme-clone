@@ -215,3 +215,11 @@ test('exigenciasDelNombre: las medidas que el informe dejó solo en el nombre de
   assert.deepEqual(exigenciasDelNombre('Perfil cuadrado de acero 40x40x2 mm x 6 mts', ['Perfil cuadrado de acero', '40x40x2 mm', '6 mts']), []);
   assert.deepEqual(exigenciasDelNombre('Llave ajustable de 12" de acero', ['Llave ajustable', '12" de acero']), []);
 });
+
+test('exigenciasDelNombre: sin características ni medidas, el nombre entero es la exigencia (3017-105-LE26)', async () => {
+  const { exigenciasDelNombre } = await import('../auditor-tecnico-core');
+  assert.deepEqual(exigenciasDelNombre('ESMALTE SINTETICO TINETA SEMIBRILLANTE BLANCO.', []), ['ESMALTE SINTETICO TINETA SEMIBRILLANTE BLANCO']);
+  assert.deepEqual(exigenciasDelNombre('LITROS DE ESMALTE ALUMINIO; EN TARROS DE 1 LITRO', []), ['LITROS DE ESMALTE ALUMINIO; EN TARROS DE 1 LITRO']);
+  // con características, un nombre sin medidas no agrega nada (lo cubren ellas)
+  assert.deepEqual(exigenciasDelNombre('ARENA DE RIO', ['Arena de río lavada']), []);
+});

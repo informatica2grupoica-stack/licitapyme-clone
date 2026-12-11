@@ -639,14 +639,15 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     if (elegida) return (elegida.tecnico.resultado?.bloqueos.length ?? 0) === 0 && !(elegida.verificacion?.bloqueos.length) ? [{ opcionId: elegida.id, accion: 'solicitar_aprobacion' }] : [];
     if (l.opcionDefinitivaId != null) return [];
     const listas = l.opciones.filter(o => ['tanteo', 'formalizada', 'verificada'].includes(o.estado) && !motivoNoFirmable(o) && !precioPendiente(o)
-      && (o.via === 'liviana' || sinRequisitos(o) || (!!o.tecnico.resultado && o.tecnico.resultado.bloqueos.length === 0)));
+      // Sin requisitos sacados de las bases no hay nada comparado: en 1945 eran justo las de pintura (spray por esmalte, galón por tarro de 1 L): van a mano.
+      && (o.via === 'liviana' || (!!o.tecnico.resultado && o.tecnico.resultado.bloqueos.length === 0)));
     return listas.length === 1 ? [{ opcionId: listas[0].id, accion: 'firmar_y_enviar' }] : [];
   });
   const enviarListasAAprobar = async () => {
     const total = listasParaEnviar.length;
     const si = await confirmar({
       titulo: puedeAprobar ? `¿Aprobar ${total} línea${total === 1 ? '' : 's'}?` : `¿Enviar a aprobar ${total} línea${total === 1 ? '' : 's'}?`,
-      mensaje: 'Solo van las líneas cuya opción cumple todo lo de las bases y tiene el precio confirmado. Las que no cumplen o tienen más de una opción quedan para revisarlas a mano.',
+      mensaje: 'Solo van las líneas cuya opción se comparó contra las bases, cumple todo y tiene el precio confirmado. Las que no cumplen, no tienen requisitos que comparar o tienen más de una opción quedan para revisarlas a mano.',
       confirmarLabel: puedeAprobar ? `Aprobar ${total}` : `Enviar ${total}`,
     });
     if (!si) return;

@@ -486,6 +486,11 @@ test('un set de 14 brocas es UNA unidad: sus piezas no dividen el precio (Makita
 test('si la línea pide el empaque entero no se divide (2446-307-LE26 L31 «Caja de 100 un» salía $87)', () => {
   assert.equal(factorSegunLinea(100, 'Caja de 100 un de tornillo autoperforante cabeza hexagonal 2"'), null);
   assert.equal(factorSegunLinea(10, 'Pack 10 unidades de disco de lija con velcro 125 mm g 120'), null);
+  // 3017-105-LE26: «100 UNIDAD» en singular y líneas por PAR (el pack de 2 pomeles es 1 par)
+  assert.equal(factorSegunLinea(100, 'TORNILLO AUTOPERFORANTE MADERA,2"10 MM 100 UNIDAD'), null);
+  assert.equal(factorSegunLinea(2, 'PARES DE POMELES 3/4"ACERO AL CARBONO'), null);
+  assert.equal(factorSegunLinea(2, 'POMEL 3/4" ACERO'), 2);
+  assert.equal(factorSegunLinea(4, 'PARES DE POMELES 1"'), 4);
   assert.equal(factorSegunLinea(14, 'Set de brocas SDS Plus, 14 piezas'), null);
   assert.equal(factorSegunLinea(10, 'Guante de seguridad talla L'), 10, 'línea de unidad suelta: sí divide');
   assert.equal(factorSegunLinea(12, 'Tornillo 2" (se compran 120 en total)'), 12, '120 no es 12');

@@ -218,8 +218,10 @@ export function unidadesPorEmpaqueValidas(n: number | null, textos: string[]): n
 export function factorSegunLinea(n: number | null | undefined, detalleLinea: string | null | undefined): number | null {
   if (n == null || n <= 1) return n ?? null;
   const t = detalleLinea || '';
-  const pideEmpaque = new RegExp(`\\b(caja|pack|paquete|bolsa|bulto|set|juego|kit)\\b[^.;]{0,25}\\b${n}\\b|\\b${n}\\s*(un|uds?|unid|unidades|piezas|pzas?|pz|pcs)\\b`, 'i').test(t);
-  return pideEmpaque ? null : n;
+  const pideEmpaque = new RegExp(`\\b(caja|pack|paquete|bolsa|bulto|set|juego|kit)\\b[^.;]{0,25}\\b${n}\\b|\\b${n}\\s*(un|uds?|unid|unidad|unidades|piezas|pzas?|pz|pcs)\\b`, 'i').test(t);
+  // «PARES DE POMELES»: la línea se cuenta por par, así que el pack de 2 ES la unidad pedida (3017-105-LE26, 11-dic-2026).
+  const pidePar = n === 2 && /\bpar(es)?\b/i.test(t);
+  return pideEmpaque || pidePar ? null : n;
 }
 
 /**
