@@ -51,6 +51,10 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
     } catch (e: any) { toast.error('No se pudo registrar', e.message); } finally { setOcupado(null); }
   };
 
+  // Minutos desde que empezó la última lectura (hora de pared de Chile, igual que la guarda el servidor). Forzar otra pide 10 como mínimo.
+  const ahoraCl = new Date(new Date().toLocaleString('sv-SE', { timeZone: 'America/Santiago' }).replace(' ', 'T') + 'Z').getTime();
+  const minDesde = lectura ? Math.floor((ahoraCl - new Date(lectura.inicio.replace(' ', 'T') + 'Z').getTime()) / 60000) : null;
+  const puedeForzar = lectura?.estado === 'OK' && minDesde != null && minDesde < 30;
   const cuando = lectura?.fin ? fecha(lectura.fin) + ' ' + lectura.fin.slice(11, 16) : null;
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-3" data-testid="buscar-pagos-banco">
@@ -62,6 +66,7 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
             {cuando && lectura?.estado === 'OK' && <> Última lectura: {cuando}{lectura.periodo ? ` · ${lectura.periodo}` : ''}.</>}
           </p>
         </div>
+        {puedeForzar && <Boton tamano="sm" disabled={!!ocupado || minDesde! < 10} onClick={() => buscar(true)} title={minDesde! < 10 ? `Disponible en ${10 - minDesde!} min (se espera entre lecturas para cuidar la cuenta del banco)` : 'Entra al banco ahora para traer los pagos más nuevos'}>Leer de nuevo ahora</Boton>}
         <Boton variante="primario" tamano="sm" disabled={!!ocupado} onClick={() => buscar(false)} icono={ocupado === 'buscar' ? <Loader2 size={13} className="animate-spin" /> : undefined}>
           {ocupado === 'buscar' ? 'Leyendo el banco… (~30 s)' : 'Buscar pagos'}
         </Boton>

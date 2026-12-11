@@ -125,7 +125,7 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
     res.push({
       ocFolio: oc.folio, proveedorNombre: oc.proveedorNombre, movimientos: elegidos, monto: suma,
       confianza: 'media', tipos: elegidos.map(() => 'ANTICIPO' as const),
-      motivo: `Abono parcial: queda por pagar ${Math.round(falta - suma)}.`,
+      motivo: `Abono parcial: queda por pagar $${Math.round(falta - suma).toLocaleString('es-CL')}.`,
     });
   }
   return res;
