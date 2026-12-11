@@ -50,6 +50,8 @@ async function licitacionDeNegocio(negocioId: number): Promise<string | null> {
 export interface ItemOrdenCompra {
   productoId: number; descripcion: string; cantidad: number; precioUnitario: number; subtotal: number;
   obumaProductoId: string | null; obumaCodigoComercial: string | null;
+  /** Nombre del SKU en Obuma (solo para mostrar en la tarjeta de la OC; la pantalla lo pone, `proveedoresParaOrdenCompra` no). */
+  nombreSku?: string;
   // Aprobación por producto (migration-147). `estadoLinea` null = la compra se aprobó entera, sin decisiones por producto (flujo anterior).
   aprobado?: boolean; estadoLinea?: 'APROBADA' | 'RECHAZADA' | 'SIN_DECIDIR' | null;
   /** Compra rápida aprobada por el jefe de ventas: puede emitirse sin las compuertas 1 y 2 (migration-151). */

@@ -14,7 +14,7 @@ import { obtenerReparto } from '@/app/lib/compras-reparto';
 import { puedeOperarCompras } from '@/app/api/compras/[negocioId]/route';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { sincronizarComprasObuma } from '@/app/lib/obuma-compras';
-import { buscarCentroCostoPorLicitacion, centrosDeCostoCompleto, listarMonedasExtranjerasObuma } from '@/app/lib/obuma';
+import { buscarCentroCostoPorLicitacion, centrosDeCostoCompleto, listarMonedasExtranjerasObuma, catalogoObumaCompleto } from '@/app/lib/obuma';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 
 export const runtime = 'nodejs';
@@ -68,6 +68,10 @@ export async function GET(request: NextRequest, { params }: Params) {
     const tiposCambioHoy: Record<string, number> = {};
     if (usdHoy) tiposCambioHoy.USD = usdHoy.valor;
     if (eurHoy) tiposCambioHoy.EUR = eurHoy.valor;
+    // La tarjeta muestra cada producto con el nombre de su SKU en Obuma (catálogo en caché; con tope de 3 s, si tarda queda el nombre de la licitación).
+    const catalogo = await Promise.race([catalogoObumaCompleto(), new Promise<never[]>(r => setTimeout(() => r([]), 3_000))]).catch(() => []);
+    const nombrePorSku = new Map(catalogo.map(p => [String(p.producto_id), String(p.producto_nombre || '').trim()]));
+    for (const g of proveedores) for (const it of g.items) { const n = it.obumaProductoId ? nombrePorSku.get(String(it.obumaProductoId)) : undefined; if (n) it.nombreSku = n; }
     // Recién sincronizado con Obuma: lo que ya tiene OC pasa a «Comprado».
     await marcarCompradosConOc(id, proveedores).catch(e => console.warn('[compras/orden-compra-obuma] marcar Comprado por OC:', String(e).slice(0, 150)));
     // Y si una OC cambió el costo de la compra, el margen aprobado se revisa (reabre la compuerta 2 si bajó).
