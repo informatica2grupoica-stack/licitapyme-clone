@@ -1,0 +1,153 @@
+// app/lib/banco-movimientos.ts
+// LECTURA DEL BANCO Y PROPUESTAS DE PAGO PARA «Pagos por OC» (docs/memoria/bancos.md, 2026-12-11).
+// · leerBanco(): corre el robot de Security (banco-security.ts), guarda los movimientos nuevos y deja registro de cada lectura.
+//   Nadie escribe la clave: sale del servidor. Una sola lectura a la vez y no antes de MIN_ENTRE_LECTURAS_MS desde la última.
+// · propuestasDeNegocio(): cruza los movimientos sin asignar con las OC del negocio (banco-match-core.ts). Solo propone.
+// · confirmarPropuesta(): una persona confirma → se registra cada pago en «Pagos por OC» con el movimiento como comprobante.
+// Multiempresa: todo con cliente_id. Cuenta de Security de Grupo ICA (cliente 1) = SECURITY_RUT/SECURITY_CLAVE del .env;
+// otras empresas necesitan su propia cuenta cifrada (pendiente, ver bancos.md): mientras tanto reciben un aviso claro.
+import { createHash } from 'node:crypto';
+import pool from '@/app/lib/db';
+import { ahoraChileSQL } from '@/app/lib/tz';
+import { resolverChromium } from '@/app/lib/mp-descarga-browser';
+import { leerSecurity, ErrorBanco, type MovimientoSecurity } from '@/app/lib/banco-security';
+import { proponerPagos, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
+import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
+import { listarPagosOc, ocsConFacturas, registrarPagoOc } from '@/app/lib/compras-pagos-oc';
+
+const BANCO = 'security';
+const CLIENTE_ICA = 1;
+/** Entre una lectura real y la siguiente: protege la cuenta (menos ingresos, menos riesgo de bloqueo). */
+export const MIN_ENTRE_LECTURAS_MS = 10 * 60_000;
+/** Una lectura «en curso» más vieja que esto se da por muerta (se cayó el proceso). */
+const LECTURA_MUERTA_MS = 5 * 60_000;
+let leyendo = false;
+
+export interface EstadoLectura { estado: 'OK' | 'ERROR' | 'EN_CURSO'; inicio: string; fin: string | null; error: string | null; leidos: number | null; nuevos: number | null; periodo: string | null }
+
+function credenciales(clienteId: number): { rut: string; clave: string } | null {
+  if (clienteId !== CLIENTE_ICA) return null;
+  const rut = process.env.SECURITY_RUT?.trim(), clave = process.env.SECURITY_CLAVE;
+  return rut && clave ? { rut, clave } : null;
+}
+
+const huella = (m: MovimientoSecurity, repeticion: number) =>
+  createHash('sha1').update([m.fecha, m.descripcion, m.documento, m.cargo, m.abono, m.saldo ?? '', repeticion].join('|')).digest('hex');
+
+export async function ultimaLectura(clienteId: number): Promise<EstadoLectura | null> {
+  const [rows] = await pool.query(
+    `SELECT estado, DATE_FORMAT(inicio, '%Y-%m-%d %H:%i:%s') AS inicio, DATE_FORMAT(fin, '%Y-%m-%d %H:%i:%s') AS fin, error_texto, leidos, nuevos, periodo
+       FROM banco_lectura WHERE cliente_id = ? AND banco = ? ORDER BY id DESC LIMIT 1`, [clienteId, BANCO]) as any;
+  const r = (rows as any[])[0];
+  return r ? { estado: r.estado, inicio: r.inicio, fin: r.fin, error: r.error_texto, leidos: r.leidos, nuevos: r.nuevos, periodo: r.periodo } : null;
+}
+
+const aMs = (sql: string) => new Date(sql.replace(' ', 'T') + 'Z').getTime(); // ahoraChileSQL es hora de pared: se compara contra otra igual
+const ahoraMs = () => aMs(ahoraChileSQL());
+
+/** Lee el banco si hace falta. Devuelve la lectura vigente (la de hace poco o la recién hecha); lanza Error con un texto claro si no se pudo. */
+export async function leerBanco(clienteId: number, usuarioId: number | null, forzar = false): Promise<{ lectura: EstadoLectura; leyoAhora: boolean }> {
+  const cred = credenciales(clienteId);
+  if (!cred) throw new Error(clienteId === CLIENTE_ICA
+    ? 'Falta la cuenta de Banco Security en el servidor (SECURITY_RUT y SECURITY_CLAVE en el .env). Avísale al administrador.'
+    : 'Tu empresa todavía no tiene conectada una cuenta de Banco Security. Esta función aún no está disponible para tu empresa.');
+  const ult = await ultimaLectura(clienteId);
+  const edad = ult ? ahoraMs() - aMs(ult.inicio) : Infinity;
+  if (ult?.estado === 'EN_CURSO' && edad < LECTURA_MUERTA_MS) throw new Error('Ya hay una lectura del banco en curso. Espera un minuto y vuelve a intentar.');
+  if (ult?.estado === 'OK' && edad < (forzar ? MIN_ENTRE_LECTURAS_MS : 30 * 60_000)) return { lectura: ult, leyoAhora: false };
+  if (ult?.estado === 'ERROR' && edad < MIN_ENTRE_LECTURAS_MS)
+    throw new Error(`La última lectura del banco falló hace pocos minutos (${ult.error ?? 'sin detalle'}). Se vuelve a intentar pasados ${Math.ceil(MIN_ENTRE_LECTURAS_MS / 60_000)} minutos para no arriesgar el bloqueo de la cuenta.`);
+  if (leyendo) throw new Error('Ya hay una lectura del banco en curso. Espera un minuto y vuelve a intentar.');
+
+  leyendo = true;
+  const inicio = ahoraChileSQL();
+  const [ins] = await pool.query(`INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, inicio) VALUES (?,?,?,?,?)`, [clienteId, BANCO, 'EN_CURSO', usuarioId, inicio]) as any;
+  const id = Number(ins.insertId);
+  try {
+    const { executablePath, args } = await resolverChromium();
+    const lec = await leerSecurity({
+      rut: cred.rut, clave: cred.clave, executablePath,
+      args: process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : args,
+      headless: true,
+    });
+    let nuevos = 0;
+    const repetidas = new Map<string, number>();
+    for (const m of lec.movimientos) {
+      const base = [m.fecha, m.descripcion, m.documento, m.cargo, m.abono, m.saldo].join('|');
+      const n = repetidas.get(base) ?? 0; repetidas.set(base, n + 1);
+      const [r] = await pool.query(
+        `INSERT IGNORE INTO banco_movimiento (cliente_id, banco, huella, fecha, descripcion, documento, cargo, abono, saldo, leido_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        [clienteId, BANCO, huella(m, n), m.fecha, m.descripcion.slice(0, 300), m.documento?.slice(0, 40) || null, m.cargo, m.abono, m.saldo, ahoraChileSQL()]) as any;
+      nuevos += Number(r.affectedRows) || 0;
+    }
+    await pool.query(`UPDATE banco_lectura SET estado='OK', periodo=?, leidos=?, nuevos=?, saldos_json=?, fin=? WHERE id=?`,
+      [lec.periodo.slice(0, 80), lec.movimientos.length, nuevos, JSON.stringify(lec.saldos), ahoraChileSQL(), id]);
+  } catch (e) {
+    const tipo = e instanceof ErrorBanco ? e.tipo : 'otro';
+    const texto = e instanceof ErrorBanco ? e.message : 'No se pudo leer el banco.';
+    if (!(e instanceof ErrorBanco)) console.error('[banco][leer]', String((e as Error)?.message ?? e).slice(0, 300));
+    await pool.query(`UPDATE banco_lectura SET estado='ERROR', error_tipo=?, error_texto=?, fin=? WHERE id=?`, [tipo, texto.slice(0, 300), ahoraChileSQL(), id]);
+    throw new Error(texto);
+  } finally {
+    leyendo = false;
+  }
+  return { lectura: (await ultimaLectura(clienteId))!, leyoAhora: true };
+}
+
+async function clienteDeNegocio(negocioId: number): Promise<number> {
+  const [rows] = await pool.query(`SELECT COALESCE(cliente_id, 1) AS c FROM negocios WHERE id = ? LIMIT 1`, [negocioId]) as any;
+  return Number((rows as any[])[0]?.c) || 1;
+}
+
+async function movimientosLibres(clienteId: number): Promise<MovimientoBanco[]> {
+  const [rows] = await pool.query(
+    `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo FROM banco_movimiento
+      WHERE cliente_id = ? AND banco = ? AND cargo > 0 AND pago_id IS NULL AND negocio_id IS NULL ORDER BY fecha, id`, [clienteId, BANCO]) as any;
+  return (rows as any[]).map(r => ({ id: Number(r.id), fecha: r.fecha, descripcion: r.descripcion, cargo: Number(r.cargo) }));
+}
+
+export interface PropuestaVista extends Propuesta { movimientosTexto: Array<{ id: number; fecha: string; descripcion: string; cargo: number }> }
+
+/** Propuestas para las OC del negocio con lo que hay guardado del banco (no entra al banco). */
+export async function propuestasDeNegocio(negocioId: number): Promise<{ propuestas: PropuestaVista[]; sinCuadrar: number }> {
+  const clienteId = await clienteDeNegocio(negocioId);
+  const [movs, ocs, pagos] = await Promise.all([movimientosLibres(clienteId), ocsConFacturas(negocioId), listarPagosOc(negocioId)]);
+  const porPagar = ocs.map(oc => {
+    const pg = pagos.filter(p => p.ocFolio === oc.folio);
+    const est = estadoPagoOc(pg, oc);
+    return { folio: oc.folio, proveedorNombre: oc.proveedorNombre ?? null, debido: est.debido, pagado: est.pagado, desde: oc.fecha ?? null, pagada: est.estado === 'PAGADA' };
+  });
+  const propuestas = proponerPagos(movs, porPagar.filter(o => !o.pagada));
+  return { propuestas: propuestas.map(p => ({ ...p, movimientosTexto: p.movimientos })), sinCuadrar: porPagar.filter(o => !o.pagada).length - propuestas.length };
+}
+
+/** Confirma una propuesta: la recalcula (no se confía en el navegador) y registra un pago por movimiento. */
+export async function confirmarPropuesta(negocioId: number, ocFolio: string, movimientoIds: number[], actorId: number, actorNombre: string | null): Promise<number> {
+  const { propuestas } = await propuestasDeNegocio(negocioId);
+  const p = propuestas.find(x => x.ocFolio === ocFolio);
+  const mismos = p && p.movimientos.length === movimientoIds.length && p.movimientos.every(m => movimientoIds.includes(m.id));
+  if (!p || !mismos) throw new Error('Esa propuesta ya no es válida (cambió el banco o alguien registró un pago). Vuelve a buscar los pagos.');
+  const clienteId = await clienteDeNegocio(negocioId);
+  let creados = 0;
+  for (let i = 0; i < p.movimientos.length; i++) {
+    const m = p.movimientos[i];
+    // Reserva el movimiento primero: si dos personas confirman a la vez, solo una lo logra.
+    const [res] = await pool.query(
+      `UPDATE banco_movimiento SET negocio_id = ?, oc_folio = ?, asignado_por = ?, asignado_at = ? WHERE id = ? AND cliente_id = ? AND pago_id IS NULL AND negocio_id IS NULL`,
+      [negocioId, ocFolio, actorId, ahoraChileSQL(), m.id, clienteId]) as any;
+    if (!Number(res.affectedRows)) throw new Error('Otro usuario ya asignó uno de esos pagos. Vuelve a buscar los pagos.');
+    try {
+      const pagoId = await registrarPagoOc(negocioId, {
+        ocFolio, proveedorNombre: p.proveedorNombre, tipo: p.tipos[i], monto: m.cargo, fecha: m.fecha,
+        adjuntos: [{ url: `banco:${m.id}`, nombre: `Banco Security · ${m.fecha}` }],
+        nota: `Pago leído del banco (Security, movimiento ${m.id}): ${m.descripcion}`.slice(0, 250),
+      }, actorId, actorNombre);
+      await pool.query(`UPDATE banco_movimiento SET pago_id = ? WHERE id = ?`, [pagoId, m.id]);
+      creados++;
+    } catch (e) {
+      await pool.query(`UPDATE banco_movimiento SET negocio_id = NULL, oc_folio = NULL, asignado_por = NULL, asignado_at = NULL WHERE id = ? AND pago_id IS NULL`, [m.id]);
+      throw e;
+    }
+  }
+  return creados;
+}

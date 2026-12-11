@@ -314,6 +314,29 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
     nombre: c.archivoNombre || nombreDeArchivo(c.archivoUrl!), url: c.archivoUrl!, titulo: c.proveedorNombre,
     detalle: `#${c.id}${c.registradoAt ? ` · ${fmtFecha(c.registradoAt.slice(0, 10))}` : ''} · ${c.archivoNombre || nombreDeArchivo(c.archivoUrl!)}`,
   }));
+  // Excel comparativo: una fila por ítem, un proveedor por columna (precio unitario; si cotizó más de una vez, el más bajo), y cuántos proveedores cotizaron cada ítem.
+  const exportarExcel = async () => {
+    try {
+      const claveProv = (c: CotizacionFilaUI) => (c.proveedorRut || c.proveedorNombre).trim().toLowerCase();
+      const provs: Array<{ clave: string; nombre: string; moneda: string }> = [];
+      for (const c of cotizaciones) if (!provs.some(p => p.clave === claveProv(c))) provs.push({ clave: claveProv(c), nombre: c.proveedorNombre, moneda: c.moneda });
+      const precio = (p: { id: number }, clave: string): number | null => {
+        const ps = cotizaciones.filter(c => claveProv(c) === clave).flatMap(c => c.items.filter(i => i.productoId === p.id && i.precioUnitario != null && i.precioUnitario > 0).map(i => i.precioUnitario as number));
+        return ps.length ? Math.min(...ps) : null;
+      };
+      const filas = productos.map((p, n) => {
+        const celdas = provs.map(pv => precio(p, pv.clave));
+        const cant = Number(p.cantidad);
+        return [n + 1, p.descripcion, Number.isFinite(cant) && cant > 0 ? cant : '', celdas.filter(v => v != null).length, ...celdas.map(v => v ?? '')];
+      });
+      const XLSX = await import('xlsx');
+      const ws = XLSX.utils.aoa_to_sheet([['Ítem', 'Detalle', 'Cantidad', 'N° proveedores', ...provs.map(p => (p.moneda && p.moneda !== 'CLP' ? `${p.nombre} (${p.moneda})` : p.nombre))], ...filas]);
+      ws['!cols'] = [{ wch: 6 }, { wch: 60 }, { wch: 10 }, { wch: 15 }, ...provs.map(() => ({ wch: 22 }))];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Cotizaciones');
+      XLSX.writeFile(wb, `cotizaciones-por-item${negocioId ? `-${negocioId}` : ''}.xlsx`);
+    } catch (e: any) { toast.error('No se pudo exportar', e.message); }
+  };
   const q = filtro.trim().toLowerCase();
   const visibles = q
     ? cotizaciones.filter(c => `${c.proveedorNombre} ${c.proveedorRut ?? ''} ${c.items.map(i => productos.find(p => p.id === i.productoId)?.descripcion ?? '').join(' ')}`.toLowerCase().includes(q))
@@ -326,9 +349,13 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
           {cotizaciones.length > 6 && <><input value={filtro} onChange={e => setFiltro(e.target.value)} placeholder="Buscar proveedor, RUT o producto…" aria-label="Buscar cotización"
             className="w-full max-w-xs text-[12.5px] border border-zinc-200 rounded-lg px-2.5 py-1.5 outline-none focus:ring-1 focus:ring-teal-500" />
           <span className="text-[11.5px] text-zinc-400 tabular-nums whitespace-nowrap">{visibles.length} de {cotizaciones.length}</span></>}
+          <button type="button" onClick={exportarExcel} data-testid="cotizaciones-exportar-excel" title="Excel con cada ítem y un proveedor por columna"
+            className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-semibold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 border border-emerald-200 rounded-md px-2.5 py-1 whitespace-nowrap">
+            <Doc size={14} /> Exportar Excel
+          </button>
           {docsTodos.length > 0 && (
             <button type="button" onClick={() => setVisor(docsTodos[0])} data-testid="cotizaciones-ver-todas"
-              className="ml-auto inline-flex items-center gap-1.5 text-[12px] font-semibold text-teal-700 hover:text-teal-900 hover:bg-teal-50 border border-teal-200 rounded-md px-2.5 py-1 whitespace-nowrap">
+              className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-teal-700 hover:text-teal-900 hover:bg-teal-50 border border-teal-200 rounded-md px-2.5 py-1 whitespace-nowrap">
               <Doc size={14} /> Ver todas las cotizaciones ({docsTodos.length})
             </button>
           )}
@@ -651,7 +678,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
           );
         })}
       </div>
-      <DocumentViewerModal doc={visor} onClose={() => setVisor(null)} lista={docsTodos} onElegir={setVisor} />
+      <DocumentViewerModal doc={visor} onClose={() => setVisor(null)} lista={docsTodos} onElegir={setVisor} descargaMultiple />
     </div>
   );
 }

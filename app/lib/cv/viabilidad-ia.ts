@@ -1952,6 +1952,20 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     origenManifiesto = 'planilla';
     if (planilla!.estructura === 'por_categoria') estructuraCosteo = 'por_categoria';
     console.log(`[viabilidad-ia-v4] ${codigo}: manifiesto desde planilla "${planilla!.fuenteDoc}" — ${planilla!.items.length} ítems (${planilla!.estructura}).`);
+    // Regla del dueño (11-dic-2026, 727202-72-LP26): nunca juntar ítems en silencio. Si el lector sacó filas por
+    // tomarlas como copia, se avisa con sus nombres para confirmarlo contra las bases antes de cotizar.
+    const quitadas = planilla!.filasQuitadas || [];
+    // Advertencia y no revisión humana: casi siempre es la misma tabla copiada (resumen + anexo). Si además falta algo
+    // contra el total de las bases, el aviso de conteo de más abajo sí pasa el informe a revisión.
+    if (quitadas.length) {
+      const acc = obj('acciones_y_advertencias');
+      if (!Array.isArray(acc.advertencias)) acc.advertencias = [];
+      acc.advertencias.push({
+        riesgo: `Productos: el lector quitó ${quitadas.length} fila(s) por tomarlas como copia de otra: ${quitadas.slice(0, 12).join('; ')}${quitadas.length > 12 ? '…' : ''}`,
+        consecuencia: 'Si alguna es un producto pedido dos veces (otro destino, otra línea), falta en la lista y en el costeo. Revisar contra las bases.',
+        fuente: planilla!.fuenteDoc,
+      });
+    }
   }
   // EXTRACCIÓN DEDICADA para bases técnicas "LÍNEA DE PRODUCTO N°X" (el modelo resume cada línea a un ítem).
   if (!(planilla && planilla.items.length >= 8)) {
@@ -2079,6 +2093,18 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     for (const m of Array.isArray(prod.mapa_items) ? prod.mapa_items : []) if (m?.rol === 'principal') m.n_items = (prod.items as any[]).length;
   }
   prod.conteo_cruzado = conteoCruzado(prod, manifiesto.length, lineasApi, origenManifiesto === 'planilla' ? productosDentroDe(manifiesto, itemsFuente) : undefined);
+  // Total declarado por la IA vs lista leída: solo ADVERTENCIA. En 5 costeos vivos (11-dic-2026) el total declarado estaba
+  // mal (contó de más, o unidades en vez de productos); mandar a revisión humana daba falsas alarmas. 727202-72-LP26: 146 vs 133.
+  const cc = prod.conteo_cruzado;
+  if (!cc.cuadra && cc.declarado != null && cc.declarado > cc.final) {
+    const acc = obj('acciones_y_advertencias');
+    if (!Array.isArray(acc.advertencias)) acc.advertencias = [];
+    acc.advertencias.push({
+      riesgo: `Productos: el análisis contó ${cc.declarado} ítems en las bases y la lista leída tiene ${cc.final}.`,
+      consecuencia: 'Puede faltar un producto, o el conteo del análisis ser el equivocado (contó de más o contó unidades). Confirmar contra la tabla de las bases.',
+      fuente: 'Conteo cruzado de productos',
+    });
+  }
   prod.problemas_calidad = problemasCalidadManifiesto(manifiesto);
   if (prod.problemas_calidad.length) console.warn(`[viabilidad-ia-v4] ${codigo}: calidad del manifiesto (V-23): ${prod.problemas_calidad.join('; ')}.`);
 

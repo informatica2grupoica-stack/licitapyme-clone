@@ -89,8 +89,40 @@ function VisorExcel({ url }: { url: string }) {
 }
 
 /** Con `lista` + `onElegir` el visor muestra todos los documentos juntos: lista lateral (tira arriba en pantallas chicas), ‹ › y las flechas del teclado. */
-export function DocumentViewerModal({ doc, onClose, lista, onElegir }: { doc: VisorDoc | null; onClose: () => void; lista?: VisorDoc[]; onElegir?: (d: VisorDoc) => void }) {
+export function DocumentViewerModal({ doc, onClose, lista, onElegir, descargaMultiple }: { doc: VisorDoc | null; onClose: () => void; lista?: VisorDoc[]; onElegir?: (d: VisorDoc) => void; descargaMultiple?: boolean }) {
   const [cargando, setCargando] = useState(true);
+  // Con `descargaMultiple` la lista lateral lleva casillas, «Seleccionar todo» y un botón que baja lo marcado en un ZIP.
+  const [marcados, setMarcados] = useState<Set<string>>(new Set());
+  const [bajando, setBajando] = useState(false);
+  const alternarMarca = (url: string) => setMarcados(s => { const n = new Set(s); if (n.has(url)) n.delete(url); else n.add(url); return n; });
+  const descargarMarcados = async () => {
+    const elegidos = (lista ?? []).filter(d => marcados.has(d.url));
+    if (elegidos.length === 0) return;
+    setBajando(true);
+    try {
+      // Un solo archivo: descarga directa; varios: ZIP armado aquí (cada archivo por /api/proxy, mismo dominio).
+      const bajar = async (d: VisorDoc) => { const r = await fetch(urlDescarga(d.url)); if (!r.ok) throw new Error(`${d.nombre}: HTTP ${r.status}`); return r.blob(); };
+      let blob: Blob; let nombreZip: string;
+      if (elegidos.length === 1) { blob = await bajar(elegidos[0]); nombreZip = elegidos[0].nombre; }
+      else {
+        const JSZip = (await import('jszip')).default;
+        const zip = new JSZip();
+        const usados = new Set<string>();
+        for (const [i, d] of elegidos.entries()) {
+          let nom = d.nombre || `documento-${i + 1}`;
+          if (usados.has(nom.toLowerCase())) nom = `${i + 1}-${nom}`;
+          usados.add(nom.toLowerCase());
+          zip.file(nom, await bajar(d));
+        }
+        blob = await zip.generateAsync({ type: 'blob' }); nombreZip = 'cotizaciones.zip';
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = nombreZip; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+    } catch (e) {
+      alert(`No se pudo descargar: ${e instanceof Error ? e.message : 'error desconocido'}`);
+    } finally { setBajando(false); }
+  };
 
   useEffect(() => {
     if (!doc) return;
@@ -188,13 +220,35 @@ export function DocumentViewerModal({ doc, onClose, lista, onElegir }: { doc: Vi
             ))}
           </div>
           <aside className="hidden md:flex w-72 flex-shrink-0 flex-col border-r border-slate-200 bg-white overflow-y-auto">
-            <p className="px-3 py-2 text-[11px] font-medium text-slate-500 border-b border-slate-100 sticky top-0 bg-white">{lista!.length} documentos</p>
+            <div className="px-3 py-2 border-b border-slate-100 sticky top-0 bg-white z-10 flex flex-col gap-1.5">
+              <p className="text-[11px] font-medium text-slate-500">{lista!.length} documentos</p>
+              {descargaMultiple && (
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[11.5px] text-slate-600 cursor-pointer select-none">
+                    <input type="checkbox" className="accent-teal-600" checked={marcados.size === lista!.length}
+                      ref={el => { if (el) el.indeterminate = marcados.size > 0 && marcados.size < lista!.length; }}
+                      onChange={e => setMarcados(e.target.checked ? new Set(lista!.map(d => d.url)) : new Set())} />
+                    Seleccionar todo
+                  </label>
+                  <button type="button" disabled={marcados.size === 0 || bajando} onClick={descargarMarcados}
+                    className="ml-auto inline-flex items-center gap-1 text-[11.5px] font-semibold text-emerald-700 hover:bg-emerald-50 border border-emerald-200 rounded-md px-2 py-0.5 disabled:opacity-40 disabled:hover:bg-transparent">
+                    {bajando ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />} Descargar{marcados.size > 0 ? ` (${marcados.size})` : ''}
+                  </button>
+                </div>
+              )}
+            </div>
             {lista!.map(d => (
-              <button key={d.url} onClick={() => onElegir!(d)} title={d.nombre}
-                className={`text-left px-3 py-2 border-b border-slate-100 border-l-2 ${d.url === doc.url ? 'border-l-teal-500 bg-teal-50' : 'border-l-transparent hover:bg-slate-50'}`}>
-                <span className={`block text-[12.5px] truncate ${d.url === doc.url ? 'font-semibold text-teal-900' : 'font-medium text-slate-800'}`}>{d.titulo || d.nombre}</span>
-                <span className="block text-[11px] text-slate-500 truncate">{d.detalle || d.nombre}</span>
-              </button>
+              <div key={d.url} className={`flex items-stretch border-b border-slate-100 border-l-2 ${d.url === doc.url ? 'border-l-teal-500 bg-teal-50' : 'border-l-transparent hover:bg-slate-50'}`}>
+                {descargaMultiple && (
+                  <label className="flex items-center pl-2.5 pr-1 cursor-pointer" title="Marcar para descargar">
+                    <input type="checkbox" className="accent-teal-600" checked={marcados.has(d.url)} onChange={() => alternarMarca(d.url)} aria-label={`Marcar ${d.titulo || d.nombre}`} />
+                  </label>
+                )}
+                <button onClick={() => onElegir!(d)} title={d.nombre} className="flex-1 min-w-0 text-left px-3 py-2">
+                  <span className={`block text-[12.5px] truncate ${d.url === doc.url ? 'font-semibold text-teal-900' : 'font-medium text-slate-800'}`}>{d.titulo || d.nombre}</span>
+                  <span className="block text-[11px] text-slate-500 truncate">{d.detalle || d.nombre}</span>
+                </button>
+              </div>
             ))}
           </aside>
         </>)}

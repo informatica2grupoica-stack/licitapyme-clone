@@ -1,0 +1,62 @@
+// app/api/compras/[negocioId]/pagos-oc/banco/route.ts
+// «Buscar pagos» (docs/memoria/bancos.md, 2026-12-11): lee el banco (el robot usa la cuenta del servidor, nadie escribe la clave),
+// cruza los movimientos con las OC del negocio y devuelve PROPUESTAS; el pago solo se registra cuando una persona confirma.
+import { mensajeSeguro } from '@/app/lib/errores-api';
+import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
+import { NextRequest, NextResponse } from 'next/server';
+import { obtenerAsignacion } from '@/app/lib/compras';
+import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
+import { clienteActual } from '@/app/lib/medidor-cliente';
+import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta } from '@/app/lib/banco-movimientos';
+import { listarPagosOc } from '@/app/lib/compras-pagos-oc';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 120; // el robot tarda ~25 s
+
+type Params = { params: Promise<{ negocioId: string }> };
+
+async function acceso(request: NextRequest, negocioId: string) {
+  const userId = request.headers.get('x-user-id') ? parseInt(request.headers.get('x-user-id')!) : null;
+  if (!userId) return { error: NextResponse.json({ error: 'No autenticado' }, { status: 401 }) };
+  const id = parseInt(negocioId);
+  if (!Number.isFinite(id)) return { error: NextResponse.json({ error: 'negocioId inválido' }, { status: 400 }) };
+  const asignacion = await obtenerAsignacion(id);
+  if (!asignacion) return { error: NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 }) };
+  if (!(await puedeOperarReparto(userId, request.headers.get('x-user-rol'), asignacion.asignadoA, asignacion.coencargados)))
+    return { error: NextResponse.json({ error: 'Sin acceso.' }, { status: 403 }) };
+  return { id, userId, nombre: request.headers.get('x-user-nombre') };
+}
+
+export async function GET(request: NextRequest, { params }: Params) {
+  try {
+    const a = await acceso(request, (await params).negocioId);
+    if ('error' in a) return a.error;
+    const [lectura, prop] = await Promise.all([ultimaLectura(await clienteActual(a.userId)), propuestasDeNegocio(a.id)]);
+    return NextResponse.json({ success: true, lectura, ...prop });
+  } catch (error) {
+    console.error('[compras/pagos-oc/banco][GET]', String(error));
+    return NextResponse.json({ error: 'No se pudieron cargar los pagos del banco.' }, { status: 500 });
+  }
+}
+
+async function __POST(request: NextRequest, { params }: Params) {
+  try {
+    const a = await acceso(request, (await params).negocioId);
+    if ('error' in a) return a.error;
+    const body = await request.json().catch(() => ({})) as { accion?: string; forzar?: boolean; ocFolio?: string; movimientoIds?: number[] };
+    if (body.accion === 'confirmar') {
+      const ids = (body.movimientoIds ?? []).map(Number).filter(n => Number.isFinite(n));
+      if (!body.ocFolio || !ids.length) return NextResponse.json({ error: 'Falta la orden o los movimientos.' }, { status: 400 });
+      await confirmarPropuesta(a.id, String(body.ocFolio), ids, a.userId, a.nombre);
+      return NextResponse.json({ success: true, pagos: await listarPagosOc(a.id), ...(await propuestasDeNegocio(a.id)) });
+    }
+    const { lectura, leyoAhora } = await leerBanco(await clienteActual(a.userId), a.userId, !!body.forzar);
+    return NextResponse.json({ success: true, lectura, leyoAhora, ...(await propuestasDeNegocio(a.id)) });
+  } catch (error: any) {
+    console.error('[compras/pagos-oc/banco][POST]', String(error?.message ?? error).slice(0, 200));
+    return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo leer el banco.') }, { status: 400 });
+  }
+}
+
+export const POST = conBitacoraCompras(__POST, 'POST');

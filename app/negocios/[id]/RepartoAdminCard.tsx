@@ -19,6 +19,7 @@ import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
 import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { FacturaVisor } from './FacturaVisor';
+import { BuscarPagosBanco } from './BuscarPagosBanco';
 import { OrdenCompraVisor } from './OrdenCompraVisor';
 import { ModificarOcObumaModal } from './ModificarOcObumaModal';
 import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
@@ -697,6 +698,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       {parte === 'oc' && proveedoresOC.length === 0 && (
         <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">Todavía no hay una forma de comprar elegida: las órdenes de compra salen del escenario elegido en «Costeo y auditoría».</p>
       )}
+      {parte !== 'hitos' && puedeOperar && ocsObuma.length > 0 && <BuscarPagosBanco negocioId={Number(negocioId)} />}
       {parte !== 'hitos' && proveedoresOC.length > 0 && <SelectorAgrupar id="ordenes" valor={agrupar} onCambio={v => { setAgrupar(v); setSeleccion({}); setOcAbierta(null); }} />}
       {parte !== 'hitos' && proveedoresOC.length > 0 && (
         <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">
@@ -966,7 +968,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                     <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
                                     <span>{fechaCorta(x.fecha)}</span>
                                     {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
-                                      <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
+                                      adj.url.startsWith("banco:") ? <span key={i} className="inline-flex items-center gap-0.5 font-medium text-slate-600"><Paperclip size={11} /> {adj.nombre || "Banco"}</span> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
                                         <Paperclip size={11} /> {adj.nombre || 'comprobante'}
                                       </a>
                                     ))}
@@ -1261,7 +1263,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                           <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
                           <span>{fechaCorta(x.fecha)}</span>
                           {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
-                            <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
+                            adj.url.startsWith("banco:") ? <span key={i} className="inline-flex items-center gap-0.5 font-medium text-slate-600"><Paperclip size={11} /> {adj.nombre || "Banco"}</span> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
                               <Paperclip size={11} /> {adj.nombre || 'comprobante'}
                             </a>
                           ))}

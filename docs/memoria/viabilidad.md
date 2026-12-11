@@ -2,6 +2,37 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-11 (2) — Regla: nunca juntar ni botar ítems en silencio; si pasa, alerta
+**Regla del dueño:** «eso no debe realizarlo nunca, siempre tienen que ser los [ítems] que corresponden, y si lo va a
+realizar que nos dé una alerta». Vale para viabilidad y costeo: la lista y el costeo llevan TODOS los renglones de las bases.
+**Hecho (sin commit ni desplegar):**
+- `parsearPlanillaCosteo` devuelve `filasQuitadas` (las que sacó por copia: número repetido, misma fila, ficha sin
+  número, otro espaciado). La viabilidad las pone en «Advertencias» (pestaña Preparación) con sus nombres. No pasa a
+  revisión humana: casi siempre es la tabla repetida (resumen + anexo). En 400 licitaciones saldría en 27.
+- Si las bases declaran más ítems que la lista leída (`conteo_cruzado`, V-21, antes solo «aviso» interno), el
+  informe pasa a REVISIÓN HUMANA: «las bases declaran N y la lista tiene M; faltan K».
+- Costeo: el GET de costeo-editor devuelve `itemsEsperados` (lista de la viabilidad sin líneas apagadas y total de
+  las bases) y el editor muestra en rojo «Faltan N ítem(s): X de Y» (`itemsFaltantes`, `costeo-editor-fusion.ts`;
+  no cuentan gastos extra, costos adicionales ni filas de Compras). En los 240 costeos guardados saldría en 19; vivos:
+  3510-26-LP26 (22 de 24), 1548962-3-LE26 (negocios 1845: 30 de 40 y 1844: 30 de 38), 1030177-16-LE26 (5 de 7),
+  3489-50-LE26 postulada (18 de 19). Barrido: `scripts/scratch/_barrido-faltan-items.mts` (solo lectura).
+- Tests nuevos en los dos archivos de test; todo verde salvo el del radar que ya fallaba; `tsc` limpio.
+**Sin verificar en pantalla:** el aviso rojo del costeo (el login local quedó pendiente).
+**Revisados los 5 costeos vivos (mismo día, contra los documentos):** a ninguno le falta un ítem. En los 5 el costeo
+calza con la lista de la viabilidad y con la tabla/formulario de las bases; el «total de las bases» que usa la alerta es
+el que declaró la IA y en los 5 estaba mal (3489-50: 19 vs tabla de 18; 3510-26: 24 vs 22; 1548962-3: 38 y 40 vs 30;
+1030177-16: 7 = unidades, 6 juegos + 1 piano, en 5 productos). O sea: la alerta por «total declarado» da falsos
+avisos; la comparación costeo ↔ lista de la viabilidad sí es confiable. Hallazgos en las bases (contradicciones):
+3510-26-LP26 congelador industrial «2 puertas, 100 lts» en la ficha vs «4 PUERTAS» en el formulario (el costeo usa 2);
+1548962-3-LE26 mesa de centro rectangular «02» en la ficha vs 1 en el Anexo 7 (y el total de la línea, 138, cuadra
+con 1); el costeo de los negocios 1844 y 1845 tiene 2.
+**Ajuste hecho (mismo día, a pedido del dueño):** el «total declarado» por la IA ya NO manda el informe a REVISION_HUMANA:
+ahora es solo una advertencia («el análisis contó N y la lista tiene M… confirmar contra la tabla»). El aviso rojo
+«Faltan N ítem(s)» del costeo compara únicamente con la lista de la viabilidad (`itemsFaltantes`, sin `bases`).
+Siguen igual: la advertencia de filas quitadas por el lector (`filasQuitadas`) y la corrección de repetidos por destino.
+Limitación: si el lector fusiona repetidos y deja la lista corta (como el 133 de 727202 antes del arreglo), el aviso rojo
+no lo ve; lo cubre la advertencia de filas quitadas.
+
 ## 2026-12-11 — 727202-72-LP26: el lector de tablas juntaba el mismo producto de distintos SSR (146 → 133)
 **Pedido del dueño:** revisar por qué la viabilidad dejaba 133 productos si las Bases Técnicas declaran 146 (alerta V-21).
 **Causa:** `parsearPlanillaCosteo` (tablas HTML sin correlativo) quitaba como «copia de la tabla» toda fila con la misma

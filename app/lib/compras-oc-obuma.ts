@@ -23,7 +23,7 @@ import { listarAprobacionesLinea } from '@/app/lib/compras-aprobacion-lineas';
 import { listarProductosCompra, sincronizarTareaOcProveedores } from '@/app/lib/compras';
 import { productosConCompraRapidaAprobada, listarComprasRapidas, type CompraRapida } from '@/app/lib/compras-compra-rapida';
 import {
-  crearOrdenCompraObuma, descripcionesProductosObuma, modificarOrdenCompraObuma, leerOcObuma, type CambiosOcObuma, proveedorPorId, listarFormasPago, centrosDeCostoCompleto, proveedorPorRut, crearProveedorObuma, proveedoresObumaCompleto, buscarCentroCostoPorLicitacion, folioProyectoPorLicitacion,
+  crearOrdenCompraObuma, datosProductosObuma,modificarOrdenCompraObuma, leerOcObuma, type CambiosOcObuma, proveedorPorId, listarFormasPago, centrosDeCostoCompleto, proveedorPorRut, crearProveedorObuma, proveedoresObumaCompleto, buscarCentroCostoPorLicitacion, folioProyectoPorLicitacion,
   listarComprasOc, listarComprasOcItems, mapaFormasPagoCompleto, listarMonedasExtranjerasObuma, OcRepetidaError, type ObumaFormaPago, type DatosCrearProveedorObuma,
 } from '@/app/lib/obuma';
 import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
@@ -824,7 +824,8 @@ async function emitirOrdenCompra(
   // El nombre de la forma de pago (Obuma lo guarda como texto; con el ID la OC queda mostrando solo un número).
   const formaPagoNombre = (await listarFormasPago().catch(() => [])).find(f => f.id === opciones.formaPagoId)?.nombre ?? null;
 
-  const descripcionesObuma = await descripcionesProductosObuma(itemsOrden.map(it => it.obumaProductoId).filter((x): x is string => !!x));
+  // Nombre y descripción del SKU en Obuma: la línea de la OC lleva el nombre del SKU, no el texto de la licitación.
+  const productosObuma = await datosProductosObuma(itemsOrden.map(it => it.obumaProductoId).filter((x): x is string => !!x));
   // Cargas de combustible: cada una sale con DOS líneas (combustible afecto + «impuesto especifico» exento), como la OC 4058. El precio de la
   // compra aprobada (neto + impuesto) tiene que ser el de la carga: si alguien lo cambió a mano, no se emite una OC que no cuadra.
   const cargas = await cargasDeProductos(itemsOrden.map(it => it.productoId));
@@ -871,9 +872,9 @@ async function emitirOrdenCompra(
       }
       return [{
         productoIdObuma: it.obumaProductoId, codigoComercial: it.obumaCodigoComercial,
-        nombre: it.descripcion, cantidad: it.cantidad, precioUnitarioNeto: aMonedaOc(it.precioUnitario),
+        nombre: (it.obumaProductoId && productosObuma.get(it.obumaProductoId)?.nombre) || it.descripcion, cantidad: it.cantidad, precioUnitarioNeto: aMonedaOc(it.precioUnitario),
         // La descripción que el encargado escribió en el producto de Obuma al crear el SKU (si no hay, la línea va sin descripción).
-        descripcion: (it.obumaProductoId && descripcionesObuma.get(it.obumaProductoId)) || null,
+        descripcion: (it.obumaProductoId && productosObuma.get(it.obumaProductoId)?.descripcion) || null,
       }];
     }),
     fleteMonto: opciones.incluirFlete && opciones.fleteMonto != null ? aMonedaOc(opciones.fleteMonto) : null,
@@ -1095,6 +1096,7 @@ export async function modificarOrdenCompraNegocio(
       if (d.cantidad !== a.cantidad) c.push(`cantidad ${a.cantidad}→${d.cantidad}`);
       if (d.precio !== a.precio) c.push(`precio ${a.precio}→${d.precio}`);
       if (d.descripcion !== a.descripcion) c.push('descripción');
+      if (d.nombre !== a.nombre) c.push(`nombre → «${d.nombre.slice(0, 40)}»`);
       return c.length ? [`«${a.nombre.slice(0, 40)}»: ${c.join(', ')}`] : [];
     }),
     ...(oc.observacion !== r.antes.observacion ? ['observación'] : []),
@@ -1108,6 +1110,23 @@ export async function modificarOrdenCompraNegocio(
   }).catch(() => {});
   await sincronizarTrasCambioDeOc(negocioId);
   return { folio: oc.folio, total: totalClp, simulado: false };
+}
+
+/** Repara una OC ya emitida cuyas líneas quedaron con el nombre de la licitación: cada línea con SKU pasa a llevar el nombre del producto en Obuma.
+ *  Las líneas sin SKU (flete, texto) no se tocan. Si nada cambia, no se escribe en Obuma. */
+export async function renombrarLineasOcConSku(
+  negocioId: number, obumaCompraOcId: string, actorId: number, actorNombre: string | null, forzarFacturada = false,
+): Promise<{ folio: string | null; total: number; simulado: boolean; renombradas: number }> {
+  const oc = await leerOcObuma(obumaCompraOcId);
+  if (!oc) throw new Error('No se encontró esa orden de compra en Obuma.');
+  const productos = await datosProductosObuma(oc.lineas.map(l => l.productoId).filter(id => /^\d+$/.test(id) && id !== '0'));
+  const lineas = oc.lineas.flatMap(l => {
+    const n = productos.get(l.productoId)?.nombre;
+    return n && n.toUpperCase() !== l.nombre.toUpperCase() ? [{ codId: l.codId, nombre: n }] : [];
+  });
+  if (lineas.length === 0) return { folio: oc.folio, total: oc.total, simulado: false, renombradas: 0 };
+  const r = await modificarOrdenCompraNegocio(negocioId, obumaCompraOcId, { lineas, forzarFacturada }, actorId, actorNombre);
+  return { ...r, renombradas: lineas.length };
 }
 
 /** Suma a una OC YA emitida desde Licitank los productos de su proveedor que quedaron sin OC (compra elegida, aprobados, con SKU de Obuma).
@@ -1135,11 +1154,11 @@ export async function agregarProductosAOcNegocio(
     if (!it.aprobado || it.estadoLinea === 'RECHAZADA') throw new Error(`«${it.descripcion.slice(0, 40)}» no está aprobado: no puede ir en la OC.`);
     if (!it.obumaProductoId) throw new Error(`«${it.descripcion.slice(0, 40)}» no tiene SKU de Obuma: créalo antes de agregarlo.`);
   }
-  const descripciones = await descripcionesProductosObuma(elegidos.map(it => String(it.obumaProductoId))).catch(() => new Map<string, string>());
+  const productosObuma = await datosProductosObuma(elegidos.map(it => String(it.obumaProductoId)));
   const r = await modificarOrdenCompraNegocio(negocioId, obumaCompraOcId, {
     lineasNuevas: (await partirEnTramos(negocioId, elegidos, true)).map(it => ({
-      obumaProductoId: String(it.obumaProductoId), codigoComercial: it.obumaCodigoComercial, nombre: it.descripcion, cantidad: it.cantidad, precio: it.precioUnitario,
-      descripcion: descripciones.get(String(it.obumaProductoId)) || null, compraProductoId: it.productoId,
+      obumaProductoId: String(it.obumaProductoId), codigoComercial: it.obumaCodigoComercial, nombre: productosObuma.get(String(it.obumaProductoId))?.nombre || it.descripcion, cantidad: it.cantidad, precio: it.precioUnitario,
+      descripcion: productosObuma.get(String(it.obumaProductoId))?.descripcion || null, compraProductoId: it.productoId,
     })) as any,
     forzarFacturada: false,
   }, actorId, actorNombre);

@@ -960,3 +960,11 @@ test('tablas por destino sin correlativo: el mismo producto en dos destinos son 
   const copia = parsearPlanillaCosteo([{ nombre: 'BASEST.PDF', categoria: 'BASES_TECNICAS', texto: punta + calera + huanta + calera, metodo: 'ocr' }]);
   assert.equal(copia?.items.length, 9);
 });
+
+test('el lector informa las filas que quitó por copia (regla: nunca juntar ítems en silencio)', () => {
+  const tabla = `<table border="1"><tr><td>Elemento·APR Huanta</td><td>Cantidad</td><td>E</td></tr>`
+    + ['Pozómetro de 50m.', 'Cámara endoscópica de 50m.', 'Esmeril. Solo entrega', 'Sierra sable. Solo entrega', 'Rotomartillo. Solo entrega', 'Copla de electrofusión.', 'Tijera para corte de tubería.', 'Válvula de cierre de 63 mm.'].map(d => `<tr><td>${d}</td><td>1 un.</td><td>E</td></tr>`).join('') + '</table>';
+  const r = parsearPlanillaCosteo([{ nombre: 'BASEST.PDF', categoria: 'BASES_TECNICAS', texto: tabla + tabla, metodo: 'ocr' }]);
+  assert.equal(r?.items.length, 8);
+  assert.equal(r?.filasQuitadas?.length, 8);
+});

@@ -47,6 +47,9 @@ export interface PlanillaParseResult {
   discrepancias?: string[];
   // Tabla de oferta de 3 a 7 filas aceptada por esTablaChicaDeCompra (bajo el piso de 8 ítems de siempre).
   tablaChica?: boolean;
+  // Filas que el lector sacó por tomarlas como copia de otra (tabla repetida, ficha sin número). Regla del dueño
+  // (11-dic-2026): nunca se juntan ítems en silencio; la viabilidad las muestra como alerta para revisarlas.
+  filasQuitadas?: string[];
 }
 
 export interface FuenteCandidata {
@@ -1320,6 +1323,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   // otro destino es otra fila, no una copia de la tabla (727202-72-LP26: 146 renglones en 16 SSR, salían 133).
   let destino = '';
   const destinos = new Map<ItemPlanilla, string>();
+  const quitadas: string[] = [];
   const items: ItemPlanilla[] = [];
   // CATÁLOGO DE SUMINISTRO SIN CANTIDADES (caso real 2731-21-LE26: "Solicitud de Compra" municipal
   // con ~290 productos de ferretería, columna Cantidad VACÍA en todas las filas): las filas con
@@ -1376,7 +1380,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     // dos veces). Con correlativo se dedupea por número; sin correlativo (tablas de solo 2 columnas
     // tipo ARTICULO/CANTIDAD, caso real 3489-29-LP26) se dedupea por descripción+cantidad+unidad.
     if (numero != null) {
-      if (!porNumero.has(numero)) { porNumero.set(numero, item); items.push(item); }
+      if (!porNumero.has(numero)) { porNumero.set(numero, item); items.push(item); } else quitadas.push(desc);
     } else {
       // Mismo nombre y cantidad pero OTRA ficha = otro producto (324-57-LP26: maleta de 32 L de la moto y de 55 L de la
       // cuatrimoto). Una copia de la misma tabla trae la misma ficha, aunque cambie el espaciado.
@@ -1385,7 +1389,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
       const k = `${desc.toUpperCase()}|${cantidad ?? ''}|${unidad.toUpperCase()}|${huella}|${destino}`;
       fichas.set(item, huella);
       destinos.set(item, destino);
-      if (!vistosSinNumero.has(k)) { vistosSinNumero.add(k); items.push(item); }
+      if (!vistosSinNumero.has(k)) { vistosSinNumero.add(k); items.push(item); } else quitadas.push(desc);
     }
   }
 
@@ -1454,7 +1458,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
           && f.filter(w => ventana.some(v => mismaPalabra(w, v))).length >= f.length - 1;
       });
     };
-    for (let i = items.length - 1; i >= 0; i--) if (items[i].numero == null && esRepetido(items[i])) items.splice(i, 1);
+    for (let i = items.length - 1; i >= 0; i--) if (items[i].numero == null && esRepetido(items[i])) quitadas.push(items.splice(i, 1)[0].descripcion);
   }
   // La misma tabla sin correlativo copiada varias veces con otro espaciado (Correspondencia_3837.pdf):
   // misma cantidad y las mismas palabras, con a lo más un error de OCR.
@@ -1465,7 +1469,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
       && destinos.get(o) === destinos.get(items[i])
       && !(fichas.get(o) && fichas.get(items[i]) && fichas.get(o) !== fichas.get(items[i]))
       && (() => { const u = tokensProducto(o.descripcion); return u.length === t.length && t.filter((w, k) => !mismaPalabra(w, u[k])).length === 0; })());
-    if (igual) items.splice(i, 1);
+    if (igual) quitadas.push(items.splice(i, 1)[0].descripcion);
   }
   if (items.length < antes) console.log(`[planilla-costeo] ${doc.nombre}: ${antes - items.length} fila(s) repetían un producto ya listado (ficha sin número o copia de la tabla) — se quitaron.`);
 
@@ -1483,11 +1487,11 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   // «LÍNEA | DETALLE | CANTIDAD»: cada fila es una línea de la licitación (2410-21-LE26, adjudicación por línea).
   if (chica && numEsLinea) {
     const conLinea = items.map(i => ({ ...i, linea: i.numero as number }));
-    return { estructura: 'por_linea', lineas: conLinea.map(i => i.linea), categorias: [], items: conLinea, numeracion: 'indefinida', fuenteDoc: doc.nombre, tablaChica: true };
+    return { estructura: 'por_linea', lineas: conLinea.map(i => i.linea), categorias: [], items: conLinea, numeracion: 'indefinida', fuenteDoc: doc.nombre, tablaChica: true, filasQuitadas: quitadas };
   }
-  if (chica) return { estructura: 'plana', lineas: [1], categorias: [], items, numeracion: analizarNumeracion(items), fuenteDoc: doc.nombre, tablaChica: true };
+  if (chica) return { estructura: 'plana', lineas: [1], categorias: [], items, numeracion: analizarNumeracion(items), fuenteDoc: doc.nombre, tablaChica: true, filasQuitadas: quitadas };
 
-  return { estructura: 'plana', lineas: [1], categorias: [], items, numeracion: analizarNumeracion(items), fuenteDoc: doc.nombre };
+  return { estructura: 'plana', lineas: [1], categorias: [], items, numeracion: analizarNumeracion(items), fuenteDoc: doc.nombre, filasQuitadas: quitadas };
 }
 
 function esTablaChicaDeCompra(items: ItemPlanilla[], doc: DocTexto): boolean {

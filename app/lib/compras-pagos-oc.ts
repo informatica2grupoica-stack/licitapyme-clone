@@ -27,6 +27,8 @@ export interface AdjuntoPago { url: string; nombre: string | null }
 /** Una OC real de Obuma de la licitación, con sus facturas (para mostrar «Factura N° … · Ver XML»). */
 export interface OcConFacturas {
   folio: string; estado: string | null; total: number | null; proveedorRut: string | null;
+  /** Para cruzar con los pagos del banco (banco-match-core.ts). */
+  proveedorNombre?: string | null; fecha?: string | null;
   facturas: Array<{ dteId: string; folio: string; fecha: string | null; total: number | null; s3Link: string | null; anulada?: boolean }>;
 }
 
@@ -61,11 +63,11 @@ export async function ocsConFacturas(negocioId: number): Promise<OcConFacturas[]
   const [compras, [propRows]] = await Promise.all([
     comprasObumaDeLicitacion(codigo),
     // OC propias (Comercial MP) también se pagan. SQL directo: importar compras-oc-propia aquí arma un ciclo con compras.ts.
-    pool.query(`SELECT id, folio, estado, total, proveedor_rut, factura_folio, factura_fecha, factura_total, factura_url
+    pool.query(`SELECT id, folio, estado, total, proveedor_rut, proveedor_nombre, factura_folio, factura_fecha, factura_total, factura_url
                   FROM compras_oc_propia WHERE negocio_id = ? AND estado <> 'ANULADA' ORDER BY id`, [negocioId]).catch(() => [[]]) as any,
   ]);
   const propias: OcConFacturas[] = (propRows as any[]).map(r => ({
-    folio: String(r.folio), estado: r.estado, total: r.total != null ? Number(r.total) : null, proveedorRut: r.proveedor_rut ?? null,
+    folio: String(r.folio), estado: r.estado, total: r.total != null ? Number(r.total) : null, proveedorRut: r.proveedor_rut ?? null, proveedorNombre: r.proveedor_nombre ?? null,
     facturas: r.factura_folio || r.factura_url ? [{
       dteId: `propia-${r.id}`, folio: String(r.factura_folio || 's/folio'), fecha: r.factura_fecha instanceof Date   // una columna DATE llega como Date: String(Date) daba «Wed Nov 25» en pantalla
         ? `${r.factura_fecha.getFullYear()}-${String(r.factura_fecha.getMonth() + 1).padStart(2, '0')}-${String(r.factura_fecha.getDate()).padStart(2, '0')}`
@@ -81,7 +83,10 @@ export async function ocsConFacturas(negocioId: number): Promise<OcConFacturas[]
       const vistos = new Set<string>();
       const unicas = c.facturas.filter(f => { const k = String(f.dteId || `${f.tipoDcto}#${f.folioDte}`); if (vistos.has(k)) return false; vistos.add(k); return true; });
       return {
-        folio: c.folio || c.compraOcId, estado: c.estado, total: c.total, proveedorRut: c.proveedorRut,
+        folio: c.folio || c.compraOcId, estado: c.estado, total: c.total, proveedorRut: c.proveedorRut, proveedorNombre: c.proveedorRazonSocial,
+        fecha: (c.fechaIngreso as unknown) instanceof Date
+          ? `${(c.fechaIngreso as unknown as Date).getFullYear()}-${String((c.fechaIngreso as unknown as Date).getMonth() + 1).padStart(2, '0')}-${String((c.fechaIngreso as unknown as Date).getDate()).padStart(2, '0')}`
+          : c.fechaIngreso ? String(c.fechaIngreso).slice(0, 10) : null,
         facturas: unicas.map(f => ({ dteId: String(f.dteId), folio: f.folioDte, fecha: f.fecha, total: f.total, s3Link: f.s3Link, ...(f.anulada ? { anulada: true } : {}) })),
       };
     }), ...propias];
@@ -98,7 +103,7 @@ export async function registrarPagoOc(
   negocioId: number,
   datos: { ocFolio: string; proveedorNombre: string | null; tipo: TipoPagoOc; monto: number; fecha: string; adjuntos: AdjuntoPago[]; nota: string | null },
   actorId: number, actorNombre: string | null,
-): Promise<void> {
+): Promise<number> {
   if (!datos.ocFolio.trim()) throw new Error('Falta la orden de compra.');
   const oc = (await ocsConFacturas(negocioId)).find(o => o.folio === datos.ocFolio.trim());
   // Una OC «sin efecto» ya no aparece en la lista: se avisa con su motivo en vez de dejar pagar una orden que Obuma no cuenta.
@@ -118,17 +123,18 @@ export async function registrarPagoOc(
   const sospechoso = pagoSospechoso(previos, est.pagado, est.debido, { monto: datos.monto, fecha: datos.fecha }, TOLERANCIA_PAGO);
   if (sospechoso && (datos.nota?.trim().length ?? 0) < NOTA_MINIMA)
     throw new Error(`${sospechoso.texto} ¿Es un pago distinto? Escribe en la nota por qué (comisión, diferencia de cambio, otro pago real) y vuelve a guardar. Si fue un error, no lo registres de nuevo.`);
-  await pool.query(
+  const [ins] = await pool.query(
     `INSERT INTO compras_oc_pago (negocio_id, oc_folio, proveedor_nombre, tipo, monto, fecha, archivo_url, archivo_nombre, adjuntos_json, nota, creado_por, creado_por_nombre, created_at)
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [negocioId, datos.ocFolio.trim(), datos.proveedorNombre, datos.tipo, Math.round(datos.monto), datos.fecha,
       principal.url, principal.nombre, extras.length ? JSON.stringify(extras) : null, datos.nota?.trim() || null, actorId, actorNombre, ahoraChileSQL()],
-  );
+  ) as any;
   await registrarEvento({
     tipo: 'COMPRAS_PAGO_OC', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
     mensaje: `${ETIQUETA[datos.tipo]} de $${Math.round(datos.monto).toLocaleString('es-CL')} a ${datos.proveedorNombre ?? 'proveedor'} (OC ${datos.ocFolio}), pagado el ${datos.fecha}.`,
     metadata: { negocio_id: negocioId, oc_folio: datos.ocFolio, tipo: datos.tipo, monto: datos.monto },
   });
+  return Number(ins.insertId);
 }
 
 /** Quita un pago registrado por error. Queda en el historial quién lo quitó y qué decía. */
@@ -136,6 +142,8 @@ export async function quitarPagoOc(negocioId: number, pagoId: number, actorId: n
   const pago = (await listarPagosOc(negocioId)).find(p => p.id === pagoId);
   if (!pago) throw new Error('Ese pago no existe en este negocio.');
   await pool.query(`DELETE FROM compras_oc_pago WHERE id = ? AND negocio_id = ?`, [pagoId, negocioId]);
+  // Si el pago venía del banco (comprobante «banco:<id>»), su movimiento queda libre para asignarlo de nuevo.
+  await pool.query(`UPDATE banco_movimiento SET negocio_id = NULL, oc_folio = NULL, pago_id = NULL, asignado_por = NULL, asignado_at = NULL WHERE pago_id = ?`, [pagoId]).catch(() => {});
   await registrarEvento({
     tipo: 'COMPRAS_PAGO_OC', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
     mensaje: `Se quitó el ${ETIQUETA[pago.tipo].toLowerCase()} de $${pago.monto.toLocaleString('es-CL')} a ${pago.proveedorNombre ?? 'proveedor'} (OC ${pago.ocFolio}, del ${pago.fecha}).`,

@@ -539,13 +539,19 @@ export function textoSeguroObuma(s: string): string {
 }
 
 /** Descripción (`producto_descripcion`) que cada producto de Obuma tiene hoy, por id. Lectura; si falla un producto, ese queda sin descripción. */
-export async function descripcionesProductosObuma(ids: string[]): Promise<Map<string, string>> {
-  const mapa = new Map<string, string>();
+export async function datosProductosObuma(ids: string[]): Promise<Map<string, { nombre: string; descripcion: string }>> {
+  const mapa = new Map<string, { nombre: string; descripcion: string }>();
   await Promise.all([...new Set(ids.filter(Boolean))].map(async id => {
     const r = await listarProductosObuma({ id }).catch(() => null);
-    const d = String((r?.data?.[0] as any)?.producto_descripcion ?? '').trim();
-    if (d) mapa.set(id, d);
+    const p = r?.data?.[0] as any;
+    mapa.set(id, { nombre: String(p?.producto_nombre ?? '').trim(), descripcion: String(p?.producto_descripcion ?? '').trim() });
   }));
+  return mapa;
+}
+
+export async function descripcionesProductosObuma(ids: string[]): Promise<Map<string, string>> {
+  const mapa = new Map<string, string>();
+  for (const [id, d] of await datosProductosObuma(ids)) if (d.descripcion) mapa.set(id, d.descripcion);
   return mapa;
 }
 
@@ -1102,7 +1108,7 @@ export interface CambiosOcObuma {
   fechaEntrega?: string | null;
   metodoDespacho?: string | null;
   /** Por `codId` de Obuma. Lo que no viene se deja como está. `precio` es neto (en la moneda de la OC). */
-  lineas?: { codId: string; cantidad?: number; precio?: number; descripcion?: string }[];
+  lineas?: { codId: string; cantidad?: number; precio?: number; descripcion?: string; nombre?: string }[];
   /** Productos NUEVOS que se suman a la OC (2-dic-2026: la OC de Ventus ya existía y faltaban 5 productos). Se agregan al final; Obuma reemplaza todas las líneas al actualizar. */
   lineasNuevas?: { obumaProductoId: string; codigoComercial?: string | null; nombre: string; descripcion?: string | null; cantidad: number; precio: number }[];
   /** Anula la OC (`oc_estado: 'ANULADA'`, probado con la 4075). */
@@ -1133,7 +1139,8 @@ export function armarDocActualizacionOc(
     if (!(cantidad > 0) || !Number.isFinite(cantidad)) throw new Error(`La cantidad de «${l.nombre.slice(0, 40)}» no es válida.`);
     if (!(precio >= 0) || !Number.isFinite(precio)) throw new Error(`El precio de «${l.nombre.slice(0, 40)}» no es válido.`);
     const desc = c?.descripcion != null ? textoSeguroObuma(c.descripcion).trim().slice(0, 1000) : l.descripcion;
-    return { l, cantidad, precio, subtotal: redondear(cantidad * precio), desc };
+    const nombre = c?.nombre ? textoSeguroObuma(c.nombre).toUpperCase().trim().slice(0, 200) : '';
+    return { l: nombre ? { ...l, nombre } : l, cantidad, precio, subtotal: redondear(cantidad * precio), desc };
   });
   const lineasNuevas = (cambios.lineasNuevas ?? []).map(n => {
     const cantidad = Number(n.cantidad), precio = redondear(Number(n.precio));

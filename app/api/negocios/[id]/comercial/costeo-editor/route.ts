@@ -19,6 +19,7 @@ import { adaptarViabilidadACosteo } from '@/app/lib/generar-costeo';
 import {
   datosCosteoAEditor, fusionarConViabilidad, editorAFilasCosteo, filasSinLink, resumenCambiosCosteo, MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor,
 } from '@/app/lib/costeo-editor';
+import { itemsEsperadosDelInforme } from '@/app/lib/costeo-editor-fusion';
 import { IVA } from '@/app/lib/costeo-comparativo';
 import { lineasDelInforme, lineasOfertablesDelInforme } from '@/app/lib/checklist-comercial';
 import { leerDecisionLineas, guardarLineasOfertadas } from '@/app/lib/lineas-oferta';
@@ -279,6 +280,8 @@ export async function GET(request: NextRequest, { params }: Params) {
       sinViabilidad: !guardado && !desdeViab,
       // Señal roja de arriba: la última vez que alguien cambió la cantidad de un ítem (quién, día y hora).
       alertaCantidad: await ultimaAlertaCantidad(negocio),
+      // Cuántos ítems piden las bases y trae la viabilidad: el editor avisa si el costeo tiene menos (727202-72-LP26).
+      itemsEsperados: itemsEsperadosDelInforme(informe, (estado?.grupos || []).filter(g => g.ofertamos === false && g.linea != null).map(g => g.linea as number)),
       // congelado = el editor deshabilita todos los campos: así el perfil de Compras lo ve sin poder tocarlo.
       congelado: soloLectura || await costeoCongelado(negocio.id, userId, rol),
       // El editor habilita SOLO costo real, links y filas nuevas cuando esto es true (ver PATCH).

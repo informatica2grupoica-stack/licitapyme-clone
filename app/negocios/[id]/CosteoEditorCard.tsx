@@ -37,7 +37,7 @@ import { useCosteoFlotante, type CosteoEstadoHeredado } from '@/app/components/C
 import { calcularComparativo, entradaComparativoDeFilas, costoRealDeFila, alertasDeDesvio, recargoParaMargen, margenDeRecargo, parsearRecargo, esLinkDeProducto, tieneRespaldoLink, IVA, type Comparativo } from '@/app/lib/costeo-comparativo';
 import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, IconCalculator as Calculator,IconLoader2 as Loader2, IconPlus as Plus, IconTrash as Trash2, IconRefresh as RefreshCw, IconDeviceFloppy as Save, IconAlertTriangle as AlertTriangle, IconShieldCheck as ShieldCheck, IconWand as Sparkles, IconMaximize as Maximize2, IconX as X, IconExternalLink as ExternalLink, IconArrowLeft as ArrowLeft, IconLayoutBoardSplit as SplitSquareHorizontal, IconArrowMerge as Combine, IconFileSearch as FileSearch, IconLink as LinkIcon, IconPictureInPicture as PictureInPicture2, IconMinimize as Minimize2, IconEye as Eye, IconPhotoPlus as PhotoPlus, IconFileSpreadsheet as FileSpreadsheet, IconDownload as Download, IconHistory as History } from '@tabler/icons-react';
 
-import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae } from '@/app/lib/costeo-editor-fusion';
+import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
 
 const MARGEN_VENTA_DEFECTO = 27;
 
@@ -1111,6 +1111,7 @@ export function CosteoEditorCard({
   const [verRegistro, setVerRegistro] = useState(false);
   // Señal roja arriba del costeo: la última vez que alguien cambió la cantidad de un ítem (no es parte del registro).
   const [alertaCantidad, setAlertaCantidad] = useState<{ quien: string; fecha: string; cambios: string[] } | null>(null);
+  const [itemsEsperados, setItemsEsperados] = useState<ItemsEsperados | null>(null);
 
   const cargar = useCallback(async () => {
     try {
@@ -1128,6 +1129,7 @@ export function CosteoEditorCard({
       setPuedeAgregar({ fila: !!d.puedeAgregar?.fila, gasto: !!d.puedeAgregar?.gasto, adicional: !!d.puedeAgregar?.adicional });
       setRegistro(Array.isArray(d.registro) ? d.registro : []);
       setAlertaCantidad(d.alertaCantidad ?? null);
+      setItemsEsperados(d.itemsEsperados ?? null);
       const pub =Number(d.presupuestoPublicado); // ojo: Number(null) es 0, no NaN
       setPresupuestoPublicado(d.presupuestoPublicado != null && Number.isFinite(pub) && pub > 0 ? pub : null);
       setPresupuestosPorLinea(d.presupuestosPorLinea && typeof d.presupuestosPorLinea === 'object' ? d.presupuestosPorLinea : {});
@@ -1557,6 +1559,8 @@ export function CosteoEditorCard({
 
   const grupos = estado.grupos;
   const margen = estado.margenVenta ?? MARGEN_VENTA_DEFECTO;
+  // Regla del dueño (11-dic-2026): el costeo nunca queda con menos ítems que la lista de la viabilidad sin avisarlo.
+  const faltanItems = itemsFaltantes(estado, itemsEsperados);
   // Los totales de arriba reflejan SOLO lo que se va a guardar de verdad — las hojas apagadas
   // (ofertamos=false) no cuentan, igual que en editorAFilasCosteo del backend.
   const gruposOfertados = grupos.filter(g => g.ofertamos);
@@ -1662,6 +1666,13 @@ export function CosteoEditorCard({
                   className="flex items-center gap-1 px-1.5 py-px rounded border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 leading-tight">
                   <AlertTriangle size={11} /> Cantidad de ítems modificada
                 </button>
+              )}
+              {faltanItems && (
+                <span role="alert"
+                  title={`El costeo tiene ${faltanItems.tiene} ítems y la viabilidad trae ${faltanItems.esperado}. Revisa qué falta contra las bases y agrégalo antes de postular.`}
+                  className="flex items-center gap-1 px-1.5 py-px rounded border border-red-200 bg-red-50 text-[11px] font-semibold text-red-700 leading-tight">
+                  <AlertTriangle size={11} /> Faltan {faltanItems.esperado - faltanItems.tiene} ítem(s): {faltanItems.tiene} de {faltanItems.esperado}
+                </span>
               )}
             </div>
             <p className="text-[11.5px] text-zinc-400">

@@ -72,11 +72,28 @@ export function ModificarOcObumaModal({ negocioId, obumaCompraOcId, folio, prove
     } finally { setGuardando(false); }
   }
 
+  async function usarNombresSku() {
+    setGuardando(true);
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/modificar`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ocId: obumaCompraOcId, usarNombresSku: true }),
+      });
+      const d = await res.json();
+      if (!res.ok) { toast.error('No se pudieron cambiar los nombres', d.error || 'Intenta de nuevo.'); return; }
+      if (!d.renombradas) { toast.success('Sin cambios', 'Las líneas ya llevan el nombre de su SKU.'); return; }
+      toast.success('Nombres corregidos', `OC ${d.folio ?? folio ?? ''}: ${d.renombradas} línea(s) con el nombre del SKU en Obuma.`);
+      onGuardado(); onCerrar();
+    } catch {
+      toast.error('No se pudieron cambiar los nombres', 'Sin conexión con el servidor.');
+    } finally { setGuardando(false); }
+  }
+
   const campo = 'w-full text-[12.5px] border border-zinc-300 rounded-lg px-2 py-1.5 bg-white outline-none focus:ring-1 focus:ring-teal-500';
   return (
     <Modal open onClose={onCerrar} size="lg" title={`Modificar OC ${folio ?? ''} · ${proveedor}`}
       subtitle="Los cambios se aplican de verdad en Obuma. Obuma reemplaza las líneas, así que se reenvía la orden completa."
       footer={<>
+        <Boton variante="fantasma" onClick={usarNombresSku} disabled={guardando || !oc || !!oc.bloqueo}>Usar el nombre del SKU en las líneas</Boton>
         <Boton variante="fantasma" onClick={onCerrar}>Cancelar</Boton>
         <Boton variante="primario" onClick={guardar} disabled={guardando || !oc || !!oc.bloqueo || !cambio || !lineasValidas}
           icono={guardando ? <Loader2 size={15} className="animate-spin" /> : undefined}>Guardar cambios en Obuma</Boton>

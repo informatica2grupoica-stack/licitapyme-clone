@@ -325,6 +325,29 @@ export function fusionarConViabilidad(
   };
 }
 
+/** Cuántos ítems debería tener el costeo según el informe de viabilidad: los productos de su lista (sin las líneas
+ *  apagadas). NO se compara con el «total declarado» de las bases: ese número lo cuenta la IA y en 5 costeos vivos
+ *  (11-dic-2026) estaba mal; avisar con él da falsas alarmas. */
+export interface ItemsEsperados { viabilidad: number | null }
+export function itemsEsperadosDelInforme(informe: any, lineasApagadas: number[] = []): ItemsEsperados {
+  const man: any[] = Array.isArray(informe?.manifiesto_productos) ? informe.manifiesto_productos : [];
+  const fuera = new Set(lineasApagadas);
+  return { viabilidad: man.length ? man.filter(m => !fuera.has(Number(m?.linea) || 1)).length : null };
+}
+
+/** Regla del dueño (11-dic-2026, 727202-72-LP26: 141 de 146): el costeo nunca puede tener menos ítems que la lista de
+ *  la viabilidad sin que se avise. Cuenta las filas del documento que se ofertan (no gastos extra, costos adicionales
+ *  ni filas de Compras). null = no falta nada (o no hay con qué comparar). */
+export function itemsFaltantes(estado: EstadoCosteoEditor, esperados: ItemsEsperados | null | undefined):
+  { tiene: number; esperado: number } | null {
+  if (!esperados) return null;
+  const tiene = (estado.grupos || []).filter(g => g.ofertamos !== false).flatMap(g => g.filas || [])
+    .filter(f => f.detalle?.trim() && !f.esCostoAdicional && !f.agregadoPorCompras).length;
+  const esperado = esperados.viabilidad ?? 0;
+  if (!esperado || tiene >= esperado) return null;
+  return { tiene, esperado };
+}
+
 /** ¿Alguien trabajó esta fila? Precio, link, SKU o costo real — decisión del dueño (27-oct-2026):
  *  solo una fila SIN nada de eso se puede quitar al actualizar desde la viabilidad. */
 export function filaTrabajada(f: FilaEditorCosteo): boolean {

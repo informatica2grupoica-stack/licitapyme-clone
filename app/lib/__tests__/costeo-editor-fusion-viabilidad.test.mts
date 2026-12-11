@@ -333,3 +333,20 @@ test('727202-72-LP26: el mismo producto pedido para varios SSR queda una fila po
   assert.equal(r.agregados, 3);
   assert.equal(fusionarConViabilidad(r.estado, fresco).agregados, 0);
 });
+
+test('727202-72-LP26: el costeo avisa cuando tiene menos ítems que la lista de la viabilidad', async () => {
+  const { itemsEsperadosDelInforme, itemsFaltantes } = await import('../costeo-editor-fusion');
+  const informe = { manifiesto_productos: Array.from({ length: 133 }, () => ({ linea: 1 })), productos: { conteo_cruzado: { declarado: 146 } } };
+  const esperados = itemsEsperadosDelInforme(informe);
+  assert.deepEqual(esperados, { viabilidad: 133 });
+  const filas = (n: number) => Array.from({ length: n }, (_, i) => fila(`Producto ${i}`, 1));
+  assert.deepEqual(itemsFaltantes(estado(filas(120)), esperados), { tiene: 120, esperado: 133 });
+  // El total declarado por la IA (146) ya no dispara el aviso: 141 filas con 133 en la lista no es falta.
+  assert.equal(itemsFaltantes(estado(filas(141)), esperados), null);
+  assert.equal(itemsFaltantes(estado(filas(133)), esperados), null);
+  // Gastos extra y costos adicionales no cuentan como ítems de las bases.
+  const conGasto = estado([...filas(132), { ...fila('Flete', 1), agregadoPorCompras: true }]);
+  assert.equal(itemsFaltantes(conGasto, esperados)?.tiene, 132);
+  // Con una línea apagada, manda la lista de las líneas que se ofertan.
+  assert.deepEqual(itemsEsperadosDelInforme({ ...informe, manifiesto_productos: [{ linea: 1 }, { linea: 2 }] }, [2]), { viabilidad: 1 });
+});

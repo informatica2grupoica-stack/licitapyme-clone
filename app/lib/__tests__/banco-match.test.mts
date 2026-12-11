@@ -1,0 +1,58 @@
+// Match banco ↔ OC (docs/memoria/bancos.md, 2026-12-11). Descripciones con el formato real de Security.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { destinatario, parecido, proponerPagos, type MovimientoBanco } from '../banco-match-core';
+
+const mov = (id: number, fecha: string, cargo: number, para: string): MovimientoBanco =>
+  ({ id, fecha, cargo, descripcion: `TRANSFERENCIA A Santander PARA ${para}` });
+
+test('destinatario: lo que va después de PARA', () => {
+  assert.equal(destinatario('TRANSFERENCIA A Santander PARA Comercial Artículos de Seguridad SpA'), 'Comercial Artículos de Seguridad SpA');
+  assert.equal(destinatario('PAGO PREVIRED'), null);
+});
+
+test('parecido: ignora SpA/Ltda/acentos y exige palabras del nombre', () => {
+  assert.ok(parecido('Comercial Artículos de Seguridad SpA', 'ARTICULOS DE SEGURIDAD LTDA') >= 0.8);
+  assert.equal(parecido('Ferretería Prat SpA', 'Comercial Artículos de Seguridad SpA'), 0);
+  assert.equal(parecido(null, 'Algo'), 0);
+});
+
+test('un movimiento por el monto exacto → pago total', () => {
+  const r = proponerPagos([mov(1, '2026-12-10', 595000, 'Ferretería Prat SpA')], [{ folio: '4069', proveedorNombre: 'FERRETERIA PRAT SPA', debido: 595000, pagado: 0 }]);
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0].tipos, ['PAGO_TOTAL']);
+  assert.equal(r[0].confianza, 'alta');
+});
+
+test('pago partido el mismo día: varios movimientos que suman la OC → anticipo + saldo', () => {
+  const movs = [mov(1, '2026-12-10', 300000, 'Comercial Artículos de Seguridad SpA'), mov(2, '2026-12-10', 509000, 'Comercial Artículos de Seguridad SpA'), mov(3, '2026-12-10', 1000, 'Otro Proveedor')];
+  const r = proponerPagos(movs, [{ folio: '4070', proveedorNombre: 'Artículos de Seguridad Ltda', debido: 809000, pagado: 0 }]);
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0].movimientos.map(m => m.id), [1, 2]);
+  assert.deepEqual(r[0].tipos, ['ANTICIPO', 'SALDO']);
+});
+
+test('con un anticipo ya registrado se busca solo el saldo', () => {
+  const r = proponerPagos([mov(1, '2026-12-10', 400000, 'Ferretería Prat SpA'), mov(2, '2026-12-11', 195000, 'Ferretería Prat SpA')], [{ folio: '1', proveedorNombre: 'Ferretería Prat', debido: 595000, pagado: 400000 }]);
+  assert.deepEqual(r[0].movimientos.map(m => m.id), [2]);
+  assert.deepEqual(r[0].tipos, ['SALDO']);
+});
+
+test('no propone si el monto no cuadra, el proveedor es otro o el pago es anterior a la OC', () => {
+  const oc = { folio: '1', proveedorNombre: 'Ferretería Prat SpA', debido: 100000, pagado: 0, desde: '2026-12-05' };
+  assert.equal(proponerPagos([mov(1, '2026-12-10', 99000, 'Ferretería Prat SpA')], [oc]).length, 0);
+  assert.equal(proponerPagos([mov(1, '2026-12-10', 100000, 'Otra Empresa SpA')], [oc]).length, 0);
+  assert.equal(proponerPagos([mov(1, '2026-12-01', 100000, 'Ferretería Prat SpA')], [oc]).length, 0);
+});
+
+test('un movimiento no se reparte entre dos OC del mismo monto', () => {
+  const ocs = [{ folio: 'A', proveedorNombre: 'Ferretería Prat', debido: 50000, pagado: 0 }, { folio: 'B', proveedorNombre: 'Ferretería Prat', debido: 50000, pagado: 0 }];
+  const r = proponerPagos([mov(1, '2026-12-10', 50000, 'Ferretería Prat SpA')], ocs);
+  assert.equal(r.length, 1);
+});
+
+test('abonos y OC ya pagadas se ignoran', () => {
+  const abono: MovimientoBanco = { id: 9, fecha: '2026-12-10', cargo: 0, descripcion: 'TRANSFERENCIA DE Cliente PARA Ferretería Prat' };
+  assert.equal(proponerPagos([abono], [{ folio: '1', proveedorNombre: 'Ferretería Prat', debido: 1000, pagado: 0 }]).length, 0);
+  assert.equal(proponerPagos([mov(1, '2026-12-10', 1000, 'Ferretería Prat')], [{ folio: '1', proveedorNombre: 'Ferretería Prat', debido: 1000, pagado: 1000 }]).length, 0);
+});
