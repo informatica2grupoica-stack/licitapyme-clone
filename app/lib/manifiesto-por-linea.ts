@@ -255,3 +255,59 @@ export async function completarLineas<T extends FilaManifiesto>(
   if (!salida.length) return { manifiesto, cambiado: false, faltan: lineas, descartados };
   return { manifiesto: salida, cambiado: true, faltan: lineasQueFaltan(salida, lineas), descartados };
 }
+
+// ── Numeración de líneas contra Mercado Público ──────────────────────────────
+// El acta, los anexos y Compras cruzan por número de línea. La IA a veces numera por el orden en que leyó los
+// anexos (2785-91-LP26: camión = 1 y minicargador = 2, al revés que las bases y MP, y con los topes cambiados).
+
+const RAICES = (t: string) => new Set(String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .split(/[^a-z0-9]+/).filter(p => p.length >= 4 && !/^\d+$/.test(p)).map(p => p.replace(/(es|s)$/, '')));
+
+export interface AlineacionMP<T> {
+  /** 'corregida': se renumeró como MP. 'avisar': no calzan y no hay cómo saber cuál manda; no se toca. */
+  estado: 'ok' | 'corregida' | 'avisar';
+  manifiesto: T[];
+  cambios: { de: number; a: number; nombre: string }[];
+}
+
+/** Renumera solo si cada línea de la lista calza con UN ítem de MP y las frases de presupuesto de las bases
+ *  confirman la numeración de MP. Sin esa confirmación avisa: las bases pueden numerar distinto que MP. */
+export function alinearLineasConMP<T extends FilaManifiesto>(
+  manifiesto: T[],
+  itemsMP: { nombre?: string; descripcion?: string }[],
+  porLinea: { numero: number; cita?: { frase?: string } | null }[],
+): AlineacionMP<T> {
+  const igual: AlineacionMP<T> = { estado: 'ok', manifiesto, cambios: [] };
+  const n = itemsMP.length;
+  const lineas = [...new Set(manifiesto.map(m => m.linea || 1))];
+  if (n < 2 || lineas.length !== n || !lineas.every(l => l >= 1 && l <= n)) return igual;
+
+  // Solo cuentan las palabras propias de un único ítem de MP.
+  const palabrasMP = itemsMP.map(i => RAICES(`${i.nombre || ''} ${i.descripcion || ''}`));
+  const propias = palabrasMP.map((s, k) => [...s].filter(p => palabrasMP.every((o, j) => j === k || !o.has(p))));
+  const itemDe = (texto: string): number | null => {
+    const t = RAICES(texto);
+    const puntos = propias.map(ps => ps.filter(p => t.has(p)).length);
+    const max = Math.max(...puntos);
+    return max > 0 && puntos.filter(x => x === max).length === 1 ? puntos.indexOf(max) + 1 : null;
+  };
+
+  const destino = new Map<number, number>();
+  for (const l of lineas) {
+    const k = itemDe(manifiesto.filter(m => (m.linea || 1) === l).map(m => m.descripcion).join(' '));
+    if (k != null) destino.set(l, k);
+  }
+  if (destino.size !== n || new Set(destino.values()).size !== n) return igual;
+  const cambios = lineas.filter(l => destino.get(l) !== l).map(l => ({
+    de: l, a: destino.get(l)!, nombre: manifiesto.find(m => (m.linea || 1) === l)!.descripcion,
+  }));
+  if (!cambios.length) return igual;
+
+  const confirmadas = new Set(porLinea.filter(p => itemDe(p.cita?.frase || '') === p.numero).map(p => p.numero));
+  if (confirmadas.size !== n) return { estado: 'avisar', manifiesto, cambios };
+  return {
+    estado: 'corregida',
+    manifiesto: manifiesto.map(m => ({ ...m, linea: destino.get(m.linea || 1)! })).sort((a, b) => a.linea - b.linea),
+    cambios,
+  };
+}

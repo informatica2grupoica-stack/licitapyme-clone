@@ -49,7 +49,7 @@ import { analizarRemisionACriterios, hayTablaDeCriterios, motivoCriteriosNoConfi
 import { esMensajeSinSaldo, marcarAnalisisCaidoPorSaldo, MENSAJE_SIN_SALDO } from '@/app/lib/ia-saldo';
 import { conTurno } from '@/app/lib/viabilidad-turnos';
 import { aplanarGrupos, depurarSubfactores, comprobarCriterios, traePautaDeEvaluacion, type CriterioReleido } from '@/app/lib/criterios-verificacion';
-import { completarLineas, sumarFaltantesDeTabla, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
+import { alinearLineasConMP, completarLineas, sumarFaltantesDeTabla, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { calcularNivel } from '@/app/lib/score-viabilidad';
 import { nombresFamilias } from '@/app/lib/viabilidad-v4/config';
@@ -2018,6 +2018,19 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     if (r.cambiado) {
       for (const m of manifiesto) m.presupuesto_linea = presupuestoDeLinea(m.linea);
       console.log(`[viabilidad-ia-v4] ${codigo}: líneas reasignadas por la tabla de montos de las bases — ${r.motivo}.`);
+    }
+  }
+
+  // La numeración de líneas es la de Mercado Público (acta, anexos y Compras cruzan por número).
+  if (tipoCosteo === 'por_linea') {
+    const a = alinearLineasConMP(manifiesto, ctx.itemsMP || [], porLinea);
+    const detalle = a.cambios.map(c => `«${c.nombre.slice(0, 60)}» línea ${c.de} → ${c.a}`).join('; ');
+    if (a.estado === 'corregida') {
+      manifiesto = a.manifiesto;
+      for (const m of manifiesto) m.presupuesto_linea = presupuestoDeLinea(m.linea);
+      aRevision(`Líneas: se renumeraron como en Mercado Público y en los presupuestos de las bases (${detalle}). Revisar antes de costear.`);
+    } else if (a.estado === 'avisar') {
+      aRevision(`Líneas: la numeración no calza con la de Mercado Público (${detalle}). No se cambió: confirmar en las bases qué número tiene cada línea antes de costear.`);
     }
   }
 

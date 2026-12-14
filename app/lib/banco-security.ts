@@ -266,6 +266,29 @@ async function filasDelMes(f: Frame, anio: number, mes: number): Promise<Transfe
   return r.filas;
 }
 
+/**
+ * Elige el mes en la cartola y lo lee completo. La página del banco a veces se recarga sola (visto en el VPS el 2026-12-14:
+ * «detached Frame»); entonces se toma la página nueva y se repite ese mes, dentro de la misma sesión (no vuelve a entrar).
+ */
+async function leerMes(page: Page, anio: number, mes: number): Promise<TransferenciaSecurity[]> {
+  for (let intento = 1; ; intento++) {
+    try {
+      let f = await marcoCartola(page);
+      f = await consultar(page, () => f.evaluate((a: number, m: number) => {
+        const s = (window as any).jQuery('#sliderEnviadasMesE').data('kendoSlider');
+        const valor = new Date(a, m, 1).getTime();
+        s.value(valor); s.trigger('change', { value: valor });
+      }, anio, mes - 1));
+      f = await consultar(page, () => f.evaluate(() => { (window as any).jQuery('.k-grid').first().data('kendoGrid').dataSource.pageSize(500); }));
+      return await filasDelMes(f, anio, mes);
+    } catch (e) {
+      const recargo = e instanceof ErrorBanco ? e.tipo === 'pagina_cambio' : /detached|context was destroyed|Cannot find context/i.test(String((e as Error)?.message));
+      if (!recargo || intento >= 3) throw e;
+      await esperar(3000);
+    }
+  }
+}
+
 /** Transferencias enviadas del mes en curso y del anterior. */
 export function leerTransferencias(o: OpcionesSecurity): Promise<LecturaTransferencias> {
   return conSesion(o, async (page, log) => {
@@ -273,20 +296,13 @@ export function leerTransferencias(o: OpcionesSecurity): Promise<LecturaTransfer
     log('Abriendo Transferencias → Cartola de transferencias');
     await clicEnMarco(page, 'topFrame', 'Transferencias');
     await clicEnMarco(page, 'leftFrame', 'Cartola de transferencias');
-    let f = await marcoCartola(page);
-    f = await consultar(page, () => f.evaluate(() => { (window as any).jQuery('.k-grid').first().data('kendoGrid').dataSource.pageSize(500); }));
 
     const hoy = new Date(new Date().toLocaleString('sv-SE', { timeZone: 'America/Santiago' }).replace(' ', 'T'));
     const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
-    const actuales = await filasDelMes(f, hoy.getFullYear(), hoy.getMonth() + 1);
+    const actuales = await leerMes(page, hoy.getFullYear(), hoy.getMonth() + 1);
 
     log('Leyendo el mes anterior');
-    f = await consultar(page, () => f.evaluate((a: number, m: number) => {
-      const s = (window as any).jQuery('#sliderEnviadasMesE').data('kendoSlider');
-      const valor = new Date(a, m, 1).getTime();
-      s.value(valor); s.trigger('change', { value: valor });
-    }, anterior.getFullYear(), anterior.getMonth()));
-    const previas = await filasDelMes(f, anterior.getFullYear(), anterior.getMonth() + 1);
+    const previas = await leerMes(page, anterior.getFullYear(), anterior.getMonth() + 1);
 
     const nombreMes = (d: Date) => `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
     return { periodo: `Transferencias ${nombreMes(anterior)} y ${nombreMes(hoy)}`, transferencias: [...previas, ...actuales] };

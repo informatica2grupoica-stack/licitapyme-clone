@@ -63,12 +63,14 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
   const inicio = ahoraChileSQL();
   const [ins] = await pool.query(`INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, inicio) VALUES (?,?,?,?,?)`, [clienteId, BANCO, 'EN_CURSO', usuarioId, inicio]) as any;
   const id = Number(ins.insertId);
+  let paso = '';   // último paso del robot, para saber dónde falló
   try {
     const { executablePath, args } = await resolverChromium();
     const lec = await leerTransferencias({
       rut: cred.rut, clave: cred.clave, executablePath,
       args: process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : args,
       headless: true,
+      log: t => { paso = t; },
     });
     let nuevos = 0;
     for (const t of lec.transferencias) {
@@ -82,7 +84,7 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
   } catch (e) {
     const tipo = e instanceof ErrorBanco ? e.tipo : 'otro';
     const texto = e instanceof ErrorBanco ? e.message : 'No se pudo leer el banco.';
-    if (!(e instanceof ErrorBanco)) console.error('[banco][leer]', String((e as Error)?.message ?? e).slice(0, 300));
+    if (!(e instanceof ErrorBanco)) console.error('[banco][leer]', paso, String((e as Error)?.message ?? e).slice(0, 300));
     await pool.query(`UPDATE banco_lectura SET estado='ERROR', error_tipo=?, error_texto=?, fin=? WHERE id=?`, [tipo, texto.slice(0, 300), ahoraChileSQL(), id]);
     throw new Error(texto);
   } finally {

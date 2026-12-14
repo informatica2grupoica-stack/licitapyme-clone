@@ -2,6 +2,17 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-14 — Líneas cruzadas entre viabilidad/costeo y Mercado Público (pendiente)
+Caso 2785-91-LP26 (negocio 1482). Bases 6.1/6.2, anexo 8 y MP: línea 1 = minicargador ($60.618.600), línea 2 =
+camión ($173.000.000). El análisis (14-oct, «listado directo del modelo») numeró camión = 1 y minicargador = 2; los
+presupuestos quedaron cambiados y el costeo y Compras heredaron la numeración. Se ganó el minicargador (acta
+correlativo 1; en el costeo, LINEA2, $43.500.000). Solo diagnóstico: no se cambió código ni datos.
+**Arreglo (autorizado por el dueño; sin commit ni desplegar):** `alinearLineasConMP` (`manifiesto-por-linea.ts`):
+renumera como MP solo si cada línea calza con un ítem de MP Y las frases de presupuesto de las bases lo confirman;
+si no, no toca y manda a REVISIÓN HUMANA. Barrido sobre 346 informes por línea (solo lectura): 339 calzan, 1 se
+corrige (este), 6 avisan (5394-18-LE26, 1057891-19-LE26, 1546207-1-LP26, 1004823-11-LE26, 1293138-15-LP26,
+1422051-32-LP26). No se re-analizó con IA. **Pendiente:** los datos del negocio 1482 siguen cruzados.
+
 ## 2026-12-11 (2) — Regla: nunca juntar ni botar ítems en silencio; si pasa, alerta
 **Regla del dueño:** «eso no debe realizarlo nunca, siempre tienen que ser los [ítems] que corresponden, y si lo va a
 realizar que nos dé una alerta». Vale para viabilidad y costeo: la lista y el costeo llevan TODOS los renglones de las bases.
