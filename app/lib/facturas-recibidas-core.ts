@@ -1,0 +1,30 @@
+// Texto del aviso «cayó una factura» (app/api/cron/facturas-recibidas). Sin imports: lo usan la ruta y las pruebas.
+
+export interface FacturaRecibida {
+  id: string; tipo: string; folio: string; proveedor: string; rut: string; fecha: string; total: number;
+  /** false = Obuma la recibió pero nadie la ha ingresado como compra. */
+  registrada: boolean;
+  /** Folios de OC del mismo proveedor y monto. */
+  ocs: string[];
+}
+
+const TIPOS: Record<string, string> = { '33': 'Factura', '34': 'Factura exenta', '56': 'Nota de débito', '61': 'Nota de crédito', '52': 'Guía de despacho' };
+/** Los documentos que avisan: facturas y sus notas (una guía no se paga). */
+export const TIPOS_QUE_AVISAN = ['33', '34', '56', '61'];
+
+export function textoFacturas(facturas: FacturaRecibida[]): { asunto: string; texto: string } {
+  const bloques = facturas.map(f => {
+    const [a, m, d] = f.fecha.slice(0, 10).split('-');
+    return [
+      `${TIPOS[f.tipo] ?? `Documento ${f.tipo}`} ${f.folio} · ${f.proveedor} (${f.rut})`,
+      `$${Math.round(f.total).toLocaleString('es-CL')} con IVA · emitida el ${d}-${m}-${a}`,
+      f.tipo === '61' ? 'Es nota de crédito: revisa a qué factura afecta.'
+        : f.ocs.length ? `Calza por proveedor y monto con la OC ${f.ocs.join(' o ')}.` : 'No encontré una OC del mismo proveedor y monto.',
+      f.registrada ? null : 'Todavía no está ingresada como compra en Obuma.',
+    ].filter(Boolean).join('\n');
+  });
+  const asunto = facturas.length === 1
+    ? `Llegó ${facturas[0].tipo === '61' ? 'una nota de crédito' : 'una factura'} de ${facturas[0].proveedor}`
+    : `Llegaron ${facturas.length} facturas`;
+  return { asunto, texto: `${bloques.join('\n\n')}\n\nPara rechazar una factura hay 8 días desde que llega al SII.` };
+}

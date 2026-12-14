@@ -12,6 +12,9 @@ import { Boton } from '@/app/components/ui/kit/Boton';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Esqueleto } from '@/app/components/ui/kit/Estructura';
 import { useToast } from '@/app/components/ui/toast';
+import { DetallePagoBanco } from './DetallePagoBanco';
+
+const TIPO_PAGO: Record<string, string> = { ANTICIPO: 'Anticipo', PAGO_TOTAL: 'Pago total', SALDO: 'Saldo' };
 
 const fmt = (n: number | null | undefined) => n == null ? '—'
   : new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -128,7 +131,7 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
             <p className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50 truncate">
               Comparar OC {ocFolio}{c?.oc.proveedor ? ` · ${c.oc.proveedor}` : ''}
             </p>
-            <p className="text-[12px] text-tinta-3">Cotización elegida, orden de compra y factura, todo neto</p>
+            <p className="text-[12px] text-tinta-3">Costeo, cotización elegida, orden de compra y factura en neto{c?.pago ? '; pagos con IVA' : ''}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             <Boton tamano="sm" onClick={() => sincronizar()} disabled={sincronizando} data-testid="comparar-oc-sincronizar"
@@ -149,9 +152,10 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
 
         {c && (
           <div className="p-5 space-y-3">
-            <div className="grid grid-cols-3 gap-3" data-testid="comparar-oc-resumen">
+            <div className={`grid gap-3 ${c.pago ? 'grid-cols-2 @3xl:grid-cols-5' : 'grid-cols-2 @3xl:grid-cols-4'}`} data-testid="comparar-oc-resumen">
               {[
-                ['Cotización elegida', c.cotizaciones.length ? cotNeto : null, null],
+                ['Costeado', c.costeo.neto, null],
+                ['Cotización elegida', c.cotizaciones.length ? cotNeto : null, c.costeo.neto],
                 ['OC en Obuma', c.oc.neto, c.cotizaciones.length ? cotNeto : null],
                 ['Facturado', factOk.length ? factNeto : null, c.oc.neto],
               ].map(([n, v, base]) => (
@@ -163,6 +167,12 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
                   </p>
                 </div>
               ))}
+              {c.pago && (
+                <div className="rounded-2xl border border-linea bg-white px-4 py-3 shadow-tarjeta dark:bg-slate-900 dark:border-slate-800">
+                  <p className="text-[11px] text-tinta-2 dark:text-slate-400">Pagado (con IVA)</p>
+                  <p className="mt-0.5 text-[22px] leading-tight font-semibold tracking-tight text-tinta tabular-nums dark:text-slate-50">{c.pago.pagos.length ? fmt(c.pago.pagado) : '—'}</p>
+                </div>
+              )}
             </div>
             {c.avisos.length > 0 && !buscandoFactura && (
               <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 dark:bg-amber-950/30 dark:border-amber-900">
@@ -171,9 +181,29 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
               </div>
             )}
 
-            <div className="grid grid-cols-1 @4xl:grid-cols-3 gap-3 items-start">
-              {/* 1 · COTIZACIÓN */}
-              <Panel paso={1} titulo="Cotización del plan">
+            <div className={`grid grid-cols-1 gap-3 items-start @3xl:grid-cols-2 ${c.pago ? '@5xl:grid-cols-3' : '@5xl:grid-cols-4'}`}>
+              {/* 1 · COSTEO */}
+              <Panel paso={1} titulo="Costeo">
+                {c.costeo.lineas.length === 0 ? <p className="text-tinta-3">No pude unir esta OC con un producto del costeo.</p> : (
+                  <table className="w-full border-collapse">
+                    <thead><tr className="text-left"><th className={TH}>Producto</th><th className={`${TH} text-right`}>Cant.</th><th className={`${TH} text-right`}>Costo unit.</th><th className={`${TH} text-right`}>Subtotal</th></tr></thead>
+                    <tbody>
+                      {c.costeo.lineas.map((l, i) => (
+                        <tr key={i} className={FILA}>
+                          <td className="py-1.5 pr-2 text-tinta dark:text-slate-200">{l.producto}</td>
+                          <td className="py-1.5 pl-3 text-right tabular-nums whitespace-nowrap">{l.cantidad ?? '—'}</td>
+                          <td className="py-1.5 pl-3 text-right tabular-nums whitespace-nowrap">{l.precioUnit == null ? 'sin costo' : fmt(l.precioUnit)}</td>
+                          <td className="py-1.5 pl-3 text-right tabular-nums whitespace-nowrap font-semibold text-tinta dark:text-slate-100">{fmt(l.subtotal)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot><tr className={PIE}><td className="py-1.5" colSpan={3}>Neto</td><td className="py-1.5 pl-3 text-right tabular-nums whitespace-nowrap">{fmt(c.costeo.neto)}</td></tr></tfoot>
+                  </table>
+                )}
+              </Panel>
+
+              {/* 2 · COTIZACIÓN */}
+              <Panel paso={2} titulo="Cotización del plan">
                 {c.cotizaciones.length === 0 && <p className="text-tinta-3">Sin cotización asociada a esta OC.</p>}
                 {c.cotizaciones.map(q => (
                   <div key={q.id} className="space-y-2">
@@ -207,8 +237,8 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
                 ))}
               </Panel>
 
-              {/* 2 · OC DE OBUMA */}
-              <Panel paso={2} titulo="Orden de compra en Obuma">
+              {/* 3 · OC DE OBUMA */}
+              <Panel paso={3} titulo="Orden de compra en Obuma">
                 <div>
                   <p className="font-semibold text-tinta dark:text-slate-100 flex items-center gap-2.5">OC {c.oc.folio} <span className="text-[12px] font-medium text-tinta-2"><Estado color={colorEstadoOc(c.oc.estado)}>{estadoLegible(c.oc.estado)}</Estado></span></p>
                   <p className="text-[12px] text-tinta-3">{c.oc.proveedor}{c.oc.rut ? ` · ${c.oc.rut}` : ''} · {fecha(c.oc.fecha)}</p>
@@ -235,8 +265,8 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
                 </table>
               </Panel>
 
-              {/* 3 · FACTURA */}
-              <Panel paso={3} titulo="Factura">
+              {/* 4 · FACTURA */}
+              <Panel paso={4} titulo="Factura">
                 {c.facturas.length === 0 && (buscandoFactura
                   ? <p className="flex items-center gap-2 text-tinta-2"><Loader2 size={14} className="animate-spin text-tinta-3" /> Obuma la marca facturada: trayendo la factura…</p>
                   : <div className="space-y-2">
@@ -271,6 +301,32 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
                   </div>
                 ))}
               </Panel>
+
+              {/* 5 · PAGOS */}
+              {c.pago && (
+                <Panel paso={5} titulo="Pagos">
+                  {c.pago.pagos.length === 0 && <p className="text-tinta-3">Sin pagos registrados. Se traen en «Pagos por OC» → «Buscar pagos».</p>}
+                  {c.pago.pagos.map(p => (
+                    <div key={p.id} className="border-t border-linea/70 pt-2 first:border-t-0 first:pt-0 dark:border-slate-800">
+                      <p className="flex items-baseline justify-between gap-2">
+                        <span><span className="font-semibold text-tinta dark:text-slate-100">{TIPO_PAGO[p.tipo] ?? p.tipo}</span> <span className="text-tinta-3">· {fecha(p.fecha)}</span></span>
+                        <span className="font-semibold tabular-nums text-tinta dark:text-slate-100">{fmt(p.monto)}</span>
+                      </p>
+                      <div className="mt-0.5 flex flex-wrap gap-x-3 gap-y-1 text-[12px]">
+                        {p.adjuntos.map((a, i) => a.url.startsWith('banco:')
+                          ? <span key={i} className="inline-flex items-center gap-1.5 text-tinta-3">{a.nombre} <DetallePagoBanco negocioId={negocioId} url={a.url} /></span>
+                          : <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-marca hover:text-marca-fuerte"><Ext size={12} /> {a.nombre || 'Comprobante'}</a>)}
+                      </div>
+                      {p.nota && <p className="mt-0.5 text-[12px] text-tinta-3">{p.nota}</p>}
+                    </div>
+                  ))}
+                  {c.pago.debido != null && (
+                    <p className="border-t border-slate-300 pt-1.5 flex justify-between font-semibold text-tinta dark:border-slate-600 dark:text-slate-100">
+                      <span>Falta pagar</span><span className="tabular-nums">{fmt(c.pago.pagos.length ? c.pago.falta : c.pago.debido)}</span>
+                    </p>
+                  )}
+                </Panel>
+              )}
             </div>
           </div>
         )}

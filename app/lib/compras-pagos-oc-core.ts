@@ -21,3 +21,24 @@ export function estadoPagoOc(pagos: PagoParaEstado[], oc: OcParaEstado | null | 
   if (pagos.every(p => p.tipo === 'ANTICIPO')) return { estado: 'ANTICIPO', pagado, debido, falta };
   return { estado: falta > TOLERANCIA_PAGO ? 'PARTE' : 'PAGADA', pagado, debido, falta: falta > TOLERANCIA_PAGO ? falta : 0 };
 }
+
+const plata = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+
+/** Lo que no cuadra entre los pagos de una OC, su factura y su total (todo CON IVA). */
+export function avisosDePago(
+  pagos: { monto: number; fecha: string; tipo: string }[],
+  oc: { total?: number | null; facturas?: { total?: number | null; anulada?: boolean; fecha?: string | null }[] },
+): string[] {
+  if (!pagos.length) return ['Esta OC no tiene ningún pago registrado.'];
+  const vigentes = (oc.facturas ?? []).filter(f => !f.anulada);
+  const { pagado, falta } = estadoPagoOc(pagos, oc);
+  const avisos: string[] = [];
+  if (!vigentes.length) avisos.push(`Hay ${plata(pagado)} pagados y todavía no hay factura.`);
+  if (falta > TOLERANCIA_PAGO) avisos.push(`Falta pagar ${plata(falta)}.`);
+  const total = oc.total ?? 0;
+  if (total > 0 && pagado - total > TOLERANCIA_PAGO) avisos.push(`Se pagaron ${plata(pagado - total)} más que el total de la OC.`);
+  const primeraFactura = vigentes.map(f => f.fecha?.slice(0, 10)).filter(Boolean).sort()[0];
+  const primerPago = pagos.map(p => p.fecha).sort()[0];
+  if (primeraFactura && primerPago < primeraFactura) avisos.push('El primer pago salió antes de la fecha de la factura.');
+  return avisos;
+}

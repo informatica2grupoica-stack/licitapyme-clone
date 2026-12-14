@@ -2,6 +2,9 @@
 
 **Antes de tocar cualquier llamada a Obuma, lee `docs/obuma/GUIA-API.md`** (spec oficial completa en `docs/obuma/openapi-v1.0.yaml`, índice en `docs/obuma/indice-endpoints.txt`). Todo se entrega por `app/lib/obuma.ts` (capa HTTP) y `app/lib/obuma-compras.ts` (cron).
 
+## 2026-12-14 — Facturas recibidas: `comprasDte.list` sirve para avisar (medido, 1 llamada; sin código)
+Entrega primero las más nuevas, con las ingresadas el mismo día (14.170 en total). En las últimas 200, **32 sin compra asociada** (`rel_compra_id=0`): aparecen antes de ingresarlas. Trae `dte_fecharecepcion_sii` o `dte_fecharecepcion_xml` (la otra en ceros), `dte_ingreso_via` y el XML en `s3_link`; `dte_ingreso_fecha` viene en dos formatos (`aaaa-mm-dd` y `dd-mm-aaaa`). **Sin verificar:** que lleguen todas las del SII (comparar un mes contra el RCV). Si faltan: SimpleAPI-RCV con certificado (gratis 30 consultas/mes el primer año; 100/mes 3 UF + IVA al año).
+
 ## 2026-12-02 — Por qué se agota el cupo (leído en código; medido: `comprasDte.list` 719/1500 a las ~16:45; agotados `compras.list`, `comprasOc.list`, `comprasOc.listItems`; sin cambios, falta OK del dueño)
 - Abrir la compra de un negocio (GET `orden-compra-obuma`, lo piden 4 componentes; freno de 1 min por negocio) corre `sincronizarComprasObuma` con `soloCodigo`, que NO usa el checkpoint: 5 `comprasOc.list` + 1 `listItems` por OC + 1 `comprasDte.list` por factura (308: 34 OC → ~44 aperturas agotan `listItems`) + `compras.list` entero (~18) por la revisión de notas de crédito (el freno de 6 h es solo del cron; queda el caché de 5 min).
 - No hay registro de llamadas: no se puede repartir el gasto entre pruebas y uso del equipo. El PC local usa el mismo token.

@@ -193,6 +193,8 @@ async function jobOrdenesCompra() { await loop('órdenes de compra', '/api/cron/
 // historial completo cada día.
 // Espejo completo de Obuma en la BD (obuma_registro): ~75 llamadas al día, sin IA. Después las pantallas y el chatbot leen de la BD.
 async function jobEspejoObuma() { await loop('espejo Obuma', '/api/cron/obuma-espejo', { maxPasadas: 1 }); }
+// Aviso «cayó una factura»: 1 llamada a Obuma por pasada (comprasDte.list); correo solo si hay alguna nueva.
+async function jobFacturasRecibidas() { await loop('facturas recibidas', '/api/cron/facturas-recibidas', { maxPasadas: 1 }); }
 async function jobComprasObuma() { await loop('compras Obuma', '/api/cron/obuma-compras', { maxPasadas: 1, body: { paginas: 5 } }); }
 
 // Guías de despacho hechas en Obuma → a su negocio (o a «Guías sin licitación»). Pocas llamadas: PDF/XML solo de lo nuevo.
@@ -243,6 +245,7 @@ cron.schedule('40 7 * * *',     jobOrdenesCompra, opts);
 // 07:45: justo después de las OC de MP, mismo criterio de horario.
 cron.schedule('45 7 * * *',     jobComprasObuma, opts);
 cron.schedule('55 7 * * *',     () => sinSolapar('espejo-obuma', jobEspejoObuma), opts);
+cron.schedule('*/15 7-22 * * *', () => sinSolapar('facturas-recibidas', jobFacturasRecibidas), opts); // cada 15 min, de 07:00 a 22:45
 cron.schedule('20 8-20 * * 1-6', () => sinSolapar('guias-obuma', jobGuiasObuma), opts); // cada hora, lunes a sábado de 08:20 a 20:20
 // DESACTIVADO 22-sep-2026 — ver comentario de jobObumaProyectos más arriba: ya no hace falta,
 // Proyectos se lee por API real en cada carga de la pantalla.

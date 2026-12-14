@@ -5,6 +5,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { compararOrdenCompra } from '@/app/lib/compras-comparar-oc';
 import { puedeOperarCompras } from '@/app/api/compras/[negocioId]/route';
+import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
+import { listarPagosOc, ocsConFacturas } from '@/app/lib/compras-pagos-oc';
+import { estadoPagoOc, avisosDePago } from '@/app/lib/compras-pagos-oc-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,6 +27,16 @@ export async function GET(request: NextRequest, { params }: Params) {
     if (!(await puedeOperarCompras(userId, rol, asignacion.asignadoA, asignacion.coencargados))) return NextResponse.json({ error: 'Sin acceso.' }, { status: 403 });
     const comparacion = await compararOrdenCompra(id, oc);
     if (!comparacion) return NextResponse.json({ error: 'Esa orden de compra no es de este negocio.' }, { status: 404 });
+    // Los pagos los ve quien ya los ve en «Pagos por OC»; los demás siguen con las tres columnas.
+    if (await puedeOperarReparto(userId, rol, asignacion.asignadoA, asignacion.coencargados)) {
+      const [todos, ocs] = await Promise.all([listarPagosOc(id), ocsConFacturas(id)]);
+      const conFacturas = ocs.find(o => o.folio === comparacion.oc.folio);
+      if (conFacturas) {
+        const pagos = todos.filter(p => p.ocFolio === comparacion.oc.folio);
+        comparacion.pago = { pagos, ...estadoPagoOc(pagos, conFacturas) };
+        comparacion.avisos.push(...avisosDePago(pagos, conFacturas));
+      }
+    }
     return NextResponse.json({ success: true, comparacion });
   } catch (error: any) {
     console.error('[compras/comparar-oc][GET]', String(error));
