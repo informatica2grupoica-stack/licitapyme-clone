@@ -10,6 +10,7 @@ import { parsearFacturaXml } from '@/app/lib/factura-xml';
 import { costeadoPorProducto } from '@/app/lib/compras-auditoria-cotizacion';
 import { rutNormalizado } from '@/app/lib/ordenes-compra';
 import { netoDeCompra } from '@/app/lib/obuma-compras';
+import { unirFactura, totalEtapa, type FilaComparacion } from '@/app/lib/compras-comparar-oc-core';
 import type { PagoOc } from '@/app/lib/compras-pagos-oc';
 import type { EstadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 
@@ -34,8 +35,8 @@ export interface ComparacionOc {
     estado: 'OK' | 'DUPLICADA' | 'MAL_ENLAZADA'; motivo: string | null;
     lineas: LineaFactura[]; neto: number | null; iva: number | null; total: number | null;
   }[];
-  /** Lo que costeó el asistente para los productos de esta OC. `neto` = null si algún producto no tiene costo en el costeo. */
-  costeo: { lineas: { producto: string; cantidad: number | null; precioUnit: number | null; subtotal: number | null }[]; neto: number | null };
+  /** Una fila por producto: costeado · cotización elegida · OC · factura, todo neto. */
+  filas: FilaComparacion[];
   planProveedores: string[];
   avisos: string[];
   /** Pagos de la OC (CON IVA), solo para quien opera los pagos: los agrega la ruta; sin permiso no viajan. */
@@ -60,13 +61,21 @@ export async function compararOrdenCompra(negocioId: number, ocFolio: string): P
   const planProveedores = [...new Set(pares.map(p => p.grupo.proveedorNombre))];
   const rutOc = rutNormalizado(oc.proveedorRut);
 
-  // La cantidad es la del costeo, aunque después Compras haya cambiado la cantidad a comprar.
-  const lineasCosteo = productos.filter(p => productosDeEstaOc.has(p.id)).map(p => {
-    const cantidad = p.cantidadCosteo ?? p.cantidad;
-    const precioUnit = costeado[p.id] ?? null;
-    return { producto: corto(p.descripcion), cantidad, precioUnit, subtotal: precioUnit != null && cantidad != null ? Math.round(precioUnit * cantidad) : null };
+  const porId = new Map(productos.map(p => [p.id, p]));
+  const celda = (cantidad: number | null, precio: number | null) => ({ cantidad, precio, monto: precio != null && cantidad != null ? Math.round(precio * cantidad) : null });
+  const filasOc: FilaComparacion[] = oc.items.map(i => {
+    const par = pares.find(p => p.linea === i);
+    const prod = par ? porId.get(par.item.productoId) : undefined;
+    const unit = prod ? costeado[prod.id] ?? null : null;
+    return {
+      producto: i.descripcion.replace(/\s+/g, ' ').trim(), sku: i.codigoComercial ?? null,
+      // La cantidad del costeo es la suya, aunque después Compras haya cambiado la cantidad a comprar.
+      costeo: prod && unit != null ? celda(prod.cantidadCosteo ?? prod.cantidad, unit) : null,
+      cotizacion: par ? celda(par.item.cantidad, par.item.precioUnitario) : null,
+      oc: { cantidad: i.cantidad, precio: i.precio, monto: i.subtotal },
+      factura: null,
+    };
   });
-  const netoCosteo = lineasCosteo.length && lineasCosteo.every(l => l.subtotal != null) ? lineasCosteo.reduce((s, l) => s + l.subtotal!, 0) : null;
 
   // Cotizaciones: las del proveedor del plan que cubren los productos de esta OC (si la OC no se pudo
   // emparejar con el plan, las del mismo RUT que la OC).
@@ -122,8 +131,11 @@ export async function compararOrdenCompra(negocioId: number, ocFolio: string): P
   if (cotizs.length === 0) avisos.push('Esta OC no tiene una cotización elegida asociada (compra hecha fuera de lo cotizado o a otro proveedor).');
   if (facturas.length === 0) avisos.push('Esta OC todavía no tiene factura.');
   else if (netoFactOk && Math.abs(netoFactOk - netoOc) > 1) avisos.push(`El neto facturado (${netoFactOk.toLocaleString('es-CL')}) no coincide con el de la OC (${netoOc.toLocaleString('es-CL')}).`);
-  for (const c of cotizs) if (c.neto && Math.abs(c.neto + (c.fleteNeto ?? 0) - netoOc) > Math.max(2, netoOc * 0.001)) avisos.push(`La cotización #${c.id} suma ${(c.neto + (c.fleteNeto ?? 0)).toLocaleString('es-CL')} neto y la OC ${netoOc.toLocaleString('es-CL')}: precios o cantidades distintos.`);
-  if (netoCosteo != null && netoOc - netoCosteo > 1) avisos.push(`La OC sale ${(netoOc - netoCosteo).toLocaleString('es-CL')} neto más cara que lo costeado.`);
+  const filas = unirFactura(filasOc, facturas.filter(f => f.estado === 'OK').flatMap(f => f.lineas));
+  // Se compara la suma de todo lo cotizado, no cada cotización por separado (una OC puede juntar varias).
+  const cot = totalEtapa(filas, 'cotizacion'), cos = totalEtapa(filas, 'costeo');
+  if (cot.neto != null && !cot.faltan && Math.abs(cot.neto - netoOc) > Math.max(2, netoOc * 0.001)) avisos.push(`Lo cotizado suma ${cot.neto.toLocaleString('es-CL')} neto y la OC ${netoOc.toLocaleString('es-CL')}: precios o cantidades distintos.`);
+  if (cos.neto != null && !cos.faltan && netoOc - cos.neto > 1) avisos.push(`La OC sale ${(netoOc - cos.neto).toLocaleString('es-CL')} neto más cara que lo costeado.`);
   if (pares.some(p => !p.exacto)) avisos.push('El proveedor de la OC no es el de la cotización elegida.');
 
   return {
@@ -133,6 +145,6 @@ export async function compararOrdenCompra(negocioId: number, ocFolio: string): P
       urlObuma: `https://app.obuma.cl/obuma2.0/mod-compras/oc/iframe-main.php?id=${oc.compraOcId}`,
       lineas: oc.items.map(i => ({ producto: i.descripcion.replace(/\s+/g, ' ').trim(), sku: i.codigoComercial ?? null, cantidad: i.cantidad, precio: i.precio, subtotal: i.subtotal })),
     },
-    cotizaciones: cotizs, facturas, costeo: { lineas: lineasCosteo, neto: netoCosteo }, planProveedores, avisos,
+    cotizaciones: cotizs, facturas, filas, planProveedores, avisos,
   };
 }

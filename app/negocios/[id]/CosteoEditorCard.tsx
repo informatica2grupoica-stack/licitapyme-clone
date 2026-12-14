@@ -1598,19 +1598,25 @@ export function CosteoEditorCard({
   // cuadro que mezclara las dos contra el global daría una distancia que no existe (pedido del
   // usuario, 03-sep-2026). Solo filas con algún dato, igual que editorAFilasCosteo del backend
   // (una fila recién agregada y vacía no debe contar como "ítem sin costo real").
+  const compDeHoja = (grp: GrupoEditor) => calcularComparativo(entradaComparativoDeFilas(
+    grp.filas.map(f => ({
+      esExtra: !!f.agregadoPorCompras,
+      soloCosto: !!f.esCostoAdicional,
+      tieneDatos: f.detalle.trim() !== '' || f.cantidad != null || f.valorConIva != null || (!!f.esCostoAdicional && f.costoAdicionalNeto != null),
+      venta: f.esCostoAdicional ? 0 : (calcularFormulas(f, margenDeFila(f, grp, margen)).precioTotal ?? 0),
+      costoEstimado: f.esCostoAdicional ? (f.costoAdicionalNeto ?? 0) : (calcularFormulas(f, margenDeFila(f, grp, margen)).costoTotal ?? 0),
+      cantidad: f.cantidad, costoRealUnitario: f.costoRealUnitario,
+    })),
+    presupuestoDeHoja(grp, grupos, presupuestosPorLinea, presupuestoPublicado).valor,
+  ));
+
+  // El margen de arriba es el MISMO del cuadro de abajo: el que de verdad queda, con los ítems de margen propio incluidos
+  // (14-dic-2026: mostraba el margen base, 21,9, mientras la hoja estaba en 30,6). Sin venta todavía, el base.
+  const margenCabecera = Math.round((compDeHoja(grpCabecera).margenEstimado ?? margenDeRecargo(margenDeGrupo(grpCabecera, margen))) * 10) / 10;
+
   const cuadroDeHoja = (grp: GrupoEditor, gi: number, ancho = false) => {
-    const { valor, fuente } = presupuestoDeHoja(grp, grupos, presupuestosPorLinea, presupuestoPublicado);
-    const comp = calcularComparativo(entradaComparativoDeFilas(
-      grp.filas.map(f => ({
-        esExtra: !!f.agregadoPorCompras,
-        soloCosto: !!f.esCostoAdicional,
-        tieneDatos: f.detalle.trim() !== '' || f.cantidad != null || f.valorConIva != null || (!!f.esCostoAdicional && f.costoAdicionalNeto != null),
-        venta: f.esCostoAdicional ? 0 : (calcularFormulas(f, margenDeFila(f, grp, margen)).precioTotal ?? 0),
-        costoEstimado: f.esCostoAdicional ? (f.costoAdicionalNeto ?? 0) : (calcularFormulas(f, margenDeFila(f, grp, margen)).costoTotal ?? 0),
-        cantidad: f.cantidad, costoRealUnitario: f.costoRealUnitario,
-      })),
-      valor,
-    ));
+    const { fuente } = presupuestoDeHoja(grp, grupos, presupuestosPorLinea, presupuestoPublicado);
+    const comp = compDeHoja(grp);
     return (
       <CuadroComparativo
         key={grp.nombre}
@@ -1692,32 +1698,21 @@ export function CosteoEditorCard({
               Con el rótulo viejo, un recargo de 25% arriba y un margen de 20% abajo parecían una
               contradicción. El equivalente se muestra al lado para que se lean juntos. */}
           <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-500 px-2 py-1.5 border border-zinc-200 rounded-lg" title="Margen SOBRE LA VENTA: 25 % significa que un cuarto del precio es utilidad.">
-            {porHoja ? `Margen · ${grpCabecera.linea != null ? `Línea ${grpCabecera.linea}` : grpCabecera.nombre}` : hayMargenPropio ? 'Margen base' : 'Margen s/venta'}
+            {porHoja ? `Margen · ${grpCabecera.linea != null ? `Línea ${grpCabecera.linea}` : grpCabecera.nombre}` : 'Margen s/venta'}
             <InputDecimalCL
-              valor={Math.round(margenDeRecargo(margenDeGrupo(grpCabecera, margen)) * 10) / 10}
+              valor={margenCabecera}
               disabled={congelado}
               onFijar={m => fijarMargen(porHoja ? giCabecera : null, m)}
               title="Admite decimales con coma, ej. 14,45"
               className="w-14 bg-transparent text-right font-semibold text-zinc-800 outline-none disabled:opacity-60"
             />
             %
-            {!porHoja && hayMargenPropio && (
-              <span className="text-[10.5px] font-normal text-zinc-400">
-                {[
-                  itemsConMargenPropio ? `${itemsConMargenPropio} ítem${itemsConMargenPropio === 1 ? '' : 's'}` : '',
-                  !itemsConMargenPropio && hojasConMargenPropio ? `${hojasConMargenPropio} hoja${hojasConMargenPropio === 1 ? '' : 's'}` : '',
-                ].filter(Boolean).join('')} con margen propio
-              </span>
-            )}
           </label>
           {porHoja && (
             <button
-              onClick={() => {
-                const r = margenDeGrupo(grpCabecera, margen);
-                setEstado(prev => prev ? { ...prev, grupos: prev.grupos.map(x => ({ ...x, margenVenta: r })) } : prev);
-              }}
+              onClick={() => fijarMargen(null, margenCabecera)}
               disabled={congelado}
-              title="Copia el recargo de esta línea a todas las demás líneas. Los ítems con recargo propio no se tocan."
+              title="Deja todas las líneas con el margen de esta. Si hay ítems con margen propio, pregunta si también van."
               className="px-2.5 py-1.5 text-[11.5px] font-semibold text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg border border-zinc-200 transition-colors disabled:opacity-50"
             >
               Aplicar a todas

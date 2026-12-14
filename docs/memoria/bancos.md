@@ -1,5 +1,8 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-14 — «Comparar OC» reordenado a pedido del dueño (sin commit ni desplegar)
+Reemplaza las 5 columnas: **Resumen** (neto, IVA, total y «contra la OC» por etapa), **Productos** (una fila por producto con costeado, cotización, OC y factura), **Pagos** (anticipo, neto, IVA, total, falta, contra la factura) y **Documentos**. Regla: cada etapa da UN solo total (varias cotizaciones se suman), los pagos se muestran también en neto e IVA. Visto con datos de ejemplo de la OC 4056 (página temporal, borrada): texto y cifras correctos, sin desbordes a 1366; sin captura (falló el navegador) ni modo oscuro.
+
 ## 2026-12-14 — Pagos en «Comparar OC» y aviso de facturas nuevas (en código; sin commit, desplegar ni ver en pantalla)
 «Comparar OC» parte con **1 · Costeo** (`costeadoPorProducto` × cantidad del costeo; sin total si a un producto le falta costo) y suma **5 · Pagos** (con IVA, comprobante y «Ver detalle»), solo para quien ya opera los pagos (`puedeOperarReparto`), con avisos: sin pago, falta, de más, sin factura, pagado antes de la factura. Aviso de facturas: `/api/cron/facturas-recibidas` cada 15 min → correo a los admin; la primera corrida solo marca; necesita `avisos_correo_enviados` (migration-182) o no envía; probar con `{"simular":true}`. **Caso de prueba 2908-16-LE26 (negocio 729), leído en producción:** OC 4106, 4060 y 4059 pagadas y cuadradas pago = factura ($20.735.491); 4059: factura $5 menos que la OC.
 
