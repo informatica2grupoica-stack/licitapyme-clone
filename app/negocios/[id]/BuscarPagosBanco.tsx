@@ -4,6 +4,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { Boton } from '@/app/components/ui/kit/Boton';
+import { comercioDe } from '@/app/lib/banco-match-core';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
 interface Mov { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null; banco?: string }
@@ -15,6 +16,7 @@ const fecha = (f: string) => f.slice(0, 10).split('-').reverse().join('-');
 const ETIQ: Record<string, string> = { ANTICIPO: 'Anticipo', PAGO_TOTAL: 'Pago total', SALDO: 'Saldo' };
 
 const rutCl = (r: string) => `${Number(r.slice(0, -1)).toLocaleString('es-CL')}-${r.slice(-1)}`;
+export { comercioDe };
 export const LOGO_BANCO: Record<string, { src: string; alt: string }> = {
   security: { src: '/bancos/security.svg', alt: 'Banco Security' },
   bancoestado: { src: '/bancos/bancoestado.svg', alt: 'BancoEstado' },
@@ -82,9 +84,9 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
             <span className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50">Pagos desde el banco</span>
           </p>
           <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">
-            Lee las transferencias (este mes y el anterior) y propone cuál pagó cada orden, partiendo por la OC escrita en el asunto. Nada se registra hasta que confirmes.
+            Cruza las transferencias y las compras con débito con las órdenes, partiendo por la OC escrita en el asunto. Nada se registra hasta que confirmes.
             {cuando && lectura?.estado === 'OK' && <> Última lectura de Security: {cuando}{lectura.periodo ? ` · ${lectura.periodo}` : ''}.</>}
-            {bancoEstado?.fin ? <> BancoEstado: actualizado el {fecha(bancoEstado.fin)} a las {bancoEstado.fin.slice(11, 16)}.</> : <> BancoEstado: todavía no se han enviado transferencias desde la extensión.</>}
+            {bancoEstado?.fin ? <> BancoEstado: actualizado el {fecha(bancoEstado.fin)} a las {bancoEstado.fin.slice(11, 16)}.</> : <> BancoEstado: todavía no se han enviado movimientos desde la extensión.</>}
           </p>
         </div>
         {puedeForzar && <Boton tamano="sm" disabled={!!ocupado || minDesde! < 10} onClick={() => buscar(true)} title={minDesde! < 10 ? `Disponible en ${10 - minDesde!} min (se espera entre lecturas para cuidar la cuenta del banco)` : 'Entra al banco ahora para traer los pagos más nuevos'}>Leer de nuevo ahora</Boton>}
@@ -107,7 +109,7 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
                   <p className="text-xs text-tinta-2 dark:text-slate-400">{p.motivo}</p>
                   {p.coincide && (
                     <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
-                      {([['RUT', p.coincide.rut], ['Nombre', p.coincide.nombre], ['N° de OC', p.coincide.oc], ['Monto', p.coincide.monto]] as const).map(([r, ok]) => (
+                      {([['RUT', p.coincide.rut], ['Nombre', p.coincide.nombre], ['N° de OC', p.coincide.oc], ['Monto', p.coincide.monto]] as const).filter(([r]) => !p.movimientos.every(m => comercioDe(m.descripcion) != null) || r === 'Nombre' || r === 'Monto').map(([r, ok]) => (
                         <li key={r} className="inline-flex items-center gap-1.5 text-xs text-tinta-2 dark:text-slate-400">
                           <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-exito' : 'bg-alerta'}`} />
                           {r}: {ok == null ? 'sin dato' : ok ? 'coincide' : 'no coincide'}
@@ -136,7 +138,11 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
                             <div key={r}><dt className="text-[11px] text-tinta-2 dark:text-slate-400">{r}</dt><dd className="text-tinta tabular-nums dark:text-slate-100">{v}</dd></div>
                           ))}
                         </dl>
-                      ) : <p className="mt-1 text-tinta-2">{m.descripcion}</p>}
+                      ) : (
+                        <p className="mt-1 text-tinta-2 dark:text-slate-400">
+                          {comercioDe(m.descripcion) != null ? `Compra con débito en ${comercioDe(m.descripcion)} · N° de operación ${m.documento || '—'}` : m.descripcion}
+                        </p>
+                      )}
                     </li>
                   );
                 })}

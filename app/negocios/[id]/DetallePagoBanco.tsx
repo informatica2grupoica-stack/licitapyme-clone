@@ -1,9 +1,9 @@
 'use client';
-// «Ver detalle» de un pago leído del banco: muestra la transferencia tal como la entregó el banco.
+// «Ver detalle» de un pago leído del banco: muestra la transferencia o compra con débito tal como la entregó el banco.
 import { useState } from 'react';
 import { Modal } from '@/app/components/ui/Modal';
 import { fetchJsonReintento } from '@/app/lib/fetch-reintento';
-import { partes, LOGO_BANCO } from './BuscarPagosBanco';
+import { partes, LOGO_BANCO, comercioDe } from './BuscarPagosBanco';
 
 interface Mov { fecha: string; descripcion: string; cargo: number; documento: string | null; banco?: string }
 
@@ -22,17 +22,20 @@ export function DetallePagoBanco({ negocioId, url }: { negocioId: number; url: s
   };
   const d = mov && partes(mov.descripcion);
   const logo = LOGO_BANCO[mov?.banco ?? 'security'];
-  const datos = mov ? [
+  const comercio = mov ? comercioDe(mov.descripcion) : null;
+  const datos = !mov ? [] : comercio != null ? [
+    ['Fecha', mov.fecha.split('-').reverse().join('-')], ['Comercio', comercio], ['Forma de pago', 'Tarjeta de débito'], ['N° de operación', mov.documento || '—'],
+  ] : [
     ['Fecha', mov.fecha.split('-').reverse().join('-')], ['Asunto', d?.asunto || '—'], ['Destinatario', d?.nombre || mov.descripcion],
     ['RUT destinatario', d?.rut || '—'], ['Banco destino', d?.banco || '—'], ['N° de transacción', mov.documento || '—'],
-  ] : [];
+  ];
 
   return (
     <>
       <button type="button" onClick={abrir} className="inline-flex items-center gap-1.5 font-medium text-teal-700 hover:text-teal-900 focus-visible:ring-2 focus-visible:ring-marca/60 rounded">
         Ver detalle
       </button>
-      <Modal open={abierto} onClose={() => setAbierto(false)} size="sm" title="Detalle de la transferencia">
+      <Modal open={abierto} onClose={() => setAbierto(false)} size="sm" title={comercio != null ? 'Detalle de la compra con débito' : 'Detalle de la transferencia'}>
         {error ? <p className="text-xs text-red-700">{error}</p> : !mov ? <p className="text-xs text-tinta-2">Cargando…</p> : (
           <div>
             {/* eslint-disable-next-line @next/next/no-img-element */}

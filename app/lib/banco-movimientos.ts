@@ -12,10 +12,10 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { resolverChromium } from '@/app/lib/mp-descarga-browser';
 import { leerTransferencias, ErrorBanco } from '@/app/lib/banco-security';
-import { proponerPagos, descripcionTransferencia, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
+import { proponerPagos, descripcionTransferencia, descripcionCompra, comercioDe, PREFIJO_DEBITO, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { listarPagosOc, ocsConFacturas, registrarPagoOc } from '@/app/lib/compras-pagos-oc';
-import type { TransferenciaRecibida } from '@/app/lib/banco-estado-recibir-core';
+import type { TransferenciaRecibida, CompraRecibida } from '@/app/lib/banco-estado-recibir-core';
 
 const BANCO = 'security';
 const BANCOS = [BANCO, 'bancoestado'];
@@ -37,6 +37,7 @@ function credenciales(clienteId: number): { rut: string; clave: string } | null 
 
 // Las filas de «Saldos y movimientos» guardadas al principio no llevan RUT: se ignoran (la misma plata está como transferencia).
 const ES_TRANSFERENCIA = `descripcion LIKE '%· RUT %'`;
+const ES_PAGO = `(${ES_TRANSFERENCIA} OR descripcion LIKE '${PREFIJO_DEBITO}%')`; // transferencia o compra con débito
 
 export async function ultimaLectura(clienteId: number, banco = BANCO): Promise<EstadoLectura | null> {
   const [rows] = await pool.query(
@@ -98,7 +99,7 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
 }
 
 /** Guarda lo que mandó la extensión (repetidas se ignoran) y deja registro de cuándo llegó. */
-export async function guardarBancoEstado(clienteId: number, usuarioId: number, filas: TransferenciaRecibida[]): Promise<{ nuevas: number }> {
+export async function guardarBancoEstado(clienteId: number, usuarioId: number, filas: TransferenciaRecibida[], compras: CompraRecibida[] = []): Promise<{ nuevas: number }> {
   const ahora = ahoraChileSQL();
   let nuevas = 0;
   for (const t of filas) {
@@ -107,9 +108,15 @@ export async function guardarBancoEstado(clienteId: number, usuarioId: number, f
       [clienteId, createHash('sha1').update(`tef|${t.numero}`).digest('hex'), t.fecha, descripcionTransferencia({ banco: t.banco || '—', nombre: t.nombre || '—', rut: t.rut || '0', asunto: t.concepto }).slice(0, 300), t.numero, t.monto, ahora]) as any;
     nuevas += Number(r.affectedRows) || 0;
   }
-  const fechas = filas.map(t => t.fecha).sort();
+  for (const c of compras) {
+    const [r] = await pool.query(
+      `INSERT IGNORE INTO banco_movimiento (cliente_id, banco, huella, fecha, descripcion, documento, cargo, abono, saldo, leido_at) VALUES (?,'bancoestado',?,?,?,?,?,0,NULL,?)`,
+      [clienteId, createHash('sha1').update(`deb|${c.numero}|${c.fecha}|${c.monto}`).digest('hex'), c.fecha, descripcionCompra(c.comercio).slice(0, 300), c.numero, c.monto, ahora]) as any;
+    nuevas += Number(r.affectedRows) || 0;
+  }
+  const fechas = [...filas, ...compras].map(t => t.fecha).sort();
   await pool.query(`INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, periodo, leidos, nuevos, inicio, fin) VALUES (?,'bancoestado','OK',?,?,?,?,?,?)`,
-    [clienteId, usuarioId, `${fechas[0]} a ${fechas[fechas.length - 1]}`, filas.length, nuevas, ahora, ahora]);
+    [clienteId, usuarioId, `${fechas[0]} a ${fechas[fechas.length - 1]}`, filas.length + compras.length, nuevas, ahora, ahora]);
   return { nuevas };
 }
 
@@ -121,7 +128,7 @@ async function clienteDeNegocio(negocioId: number): Promise<number> {
 async function movimientosLibres(clienteId: number): Promise<MovimientoBanco[]> {
   const [rows] = await pool.query(
     `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento, banco FROM banco_movimiento
-      WHERE cliente_id = ? AND banco IN (?) AND cargo > 0 AND pago_id IS NULL AND negocio_id IS NULL AND ${ES_TRANSFERENCIA} ORDER BY fecha, id`, [clienteId, BANCOS]) as any;
+      WHERE cliente_id = ? AND banco IN (?) AND cargo > 0 AND pago_id IS NULL AND negocio_id IS NULL AND ${ES_PAGO} ORDER BY fecha, id`, [clienteId, BANCOS]) as any;
   return (rows as any[]).map(r => ({ id: Number(r.id), fecha: r.fecha, descripcion: r.descripcion, cargo: Number(r.cargo), documento: r.documento, banco: r.banco }));
 }
 
@@ -132,7 +139,7 @@ export async function propuestasDeNegocio(negocioId: number): Promise<{ propuest
   const clienteId = await clienteDeNegocio(negocioId);
   const [movs, ocs, pagos] = await Promise.all([movimientosLibres(clienteId), ocsConFacturas(negocioId), listarPagosOc(negocioId)]);
   // Pagos que ya salieron de una transferencia guardada; los demás (a mano) descuentan la transferencia que les corresponde.
-  const [enlazados] = await pool.query(`SELECT pago_id FROM banco_movimiento WHERE negocio_id = ? AND pago_id IS NOT NULL AND ${ES_TRANSFERENCIA}`, [negocioId]) as any;
+  const [enlazados] = await pool.query(`SELECT pago_id FROM banco_movimiento WHERE negocio_id = ? AND pago_id IS NOT NULL AND ${ES_PAGO}`, [negocioId]) as any;
   const deTransferencia = new Set((enlazados as any[]).map(r => Number(r.pago_id)));
   const porPagar = ocs.map(oc => {
     const pg = pagos.filter(p => p.ocFolio === oc.folio);
@@ -144,7 +151,9 @@ export async function propuestasDeNegocio(negocioId: number): Promise<{ propuest
 }
 
 /** Confirma una propuesta: la recalcula (no se confía en el navegador) y registra un pago por movimiento. */
-const notaDePago = (m: MovimientoBanco) => `Asunto: ${/· Asunto: (.*)$/.exec(m.descripcion)?.[1] || '—'} · N° de transacción ${m.documento || '—'}`.slice(0, 250);
+const notaDePago = (m: MovimientoBanco) => (comercioDe(m.descripcion) != null
+  ? `Compra con débito en ${comercioDe(m.descripcion)} · N° de operación ${m.documento || '—'}`
+  : `Asunto: ${/· Asunto: (.*)$/.exec(m.descripcion)?.[1] || '—'} · N° de transacción ${m.documento || '—'}`).slice(0, 250);
 
 /**
  * Pagos confirmados con la lectura antigua («Saldos y movimientos»: sin asunto ni RUT) pasan a apuntar a su transferencia:
@@ -154,7 +163,7 @@ export async function completarPagosAntiguos(negocioId: number): Promise<void> {
   const clienteId = await clienteDeNegocio(negocioId);
   const [rows] = await pool.query(
     `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, pago_id, oc_folio, asignado_por FROM banco_movimiento
-      WHERE negocio_id = ? AND cliente_id = ? AND pago_id IS NOT NULL AND NOT (${ES_TRANSFERENCIA})`, [negocioId, clienteId]) as any;
+      WHERE negocio_id = ? AND cliente_id = ? AND pago_id IS NOT NULL AND NOT ${ES_PAGO}`, [negocioId, clienteId]) as any;
   if (!(rows as any[]).length) return;
   let libres = (await movimientosLibres(clienteId)).filter(m => m.banco === BANCO);   // las lecturas antiguas eran de Security
   for (const v of rows as any[]) {

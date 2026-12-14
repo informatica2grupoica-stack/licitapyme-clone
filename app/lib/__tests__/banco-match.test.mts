@@ -1,7 +1,7 @@
 // Match banco ↔ OC (docs/memoria/bancos.md, 2026-12-11). Descripciones con el formato real de Security.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { destinatario, parecido, proponerPagos, foliosDelAsunto, descripcionTransferencia, type MovimientoBanco } from '../banco-match-core';
+import { destinatario, parecido, proponerPagos, foliosDelAsunto, descripcionTransferencia, descripcionCompra, type MovimientoBanco } from '../banco-match-core';
 
 test('salen todas las transferencias que nombran la OC, aunque la factura sume menos que la orden', () => {
   const m = (id: number, fecha: string, cargo: number) => ({ id, fecha, cargo, descripcion: descripcionTransferencia({ banco: 'BCI', nombre: 'PROVEEDOR UNO', rut: '99522260-4', asunto: 'OC4128PR213' }) });
@@ -139,4 +139,14 @@ test('la OC se reconoce aunque venga pegada a la factura y al proyecto', () => {
   assert.deepEqual(foliosDelAsunto(tef(1, 1, 'F29332OC4047PR206').descripcion), ['4047']);
   assert.deepEqual(foliosDelAsunto(tef(1, 1, 'OC4121F125PR183').descripcion), ['4121']);
   assert.deepEqual(foliosDelAsunto(tef(1, 1, 'DESP16371-PR195').descripcion), []);
+});
+
+test('débito: propone por nombre, o por monto exacto solo si es único', async () => {
+  const deb = (id: number, comercio: string, cargo: number) => ({ id, fecha: '2026-11-20', descripcion: descripcionCompra(comercio), cargo });
+  const oc = (folio: string, proveedorNombre: string, debido: number) => ({ folio, proveedorNombre, proveedorRut: '96.355.000-6', debido, total: debido, pagado: 0, desde: '2026-11-11' });
+  assert.equal(proponerPagos([deb(1, 'FERRETERIA PRAT', 32130)], [oc('1', 'Ferretería Prat SpA', 32130)])[0].confianza, 'media');
+  assert.equal(proponerPagos([deb(1, 'OTRA TIENDA', 32130)], [oc('1', 'Electrocom S A', 32130)]).length, 1);
+  assert.equal(proponerPagos([deb(1, 'OTRA TIENDA', 32130), deb(2, 'UNA MAS', 32130)], [oc('1', 'Electrocom S A', 32130)]).length, 0);
+  assert.equal(proponerPagos([deb(1, 'OTRA TIENDA', 32130)], [oc('1', 'Electrocom S A', 32130), oc('2', 'Cemax', 32130)]).length, 0);
+  assert.equal(proponerPagos([deb(1, 'OTRA TIENDA', 32180)], [oc('1', 'Electrocom S A', 32130)]).length, 0);
 });

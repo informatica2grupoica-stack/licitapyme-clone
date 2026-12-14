@@ -1,0 +1,272 @@
+// Recorrido automático (docs/memoria/bancos.md, 2026-12-14): después de que la persona ENTRÓ al banco, va sola a
+// «Consultar transferencia», «Cartola en línea» y «Cartola histórica», junta transferencias y compras con débito y las
+// envía a Licitank. Solo aprieta esos accesos, «Consultar», «Buscar», «Volver» y los números de cartola: no transfiere,
+// no autoriza, no descarga y no ve la clave. Se detiene con «Detener» o si la persona toca la página.
+(() => {
+  if (window !== window.top) return;
+
+  const DESDE_PRIMERA = new Date(2026, 7, 1);        // la primera pasada trae desde agosto (pedido del dueño)
+  const HORAS_ENTRE_PASADAS = 6;                     // sola, a lo más cada 6 horas
+  const CLAVE = 'licitank-banco';
+  const ID = 'licitank-banco';
+  const ACCESOS = { transferencias: 'Consultar Transferencia', linea: 'Cartola en Línea Chequera Electrónica', historica: 'Cartola Histórica Chequera Electrónica' };
+
+  const memoria = () => { try { return JSON.parse(localStorage.getItem(CLAVE)) || {}; } catch { return {}; } };
+  const recordar = m => localStorage.setItem(CLAVE, JSON.stringify(m));
+
+  // ---------- Lo que entrega lector.js ----------
+  const recibidas = [];
+  window.addEventListener('message', e => {
+    if (e.origin === location.origin && e.data?.licitank === 'banco') recibidas.push(e.data);
+  });
+
+  // ---------- Manejo de la pantalla ----------
+  let detenido = null;
+  const pausa = ms => new Promise(r => setTimeout(r, ms));
+  const seguir = () => { if (detenido) throw new Error(detenido); };
+  const esperar = async (buscar, ms = 20_000) => {
+    for (const fin = Date.now() + ms; Date.now() < fin; await pausa(300)) {
+      seguir();
+      const r = buscar();
+      if (r) return r;
+    }
+    return null;
+  };
+  const documentos = (d = document) => [d, ...[...d.querySelectorAll('iframe')].flatMap(f => {
+    try { return f.contentDocument?.body ? documentos(f.contentDocument) : []; } catch { return []; }
+  })];
+  const visible = n => n.getClientRects().length > 0 && documentos().includes(n.ownerDocument);
+  const plano = t => String(t ?? '').replace(/\s+/g, '').toLowerCase();
+  const todos = selector => documentos().flatMap(d => [...d.querySelectorAll(selector)]).filter(n => n.id !== ID && visible(n));
+  /** El elemento más interno cuyo texto es exactamente ese. */
+  const porTexto = (texto, selector = 'a,button,span,div,p,li,h3,h4,h5') =>
+    todos(selector).filter(n => plano(n.textContent) === plano(texto)).pop();
+  const pulsar = async (texto, selector) => {
+    const n = await esperar(() => porTexto(texto, selector));
+    if (!n) throw new Error(`No encontré «${texto}» en la pantalla del banco.`);
+    n.click();
+  };
+  const campos = () => todos('input[placeholder="dd/mm/aaaa"]');
+  const boton = texto => todos('button').find(b => b.textContent.trim() === texto);
+  const dos = n => String(n).padStart(2, '0');
+  const enBanco = d => `${dos(d.getDate())}/${dos(d.getMonth() + 1)}/${d.getFullYear()}`;
+  const poner = (campo, valor) => {
+    campo.focus();
+    campo.value = valor;
+    for (const e of ['input', 'change', 'blur']) campo.dispatchEvent(new Event(e, { bubbles: true }));
+  };
+  const meses = desde => {
+    const hoy = new Date(), out = [];
+    for (let d = new Date(desde.getFullYear(), desde.getMonth(), 1); d <= hoy; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+      const fin = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+      out.push([d, fin > hoy ? hoy : fin]);
+    }
+    return out;
+  };
+  const respuesta = tipo => esperar(() => recibidas.find(r => r.tipo === tipo), 25_000);
+
+  const ir = async acceso => {
+    await pulsar('Inicio');
+    await pausa(1200);
+    await pulsar(ACCESOS[acceso]);
+    await pausa(1500);
+  };
+
+  const rango = async ([desde, hasta], nombreBoton) => {
+    const c = await esperar(() => campos().length >= 2 && campos());
+    if (!c) throw new Error('No apareció el formulario de fechas del banco.');
+    poner(c[0], enBanco(desde));
+    poner(c[1], enBanco(hasta));
+    const b = await esperar(() => { const x = boton(nombreBoton); return x && !x.disabled && x; }, 8000);
+    if (!b) throw new Error(`El banco no aceptó las fechas ${enBanco(desde)} a ${enBanco(hasta)}.`);
+    recibidas.length = 0;
+    b.click();
+  };
+
+  // ---------- El recorrido ----------
+  const recorrer = async () => {
+    const m = memoria();
+    const hoy = new Date();
+    const desde = m.ultima ? new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1) : DESDE_PRIMERA;
+    const transferencias = [], compras = [], leidas = [], avisos = [];
+
+    decir('Transferencias enviadas…');
+    await ir('transferencias');
+    for (const mes of meses(desde)) {
+      decir(`Transferencias de ${mes[0].toLocaleDateString('es-CL', { month: 'long' })}… (${transferencias.length} hasta ahora)`);
+      if (campos().length < 2) await ir('transferencias');
+      await rango(mes, 'Consultar');
+      const r = await respuesta('transferencias');
+      if (r?.filas) transferencias.push(...r.filas);
+      else avisos.push(`El banco no entregó las transferencias de ${enBanco(mes[0])} a ${enBanco(mes[1])}.`);
+      await pausa(800);
+    }
+
+    decir('Compras con débito recientes…');
+    recibidas.length = 0;
+    await ir('linea');
+    const linea = await respuesta('linea');
+    if (linea?.filas) compras.push(...linea.filas);
+    else avisos.push('No pude leer la Cartola en Línea.');
+
+    await ir('historica');
+    const hechas = new Set(m.cartolas ?? []);
+    for (const mes of meses(desde)) {
+      const nombreMes = mes[0].toLocaleDateString('es-CL', { month: 'long' });
+      decir(`Cartolas de ${nombreMes}… (${compras.length} compras hasta ahora)`);
+      if (campos().length < 2) await ir('historica');
+      await rango(mes, 'Buscar');
+      await pausa(3500);
+      // Filas «N° Cartola · Fecha de emisión» cuya emisión cae en el mes buscado (así no se toma la lista anterior).
+      const sufijo = `/${dos(mes[0].getMonth() + 1)}/${mes[0].getFullYear()}`;
+      const cartolas = todos('tbody tr').map(tr => [...tr.cells].slice(0, 2).map(c => c.textContent.trim()))
+        .filter(([n, f]) => /^\d+$/.test(n) && f?.endsWith(sufijo));
+      for (const [numero, emision] of cartolas) {
+        const clave = `${numero} ${emision}`;
+        if (hechas.has(clave)) continue;
+        decir(`Cartola ${numero} de ${nombreMes}… (${compras.length} compras)`);
+        const celda = () => todos('tbody tr').find(tr => tr.cells[0]?.textContent.trim() === numero && tr.cells[1]?.textContent.trim() === emision)?.cells[0];
+        if (!await esperar(celda, 3000)) { await ir('historica'); await rango(mes, 'Buscar'); await pausa(3500); }
+        const c = await esperar(celda);
+        if (!c) { avisos.push(`No pude abrir la cartola ${numero}.`); continue; }
+        recibidas.length = 0;
+        (c.querySelector('a,button,span,u') ?? c).click();
+        const r = await respuesta('cartola');
+        if (r?.filas) { compras.push(...r.filas); leidas.push(clave); }
+        else avisos.push(`No pude leer la cartola ${numero}.`);
+        await pausa(800);
+        (boton('Volver') ?? boton('Regresar'))?.click();
+        await pausa(1200);
+      }
+    }
+
+    await pulsar('Inicio');
+    return { transferencias, compras, leidas, avisos };
+  };
+
+  // ---------- Envío ----------
+  const pedir = mensaje => new Promise(resolver => {
+    const caida = { ok: false, error: 'La extensión se actualizó: recarga la página del banco.' };
+    try { chrome.runtime.sendMessage(mensaje, r => resolver(r ?? caida)); } catch { resolver(caida); }
+  });
+
+  let pendiente = null, corriendo = false;
+  const enviar = async () => {
+    const { transferencias, compras, leidas, avisos } = pendiente;
+    decir('Enviando a Licitank…');
+    let nuevas = 0;
+    for (let i = 0; i < Math.max(transferencias.length, compras.length); i += 2000) {
+      const r = await pedir({ transferencias: transferencias.slice(i, i + 2000), compras: compras.slice(i, i + 2000) });
+      if (!r.ok) return terminar('No se envió', [r.error], 'Volver a enviar', enviar);
+      nuevas += r.nuevas;
+    }
+    // Con algún aviso no se da por hecho el historial: la próxima pasada vuelve desde el principio lo que faltó.
+    const m = memoria();
+    recordar({ cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length ? m.ultima : Date.now() });
+    pendiente = null;
+    terminar(`Listo: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, avisos, 'Actualizar de nuevo', empezar);
+  };
+
+  const empezar = async () => {
+    if (corriendo) return;
+    corriendo = true;
+    detenido = null;
+    boton_.hidden = true;
+    try {
+      decir('Revisando tu sesión de Licitank…');
+      const s = await pedir({ probar: true });
+      if (!s.ok) return terminar('No empecé', [s.error], 'Volver a intentar', empezar);
+      pendiente = await recorrer();
+      if (!pendiente.transferencias.length && !pendiente.compras.length)
+        return terminar('No encontré movimientos', pendiente.avisos, 'Volver a intentar', empezar);
+      await enviar();
+    } catch (e) {
+      terminar('Me detuve', [e.message], 'Volver a intentar', empezar);
+    } finally {
+      corriendo = false;
+    }
+  };
+
+  // Si la persona toca la página mientras recorre, se detiene para no pelearle el mouse.
+  for (const tipo of ['mousedown', 'keydown']) {
+    const alTocar = e => { if (corriendo && e.isTrusted && !e.composedPath().some(n => n.id === ID)) detenido = 'Paraste el recorrido al usar la página.'; };
+    window.addEventListener(tipo, alTocar, true);
+    setInterval(() => { for (const d of documentos().slice(1)) d.addEventListener(tipo, alTocar, true); }, 1000);
+  }
+
+  // ---------- Panel ----------
+  const el = (etiqueta, clase, texto) => {
+    const n = document.createElement(etiqueta);
+    if (clase) n.className = clase;
+    if (texto != null) n.textContent = texto;
+    return n;
+  };
+  // Ícono de LICITANK (app/icon.svg), dibujado aquí para no pedir archivos a ningún servidor.
+  const logo = tam => {
+    const NS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(NS, 'svg');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 100 100', width: tam, height: tam, 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+    for (const [lado, x, y, radio, color] of [[64, 18, 18, 20, '#3AD5B4'], [28, 36, 30, 3, '#ffffff']]) {
+      const r = document.createElementNS(NS, 'rect');
+      for (const [k, v] of Object.entries({ x, y, width: lado, height: lado, rx: radio, fill: color, transform: `rotate(45 50 ${y + lado / 2})` })) r.setAttribute(k, v);
+      svg.append(r);
+    }
+    return svg;
+  };
+  const CSS = `
+    :host { all: initial }
+    * { box-sizing: border-box; font-family: Roboto, "Segoe UI", system-ui, sans-serif; margin: 0 }
+    .caja { position: fixed; right: 20px; bottom: 20px; z-index: 2147483647; width: 340px; border-radius: 14px; background: #0b1f26; color: #fff; box-shadow: 0 16px 40px rgba(2,20,27,.3); padding: 12px 14px; font-size: 13px }
+    header { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: .06em }
+    p { margin-top: 8px; line-height: 1.4 }
+    .nota { color: #b6c7cc; font-size: 12px }
+    button { cursor: pointer; border: 0; border-radius: 8px; background: #0f766e; color: #fff; font-size: 13px; font-weight: 500; padding: 8px 14px; margin-top: 10px }
+    button[hidden] { display: none }
+    button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }`;
+
+  let estado, nota, boton_, accion;
+  const decir = texto => {
+    estado.textContent = texto;
+    nota.textContent = 'No toques la página mientras tanto.';
+    if (corriendo) { boton_.hidden = false; boton_.textContent = 'Detener'; accion = () => { detenido = 'Lo detuviste.'; }; }
+  };
+  const terminar = (titulo, lineas, texto, alPulsar) => {
+    estado.textContent = titulo;
+    nota.textContent = lineas.slice(0, 4).join(' ');
+    boton_.hidden = false;
+    boton_.textContent = texto;
+    accion = alPulsar;
+  };
+
+  const armar = () => {
+    const anfitrion = el('div');
+    anfitrion.id = ID;
+    const raiz = anfitrion.attachShadow({ mode: 'closed' });
+    const caja = el('div', 'caja'), cabeza = el('header');
+    cabeza.append(logo(24), el('span', null, 'LICITANK'));
+    estado = el('p'); estado.setAttribute('role', 'status');
+    nota = el('p', 'nota');
+    boton_ = el('button'); boton_.type = 'button';
+    boton_.onclick = e => { if (e.isTrusted) accion(); };
+    caja.append(cabeza, estado, nota, boton_);
+    raiz.append(el('style', null, CSS), caja);
+    document.body.append(anfitrion);
+  };
+
+  // Aparece cuando ya se ve el inicio del banco (o sea, alguien entró).
+  const arrancar = async () => {
+    if (!await esperar(() => porTexto(ACCESOS.transferencias), 120_000)) return;
+    armar();
+    const ultima = memoria().ultima;
+    if (ultima && Date.now() - ultima < HORAS_ENTRE_PASADAS * 3_600_000)
+      return terminar(`Actualizado el ${new Date(ultima).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`, [], 'Actualizar ahora', empezar);
+    let cancelado = false;
+    for (let s = 8; s > 0; s--) {
+      terminar(`Voy a actualizar los pagos en ${s} s`, [ultima ? 'Solo lo nuevo, cerca de un minuto.' : 'La primera vez trae desde agosto y tarda varios minutos.'], 'Ahora no', () => { cancelado = true; });
+      await pausa(1000);
+      if (cancelado) return terminar('No actualicé', [], 'Actualizar ahora', empezar);
+    }
+    empezar();
+  };
+  arrancar();
+})();

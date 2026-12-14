@@ -3,6 +3,8 @@
 // Cada transferencia se guarda como «TRANSFERENCIA A <banco> PARA <nombre> · RUT <rut> · Asunto: <texto>».
 //  1.º Si el ASUNTO nombra la OC («ABONO 2 OC 4148»), es de esa OC y de ninguna otra.
 //  2.º Si no, se cruza por proveedor (RUT; si falta, nombre) + MONTO + FECHA.
+//  3.º Las COMPRAS CON DÉBITO («COMPRA CON DÉBITO EN <comercio>», sin RUT ni OC): nombre del comercio + monto, o solo el monto
+//      si hay UNA compra y UNA orden con ese valor. Siempre «Revísalo».
 // Solo PROPONE: nada se registra hasta que una persona confirma. Prefiere no proponer a proponer mal.
 
 export const TOLERANCIA = 100; // misma diferencia que se perdona en compras-pagos-oc-core (redondeos)
@@ -42,6 +44,13 @@ export function palabrasProveedor(nombre: string | null | undefined): string[] {
 }
 
 export const soloRut = (r: string | null | undefined) => (r ?? '').toUpperCase().replace(/[^0-9K]/g, '').replace(/^0+/, '');
+
+export const PREFIJO_DEBITO = 'COMPRA CON DÉBITO EN ';
+const MARGEN_SOLO_MONTO = 5; // sin nombre que ayude, el monto tiene que ser prácticamente exacto
+export const descripcionCompra = (comercio: string) => PREFIJO_DEBITO + comercio.replace(/·/g, '-');
+export const comercioDe = (d: string) => d.startsWith(PREFIJO_DEBITO) ? d.slice(PREFIJO_DEBITO.length) : null;
+/** A quién se le pagó: el destinatario de la transferencia o el comercio de la compra. */
+const contraparte = (d: string) => comercioDe(d) ?? destinatario(d);
 
 export function descripcionTransferencia(t: { banco: string; nombre: string; rut: string; asunto: string }): string {
   const limpio = (s: string) => s.replace(/·/g, '-');   // «·» separa los campos: un nombre no puede hacerse pasar por otro RUT u otra OC
@@ -95,7 +104,12 @@ function sumas(movs: MovimientoBanco[], objetivo: number, max = 4): MovimientoBa
  * Cada movimiento se usa en una sola propuesta. Orden de prioridad: confianza alta antes que media, un movimiento antes que varios.
  */
 export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[], umbralNombre = 0.5): Propuesta[] {
-  let cargos = movimientos.filter(m => m.cargo > 0);
+  let cargos = movimientos.filter(m => m.cargo > 0 && comercioDe(m.descripcion) == null);
+  let debitos = movimientos.filter(m => m.cargo > 0 && comercioDe(m.descripcion) != null);
+  for (const monto of ocs.flatMap(o => o.montosRegistrados ?? [])) {
+    const i = debitos.findIndex(m => Math.abs(m.cargo - monto) <= MARGEN_SOLO_MONTO);
+    if (i >= 0) debitos = debitos.filter((_, j) => j !== i);
+  }
   for (const oc of ocs) {
     for (const monto of oc.montosRegistrados ?? []) {
       const i = cargos.findIndex(m => Math.abs(m.cargo - monto) <= TOLERANCIA && (foliosDelAsunto(m.descripcion).includes(oc.folio)
@@ -193,6 +207,33 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
       motivo: `Abono parcial: queda por pagar $${Math.round(falta - suma).toLocaleString('es-CL')}.`,
     });
   }
+  // Tercera pasada — compras con débito para las órdenes que siguen sin propuesta.
+  const pendientes = () => ocs.filter(o => o.debido != null && o.debido > 0 && !vistas.has(o.folio) && o.debido - o.pagado > TOLERANCIA);
+  for (const porNombre of [true, false]) {
+    for (const oc of pendientes()) {
+      const falta = oc.debido! - oc.pagado;
+      const libres = debitos.filter(m => !usados.has(m.id) && (!oc.desde || m.fecha >= oc.desde));
+      let elegidos: MovimientoBanco[] | undefined;
+      if (porNombre) {
+        elegidos = sumas(libres.filter(m => parecido(comercioDe(m.descripcion), oc.proveedorNombre) >= umbralNombre), falta)[0];
+      } else {
+        const mismos = libres.filter(m => Math.abs(m.cargo - falta) <= MARGEN_SOLO_MONTO);
+        const otras = pendientes().filter(o => Math.abs(o.debido! - o.pagado - falta) <= MARGEN_SOLO_MONTO);
+        if (mismos.length === 1 && otras.length === 1) elegidos = mismos;
+      }
+      if (!elegidos) continue;
+      elegidos = [...elegidos].sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
+      elegidos.forEach(m => usados.add(m.id));
+      vistas.add(oc.folio);
+      res.push({
+        ocFolio: oc.folio, proveedorNombre: oc.proveedorNombre, movimientos: elegidos, monto: elegidos.reduce((s, m) => s + m.cargo, 0),
+        confianza: 'media',
+        tipos: elegidos.map((_, i): Propuesta['tipos'][number] => i < elegidos!.length - 1 ? 'ANTICIPO' : (oc.pagado > 0 || elegidos!.length > 1 ? 'SALDO' : 'PAGO_TOTAL')),
+        motivo: porNombre ? 'Compra con débito en un comercio con el nombre del proveedor y el monto que faltaba.'
+          : 'Compra con débito por el monto exacto que faltaba. El nombre del comercio no coincide: revísalo.',
+      });
+    }
+  }
   return res.map(p => {
     const oc = ocs.find(o => o.folio === p.ocFolio)!;
     const rutOc = soloRut(oc.proveedorRut), ruts = p.movimientos.map(m => /· RUT (\w+)/.exec(m.descripcion)?.[1] ?? '');
@@ -200,7 +241,7 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
       ...p,
       coincide: {
         rut: rutOc && ruts.every(Boolean) ? ruts.every(r => r === rutOc) : null,
-        nombre: p.movimientos.every(m => parecido(destinatario(m.descripcion), oc.proveedorNombre) >= umbralNombre),
+        nombre: p.movimientos.every(m => parecido(contraparte(m.descripcion), oc.proveedorNombre) >= umbralNombre),
         oc: p.movimientos.every(m => foliosDelAsunto(m.descripcion).includes(oc.folio.toUpperCase())),
         monto: Math.abs(p.monto - ((oc.debido ?? 0) - oc.pagado)) <= TOLERANCIA || Math.abs(p.monto - ((oc.total ?? 0) - oc.pagado)) <= TOLERANCIA,
       },
