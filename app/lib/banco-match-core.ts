@@ -29,6 +29,8 @@ export interface Propuesta {
   /** Tipo que se registraría para cada movimiento, en el mismo orden. */
   tipos: Array<'ANTICIPO' | 'PAGO_TOTAL' | 'SALDO'>;
   motivo: string;
+  /** Qué datos coinciden entre la orden y las transferencias; el RUT primero. null = falta el dato en alguno de los dos. */
+  coincide?: { rut: boolean | null; nombre: boolean; oc: boolean; monto: boolean };
 }
 
 const RELLENO = new Set(['SPA', 'LTDA', 'LIMITADA', 'SA', 'S', 'A', 'EIRL', 'E', 'I', 'R', 'L', 'CIA', 'Y', 'DE', 'DEL', 'LA', 'LAS', 'LOS', 'EL', 'EN', 'CHILE', 'SOCIEDAD', 'ANONIMA', 'COMERCIAL', 'COMERCIALIZADORA', 'SERVICIOS', 'INVERSIONES', 'IMPORTADORA', 'DISTRIBUIDORA', 'EMPRESA']);
@@ -191,5 +193,17 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
       motivo: `Abono parcial: queda por pagar $${Math.round(falta - suma).toLocaleString('es-CL')}.`,
     });
   }
-  return res;
+  return res.map(p => {
+    const oc = ocs.find(o => o.folio === p.ocFolio)!;
+    const rutOc = soloRut(oc.proveedorRut), ruts = p.movimientos.map(m => /· RUT (\w+)/.exec(m.descripcion)?.[1] ?? '');
+    return {
+      ...p,
+      coincide: {
+        rut: rutOc && ruts.every(Boolean) ? ruts.every(r => r === rutOc) : null,
+        nombre: p.movimientos.every(m => parecido(destinatario(m.descripcion), oc.proveedorNombre) >= umbralNombre),
+        oc: p.movimientos.every(m => foliosDelAsunto(m.descripcion).includes(oc.folio.toUpperCase())),
+        monto: Math.abs(p.monto - ((oc.debido ?? 0) - oc.pagado)) <= TOLERANCIA || Math.abs(p.monto - ((oc.total ?? 0) - oc.pagado)) <= TOLERANCIA,
+      },
+    };
+  });
 }

@@ -11,6 +11,16 @@ test('salen todas las transferencias que nombran la OC, aunque la factura sume m
   assert.match(p.motivo, /factura registrada suma \$8\.447\.703/);
 });
 
+test('cada propuesta dice qué coincide, el RUT primero', () => {
+  const d = (rut: string) => descripcionTransferencia({ banco: 'BCI', nombre: 'PROVEEDOR UNO', rut, asunto: 'OC4128' });
+  const oc = { folio: '4128', proveedorNombre: 'Proveedor Uno', proveedorRut: '99522260-4', debido: 1000, pagado: 0 };
+  const [bien] = proponerPagos([{ id: 1, fecha: '2026-12-02', cargo: 1000, descripcion: d('99522260-4') }], [oc]);
+  assert.deepEqual(bien.coincide, { rut: true, nombre: true, oc: true, monto: true });
+  const [otro] = proponerPagos([{ id: 1, fecha: '2026-12-02', cargo: 400, descripcion: d('11111111-1') }], [oc]);
+  assert.deepEqual(otro.coincide, { rut: false, nombre: true, oc: true, monto: false });
+  assert.equal(otro.confianza, 'media');
+});
+
 const mov = (id: number, fecha: string, cargo: number, para: string): MovimientoBanco =>
   ({ id, fecha, cargo, descripcion: `TRANSFERENCIA A Santander PARA ${para}` });
 

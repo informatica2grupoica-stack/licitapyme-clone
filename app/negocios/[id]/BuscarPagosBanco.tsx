@@ -7,7 +7,7 @@ import { Boton } from '@/app/components/ui/kit/Boton';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
 interface Mov { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null; banco?: string }
-interface Propuesta { ocFolio: string; proveedorNombre: string | null; monto: number; confianza: 'alta' | 'media'; tipos: string[]; motivo: string; movimientos: Mov[] }
+interface Propuesta { ocFolio: string; proveedorNombre: string | null; monto: number; confianza: 'alta' | 'media'; tipos: string[]; motivo: string; movimientos: Mov[]; coincide?: { rut: boolean | null; nombre: boolean; oc: boolean; monto: boolean } }
 interface Lectura { estado: string; fin: string | null; inicio: string; error: string | null; leidos: number | null; nuevos: number | null; periodo: string | null }
 
 const fmt = (n: number) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -105,6 +105,16 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
                     <span className="inline-flex items-center gap-1.5 text-xs text-tinta-2 dark:text-slate-400"><span className={`h-1.5 w-1.5 rounded-full ${p.confianza === 'alta' ? 'bg-exito' : 'bg-alerta'}`} />{p.confianza === 'alta' ? 'Calza bien' : 'Revísalo'}</span>
                   </p>
                   <p className="text-xs text-tinta-2 dark:text-slate-400">{p.motivo}</p>
+                  {p.coincide && (
+                    <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
+                      {([['RUT', p.coincide.rut], ['Nombre', p.coincide.nombre], ['N° de OC', p.coincide.oc], ['Monto', p.coincide.monto]] as const).map(([r, ok]) => (
+                        <li key={r} className="inline-flex items-center gap-1.5 text-xs text-tinta-2 dark:text-slate-400">
+                          <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-exito' : 'bg-alerta'}`} />
+                          {r}: {ok == null ? 'sin dato' : ok ? 'coincide' : 'no coincide'}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
                 <Boton tamano="sm" disabled={!!ocupado} onClick={() => confirmar(p)} icono={ocupado === p.ocFolio ? <Loader2 size={13} className="animate-spin" /> : undefined}>Confirmar pago</Boton>
               </div>

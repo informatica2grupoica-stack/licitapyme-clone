@@ -83,3 +83,6 @@ La extensión es solo para el equipo de LICITANK: se carga a mano, no se sube a 
 
 ## 2026-12-14 — Salen todas las transferencias que nombran la OC
 **Pedido del dueño.** Caso OC 4128: factura registrada $8.447.703, orden $9.651.158, dos transferencias de BancoEstado ($5.000.000 + $4.651.158); el tope por lo facturado escondía la segunda. Ahora, con la OC en el asunto, se proponen todas y se avisa si pasan de lo facturado o de la orden (en ese caso queda «Revísalo»). Primer envío real desde la extensión: 72 transferencias (14-12).
+
+## 2026-12-14 — Coincidencias visibles en cada propuesta
+**Criterio del dueño:** primero el RUT, y nombre y OC para confirmar; mientras más coincida, mejor. Cada propuesta muestra RUT, nombre, N° de OC y monto («coincide» / «no coincide» / «sin dato»). RUT distinto = «Revísalo». Las que nombran la OC se siguen mostrando aunque el RUT no calce (no se pierden). Sin ver en pantalla.
