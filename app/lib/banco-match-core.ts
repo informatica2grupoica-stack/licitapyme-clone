@@ -40,7 +40,8 @@ export function palabrasProveedor(nombre: string | null | undefined): string[] {
 export const soloRut = (r: string | null | undefined) => (r ?? '').toUpperCase().replace(/[^0-9K]/g, '').replace(/^0+/, '');
 
 export function descripcionTransferencia(t: { banco: string; nombre: string; rut: string; asunto: string }): string {
-  return `TRANSFERENCIA A ${t.banco} PARA ${t.nombre} · RUT ${soloRut(t.rut)} · Asunto: ${t.asunto}`;
+  const limpio = (s: string) => s.replace(/·/g, '-');   // «·» separa los campos: un nombre no puede hacerse pasar por otro RUT u otra OC
+  return `TRANSFERENCIA A ${limpio(t.banco)} PARA ${limpio(t.nombre)} · RUT ${soloRut(t.rut)} · Asunto: ${limpio(t.asunto)}`;
 }
 
 /** Nombre del destinatario dentro de la descripción: lo que va después de « PARA » (sin el RUT ni el asunto). */

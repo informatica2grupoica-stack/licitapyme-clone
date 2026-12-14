@@ -14,7 +14,8 @@ export function fechaIso(v: unknown): string | null {
   if (!m) return null;
   const iso = `${m[3]}-${m[2]}-${m[1]}`;
   const d = new Date(`${iso}T00:00:00Z`);
-  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? null : iso;
+  // Ni fechas que no existen ni futuras (se deja un día de margen por la hora de Chile).
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso || d.getTime() > Date.now() + 86_400_000 ? null : iso;
 }
 
 export function limpiarTransferencias(filas: unknown): TransferenciaRecibida[] {

@@ -22,7 +22,7 @@
 // de acá.
 import type { DatosCosteo, ModalidadCosteo } from '@/app/lib/generar-costeo';
 import { itemsPrecioDeCosteo, type FilaCosteo, type ItemCosteoPrecio } from '@/app/lib/motor-comercial';
-import { tieneRespaldoLink, entradaComparativoDeFilas, type EntradaComparativo } from '@/app/lib/costeo-comparativo';
+import { tieneRespaldoLink, truncarPrecio, entradaComparativoDeFilas, type EntradaComparativo } from '@/app/lib/costeo-comparativo';
 import { numeroDeLinea } from '@/app/lib/auditor-tecnico-core';
 import pool from '@/app/lib/db';
 
@@ -58,7 +58,7 @@ export function calcularFormulas(f: FilaEditorCosteo, margenVenta: number) {
   const costoUnitario = f.valorConIva != null ? f.valorConIva / 1.19 : null;
   const costoTotal = f.cantidad != null && costoUnitario != null ? f.cantidad * costoUnitario : null;
   const precioUnitario = costoUnitario != null ? costoUnitario * (1 + margenVenta / 100) : null;
-  const precioUnitarioSinDecimales = precioUnitario != null ? Math.trunc(precioUnitario) : null;
+  const precioUnitarioSinDecimales = precioUnitario != null ? truncarPrecio(precioUnitario) : null;
   const precioTotal = f.cantidad != null && precioUnitarioSinDecimales != null ? f.cantidad * precioUnitarioSinDecimales : null;
   return { costoUnitario, costoTotal, precioUnitario, precioUnitarioSinDecimales, precioTotal };
 }

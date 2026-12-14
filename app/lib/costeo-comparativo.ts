@@ -125,10 +125,18 @@ export function parsearMargenVenta(txt: string): number | null | undefined {
   return recargoParaMargen(n) ?? undefined;
 }
 
-/** Valor c/IVA que hace que un precio de venta escrito a mano deje exactamente el margen de la fila. El +0,5 deja el precio al
- *  medio del peso, para que TRUNC(costo × (1 + recargo)) devuelva justo lo escrito. */
+/** TRUNC del precio unitario, sin que el ruido de coma flotante se coma un peso (11999999,999999998 es 12000000). */
+export function truncarPrecio(precio: number): number {
+  return Math.trunc(precio + 1e-6);
+}
+
+/** Valor c/IVA que hace que un precio de venta escrito a mano deje exactamente el margen de la fila: en pesos enteros si con eso
+ *  el precio vuelve exacto, si no con los decimales necesarios (al medio del peso de venta). */
 export function valorConIvaParaPrecio(precio: number, recargo: number): number {
-  return Math.round(((precio + 0.5) / (1 + recargo / 100)) * (1 + IVA) * 100) / 100;
+  const factor = 1 + recargo / 100;
+  const entero = Math.round((precio / factor) * IVA);
+  if (truncarPrecio((entero / IVA) * factor) === precio) return entero;
+  return Math.round(((precio + 0.5) / factor) * IVA * 100) / 100;
 }
 
 /** ¿Esto es de verdad el link de un producto? El costeo exige respaldo: toda fila cotizada tiene

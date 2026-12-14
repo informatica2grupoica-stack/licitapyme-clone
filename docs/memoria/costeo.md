@@ -3,6 +3,11 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-14 — Margen sobre la venta y precio de venta a mano (solo administradores)
+**Pedido del dueño (con 2495-17-B226, negocio 996):** lo que se escribe como margen es el margen **sobre la venta** (25 = 25 % s/venta, no recargo s/costo). El precio unitario de venta se escribe a mano, solo admin, y se rellenan solos Valor c/IVA, costo unitario, costo total y totales.
+**Hecho:** cabecera y columna «% margen» leen y muestran margen s/venta (lo guardado sigue siendo recargo; «x2,1» sigue sirviendo). Precio escrito: se mantiene el margen de la fila y se despeja el Valor c/IVA (reemplaza el costo que hubiera). Antes era al revés (cambiaba el margen). El bloqueo a no-admin es de pantalla. «Recargo inicial» de Mi empresa sigue sobre el costo. 104/104 tests de costeo, `tsc` limpio. El precio escrito deja el Valor c/IVA en pesos enteros cuando cuadra (`truncarPrecio` evita perder 1 peso por coma flotante).
+**Probado en pantalla** (local contra la BD real, sin guardar): margen 25 y precio $12.000.000 → costo $9.000.000, c/IVA $10.710.000. **Pendiente:** desplegar y commit; sin probar con usuario no-admin.
+
 ## 2026-12-11 (2) — 727202-72-LP26 (negocio 1356, adjudicada): faltaban 5 renglones repetidos entre SSR
 **Pedido del dueño:** el costeo tenía 141 ítems y el chat decía 146.
 **Causa:** las Bases Técnicas traen 146 filas; faltaban 5 productos que se repiten con el mismo nombre en otro SSR: Rotomartillo (La Calera), Sierra sable (El Arenal), Pozómetro (Diaguitas), Geófono y Pozómetro (Andacollito). Dos fallas: (1) `fusionarConViabilidad` («Actualizar») en suma alzada saltaba todo producto cuyo nombre ya estaba en el costeo; con el informe actual dejaba 128 de 133. (2) La viabilidad misma deja 133 de 146 en `manifiesto_productos` (junta los repetidos; es la alerta «declaró 146 y la lista final tiene 133»). **Sin arreglar**.
