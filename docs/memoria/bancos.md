@@ -86,3 +86,8 @@ La extensión es solo para el equipo de LICITANK: se carga a mano, no se sube a 
 
 ## 2026-12-14 — Coincidencias visibles en cada propuesta
 **Criterio del dueño:** primero el RUT, y nombre y OC para confirmar; mientras más coincida, mejor. Cada propuesta muestra RUT, nombre, N° de OC y monto («coincide» / «no coincide» / «sin dato»). RUT distinto = «Revísalo». Las que nombran la OC se siguen mostrando aunque el RUT no calce (no se pierden). Sin ver en pantalla.
+
+## 2026-12-14 — Unión de transferencias a pagos ya registrados (aprobada por el dueño)
+Una sola vez, a mano en la base: 10 pagos quedaron unidos a 13 transferencias (se agregó el comprobante «banco:N»; montos, fechas y notas sin cambios). Respaldo en Descargas del dueño (`respaldo-union-pagos-2026-12-14.json`). Queda fuera la OC 4111 (1095439-8-LP26): transferencia a una persona, no a la razón social del proveedor. El botón todavía NO une solo un pago a mano con su transferencia.
+
+OC 4111 unida después, a pedido del dueño: la transferencia fue a una persona (Giovanni Menchise), no a la razón social del proveedor.
