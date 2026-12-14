@@ -11,7 +11,10 @@ correlativo 1; en el costeo, LINEA2, $43.500.000). Solo diagnóstico: no se camb
 renumera como MP solo si cada línea calza con un ítem de MP Y las frases de presupuesto de las bases lo confirman;
 si no, no toca y manda a REVISIÓN HUMANA. Barrido sobre 346 informes por línea (solo lectura): 339 calzan, 1 se
 corrige (este), 6 avisan (5394-18-LE26, 1057891-19-LE26, 1546207-1-LP26, 1004823-11-LE26, 1293138-15-LP26,
-1422051-32-LP26). No se re-analizó con IA. **Pendiente:** los datos del negocio 1482 siguen cruzados.
+1422051-32-LP26). No se re-analizó con IA.
+**Datos del 1482 corregidos en producción (autorizado):** minicargador = línea 1, camión = 2 en costeo, líneas
+ofertadas, checklist, Compras y viabilidad. Script y respaldo (solo en el PC, ignorados por git):
+`scripts/scratch/_corregir-lineas-1482.cjs` y `_respaldo-lineas-1482.json`. Sin ver en pantalla.
 
 ## 2026-12-11 (2) — Regla: nunca juntar ni botar ítems en silencio; si pasa, alerta
 **Regla del dueño:** «eso no debe realizarlo nunca, siempre tienen que ser los [ítems] que corresponden, y si lo va a
