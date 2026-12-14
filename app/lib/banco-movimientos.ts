@@ -10,8 +10,8 @@ import { createHash } from 'node:crypto';
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { resolverChromium } from '@/app/lib/mp-descarga-browser';
-import { leerSecurity, ErrorBanco, type MovimientoSecurity } from '@/app/lib/banco-security';
-import { proponerPagos, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
+import { leerTransferencias, ErrorBanco } from '@/app/lib/banco-security';
+import { proponerPagos, descripcionTransferencia, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { listarPagosOc, ocsConFacturas, registrarPagoOc } from '@/app/lib/compras-pagos-oc';
 
@@ -31,8 +31,8 @@ function credenciales(clienteId: number): { rut: string; clave: string } | null 
   return rut && clave ? { rut, clave } : null;
 }
 
-const huella = (m: MovimientoSecurity, repeticion: number) =>
-  createHash('sha1').update([m.fecha, m.descripcion, m.documento, m.cargo, m.abono, m.saldo ?? '', repeticion].join('|')).digest('hex');
+// Las filas de «Saldos y movimientos» guardadas al principio no llevan RUT: se ignoran (la misma plata está como transferencia).
+const ES_TRANSFERENCIA = `descripcion LIKE '%· RUT %'`;
 
 export async function ultimaLectura(clienteId: number): Promise<EstadoLectura | null> {
   const [rows] = await pool.query(
@@ -65,23 +65,20 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
   const id = Number(ins.insertId);
   try {
     const { executablePath, args } = await resolverChromium();
-    const lec = await leerSecurity({
+    const lec = await leerTransferencias({
       rut: cred.rut, clave: cred.clave, executablePath,
       args: process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : args,
       headless: true,
     });
     let nuevos = 0;
-    const repetidas = new Map<string, number>();
-    for (const m of lec.movimientos) {
-      const base = [m.fecha, m.descripcion, m.documento, m.cargo, m.abono, m.saldo].join('|');
-      const n = repetidas.get(base) ?? 0; repetidas.set(base, n + 1);
+    for (const t of lec.transferencias) {
       const [r] = await pool.query(
-        `INSERT IGNORE INTO banco_movimiento (cliente_id, banco, huella, fecha, descripcion, documento, cargo, abono, saldo, leido_at) VALUES (?,?,?,?,?,?,?,?,?,?)`,
-        [clienteId, BANCO, huella(m, n), m.fecha, m.descripcion.slice(0, 300), m.documento?.slice(0, 40) || null, m.cargo, m.abono, m.saldo, ahoraChileSQL()]) as any;
+        `INSERT IGNORE INTO banco_movimiento (cliente_id, banco, huella, fecha, descripcion, documento, cargo, abono, saldo, leido_at) VALUES (?,?,?,?,?,?,?,0,NULL,?)`,
+        [clienteId, BANCO, createHash('sha1').update(`tef|${t.numero}`).digest('hex'), t.fecha, descripcionTransferencia(t).slice(0, 300), t.numero.slice(0, 40), t.monto, ahoraChileSQL()]) as any;
       nuevos += Number(r.affectedRows) || 0;
     }
-    await pool.query(`UPDATE banco_lectura SET estado='OK', periodo=?, leidos=?, nuevos=?, saldos_json=?, fin=? WHERE id=?`,
-      [lec.periodo.slice(0, 80), lec.movimientos.length, nuevos, JSON.stringify(lec.saldos), ahoraChileSQL(), id]);
+    await pool.query(`UPDATE banco_lectura SET estado='OK', periodo=?, leidos=?, nuevos=?, fin=? WHERE id=?`,
+      [lec.periodo.slice(0, 80), lec.transferencias.length, nuevos, ahoraChileSQL(), id]);
   } catch (e) {
     const tipo = e instanceof ErrorBanco ? e.tipo : 'otro';
     const texto = e instanceof ErrorBanco ? e.message : 'No se pudo leer el banco.';
@@ -101,9 +98,9 @@ async function clienteDeNegocio(negocioId: number): Promise<number> {
 
 async function movimientosLibres(clienteId: number): Promise<MovimientoBanco[]> {
   const [rows] = await pool.query(
-    `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo FROM banco_movimiento
-      WHERE cliente_id = ? AND banco = ? AND cargo > 0 AND pago_id IS NULL AND negocio_id IS NULL ORDER BY fecha, id`, [clienteId, BANCO]) as any;
-  return (rows as any[]).map(r => ({ id: Number(r.id), fecha: r.fecha, descripcion: r.descripcion, cargo: Number(r.cargo) }));
+    `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento FROM banco_movimiento
+      WHERE cliente_id = ? AND banco = ? AND cargo > 0 AND pago_id IS NULL AND negocio_id IS NULL AND ${ES_TRANSFERENCIA} ORDER BY fecha, id`, [clienteId, BANCO]) as any;
+  return (rows as any[]).map(r => ({ id: Number(r.id), fecha: r.fecha, descripcion: r.descripcion, cargo: Number(r.cargo), documento: r.documento }));
 }
 
 export interface PropuestaVista extends Propuesta { movimientosTexto: Array<{ id: number; fecha: string; descripcion: string; cargo: number }> }
@@ -112,16 +109,27 @@ export interface PropuestaVista extends Propuesta { movimientosTexto: Array<{ id
 export async function propuestasDeNegocio(negocioId: number): Promise<{ propuestas: PropuestaVista[]; sinCuadrar: number }> {
   const clienteId = await clienteDeNegocio(negocioId);
   const [movs, ocs, pagos] = await Promise.all([movimientosLibres(clienteId), ocsConFacturas(negocioId), listarPagosOc(negocioId)]);
+  // Pagos que ya salieron de una transferencia guardada; los demás (a mano) descuentan la transferencia que les corresponde.
+  const [enlazados] = await pool.query(`SELECT pago_id FROM banco_movimiento WHERE negocio_id = ? AND pago_id IS NOT NULL AND ${ES_TRANSFERENCIA}`, [negocioId]) as any;
+  const deTransferencia = new Set((enlazados as any[]).map(r => Number(r.pago_id)));
   const porPagar = ocs.map(oc => {
     const pg = pagos.filter(p => p.ocFolio === oc.folio);
     const est = estadoPagoOc(pg, oc);
-    return { folio: oc.folio, proveedorNombre: oc.proveedorNombre ?? null, debido: est.debido, pagado: est.pagado, desde: oc.fecha ?? null, pagada: est.estado === 'PAGADA' };
+    return { folio: oc.folio, proveedorNombre: oc.proveedorNombre ?? null, proveedorRut: oc.proveedorRut, montosRegistrados: pg.filter(p => !deTransferencia.has(p.id)).map(p => p.monto), debido: est.debido, pagado: est.pagado, desde: oc.fecha ?? null, pagada: est.estado === 'PAGADA' };
   });
-  const propuestas = proponerPagos(movs, porPagar.filter(o => !o.pagada));
+  const propuestas = proponerPagos(movs, porPagar);
   return { propuestas: propuestas.map(p => ({ ...p, movimientosTexto: p.movimientos })), sinCuadrar: porPagar.filter(o => !o.pagada).length - propuestas.length };
 }
 
 /** Confirma una propuesta: la recalcula (no se confía en el navegador) y registra un pago por movimiento. */
+/** La transferencia de un pago ya confirmado: solo si es de este negocio. */
+export async function movimientoDeNegocio(negocioId: number, id: number) {
+  const [rows] = await pool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento FROM banco_movimiento WHERE id = ? AND negocio_id = ? AND cliente_id = ?`,
+    [id, negocioId, await clienteDeNegocio(negocioId)]) as any;
+  const r = (rows as any[])[0];
+  return r ? { fecha: String(r.fecha), descripcion: String(r.descripcion), cargo: Number(r.cargo), documento: r.documento as string | null } : null;
+}
+
 export async function confirmarPropuesta(negocioId: number, ocFolio: string, movimientoIds: number[], actorId: number, actorNombre: string | null): Promise<number> {
   const { propuestas } = await propuestasDeNegocio(negocioId);
   const p = propuestas.find(x => x.ocFolio === ocFolio);
@@ -140,7 +148,7 @@ export async function confirmarPropuesta(negocioId: number, ocFolio: string, mov
       const pagoId = await registrarPagoOc(negocioId, {
         ocFolio, proveedorNombre: p.proveedorNombre, tipo: p.tipos[i], monto: m.cargo, fecha: m.fecha,
         adjuntos: [{ url: `banco:${m.id}`, nombre: `Banco Security · ${m.fecha}` }],
-        nota: `Pago leído del banco (Security, movimiento ${m.id}): ${m.descripcion}`.slice(0, 250),
+        nota: `Asunto: ${/· Asunto: (.*)$/.exec(m.descripcion)?.[1] || '—'} · N° de transacción ${m.documento || '—'}`.slice(0, 250),
       }, actorId, actorNombre);
       await pool.query(`UPDATE banco_movimiento SET pago_id = ? WHERE id = ?`, [pagoId, m.id]);
       creados++;

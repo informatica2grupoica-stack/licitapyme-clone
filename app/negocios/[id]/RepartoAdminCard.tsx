@@ -20,9 +20,12 @@ import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { FacturaVisor } from './FacturaVisor';
 import { BuscarPagosBanco } from './BuscarPagosBanco';
+import { DetallePagoBanco } from './DetallePagoBanco';
 import { OrdenCompraVisor } from './OrdenCompraVisor';
 import { ModificarOcObumaModal } from './ModificarOcObumaModal';
 import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
+import { ElegirExtranjero } from './ElegirExtranjero';
+import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
 import { CompraAsistida, type PasoCompra } from './CompraAsistida';
 import { idsPorDefecto, repiteOcDeObuma } from '@/app/lib/compras-oc-revision-core';
@@ -295,7 +298,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     await Promise.all(lista.filter(p => p.proveedorRut).map(async p => {
       let e: EstadoProveedorObuma = 'error';
       try {
-        const d = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor?rut=${encodeURIComponent(p.proveedorRut!)}`).then(r => r.json());
+        const d = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor?rut=${encodeURIComponent(p.proveedorRut!)}&nombre=${encodeURIComponent(p.proveedorNombre)}`).then(r => r.json());
         if (d.success) e = d.existe ? 'existe' : 'no_existe';
       } catch { /* queda «error»: sin respuesta no se sabe si existe */ }
       setEstadoProvs(prev => ({ ...prev, [p.proveedorNombre]: e }));
@@ -319,11 +322,11 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
 
   // Verificar (nunca crear a ciegas) al proveedor en Obuma por RUT — pedido explícito: la creación
   // solo pasa si la persona la confirma a mano en el modal, ver crearProveedorObuma().
-  const verificarProveedor = async (rut: string | null) => {
+  const verificarProveedor = async (rut: string | null, nombre: string) => {
     if (!rut) { setEstadoProveedorObuma('sin_rut'); return; }
     setEstadoProveedorObuma('cargando');
     try {
-      const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor?rut=${encodeURIComponent(rut)}`);
+      const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor?rut=${encodeURIComponent(rut)}&nombre=${encodeURIComponent(nombre)}`);
       const data = await res.json();
       setEstadoProveedorObuma(!data.success ? 'error' : data.existe ? 'existe' : 'no_existe');
     } catch {
@@ -332,13 +335,13 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   };
 
   /** Proveedor sin RUT: se escribe aquí, se guarda y se busca en Obuma. Si no existe, se abre «Crear proveedor» ya con ese RUT. No bloquea la orden. */
-  const guardarRutYBuscar = async (p: ProveedorOC) => {
-    const rut = (rutEscrito[p.proveedorNombre] || '').trim();
+  const guardarRutYBuscar = async (p: ProveedorOC, extranjero?: { obumaId?: string; nombreObuma?: string }) => {
+    const rut = extranjero ? '55.555.555-5' : (rutEscrito[p.proveedorNombre] || '').trim();
     if (!rut) { toast.error('Escribe el RUT del proveedor', ''); return; }
     setBuscandoRut(p.proveedorNombre);
     try {
       const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/proveedor`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: p.proveedorNombre, rut }),
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ proveedorNombre: p.proveedorNombre, rut, ...extranjero }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo guardar el RUT');
@@ -346,7 +349,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       if (proveedoresOC.some(x => claveDe(x) === ocAbierta && x.proveedorNombre === p.proveedorNombre)) setEstadoProveedorObuma(data.existe ? 'existe' : 'no_existe');
       toast.success(data.existe ? 'Proveedor encontrado en Obuma' : 'RUT guardado: el proveedor no está en Obuma todavía', data.existe ? `Se llama «${data.nombre}» en Obuma: Licitank usará ese nombre. Ya puedes crear la orden.` : 'Puedes crearlo con el botón «Crear proveedor en Obuma».');
       await cargar();
-      if (!data.existe) { setProvInicial({ rut: data.rut, razonSocial: p.proveedorNombre, giro: p.proveedorGiro || '', contacto: p.proveedorContacto || '', direccion: p.proveedorDireccion || '', comuna: p.proveedorComuna || '', telefono: p.proveedorTelefono || '', email: p.proveedorEmail || '' }); setModalProveedorAbierto(true); }
+      if (!data.existe && !extranjero) { setProvInicial({ rut: data.rut, razonSocial: p.proveedorNombre, giro: p.proveedorGiro || '', contacto: p.proveedorContacto || '', direccion: p.proveedorDireccion || '', comuna: p.proveedorComuna || '', telefono: p.proveedorTelefono || '', email: p.proveedorEmail || '' }); setModalProveedorAbierto(true); }
     } catch (e: any) { toast.error('No se pudo guardar el RUT', e.message); } finally { setBuscandoRut(null); }
   };
 
@@ -358,7 +361,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     setTipoCambioOc(tcInicial ? String(tcInicial) : '');
     setEstadoProveedorObuma('idle');
     cargarFormasPago();
-    verificarProveedor(p.proveedorRut);
+    verificarProveedor(p.proveedorRut, p.proveedorNombre);
   };
 
   const abrirModalProveedor = (p: ProveedorOC) => {
@@ -839,6 +842,18 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                           </span>
                         )}
                         {puedeOperar && e === 'no_existe' && <button type="button" onClick={() => abrirModalProveedor(p)} className="text-[12.5px] font-semibold text-white bg-amber-600 hover:bg-amber-700 px-3 py-1.5 rounded-lg">Crear proveedor en Obuma</button>}
+                        {puedeOperar && e === 'no_existe' && esRutGenericoExtranjero(p.proveedorRut) && (
+                          <div className="w-full space-y-1.5">
+                            <ElegirExtranjero nombre={p.proveedorNombre} disabled={buscandoRut === p.proveedorNombre} onElegir={x => void guardarRutYBuscar(p, { obumaId: x.obumaId })} />
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <input value={rutEscrito[`nom:${p.proveedorNombre}`] ?? ''} onChange={ev => setRutEscrito(r => ({ ...r, [`nom:${p.proveedorNombre}`]: ev.target.value }))}
+                                placeholder="Si recién lo creaste: su nombre exacto en Obuma" aria-label={`Nombre en Obuma de ${p.proveedorNombre}`}
+                                className="w-full max-w-md h-9 text-[13px] border border-amber-300 rounded-lg px-2.5 bg-white outline-none focus:ring-1 focus:ring-amber-500" />
+                              <Boton tamano="sm" disabled={buscandoRut === p.proveedorNombre || !(rutEscrito[`nom:${p.proveedorNombre}`] ?? '').trim()}
+                                onClick={() => void guardarRutYBuscar(p, { nombreObuma: rutEscrito[`nom:${p.proveedorNombre}`].trim() })}>Buscar por nombre</Boton>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -963,12 +978,12 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                             {pagos.length > 0 && (
                               <ul className="mt-2 space-y-1">
                                 {pagos.map(x => (
-                                  <li key={x.id} className="flex items-center gap-2 flex-wrap text-xs text-slate-600">
+                                  <li key={x.id} className={`flex items-center gap-2 flex-wrap text-xs text-slate-600${x.archivoUrl?.startsWith('banco:') ? ' rounded-lg border border-linea bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900' : ''}`}>
                                     <span className="font-medium text-slate-800">{TIPOS_PAGO.find(t => t.key === x.tipo)?.label}</span>
                                     <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
                                     <span>{fechaCorta(x.fecha)}</span>
                                     {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
-                                      adj.url.startsWith("banco:") ? <span key={i} className="inline-flex items-center gap-0.5 font-medium text-slate-600"><Paperclip size={11} /> {adj.nombre || "Banco"}</span> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
+                                      adj.url.startsWith("banco:") ? <DetallePagoBanco key={i} negocioId={negocioId} url={adj.url} /> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
                                         <Paperclip size={11} /> {adj.nombre || 'comprobante'}
                                       </a>
                                     ))}
@@ -1023,7 +1038,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                         </div>
                       )}
                       {estadoProveedorObuma === 'error' && (
-                        <p className="text-[11px] text-amber-700">No se pudo consultar el proveedor en Obuma. <button type="button" onClick={() => void verificarProveedor(p.proveedorRut)} className="font-semibold underline">Consultar de nuevo</button></p>
+                        <p className="text-[11px] text-amber-700">No se pudo consultar el proveedor en Obuma. <button type="button" onClick={() => void verificarProveedor(p.proveedorRut, p.proveedorNombre)} className="font-semibold underline">Consultar de nuevo</button></p>
                       )}
                       {estadoProveedorObuma === 'no_existe' && (
                         <div className="bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2 flex items-center justify-between gap-2">
@@ -1258,12 +1273,12 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                   {pagos.length > 0 && (
                     <ul className="mt-2 space-y-1">
                       {pagos.map(x => (
-                        <li key={x.id} className="flex items-center gap-2 flex-wrap text-xs text-slate-600">
+                        <li key={x.id} className={`flex items-center gap-2 flex-wrap text-xs text-slate-600${x.archivoUrl?.startsWith('banco:') ? ' rounded-lg border border-linea bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900' : ''}`}>
                           <span className="font-medium text-slate-800">{TIPOS_PAGO.find(t => t.key === x.tipo)?.label}</span>
                           <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
                           <span>{fechaCorta(x.fecha)}</span>
                           {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
-                            adj.url.startsWith("banco:") ? <span key={i} className="inline-flex items-center gap-0.5 font-medium text-slate-600"><Paperclip size={11} /> {adj.nombre || "Banco"}</span> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
+                            adj.url.startsWith("banco:") ? <DetallePagoBanco key={i} negocioId={negocioId} url={adj.url} /> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
                               <Paperclip size={11} /> {adj.nombre || 'comprobante'}
                             </a>
                           ))}

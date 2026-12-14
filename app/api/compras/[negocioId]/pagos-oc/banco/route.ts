@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { clienteActual } from '@/app/lib/medidor-cliente';
-import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta } from '@/app/lib/banco-movimientos';
+import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta, movimientoDeNegocio } from '@/app/lib/banco-movimientos';
 import { listarPagosOc } from '@/app/lib/compras-pagos-oc';
 
 export const runtime = 'nodejs';
@@ -32,6 +32,11 @@ export async function GET(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId);
     if ('error' in a) return a.error;
+    const movimientoId = Number(request.nextUrl.searchParams.get('movimiento'));
+    if (movimientoId) {
+      const movimiento = await movimientoDeNegocio(a.id, movimientoId);
+      return movimiento ? NextResponse.json({ success: true, movimiento }) : NextResponse.json({ error: 'No encontré esa transferencia.' }, { status: 404 });
+    }
     const [lectura, prop] = await Promise.all([ultimaLectura(await clienteActual(a.userId)), propuestasDeNegocio(a.id)]);
     return NextResponse.json({ success: true, lectura, ...prop });
   } catch (error) {

@@ -4,15 +4,22 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { Boton } from '@/app/components/ui/kit/Boton';
-import { IconLoader2 as Loader2, IconBuildingBank as Banco } from '@tabler/icons-react';
+import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
-interface Mov { id: number; fecha: string; descripcion: string; cargo: number }
+interface Mov { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null }
 interface Propuesta { ocFolio: string; proveedorNombre: string | null; monto: number; confianza: 'alta' | 'media'; tipos: string[]; motivo: string; movimientos: Mov[] }
 interface Lectura { estado: string; fin: string | null; inicio: string; error: string | null; leidos: number | null; nuevos: number | null; periodo: string | null }
 
 const fmt = (n: number) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
 const fecha = (f: string) => f.slice(0, 10).split('-').reverse().join('-');
 const ETIQ: Record<string, string> = { ANTICIPO: 'Anticipo', PAGO_TOTAL: 'Pago total', SALDO: 'Saldo' };
+
+const rutCl = (r: string) => `${Number(r.slice(0, -1)).toLocaleString('es-CL')}-${r.slice(-1)}`;
+/** «TRANSFERENCIA A <banco> PARA <nombre> · RUT <rut> · Asunto: <texto>» (banco-match-core.ts) → sus partes, para mostrarlas rotuladas. */
+export function partes(d: string) {
+  const m = /^TRANSFERENCIA A (.+?) PARA (.+?) · RUT (\w+) · Asunto: ?(.*)$/.exec(d);
+  return m ? { banco: m[1], nombre: m[2], rut: rutCl(m[3]), asunto: m[4] } : null;
+}
 
 async function llamar(negocioId: number, cuerpo?: object) {
   const res = await fetch(`/api/compras/${negocioId}/pagos-oc/banco`, cuerpo ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) } : undefined);
@@ -57,12 +64,16 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
   const puedeForzar = lectura?.estado === 'OK' && minDesde != null && minDesde < 30;
   const cuando = lectura?.fin ? fecha(lectura.fin) + ' ' + lectura.fin.slice(11, 16) : null;
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3" data-testid="buscar-pagos-banco">
+    <div className="rounded-xl border border-linea bg-white px-4 py-3.5 shadow-tarjeta dark:border-slate-800 dark:bg-slate-900" data-testid="buscar-pagos-banco">
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex-1 min-w-[220px]">
-          <p className="text-[13px] font-medium text-slate-900 flex items-center gap-1.5"><Banco size={14} /> Pagos desde el banco</p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Lee la cuenta corriente de Banco Security y propone qué transferencia pagó cada orden. Nada se registra hasta que confirmes.
+          <p className="flex items-center gap-2.5 flex-wrap">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/bancos/security.svg" alt="Banco Security" width={106} height={24} className="h-6 w-auto dark:rounded dark:bg-white dark:p-0.5" />
+            <span className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50">Pagos desde el banco</span>
+          </p>
+          <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">
+            Lee las transferencias (este mes y el anterior) y propone cuál pagó cada orden, partiendo por la OC escrita en el asunto. Nada se registra hasta que confirmes.
             {cuando && lectura?.estado === 'OK' && <> Última lectura: {cuando}{lectura.periodo ? ` · ${lectura.periodo}` : ''}.</>}
           </p>
         </div>
@@ -73,20 +84,41 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
       </div>
       {aviso && <p className="mt-2 text-xs text-red-700">{aviso}</p>}
       {propuestas.length > 0 && (
-        <ul className="mt-3 divide-y divide-slate-100 border-t border-slate-100">
+        <ul className="mt-3 divide-y divide-linea border-t border-linea dark:divide-slate-800 dark:border-slate-800">
           {propuestas.map(p => (
-            <li key={p.ocFolio} className="py-2.5 flex items-start gap-3 flex-wrap">
-              <div className="flex-1 min-w-[240px]">
-                <p className="text-[13px] text-slate-900"><b className="font-semibold">OC {p.ocFolio}</b> · {p.proveedorNombre ?? 'proveedor'} · <b className="tabular-nums">{fmt(p.monto)}</b>
-                  <span className={`ml-2 text-[11px] font-medium ${p.confianza === 'alta' ? 'text-emerald-700' : 'text-amber-700'}`}>{p.confianza === 'alta' ? 'Calza bien' : 'Revísalo'}</span></p>
-                <p className="mt-0.5 text-[11px] text-slate-500">{p.motivo}</p>
-                <ul className="mt-1 space-y-0.5">
-                  {p.movimientos.map((m, i) => (
-                    <li key={m.id} className="text-xs text-slate-600"><span className="font-medium text-slate-800">{ETIQ[p.tipos[i]] ?? p.tipos[i]}</span> · {fmt(m.cargo)} · {fecha(m.fecha)} · <span className="text-slate-500">{m.descripcion}</span></li>
-                  ))}
-                </ul>
+            <li key={p.ocFolio} className="pt-3 pb-1">
+              <div className="flex items-start gap-3 flex-wrap">
+                <div className="flex-1 min-w-[240px]">
+                  <p className="text-[13px] text-tinta dark:text-slate-100"><b className="font-semibold">OC {p.ocFolio}</b> · {p.proveedorNombre ?? 'proveedor'}</p>
+                  <p className="mt-0.5 flex items-baseline gap-2 flex-wrap">
+                    <span className="text-[22px] font-semibold tracking-tight tabular-nums text-tinta dark:text-slate-50">{fmt(p.monto)}</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-tinta-2 dark:text-slate-400"><span className={`h-1.5 w-1.5 rounded-full ${p.confianza === 'alta' ? 'bg-exito' : 'bg-alerta'}`} />{p.confianza === 'alta' ? 'Calza bien' : 'Revísalo'}</span>
+                  </p>
+                  <p className="text-xs text-tinta-2 dark:text-slate-400">{p.motivo}</p>
+                </div>
+                <Boton tamano="sm" disabled={!!ocupado} onClick={() => confirmar(p)} icono={ocupado === p.ocFolio ? <Loader2 size={13} className="animate-spin" /> : undefined}>Confirmar pago</Boton>
               </div>
-              <Boton tamano="sm" disabled={!!ocupado} onClick={() => confirmar(p)} icono={ocupado === p.ocFolio ? <Loader2 size={13} className="animate-spin" /> : undefined}>Confirmar pago</Boton>
+              <ul className="mt-2">
+                {p.movimientos.map((m, i) => {
+                  const d = partes(m.descripcion);
+                  return (
+                    <li key={m.id} className="border-t border-linea py-2 text-xs dark:border-slate-800">
+                      <p className="flex items-baseline gap-2 flex-wrap">
+                        <span className="font-medium text-tinta dark:text-slate-100">{ETIQ[p.tipos[i]] ?? p.tipos[i]}</span>
+                        <span className="text-tinta-2 dark:text-slate-400">{fecha(m.fecha)}</span>
+                        <span className="ml-auto font-semibold tabular-nums text-tinta dark:text-slate-100">{fmt(m.cargo)}</span>
+                      </p>
+                      {d ? (
+                        <dl className="mt-1 flex flex-wrap gap-x-6 gap-y-1">
+                          {[['Asunto', d.asunto || '—'], ['RUT destinatario', d.rut], ['Destinatario', d.nombre], ['Banco destino', d.banco], ['N° de transacción', m.documento || '—']].map(([r, v]) => (
+                            <div key={r}><dt className="text-[11px] text-tinta-2 dark:text-slate-400">{r}</dt><dd className="text-tinta tabular-nums dark:text-slate-100">{v}</dd></div>
+                          ))}
+                        </dl>
+                      ) : <p className="mt-1 text-tinta-2">{m.descripcion}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
             </li>
           ))}
         </ul>

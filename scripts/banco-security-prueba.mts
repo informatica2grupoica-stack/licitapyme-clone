@@ -7,7 +7,7 @@
 //  · En el VPS (sin ventana):     docker exec --env-file .env licitapyme npx tsx scripts/banco-security-prueba.mts --sin-ventana
 //      las variables llegan desde el .env del VPS; usa el Chromium del contenedor.
 import { readFileSync, existsSync } from 'node:fs';
-import { leerSecurity, ErrorBanco } from '../app/lib/banco-security';
+import { leerSecurity, leerTransferencias, ErrorBanco } from '../app/lib/banco-security';
 
 if (existsSync('.env.local')) {
   for (const l of readFileSync('.env.local', 'utf8').split(/\r?\n/)) {
@@ -31,6 +31,19 @@ if (!chrome) { console.error('No encontré Chrome/Chromium.'); process.exit(1); 
 
 const peso = (n: number | null | undefined) => n == null ? '-' : `$ ${n.toLocaleString('es-CL')}`;
 const inicio = Date.now();
+// Con --transferencias prueba lo que usa la app: la cartola de transferencias (mes actual y anterior).
+if (process.argv.includes('--transferencias')) {
+  const r = await leerTransferencias({
+    rut: RUT, clave: CLAVE, executablePath: chrome, headless: sinVentana,
+    args: process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : [],
+    log: t => console.log(`\n▶ ${t}`),
+  });
+  console.log(`\n✔ ${r.periodo}: ${r.transferencias.length} transferencias en ${Math.round((Date.now() - inicio) / 1000)} s`);
+  console.log(`   Con RUT: ${r.transferencias.filter(t => t.rut).length} de ${r.transferencias.length}`);
+  for (const t of r.transferencias.slice(-10)) console.log(`   ${t.fecha} | ${t.nombre.slice(0, 40)} | RUT ${t.rut || '(sin RUT)'} | ${peso(t.monto)} | ${t.asunto}`);
+  process.exit(0);
+}
+
 try {
   const r = await leerSecurity({
     rut: RUT, clave: CLAVE, executablePath: chrome, headless: sinVentana,

@@ -29,6 +29,7 @@
 import { leerConCupo, enModoPruebas } from '@/app/lib/obuma-cupo';
 import { totalesOc } from '@/app/lib/compras-combustible-core';
 import { claveNombre } from '@/app/lib/compras-subcategoria-core';
+import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 
 const BASE_V1 = process.env.OBUMA_API_URL || 'https://api.obuma.cl/v1.0';
 const BASE_V2 = BASE_V1.replace(/\/v1\.0\/?$/, '/v2.0');
@@ -1342,7 +1343,14 @@ export async function crearProveedorObuma(datos: DatosCrearProveedorObuma): Prom
   // Verificación de lectura — mismo criterio que crearProductoObuma/crearOrdenCompraObuma. Si se
   // mandó algún dato financiero, se confirma además que quedó guardado tal cual (no solo que el
   // proveedor existe): un campo que Obuma ignorara en silencio no se notaría de otra forma.
-  const verificado = await proveedorPorRut(datos.rut);
+  // RUT genérico de extranjeros: por RUT Obuma devuelve al primero (otro), así que se relee por el id. Y se compara el nombre: con un RUT
+  // ya registrado Obuma puede responder OK con el id de OTRO proveedor sin crear nada (RanSun quedó con el id de Xiamen Weiyou, 11-dic-2026).
+  const generico = esRutGenericoExtranjero(datos.rut);
+  const verificado = generico
+    ? (await proveedoresObumaCompleto()).find(x => String(x.proveedor_id) === String(proveedorId))
+    : await proveedorPorRut(datos.rut);
+  if (generico && claveNombre(String(verificado?.proveedor_razon_social ?? '')) !== claveNombre(datos.razonSocial))
+    throw new Error(`Obuma no creó «${datos.razonSocial}»${verificado ? `: devolvió el proveedor «${verificado.proveedor_razon_social}»` : ''}. Créalo a mano en Obuma (Proveedores, Nuevo proveedor) y después elígelo aquí.`);
   if (!verificado) throw new Error(`Obuma creó el proveedor ${proveedorId} pero no se pudo releer por RUT para confirmarlo.`);
   const v: any = verificado;
   const discrepancias: string[] = [];

@@ -1,12 +1,15 @@
 // app/lib/banco-security.ts
 // Robot de SOLO LECTURA para Banco Security Empresas (docs/memoria/bancos.md, 2026-12-11).
-// Entra con RUT y clave, abre «Cuenta corriente → Saldos y movimientos», carga TODOS los movimientos del mes
-// en curso («ver todos» de la propia página), lee saldos y cierra la sesión.
+// Dos lecturas, ambas entran con RUT y clave y cierran la sesión al terminar:
+//  · leerTransferencias(): «Transferencias → Cartola de transferencias» (enviadas), mes en curso y anterior. Es la que usa la app:
+//    trae el Asunto (ahí el equipo escribe la OC), el RUT del destinatario y el N.º de transacción.
+//  · leerSecurity(): «Saldos y movimientos» del mes en curso (la usa solo el script de prueba).
 //
 // Reglas (decisión del dueño + límites del robot):
 //  · UN solo intento de ingreso. Si el banco no deja entrar, se detiene: no reintenta (no bloquear el usuario).
 //  · Navegador sin disfrazar (sin stealth). Si aparece un desafío «no soy un robot», se detiene y lo informa.
-//  · Nunca abre Transferencias ni pagos. Cierra la sesión siempre que haya entrado.
+//  · De Transferencias abre SOLO «Cartola de transferencias» (consulta); nunca formularios para transferir, autorizar ni pagar
+//    (autorizado por el dueño el 2026-12-14). Cierra la sesión siempre que haya entrado.
 //  · No imprime ni devuelve la clave.
 // Sin imports con «@/» a propósito: lo usan tanto la app como scripts/banco-security-prueba.mts (tsx).
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -64,7 +67,8 @@ export function fechaCl(t: string): string {
 const esperar = (ms: number) => new Promise(r => setTimeout(r, ms));
 const marco = (page: Page, nombre: string): Frame | undefined => page.frames().find(f => f.name() === nombre);
 
-export async function leerSecurity(o: OpcionesSecurity): Promise<LecturaSecurity> {
+/** Entra al banco (un solo intento), ejecuta la lectura y SIEMPRE cierra la sesión y borra el perfil. */
+async function conSesion<T>(o: OpcionesSecurity, leer: (page: Page, log: (t: string) => void) => Promise<T>): Promise<T> {
   const log = o.log ?? (() => {});
   const perfil = mkdtempSync(join(tmpdir(), 'licitank-banco-'));   // perfil limpio, se borra al final
   const browser = await puppeteer.launch({
@@ -112,7 +116,21 @@ export async function leerSecurity(o: OpcionesSecurity): Promise<LecturaSecurity
       throw new ErrorBanco(`El banco no dejó entrar. Texto en pantalla: ${aviso}`, 'no_entro');
     }
     entro = true;
+    return await leer(page, log);
+  } finally {
+    if (entro) {
+      log('Cerrando la sesión del banco');
+      const page = (await browser.pages())[0];
+      await page?.goto(SALIR, { timeout: 20_000 }).catch(() => null);
+      await esperar(1500);
+    }
+    await browser.close().catch(() => null);
+    rmSync(perfil, { recursive: true, force: true });
+  }
+}
 
+export function leerSecurity(o: OpcionesSecurity): Promise<LecturaSecurity> {
+  return conSesion(o, async (page, log) => {
     log('Abriendo Cuenta corriente → Saldos y movimientos');
     const menu = marco(page, 'leftFrame');
     if (!menu) throw new ErrorBanco('No encontré el menú izquierdo (leftFrame).', 'pagina_cambio');
@@ -176,14 +194,101 @@ export async function leerSecurity(o: OpcionesSecurity): Promise<LecturaSecurity
       .filter(f => fechaCl(f.fecha) && !/^SALDO INICIAL$/i.test(f.descripcion))   // «SALDO INICIAL» no es un movimiento (el banco no lo cuenta)
       .map(f => ({ fecha: fechaCl(f.fecha), descripcion: f.descripcion, documento: f.documento, cargo: montoCl(f.cargo), abono: montoCl(f.abono), saldo: montoOpcional(f.saldo) }));
     return { periodo: crudo.periodo, saldos, totalRegistrosBanco, movimientos };
-  } finally {
-    if (entro) {
-      log('Cerrando la sesión del banco');
-      const page = (await browser.pages())[0];
-      await page?.goto(SALIR, { timeout: 20_000 }).catch(() => null);
-      await esperar(1500);
-    }
-    await browser.close().catch(() => null);
-    rmSync(perfil, { recursive: true, force: true });
+  });
+}
+
+export interface TransferenciaSecurity {
+  numero: string;   // N.º de transacción del banco (único)
+  fecha: string;    // AAAA-MM-DD en que se hizo
+  monto: number;
+  nombre: string; rut: string; banco: string;
+  asunto: string;   // lo que se escribió al transferir, p. ej. «ABONO 2 OC 4148»
+}
+export interface LecturaTransferencias { periodo: string; transferencias: TransferenciaSecurity[] }
+
+/** Clic en el primer enlace con ese texto exacto dentro de un marco; espera a que aparezca. */
+async function clicEnMarco(page: Page, nombre: string, texto: string): Promise<void> {
+  for (let i = 0; i < 20; i++) {
+    const ok = await marco(page, nombre)?.evaluate((t: string) => {
+      const a = [...document.querySelectorAll('a')].find(x => x.textContent?.trim() === t);
+      if (a) (a as HTMLElement).click();
+      return !!a;
+    }, texto).catch(() => false);
+    if (ok) return;
+    await esperar(1000);
   }
+  throw new ErrorBanco(`No encontré «${texto}» en el menú del banco.`, 'pagina_cambio');
+}
+
+/** Marco de la cartola de transferencias cuando ya tiene la grilla y no quedan consultas pendientes. */
+async function marcoCartola(page: Page): Promise<Frame> {
+  for (let i = 0; i < 45; i++) {
+    for (const f of page.frames()) {
+      const listo = await f.evaluate(() => {
+        const $ = (window as any).jQuery;
+        return !!$ && !!$('#sliderEnviadasMesE').data('kendoSlider') && $.active === 0 && $('.k-grid').first().data('kendoGrid')?.dataSource.total() != null;
+      }).catch(() => false);
+      if (listo) return f;
+    }
+    await esperar(1000);
+  }
+  throw new ErrorBanco('No cargó la cartola de transferencias.', 'pagina_cambio');
+}
+
+/** Cambia algo en la página que vuelve a consultar al banco y espera esa respuesta. */
+async function consultar(page: Page, cambiar: () => Promise<unknown>): Promise<Frame> {
+  const respuesta = page.waitForResponse(r => r.url().includes('ConsultarEnviadasEmpresas'), { timeout: 45_000 }).catch(() => null);
+  await cambiar();
+  if (!await respuesta) throw new ErrorBanco('El banco no respondió la consulta de transferencias.', 'pagina_cambio');
+  await esperar(1500);
+  return marcoCartola(page);
+}
+
+async function filasDelMes(f: Frame, anio: number, mes: number): Promise<TransferenciaSecurity[]> {
+  const r = await f.evaluate(() => {
+    const ds = (window as any).jQuery('.k-grid').first().data('kendoGrid').dataSource;
+    const dos = (n: number) => String(n).padStart(2, '0');
+    return {
+      total: Number(ds.total()),
+      filas: ds.data().toJSON().map((x: any) => {
+        const d = new Date(x.Fecha);
+        return {
+          numero: String(x.NumeroTransaccion ?? ''), fecha: `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`, monto: Math.round(Number(x.Monto) || 0),
+          nombre: String(x.NombreDestino ?? '').trim(), rut: String(x.RutDestino ?? '').trim(), banco: String(x.BancoDestino ?? '').trim(),
+          asunto: String(x.Asunto ?? '').replace(/\s+/g, ' ').trim(),
+        };
+      }) as TransferenciaSecurity[],
+    };
+  });
+  if (r.filas.length < r.total) throw new ErrorBanco(`El banco dice ${r.total} transferencias y llegaron ${r.filas.length}.`, 'pagina_cambio');
+  const prefijo = `${anio}-${String(mes).padStart(2, '0')}`;
+  if (r.filas.some(x => !x.numero || !x.fecha.startsWith(prefijo))) throw new ErrorBanco(`La cartola no quedó en el mes ${prefijo}.`, 'pagina_cambio');
+  return r.filas;
+}
+
+/** Transferencias enviadas del mes en curso y del anterior. */
+export function leerTransferencias(o: OpcionesSecurity): Promise<LecturaTransferencias> {
+  return conSesion(o, async (page, log) => {
+    await page.emulateTimezone('America/Santiago');   // las fechas se arman en hora de Chile aunque el servidor esté en UTC
+    log('Abriendo Transferencias → Cartola de transferencias');
+    await clicEnMarco(page, 'topFrame', 'Transferencias');
+    await clicEnMarco(page, 'leftFrame', 'Cartola de transferencias');
+    let f = await marcoCartola(page);
+    f = await consultar(page, () => f.evaluate(() => { (window as any).jQuery('.k-grid').first().data('kendoGrid').dataSource.pageSize(500); }));
+
+    const hoy = new Date(new Date().toLocaleString('sv-SE', { timeZone: 'America/Santiago' }).replace(' ', 'T'));
+    const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+    const actuales = await filasDelMes(f, hoy.getFullYear(), hoy.getMonth() + 1);
+
+    log('Leyendo el mes anterior');
+    f = await consultar(page, () => f.evaluate((a: number, m: number) => {
+      const s = (window as any).jQuery('#sliderEnviadasMesE').data('kendoSlider');
+      const valor = new Date(a, m, 1).getTime();
+      s.value(valor); s.trigger('change', { value: valor });
+    }, anterior.getFullYear(), anterior.getMonth()));
+    const previas = await filasDelMes(f, anterior.getFullYear(), anterior.getMonth() + 1);
+
+    const nombreMes = (d: Date) => `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+    return { periodo: `Transferencias ${nombreMes(anterior)} y ${nombreMes(hoy)}`, transferencias: [...previas, ...actuales] };
+  });
 }

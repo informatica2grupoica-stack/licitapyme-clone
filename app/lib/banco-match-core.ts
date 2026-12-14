@@ -1,14 +1,17 @@
 // app/lib/banco-match-core.ts
 // MATCH ENTRE PAGOS DEL BANCO Y ÓRDENES DE COMPRA (docs/memoria/bancos.md, 2026-12-11). Sin imports: lo usan el servidor y las pruebas.
-// La descripción del banco no trae N.º de OC ni RUT («TRANSFERENCIA A Santander PARA Comercial Artículos de Seguridad…»),
-// así que se cruza por MONTO (uno o varios movimientos que sumen lo que falta pagar) + NOMBRE del proveedor + FECHA.
+// Cada transferencia se guarda como «TRANSFERENCIA A <banco> PARA <nombre> · RUT <rut> · Asunto: <texto>».
+//  1.º Si el ASUNTO nombra la OC («ABONO 2 OC 4148»), es de esa OC y de ninguna otra.
+//  2.º Si no, se cruza por proveedor (RUT; si falta, nombre) + MONTO + FECHA.
 // Solo PROPONE: nada se registra hasta que una persona confirma. Prefiere no proponer a proponer mal.
 
 export const TOLERANCIA = 100; // misma diferencia que se perdona en compras-pagos-oc-core (redondeos)
 
-export interface MovimientoBanco { id: number; fecha: string; descripcion: string; cargo: number }
+export interface MovimientoBanco { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null }
 export interface OcPorPagar {
-  folio: string; proveedorNombre: string | null;
+  folio: string; proveedorNombre: string | null; proveedorRut?: string | null;
+  /** Montos de pagos ya registrados a mano: la transferencia que corresponde a cada uno no se propone de nuevo. */
+  montosRegistrados?: number[];
   /** Lo que hay que pagar en total (OC o facturas vigentes). */
   debido: number | null;
   /** Lo ya registrado como pago. */
@@ -34,10 +37,31 @@ export function palabrasProveedor(nombre: string | null | undefined): string[] {
   return [...new Set(limpio.split(/\s+/).filter(p => p.length >= 3 && !RELLENO.has(p)))];
 }
 
-/** Nombre del destinatario dentro de la descripción del banco: lo que va después de « PARA ». */
+export const soloRut = (r: string | null | undefined) => (r ?? '').toUpperCase().replace(/[^0-9K]/g, '').replace(/^0+/, '');
+
+export function descripcionTransferencia(t: { banco: string; nombre: string; rut: string; asunto: string }): string {
+  return `TRANSFERENCIA A ${t.banco} PARA ${t.nombre} · RUT ${soloRut(t.rut)} · Asunto: ${t.asunto}`;
+}
+
+/** Nombre del destinatario dentro de la descripción: lo que va después de « PARA » (sin el RUT ni el asunto). */
 export function destinatario(descripcion: string): string | null {
-  const m = /\bPARA\s+(.+)$/i.exec(descripcion.trim());
+  const m = /\bPARA\s+(.+?)(?:\s+·\s+RUT\b.*)?$/i.exec(descripcion.trim());
   return m ? m[1].trim() : null;
+}
+
+/** Folios de OC escritos en el asunto: «OC 4148», «OC N° 4138», «MP-2026-0001». */
+export function foliosDelAsunto(descripcion: string): string[] {
+  const asunto = /· Asunto:\s*(.*)$/.exec(descripcion)?.[1] ?? '';
+  const propias = asunto.match(/\bMP-\d{4}-\d+\b/gi) ?? [];
+  const obuma = [...asunto.matchAll(/\bOC\s*(?:N\s*[°º.]*\s*)?[:#]?\s*(\d{3,7})(?![-\d])/gi)].map(x => x[1]);
+  return [...new Set([...propias.map(x => x.toUpperCase()), ...obuma])];
+}
+
+/** 0..1: ¿el destinatario es el proveedor? Con los dos RUT manda el RUT; si falta alguno, el nombre. */
+function esProveedor(m: MovimientoBanco, oc: OcPorPagar): number {
+  const a = /· RUT (\w+)/.exec(m.descripcion)?.[1] ?? '', b = soloRut(oc.proveedorRut);
+  if (a && b) return a === b ? 1 : 0;
+  return parecido(destinatario(m.descripcion), oc.proveedorNombre);
 }
 
 /** 0..1: qué parte de las palabras del nombre más corto aparece en el otro. */
@@ -66,14 +90,50 @@ function sumas(movs: MovimientoBanco[], objetivo: number, max = 4): MovimientoBa
  * Cada movimiento se usa en una sola propuesta. Orden de prioridad: confianza alta antes que media, un movimiento antes que varios.
  */
 export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[], umbralNombre = 0.5): Propuesta[] {
-  const cargos = movimientos.filter(m => m.cargo > 0);
-  const candidatas: Array<Propuesta & { orden: number }> = [];
+  let cargos = movimientos.filter(m => m.cargo > 0);
+  for (const oc of ocs) {
+    for (const monto of oc.montosRegistrados ?? []) {
+      const i = cargos.findIndex(m => Math.abs(m.cargo - monto) <= TOLERANCIA && (foliosDelAsunto(m.descripcion).includes(oc.folio)
+        || (!foliosDelAsunto(m.descripcion).length && esProveedor(m, oc) >= umbralNombre)));
+      if (i >= 0) cargos = cargos.filter((_, j) => j !== i);
+    }
+  }
+
+  // Primera pasada — el asunto nombra la OC: es lo más certero (no importa la fecha ni cómo venga el nombre).
+  const porAsunto: Propuesta[] = [];
+  const conOc = new Set<string>();
   for (const oc of ocs) {
     if (oc.debido == null || oc.debido <= 0) continue;
     const falta = oc.debido - oc.pagado;
+    if (falta <= TOLERANCIA) continue;
+    const suyos = cargos.filter(m => foliosDelAsunto(m.descripcion).includes(oc.folio.toUpperCase())).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
+    const elegidos: MovimientoBanco[] = [];
+    let suma = 0;
+    for (const m of suyos) {
+      if (elegidos.some(e => e.id === m.id) || suma + m.cargo > falta + TOLERANCIA) continue;
+      elegidos.push(m); suma += m.cargo;
+    }
+    if (!elegidos.length) continue;
+    const completa = suma >= falta - TOLERANCIA;
+    const coincide = elegidos.every(m => esProveedor(m, oc) >= umbralNombre);
+    conOc.add(oc.folio);
+    porAsunto.push({
+      ocFolio: oc.folio, proveedorNombre: oc.proveedorNombre, movimientos: elegidos, monto: suma,
+      confianza: coincide ? 'alta' : 'media',
+      tipos: elegidos.map((_, i) => !completa || i < elegidos.length - 1 ? 'ANTICIPO' : (oc.pagado > 0 || elegidos.length > 1 ? 'SALDO' : 'PAGO_TOTAL')),
+      motivo: `El asunto de la transferencia dice OC ${oc.folio}.${coincide ? '' : ' Ojo: el destinatario no es el proveedor de la OC.'}${completa ? '' : ` Queda por pagar $${Math.round(falta - suma).toLocaleString('es-CL')}.`}`,
+    });
+  }
+  // Una transferencia que nombra alguna OC (de este negocio o de otro) no se adivina para otra.
+  cargos = cargos.filter(m => !foliosDelAsunto(m.descripcion).length);
+
+  const candidatas: Array<Propuesta & { orden: number }> = [];
+  for (const oc of ocs) {
+    if (oc.debido == null || oc.debido <= 0 || conOc.has(oc.folio)) continue;
+    const falta = oc.debido - oc.pagado;
     if (falta <= TOLERANCIA) continue; // ya está pagada
     const delProveedor = cargos
-      .map(m => ({ m, p: parecido(destinatario(m.descripcion), oc.proveedorNombre) }))
+      .map(m => ({ m, p: esProveedor(m, oc) }))
       .filter(x => x.p >= umbralNombre && (!oc.desde || x.m.fecha >= oc.desde));
     if (!delProveedor.length) continue;
     const mejor = Math.max(...delProveedor.map(x => x.p));
@@ -94,7 +154,7 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
     }
   }
   candidatas.sort((a, b) => a.orden - b.orden);
-  const usados = new Set<number>(), vistas = new Set<string>(), res: Propuesta[] = [];
+  const usados = new Set<number>(), vistas = new Set<string>(conOc), res: Propuesta[] = [...porAsunto];
   for (const c of candidatas) {
     if (vistas.has(c.ocFolio) || c.movimientos.some(m => usados.has(m.id))) continue;
     c.movimientos.forEach(m => usados.add(m.id));
@@ -110,7 +170,7 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
     if (falta <= TOLERANCIA) continue;
     const libres = cargos
       .filter(m => !usados.has(m.id) && (!oc.desde || m.fecha >= oc.desde))
-      .map(m => ({ m, p: parecido(destinatario(m.descripcion), oc.proveedorNombre) }))
+      .map(m => ({ m, p: esProveedor(m, oc) }))
       .filter(x => x.p >= umbralNombre)
       .sort((x, y) => x.m.fecha.localeCompare(y.m.fecha) || x.m.id - y.m.id);
     const elegidos: MovimientoBanco[] = [];

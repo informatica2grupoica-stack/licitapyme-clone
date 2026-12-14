@@ -1,7 +1,7 @@
 // Match banco ↔ OC (docs/memoria/bancos.md, 2026-12-11). Descripciones con el formato real de Security.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { destinatario, parecido, proponerPagos, type MovimientoBanco } from '../banco-match-core';
+import { destinatario, parecido, proponerPagos, foliosDelAsunto, descripcionTransferencia, type MovimientoBanco } from '../banco-match-core';
 
 const mov = (id: number, fecha: string, cargo: number, para: string): MovimientoBanco =>
   ({ id, fecha, cargo, descripcion: `TRANSFERENCIA A Santander PARA ${para}` });
@@ -76,4 +76,43 @@ test('el pago exacto de una OC no se gasta como abono de otra', () => {
   const r = proponerPagos([mov(1, '2026-12-10', 50000, 'Ferretería Prat SpA')], ocs);
   assert.equal(r.length, 1);
   assert.equal(r[0].ocFolio, 'A');
+});
+
+// Asuntos reales de la cartola de transferencias (2026-12-14).
+const tef = (id: number, monto: number, asunto: string, nombre = 'METALURGICA HUND LTDA', rut = '781021709'): MovimientoBanco =>
+  ({ id, fecha: '2026-12-11', cargo: monto, descripcion: descripcionTransferencia({ banco: 'Banco BCI/MACHBANK', nombre, rut, asunto }) });
+const hund = { folio: '4148', proveedorNombre: 'METALURGICA HUND LTDA', proveedorRut: '78.102.170-9', debido: 45571764, pagado: 0 };
+
+test('folios del asunto: OC con o sin N°, varias y propias; el proyecto y la factura no cuentan', () => {
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'ABONO 2 OC 4148').descripcion), ['4148']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'OC 4026 Saldo 50  PR 201 F 493072').descripcion), ['4026']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'adelanto oc 4136').descripcion), ['4136']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'pago MP-2026-0001').descripcion), ['MP-2026-0001']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'traspaso interno').descripcion), []);
+  assert.equal(destinatario(tef(1, 1, 'OC 1').descripcion), 'METALURGICA HUND LTDA');
+});
+
+test('dos abonos con la OC en el asunto van juntos a esa OC, con confianza alta', () => {
+  const r = proponerPagos([tef(1, 500000, 'ABONO OC 4148'), tef(2, 400000, 'ABONO 2 OC 4148')], [hund]);
+  assert.equal(r.length, 1);
+  assert.deepEqual(r[0].tipos, ['ANTICIPO', 'ANTICIPO']);
+  assert.equal(r[0].monto, 900000);
+  assert.equal(r[0].confianza, 'alta');
+});
+
+test('el asunto manda: no se asigna a otra OC del mismo proveedor, aunque el monto calce', () => {
+  const otra = { ...hund, folio: '4200', debido: 500000 };
+  const r = proponerPagos([tef(1, 500000, 'ABONO OC 4148')], [otra, hund]);
+  assert.deepEqual(r.map(p => p.ocFolio), ['4148']);
+  assert.equal(proponerPagos([tef(1, 500000, 'ABONO OC 4148')], [otra]).length, 0);
+});
+
+test('sin OC en el asunto manda el RUT: otro RUT con nombre igual no se propone', () => {
+  assert.equal(proponerPagos([tef(1, 500000, 'pago', 'METALURGICA HUND LTDA', '111111111')], [hund]).length, 0);
+  assert.equal(proponerPagos([tef(1, 500000, 'pago', 'HUND', '781021709')], [hund]).length, 1);
+});
+
+test('un abono ya registrado a mano no se vuelve a proponer; el segundo sí', () => {
+  const r = proponerPagos([tef(1, 500000, 'ABONO OC 4148'), tef(2, 400000, 'ABONO 2 OC 4148')], [{ ...hund, pagado: 500000, montosRegistrados: [500000] }]);
+  assert.deepEqual(r[0].movimientos.map(m => m.id), [2]);
 });
