@@ -3,6 +3,11 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-14 (2) — Un solo número de margen y escribirlo deja el costeo cuadrado
+**Pedido del dueño:** arriba decía 47,69 (recargo) y abajo 32,3 (margen): se confunde y cuesta cuadrar.
+**Hecho:** en el costeo ya no se muestra el recargo s/costo; cabecera, columna y cuadro dicen el mismo margen s/venta (1 decimal). Al escribirlo, si hay ítems con margen propio pregunta «Aplicar a todos / Dejar el propio». Arreglado: entrar y salir del campo de arriba sin escribir dejaba el margen en 0; el registro habla de margen. Probado en pantalla sin guardar; 104 tests. **Pendiente:** commit y desplegar (licitank.cl sigue con la versión anterior).
+**2495-17-B226 (negocio 996):** guardado en $107.980.000 neto (tractor $62.059.582).
+
 ## 2026-12-14 — Margen sobre la venta y precio de venta a mano (solo administradores)
 **Pedido del dueño (con 2495-17-B226, negocio 996):** lo que se escribe como margen es el margen **sobre la venta** (25 = 25 % s/venta, no recargo s/costo). El precio unitario de venta se escribe a mano, solo admin, y se rellenan solos Valor c/IVA, costo unitario, costo total y totales.
 **Hecho:** cabecera y columna «% margen» leen y muestran margen s/venta (lo guardado sigue siendo recargo; «x2,1» sigue sirviendo). Precio escrito: se mantiene el margen de la fila y se despeja el Valor c/IVA (reemplaza el costo que hubiera). Antes era al revés (cambiaba el margen). El bloqueo a no-admin es de pantalla. «Recargo inicial» de Mi empresa sigue sobre el costo. 104/104 tests de costeo, `tsc` limpio. El precio escrito deja el Valor c/IVA en pesos enteros cuando cuadra (`truncarPrecio` evita perder 1 peso por coma flotante).

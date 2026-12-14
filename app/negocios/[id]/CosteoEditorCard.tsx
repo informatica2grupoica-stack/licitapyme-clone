@@ -413,6 +413,9 @@ function CeldaCostoTotal({ costoTotal, fondo, disabled, onAvisar, onFijarTotal }
   );
 }
 
+/** El % margen sobre la venta se muestra igual en la cabecera, la planilla y el cuadro: un decimal como máximo. */
+const txtMargen = (m: number) => String(Math.round(m * 10) / 10).replace('.', ',');
+
 /** Recargo de UNA fila. Vacía = hereda (muestra en gris el que le toca por la hoja/el costeo
  *  completo); con número propio queda en azul, para que se vea de un vistazo cuál se tocó a mano.
  *
@@ -427,7 +430,7 @@ function CeldaMargenFila({ propio, efectivo, onChange, disabled }: {
   disabled?: boolean;
 }) {
   const [borrador, setBorrador] = useState<string | null>(null);
-  const txtDe = (n: number) => (Math.round(margenDeRecargo(n) * 100) / 100).toString().replace('.', ',');
+  const txtDe = (n: number) => txtMargen(margenDeRecargo(n));
   const confirmar = () => {
     const txt = borrador;
     setBorrador(null);
@@ -719,11 +722,11 @@ function CeldaMargenObjetivo({ valor, onFijar, disabled }: {
   };
   return (
     <input
-      value={borrador ?? (valor == null ? '' : valor.toFixed(1).replace('.', ','))}
+      value={borrador ?? (valor == null ? '' : txtMargen(valor))}
       disabled={disabled}
       onChange={e => setBorrador(e.target.value)}
       onBlur={confirmar}
-      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setBorrador(null); }}
+      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === 'Escape') setBorrador(null); }}
       placeholder="—"
       title="Editable: escribe el margen que quieres sobre la venta y el recargo sobre el costo se despeja solo (20% s/venta = 25% s/costo). Enter para confirmar."
       className="w-full bg-transparent text-right text-[11.5px] font-semibold text-zinc-800 tabular-nums outline-none focus:ring-2 focus:ring-inset focus:ring-[#1a73e8] focus:bg-[#e8f0fe]/40 disabled:opacity-60"
@@ -745,7 +748,8 @@ function InputDecimalCL({ valor, onFijar, disabled, className, title }: {
   const confirmar = () => {
     const txt = borrador;
     setBorrador(null);
-    if (txt == null || txt.trim() === '') { onFijar(0); return; }
+    if (txt == null) return;                                  // entrar y salir sin escribir no cambia nada
+    if (txt.trim() === '') { onFijar(0); return; }
     const n = Number(txt.replace(',', '.'));
     if (!Number.isFinite(n)) return; // ilegible: se descarta y queda el valor anterior
     onFijar(n);
@@ -759,13 +763,13 @@ function InputDecimalCL({ valor, onFijar, disabled, className, title }: {
       title={title}
       onChange={e => setBorrador(e.target.value)}
       onBlur={confirmar}
-      onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setBorrador(null); }}
+      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); (e.target as HTMLInputElement).blur(); } if (e.key === 'Escape') setBorrador(null); }}
       className={className}
     />
   );
 }
 
-function CuadroComparativo({ comp, titulo, fuente, presupuestoManual, onPresupuesto, congelado, apagada, recargo, recargoPropio, itemsConRecargoPropio, onMargenObjetivo, ancho = false }: {
+function CuadroComparativo({ comp, titulo, fuente, presupuestoManual, onPresupuesto, congelado, apagada, itemsConRecargoPropio, onMargenObjetivo, ancho = false }: {
   comp: Comparativo;
   titulo: string;                                   // qué línea/hoja es este cuadro
   fuente: 'manual' | 'linea' | 'global' | null;     // de dónde salió el tope que se está usando
@@ -773,8 +777,6 @@ function CuadroComparativo({ comp, titulo, fuente, presupuestoManual, onPresupue
   onPresupuesto: (v: number | null) => void;
   congelado: boolean;
   apagada: boolean;                                 // hoja marcada "no ofertamos"
-  recargo: number;                                  // % sobre el costo con que vende esta hoja
-  recargoPropio: boolean;                           // ¿es suyo, o heredado del costeo completo?
   itemsConRecargoPropio: number;                    // filas que se venden con SU propio recargo
   onMargenObjetivo: (m: number) => void;            // fijar el margen s/venta → despeja el recargo
   /** DEBAJO de la planilla (pantalla completa): los mismos datos, apretados y en columnas, para que
@@ -820,21 +822,12 @@ function CuadroComparativo({ comp, titulo, fuente, presupuestoManual, onPresupue
         </tbody>
       </table>
 
-      {/* El recargo con que se llegó a ese margen — el número que de verdad multiplica cada fila
-          (en el Excel va incrustado como literal dentro de la fórmula de la columna I: ×1,25 en la
-          canasta 2, ×1,34 en la 1). Se muestra acá para que se lean los dos juntos. */}
-      <p className={`text-[10px] text-zinc-400 px-1 ${ancho ? 'leading-tight' : '-mt-1.5'}`}>
-        Recargo s/costo {recargo.toFixed(recargo % 1 === 0 ? 0 : 1).replace('.', ',')}%
-        {recargoPropio ? ' · propio de esta hoja' : ' · del costeo completo'}
-        {/* Con ítems de margen propio el "% Margen s/venta" de arriba es el promedio ponderado de
-            la hoja, no el recargo de ninguna fila en particular — y fijarlo a mano no toca esas
-            filas (son una decisión explícita). Se avisa acá para que el número no confunda. */}
-        {itemsConRecargoPropio > 0 && (
-          <span className="text-[#1a73e8]" title="Esos ítems tienen su propio recargo en la columna '% margen' de la planilla y no cambian al fijar el margen de acá. Borra esa celda para devolverlos al margen del costeo.">
-            {' '}· {itemsConRecargoPropio} ítem{itemsConRecargoPropio === 1 ? '' : 's'} con margen propio
-          </span>
-        )}
-      </p>
+      {/* Con ítems de margen propio el "% Margen s/venta" de arriba es el promedio ponderado de la hoja. */}
+      {itemsConRecargoPropio > 0 && (
+        <p className={`text-[10px] text-[#1a73e8] px-1 ${ancho ? 'leading-tight' : '-mt-1.5'}`} title="Esos ítems tienen su propio margen en la columna '% margen' de la planilla. Al escribir el margen aquí o arriba puedes aplicarlo también a ellos.">
+          {itemsConRecargoPropio} ítem{itemsConRecargoPropio === 1 ? '' : 's'} con margen propio
+        </p>
+      )}
       </div>
 
 
@@ -1607,7 +1600,6 @@ export function CosteoEditorCard({
   // (una fila recién agregada y vacía no debe contar como "ítem sin costo real").
   const cuadroDeHoja = (grp: GrupoEditor, gi: number, ancho = false) => {
     const { valor, fuente } = presupuestoDeHoja(grp, grupos, presupuestosPorLinea, presupuestoPublicado);
-    const recargo = margenDeGrupo(grp, margen);
     const comp = calcularComparativo(entradaComparativoDeFilas(
       grp.filas.map(f => ({
         esExtra: !!f.agregadoPorCompras,
@@ -1629,21 +1621,33 @@ export function CosteoEditorCard({
         presupuestoManual={grp.presupuestoNeto ?? null}
         apagada={!grp.ofertamos}
         congelado={congelado}
-        recargo={recargo}
-        recargoPropio={Number.isFinite(grp.margenVenta as number)}
         itemsConRecargoPropio={filasConMargenPropio(grp)}
         onPresupuesto={v => setEstado(prev => prev ? {
           ...prev, grupos: prev.grupos.map((x, i) => i !== gi ? x : { ...x, presupuestoNeto: v }),
         } : prev)}
-        // Fijar el margen s/venta escribe el recargo de ESTA hoja (no el del costeo completo): así
-        // dos canastas pueden venderse con márgenes distintos, como en el Excel.
-        onMargenObjetivo={m => setEstado(prev => {
-          const r = recargoParaMargen(m);
-          if (!prev || r == null) return prev;
-          return { ...prev, grupos: prev.grupos.map((x, i) => i !== gi ? x : { ...x, margenVenta: r }) };
-        })}
+        onMargenObjetivo={m => fijarMargen(porHoja ? gi : null, m)}
       />
     );
+  };
+
+  // Escribir el margen (cabecera o cuadro) es para que el costeo quede EN ese margen (pedido del dueño, 14-dic-2026): si hay
+  // ítems con margen propio se pregunta si también van. `gi` = solo esa hoja (por línea); null = todo el costeo.
+  const fijarMargen = async (gi: number | null, m: number) => {
+    const r = recargoParaMargen(m);
+    if (r == null) return;
+    // El Enter que confirmó el campo no puede responder la pregunta: se abre en la vuelta siguiente.
+    await new Promise(res => setTimeout(res, 0));
+    const propios = grupos.reduce((n, g, i) => n + (gi == null || i === gi ? filasConMargenPropio(g) : 0), 0);
+    const aTodos = propios > 0 && !!(await confirmar({
+      titulo: `¿Aplicar ${txtMargen(m)} % a todos los ítems?`,
+      mensaje: `${propios === 1 ? '1 ítem tiene' : `${propios} ítems tienen`} un margen propio. Si lo aplicas a todos, el costeo queda en ${txtMargen(m)} % sobre la venta.`,
+      confirmarLabel: 'Aplicar a todos',
+      cancelarLabel: 'Dejar el propio',
+    }));
+    const limpiar = (g: GrupoEditor) => aTodos ? g.filas.map(f => ({ ...f, margenVenta: null })) : g.filas;
+    setEstado(prev => prev && (gi == null
+      ? { ...prev, margenVenta: r, grupos: prev.grupos.map(g => ({ ...g, margenVenta: null, filas: limpiar(g) })) }
+      : { ...prev, grupos: prev.grupos.map((g, i) => i !== gi ? g : { ...g, margenVenta: r, filas: limpiar(g) }) }));
   };
 
   // ── Cabecera + resumen (siempre visible, dentro o fuera de pantalla completa) ──────────────
@@ -1687,31 +1691,24 @@ export function CosteoEditorCard({
               del costo (×1,25), NO la utilidad sobre la venta que muestra el cuadro comparativo.
               Con el rótulo viejo, un recargo de 25% arriba y un margen de 20% abajo parecían una
               contradicción. El equivalente se muestra al lado para que se lean juntos. */}
-          <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-500 px-2 py-1.5 border border-zinc-200 rounded-lg" title="Margen SOBRE LA VENTA: 25 % significa que un cuarto del precio es utilidad. Se escribe este número y el recargo sobre el costo se calcula solo.">
+          <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-500 px-2 py-1.5 border border-zinc-200 rounded-lg" title="Margen SOBRE LA VENTA: 25 % significa que un cuarto del precio es utilidad.">
             {porHoja ? `Margen · ${grpCabecera.linea != null ? `Línea ${grpCabecera.linea}` : grpCabecera.nombre}` : hayMargenPropio ? 'Margen base' : 'Margen s/venta'}
             <InputDecimalCL
-              valor={margenDeRecargo(porHoja ? margenDeGrupo(grpCabecera, margen) : margen)}
+              valor={Math.round(margenDeRecargo(margenDeGrupo(grpCabecera, margen)) * 10) / 10}
               disabled={congelado}
-              onFijar={m => setEstado(prev => {
-                const v = recargoParaMargen(m);
-                if (!prev || v == null) return prev;
-                return porHoja
-                  ? { ...prev, grupos: prev.grupos.map((x, i) => i !== giCabecera ? x : { ...x, margenVenta: v }) }
-                  : { ...prev, margenVenta: v };
-              })}
+              onFijar={m => fijarMargen(porHoja ? giCabecera : null, m)}
               title="Admite decimales con coma, ej. 14,45"
               className="w-14 bg-transparent text-right font-semibold text-zinc-800 outline-none disabled:opacity-60"
             />
             %
-            {/* margen sobre la venta = recargo / (1 + recargo) — el mismo número que sale en el
-                cuadro comparativo, dicho acá para que no parezcan dos cifras en desacuerdo. */}
-            <span className="text-[10.5px] font-normal text-zinc-400" title="Equivalencia: un margen del 20% sobre la venta es un recargo del 25% sobre el costo. Las hojas —y los ítems— con margen propio no siguen este número.">
-              = {(porHoja ? margenDeGrupo(grpCabecera, margen) : margen).toFixed(2).replace(/\.?0+$/, '').replace('.', ',')}% recargo s/costo
-              {!porHoja && hayMargenPropio && ` · ${[
-                hojasConMargenPropio ? `${hojasConMargenPropio} hoja${hojasConMargenPropio === 1 ? '' : 's'}` : '',
-                itemsConMargenPropio ? `${itemsConMargenPropio} ítem${itemsConMargenPropio === 1 ? '' : 's'}` : '',
-              ].filter(Boolean).join(' y ')} con margen propio`}
-            </span>
+            {!porHoja && hayMargenPropio && (
+              <span className="text-[10.5px] font-normal text-zinc-400">
+                {[
+                  itemsConMargenPropio ? `${itemsConMargenPropio} ítem${itemsConMargenPropio === 1 ? '' : 's'}` : '',
+                  !itemsConMargenPropio && hojasConMargenPropio ? `${hojasConMargenPropio} hoja${hojasConMargenPropio === 1 ? '' : 's'}` : '',
+                ].filter(Boolean).join('')} con margen propio
+              </span>
+            )}
           </label>
           {porHoja && (
             <button
