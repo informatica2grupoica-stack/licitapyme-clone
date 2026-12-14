@@ -1,5 +1,8 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-14 — «Comparar OC» va HACIA EL LADO (reemplaza los bloques hacia abajo; falta desplegar)
+Regla del dueño: el ciclo en columnas (costeo · cotización elegida · OC · factura · pagado), compacto, una fila por producto y neto/IVA/total al pie; los documentos en la cabecera de su etapa. No volver a apilar bloques ni repetir un resumen aparte. Visto en Chrome local con datos de ejemplo de la OC 4056 (1568 px, claro); sin ver en oscuro ni angosto.
+
 ## 2026-12-14 — «Comparar OC» reordenado a pedido del dueño (desplegado y visto en licitank.cl, OC 4056; el arreglo de combustible, que calza la línea de factura por monto, falta desplegar)
 Reemplaza las 5 columnas: **Resumen** (neto, IVA, total y «contra la OC» por etapa), **Productos** (una fila por producto con costeado, cotización, OC y factura), **Pagos** (anticipo, neto, IVA, total, falta, contra la factura) y **Documentos**. Regla: cada etapa da UN solo total (varias cotizaciones se suman), los pagos se muestran también en neto e IVA. Visto con datos de ejemplo de la OC 4056 (página temporal, borrada): texto y cifras correctos, sin desbordes a 1366; sin captura (falló el navegador) ni modo oscuro.
 

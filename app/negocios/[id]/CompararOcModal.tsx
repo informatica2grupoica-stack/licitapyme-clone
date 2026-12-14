@@ -1,12 +1,12 @@
 'use client';
 
-// COMPARACIÓN DE UNA OC: resumen por etapa (neto, IVA y total), una fila por producto y los pagos.
+// COMPARACIÓN DE UNA OC: el ciclo hacia el lado (costeo · cotización · OC · factura · pagos), una fila por producto y totales al pie.
 // Lee /comparar-oc. Marca con color donde un precio unitario cambia de una etapa a la siguiente.
 // Si Obuma dice FACTURADA y aquí no llegó la factura, sincroniza esa licitación con Obuma una vez al abrir
 // (la copia local puede ir atrasada); el botón «Sincronizar con Obuma» lo hace a mano.
 import { useCerrarConEsc } from '@/app/lib/use-cerrar-con-esc';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { IconX as X, IconExternalLink as Ext, IconAlertTriangle as Alerta, IconFileText as Doc, IconRefresh as Refrescar, IconLoader2 as Loader2 } from '@tabler/icons-react';
+import { IconX as X, IconExternalLink as Ext, IconAlertTriangle as Alerta, IconFileText as Doc, IconRefresh as Refrescar } from '@tabler/icons-react';
 import type { ComparacionOc } from '@/app/lib/compras-comparar-oc';
 import { totalEtapa, partirIva, type Celda } from '@/app/lib/compras-comparar-oc-core';
 import { Boton } from '@/app/components/ui/kit/Boton';
@@ -30,12 +30,10 @@ export function colorEstadoOc(estado: string | null) {
 }
 const estadoLegible = (e: string | null) => e ? e.charAt(0) + e.slice(1).toLowerCase() : '—';
 
-const BLOQUE = 'rounded-xl border border-linea bg-white shadow-tarjeta overflow-hidden dark:bg-slate-900 dark:border-slate-800';
-const TITULO = 'px-4 pt-3.5 pb-1.5 text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50';
-const TH = 'px-4 py-2 text-[11px] font-medium text-tinta-2 dark:text-slate-400';
-const TD = 'px-4 py-2.5 align-top';
-const NUM = `${TD} text-right tabular-nums whitespace-nowrap`;
+const TD = 'px-3 py-2 align-top';
+const NUM = `${TD} text-right tabular-nums whitespace-nowrap border-l border-linea dark:border-slate-800`;
 const FILA = 'border-t border-linea dark:border-slate-800';
+const ENLACE = 'inline-flex items-center gap-1 font-medium text-marca hover:text-marca-fuerte focus-visible:ring-2 ring-marca/60 rounded';
 
 /** Subtotal y, debajo, el unitario. En rojo o verde si el unitario cambió respecto de la etapa anterior. */
 function CeldaEtapa({ celda, antes, cantidadOc }: { celda: Celda | null; antes?: Celda | null; cantidadOc: number | null }) {
@@ -123,10 +121,33 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
   })();
   const totalFactura = resumen.find(r => r.etapa === 'Factura')?.total ?? null;
   const anticipo = c?.pago?.pagos.filter(p => p.tipo === 'ANTICIPO').reduce((s, p) => s + p.monto, 0) ?? 0;
+  const [costeado, cotizado, orden, factura, pagado] = resumen;
+  const etapas = [costeado, cotizado, orden, factura].filter(Boolean);
+  const contraOc = (r: (typeof resumen)[number]) => !c || r.total == null ? 'sin datos' : r.nota ? r.nota : `${contra(r.total - c.oc.total)} que la OC`.replace('igual que la OC', 'igual a la OC');
+
+  // Los documentos van en la cabecera de su etapa.
+  const documentos = (etapa: string) => {
+    if (!c) return null;
+    if (etapa === 'Cotización elegida') return c.cotizaciones.map(q => q.archivoUrl
+      ? <button key={q.id} onClick={() => setVerArchivo(v => v === q.id ? null : q.id)} className={ENLACE} title={`${q.proveedor} · ${q.origen}${q.plazo ? ` · plazo: ${q.plazo}` : ''}`}><Doc size={14} stroke={1.75} /> #{q.id}</button>
+      : <span key={q.id} title={`${q.proveedor} · ${q.origen} · sin documento`}>#{q.id}</span>);
+    if (etapa === 'Orden de compra') return <a href={c.oc.urlObuma} target="_blank" rel="noopener noreferrer" className={ENLACE}><Ext size={14} stroke={1.75} /> Obuma</a>;
+    if (etapa === 'Factura') {
+      if (!c.facturas.length) return <span>{buscandoFactura ? 'buscando en Obuma…' : 'sin factura'}</span>;
+      return c.facturas.map(f => (
+        <span key={f.dteId} title={`${f.emisor} · ${fecha(f.fecha)} · ${fmt(f.total)}`} className={f.estado !== 'OK' ? 'text-alerta' : ''}>
+          {f.xmlUrl ? <a href={f.xmlUrl} target="_blank" rel="noopener noreferrer" className={ENLACE}><Ext size={14} stroke={1.75} /> N° {f.folio}</a> : `N° ${f.folio}`}
+          {f.estado !== 'OK' && ' no se suma'}{f.estado === 'OK' && f.lineas.length === 0 && ' sin detalle'}
+        </span>
+      ));
+    }
+    return null;
+  };
+  const cotizacionAbierta = c?.cotizaciones.find(q => q.id === verArchivo && q.archivoUrl);
 
   return (
     <div className="fixed inset-0 z-[80] bg-slate-900/50 flex items-start justify-center overflow-y-auto p-3" role="dialog" aria-modal="true" onClick={onCerrar} data-testid="comparar-oc">
-      <div className="@container bg-slate-50 rounded-xl shadow-flotante w-full max-w-[1100px] my-4 dark:bg-slate-950" onClick={e => e.stopPropagation()}>
+      <div className="@container bg-slate-50 rounded-xl shadow-flotante w-full max-w-[1320px] my-4 dark:bg-slate-950" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-linea bg-white rounded-t-xl dark:bg-slate-900 dark:border-slate-800">
           <div className="min-w-0">
             <p className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50 truncate">
@@ -152,151 +173,97 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
 
         {!c && !error && (
           <div className="p-5 space-y-3" aria-label="Armando la comparación">
-            <Esqueleto className="h-52 rounded-xl" />
+            <Esqueleto className="h-24 rounded-xl" />
             <Esqueleto className="h-56 rounded-xl" />
           </div>
         )}
         {error && <div className="p-8 text-[13px] text-urgente">{error}</div>}
 
         {c && (
-          <div className="p-5 space-y-4 text-[13px] text-tinta-2 dark:text-slate-300">
-            {/* 1 · RESUMEN */}
-            <section className={BLOQUE} data-testid="comparar-oc-resumen">
-              <h3 className={TITULO}>Resumen</h3>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
-                  <thead><tr className="text-left"><th className={TH}>Etapa</th><th className={`${TH} text-right`}>Neto</th><th className={`${TH} text-right`}>IVA</th><th className={`${TH} text-right`}>Total con IVA</th><th className={`${TH} text-right`}>Contra la OC</th></tr></thead>
-                  <tbody>
-                    {resumen.map(r => (
-                      <tr key={r.etapa} className={FILA}>
-                        <td className={`${TD} font-medium text-tinta dark:text-slate-100`}>
-                          {r.etapa}{r.nota && <span className="ml-2 text-xs font-normal text-alerta">{r.nota}</span>}
-                          {r.etapa === 'Factura' && r.total == null && buscandoFactura && <span className="ml-2 text-xs font-normal text-tinta-2">buscando en Obuma…</span>}
-                        </td>
-                        <td className={NUM}>{fmt(r.neto)}</td>
-                        <td className={NUM}>{fmt(r.iva)}</td>
-                        <td className={`${NUM} font-semibold text-tinta dark:text-slate-100`}>{fmt(r.total)}</td>
-                        <td className={NUM}>{r.etapa === 'Orden de compra' || r.total == null ? '' : r.nota ? 'no comparable' : contra(r.total - c.oc.total)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
+          <div className="p-4 space-y-3 text-[13px] text-tinta-2 dark:text-slate-300">
             {c.avisos.length > 0 && !buscandoFactura && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 dark:bg-amber-950/30 dark:border-amber-900">
-                <p className="text-[13px] font-semibold text-alerta flex items-center gap-1.5"><Alerta size={16} stroke={1.75} /> Para revisar</p>
-                <ul className="mt-1 list-disc pl-5 text-amber-900 space-y-0.5 dark:text-amber-200">{c.avisos.map((a, i) => <li key={i}>{a}</li>)}</ul>
+              <div className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-amber-900 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-200">
+                <Alerta size={16} stroke={1.75} className="mt-0.5 flex-shrink-0 text-alerta" />
+                <ul>{c.avisos.map((a, i) => <li key={i}>{a}</li>)}</ul>
               </div>
             )}
 
-            {/* 2 · PRODUCTOS */}
-            <section className={BLOQUE}>
-              <h3 className={TITULO}>Productos <span className="text-xs font-normal text-tinta-2">montos netos</span></h3>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
-                  <thead><tr className="text-left"><th className={TH}>Producto</th><th className={`${TH} text-right`}>Cant.</th><th className={`${TH} text-right`}>Costeado</th><th className={`${TH} text-right`}>Cotización</th><th className={`${TH} text-right`}>Orden de compra</th><th className={`${TH} text-right`}>Factura</th></tr></thead>
-                  <tbody>
-                    {c.filas.map((f, i) => (
-                      <tr key={i} className={FILA}>
-                        <td className={`${TD} min-w-[220px] text-tinta dark:text-slate-200`}>
-                          <span className="line-clamp-2" title={f.producto}>{f.producto}</span>
-                          {f.sku && <span className="block text-xs text-tinta-2 tabular-nums">SKU {f.sku}</span>}
-                          {!f.oc && <span className="block text-xs text-alerta">Está en la factura y no en la OC</span>}
-                        </td>
-                        <td className={NUM}>{f.oc?.cantidad ?? f.factura?.cantidad ?? '—'}</td>
-                        <CeldaEtapa celda={f.costeo} cantidadOc={f.oc?.cantidad ?? null} />
-                        <CeldaEtapa celda={f.cotizacion} antes={f.costeo} cantidadOc={f.oc?.cantidad ?? null} />
-                        <CeldaEtapa celda={f.oc} antes={f.cotizacion} cantidadOc={f.oc?.cantidad ?? null} />
-                        <CeldaEtapa celda={f.factura} antes={f.oc} cantidadOc={f.oc?.cantidad ?? null} />
-                      </tr>
+            {/* El ciclo hacia el lado: una columna por etapa, una fila por producto, totales al pie. */}
+            <div className="rounded-xl border border-linea bg-white shadow-tarjeta overflow-x-auto dark:bg-slate-900 dark:border-slate-800">
+              <table className="w-full min-w-[960px] border-collapse" data-testid="comparar-oc-resumen">
+                <thead>
+                  <tr>
+                    <th className={`${TD} text-left align-bottom text-[11px] font-medium text-tinta-2`}>Producto</th>
+                    {etapas.map((r, i) => (
+                      <th key={r.etapa} className={`${NUM} w-[13%] font-normal`}>
+                        <span className="block text-[11px] font-medium text-tinta-2 dark:text-slate-400">{i + 1} · {r.etapa}</span>
+                        <span className="block text-xl font-semibold tracking-tight text-tinta dark:text-slate-50">{fmt(r.total)}</span>
+                        <span className={`block text-xs ${r.nota ? 'text-alerta' : ''}`}>{r.etapa === 'Orden de compra' ? 'con IVA' : contraOc(r)}</span>
+                        <span className="mt-0.5 flex flex-wrap justify-end gap-x-2 text-xs">{documentos(r.etapa)}</span>
+                      </th>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                    {pagado && (
+                      <th className={`${NUM} w-[19%] font-normal`}>
+                        <span className="block text-[11px] font-medium text-tinta-2 dark:text-slate-400">5 · Pagado</span>
+                        <span className="block text-xl font-semibold tracking-tight text-tinta dark:text-slate-50">{fmt(pagado.total)}</span>
+                        <span className={`block text-xs ${c.pago!.falta > 0 || !c.pago!.pagos.length ? 'text-alerta' : 'text-exito'}`}>
+                          {!c.pago!.pagos.length ? `falta ${fmt(c.pago!.debido)}` : c.pago!.falta > 0 ? `falta ${fmt(c.pago!.falta)}` : 'pagada completa'}
+                        </span>
+                        {totalFactura != null && c.pago!.pagos.length > 0 && <span className="block text-xs">{contra(c.pago!.pagado - totalFactura)} que la factura</span>}
+                      </th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {c.filas.map((f, i) => (
+                    <tr key={i} className={FILA}>
+                      <td className={`${TD} min-w-[200px] text-tinta dark:text-slate-200`}>
+                        <span className="line-clamp-2 text-xs" title={f.producto}>{f.producto}</span>
+                        <span className="block text-xs text-tinta-2 tabular-nums">{f.oc?.cantidad ?? f.factura?.cantidad ?? '—'} un.{f.sku ? ` · SKU ${f.sku}` : ''}</span>
+                        {!f.oc && <span className="block text-xs text-alerta">En la factura y no en la OC</span>}
+                      </td>
+                      <CeldaEtapa celda={f.costeo} cantidadOc={f.oc?.cantidad ?? null} />
+                      <CeldaEtapa celda={f.cotizacion} antes={f.costeo} cantidadOc={f.oc?.cantidad ?? null} />
+                      <CeldaEtapa celda={f.oc} antes={f.cotizacion} cantidadOc={f.oc?.cantidad ?? null} />
+                      <CeldaEtapa celda={f.factura} antes={f.oc} cantidadOc={f.oc?.cantidad ?? null} />
+                      {pagado && i === 0 && (
+                        <td rowSpan={c.filas.length} className={`${TD} border-l border-linea dark:border-slate-800`}>
+                          {c.pago!.pagos.length === 0 && <p className="text-xs">Sin pagos. Se traen en «Pagos por OC» → «Buscar pagos».</p>}
+                          <ul className="space-y-3">
+                            {c.pago!.pagos.map(p => (
+                              <li key={p.id}>
+                                <p className="flex justify-between gap-2 tabular-nums">
+                                  <span className="font-medium text-tinta dark:text-slate-100">{TIPO_PAGO[p.tipo] ?? p.tipo}</span>
+                                  <span className="font-semibold text-tinta dark:text-slate-100">{fmt(p.monto)}</span>
+                                </p>
+                                <p className="flex flex-wrap items-center justify-between gap-x-2 text-xs" title={p.nota ?? undefined}>
+                                  <span className="tabular-nums">{fecha(p.fecha)}</span>
+                                  {p.adjuntos.map((a, k) => a.url.startsWith('banco:')
+                                    ? <DetallePagoBanco key={k} negocioId={negocioId} url={a.url} />
+                                    : <a key={k} href={a.url} target="_blank" rel="noopener noreferrer" className={ENLACE} title={a.nombre ?? undefined}><Ext size={14} stroke={1.75} /> Comprobante</a>)}
+                                </p>
+                              </li>
+                            ))}
+                          </ul>
+                          {anticipo > 0 && c.oc.total > 0 && <p className="mt-3 text-xs">Anticipo: {Math.round(anticipo / c.oc.total * 100)} % de la OC</p>}
+                          {c.pago!.pagos.length > 0 && anticipo === 0 && <p className="mt-3 text-xs">Sin anticipo</p>}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="border-t border-slate-300 dark:border-slate-600">
+                  {([['Neto', 'neto'], ['IVA', 'iva'], ['Total', 'total']] as const).map(([rotulo, k]) => (
+                    <tr key={k} className={k === 'total' ? 'font-semibold text-tinta dark:text-slate-50' : ''}>
+                      <td className="px-3 py-1 text-right">{rotulo}</td>
+                      {resumen.map(r => <td key={r.etapa} className={`${NUM} !py-1`}>{fmt(r[k])}</td>)}
+                    </tr>
+                  ))}
+                </tfoot>
+              </table>
+            </div>
 
-            {/* 3 · PAGOS */}
-            {c.pago && (
-              <section className={BLOQUE}>
-                <h3 className={TITULO}>Pagos <span className="text-xs font-normal text-tinta-2">montos con IVA</span></h3>
-                {c.pago.pagos.length === 0 ? <p className="px-4 pb-3.5">Sin pagos registrados. Se traen en «Pagos por OC» → «Buscar pagos».</p> : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-collapse">
-                      <thead><tr className="text-left"><th className={TH}>Tipo</th><th className={TH}>Fecha</th><th className={TH}>Comprobante</th><th className={`${TH} text-right`}>Monto</th></tr></thead>
-                      <tbody>
-                        {c.pago.pagos.map(p => (
-                          <tr key={p.id} className={FILA}>
-                            <td className={`${TD} font-medium text-tinta dark:text-slate-100 whitespace-nowrap`}>{TIPO_PAGO[p.tipo] ?? p.tipo}</td>
-                            <td className={`${TD} whitespace-nowrap tabular-nums`}>{fecha(p.fecha)}</td>
-                            <td className={TD}>
-                              <div className="flex flex-wrap gap-x-3 gap-y-1">
-                                {p.adjuntos.map((a, i) => a.url.startsWith('banco:')
-                                  ? <span key={i} className="inline-flex items-center gap-1.5">{a.nombre} <DetallePagoBanco negocioId={negocioId} url={a.url} /></span>
-                                  : <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-marca hover:text-marca-fuerte"><Ext size={14} stroke={1.75} /> {a.nombre || 'Comprobante'}</a>)}
-                              </div>
-                              {p.nota && <p className="mt-0.5 text-xs text-tinta-2">{p.nota}</p>}
-                            </td>
-                            <td className={`${NUM} font-semibold text-tinta dark:text-slate-100`}>{fmt(p.monto)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-                <dl className="border-t border-slate-300 px-4 py-3 ml-auto max-w-sm space-y-1 tabular-nums dark:border-slate-600">
-                  {([
-                    ['Anticipo', anticipo ? `${fmt(anticipo)}${c.oc.total ? ` (${Math.round(anticipo / c.oc.total * 100)} % de la OC)` : ''}` : 'Sin anticipo'],
-                    ['Neto pagado', fmt(partirIva(c.pago.pagado, c.oc).neto)],
-                    ['IVA pagado', fmt(partirIva(c.pago.pagado, c.oc).iva)],
-                  ] as const).map(([r, v]) => <div key={r} className="flex justify-between gap-6"><dt>{r}</dt><dd>{v}</dd></div>)}
-                  <div className="flex justify-between gap-6 text-[15px] font-semibold text-tinta dark:text-slate-50"><dt>Total pagado</dt><dd>{fmt(c.pago.pagado)}</dd></div>
-                  <div className="flex justify-between gap-6"><dt>Falta pagar</dt><dd className={c.pago.falta > 0 || !c.pago.pagos.length ? 'text-alerta' : 'text-exito'}>{!c.pago.pagos.length ? fmt(c.pago.debido) : c.pago.falta > 0 ? fmt(c.pago.falta) : 'Nada, pagada completa'}</dd></div>
-                  {totalFactura != null && c.pago.pagos.length > 0 && <div className="flex justify-between gap-6"><dt>Pagado contra la factura</dt><dd>{contra(c.pago.pagado - totalFactura)}</dd></div>}
-                </dl>
-              </section>
-            )}
-
-            {/* 4 · DOCUMENTOS */}
-            <section className={BLOQUE}>
-              <h3 className={TITULO}>Documentos</h3>
-              <ul>
-                {c.cotizaciones.map(q => (
-                  <li key={q.id} className={`${FILA} px-4 py-2.5`}>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                      <span className="font-medium text-tinta dark:text-slate-100">Cotización #{q.id}</span>
-                      <span>{q.proveedor} · {q.origen}{q.fecha ? ` · ${fecha(q.fecha)}` : ''}{q.plazo ? ` · plazo: ${q.plazo}` : ''}{q.flete ? ` · ${q.flete}` : ''}</span>
-                      {q.archivoUrl ? (
-                        <>
-                          <button onClick={() => setVerArchivo(v => v === q.id ? null : q.id)} className="ml-auto inline-flex items-center gap-1 font-medium text-marca hover:text-marca-fuerte"><Doc size={14} stroke={1.75} /> {verArchivo === q.id ? 'Ocultar' : 'Ver aquí'}</button>
-                          <a href={q.archivoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-marca hover:text-marca-fuerte"><Ext size={14} stroke={1.75} /> Abrir</a>
-                        </>
-                      ) : <span className="ml-auto text-tinta-2">sin documento</span>}
-                    </div>
-                    {q.archivoUrl && verArchivo === q.id && <iframe src={q.archivoUrl} title={`Cotización ${q.id}`} className="mt-2 w-full h-[460px] rounded-lg border border-linea bg-white" />}
-                  </li>
-                ))}
-                <li className={`${FILA} px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1`}>
-                  <span className="font-medium text-tinta dark:text-slate-100">OC {c.oc.folio}</span>
-                  <a href={c.oc.urlObuma} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 font-medium text-marca hover:text-marca-fuerte"><Ext size={14} stroke={1.75} /> Abrir en Obuma</a>
-                </li>
-                {c.facturas.length === 0 && (
-                  <li className={`${FILA} px-4 py-2.5 flex items-center gap-2`}>
-                    {buscandoFactura ? <><Loader2 size={14} className="animate-spin text-tinta-3" /> Trayendo la factura desde Obuma…</> : 'Todavía no hay factura enlazada a esta OC.'}
-                  </li>
-                )}
-                {c.facturas.map(f => (
-                  <li key={f.dteId} className={`${FILA} px-4 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1`}>
-                    <span className="font-medium text-tinta dark:text-slate-100">Factura {f.folio}</span>
-                    <span>{f.emisor} · {fecha(f.fecha)} · {fmt(f.total)}</span>
-                    {f.estado !== 'OK' && <span className="text-alerta">No se suma: {f.motivo}</span>}
-                    {f.estado === 'OK' && f.lineas.length === 0 && <span className="text-alerta">No se pudo leer el detalle</span>}
-                    {f.xmlUrl && <a href={f.xmlUrl} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 font-medium text-marca hover:text-marca-fuerte"><Ext size={14} stroke={1.75} /> XML original</a>}
-                  </li>
-                ))}
-              </ul>
-            </section>
+            {cotizacionAbierta && <iframe src={cotizacionAbierta.archivoUrl!} title={`Cotización ${cotizacionAbierta.id}`} className="w-full h-[460px] rounded-lg border border-linea bg-white" />}
           </div>
         )}
       </div>
