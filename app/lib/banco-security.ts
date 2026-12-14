@@ -289,8 +289,8 @@ async function leerMes(page: Page, anio: number, mes: number): Promise<Transfere
   }
 }
 
-/** Transferencias enviadas del mes en curso y del anterior. */
-export function leerTransferencias(o: OpcionesSecurity): Promise<LecturaTransferencias> {
+/** Transferencias enviadas del mes en curso y del anterior; con `desde` («2026-08»), todos los meses desde ese. */
+export function leerTransferencias(o: OpcionesSecurity, desde?: string): Promise<LecturaTransferencias> {
   return conSesion(o, async (page, log) => {
     await page.emulateTimezone('America/Santiago');   // las fechas se arman en hora de Chile aunque el servidor esté en UTC
     log('Abriendo Transferencias → Cartola de transferencias');
@@ -298,13 +298,14 @@ export function leerTransferencias(o: OpcionesSecurity): Promise<LecturaTransfer
     await clicEnMarco(page, 'leftFrame', 'Cartola de transferencias');
 
     const hoy = new Date(new Date().toLocaleString('sv-SE', { timeZone: 'America/Santiago' }).replace(' ', 'T'));
-    const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
-    const actuales = await leerMes(page, hoy.getFullYear(), hoy.getMonth() + 1);
-
-    log('Leyendo el mes anterior');
-    const previas = await leerMes(page, anterior.getFullYear(), anterior.getMonth() + 1);
-
+    const inicio = desde ? new Date(Number(desde.slice(0, 4)), Number(desde.slice(5, 7)) - 1, 1) : new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
     const nombreMes = (d: Date) => `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
-    return { periodo: `Transferencias ${nombreMes(anterior)} y ${nombreMes(hoy)}`, transferencias: [...previas, ...actuales] };
+    const transferencias: TransferenciaSecurity[] = [];
+    // Del mes actual hacia atrás.
+    for (let d = new Date(hoy.getFullYear(), hoy.getMonth(), 1); d >= inicio; d = new Date(d.getFullYear(), d.getMonth() - 1, 1)) {
+      log(`Leyendo ${nombreMes(d)}`);
+      transferencias.unshift(...await leerMes(page, d.getFullYear(), d.getMonth() + 1));
+    }
+    return { periodo: `Transferencias ${nombreMes(inicio)} a ${nombreMes(hoy)}`, transferencias };
   });
 }

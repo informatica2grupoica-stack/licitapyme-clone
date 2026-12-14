@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { resolverChromium } from '@/app/lib/mp-descarga-browser';
-import { leerTransferencias, ErrorBanco } from '@/app/lib/banco-security';
+import { leerTransferencias, ErrorBanco, type TransferenciaSecurity } from '@/app/lib/banco-security';
 import { proponerPagos, descripcionTransferencia, descripcionCompra, comercioDe, PREFIJO_DEBITO, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { listarPagosOc, ocsConFacturas, registrarPagoOc } from '@/app/lib/compras-pagos-oc';
@@ -77,13 +77,7 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
       headless: true,
       log: t => { paso = t; },
     });
-    let nuevos = 0;
-    for (const t of lec.transferencias) {
-      const [r] = await pool.query(
-        `INSERT IGNORE INTO banco_movimiento (cliente_id, banco, huella, fecha, descripcion, documento, cargo, abono, saldo, leido_at) VALUES (?,?,?,?,?,?,?,0,NULL,?)`,
-        [clienteId, BANCO, createHash('sha1').update(`tef|${t.numero}`).digest('hex'), t.fecha, descripcionTransferencia(t).slice(0, 300), t.numero.slice(0, 40), t.monto, ahoraChileSQL()]) as any;
-      nuevos += Number(r.affectedRows) || 0;
-    }
+    const nuevos = await guardarSecurity(clienteId, lec.transferencias);
     await pool.query(`UPDATE banco_lectura SET estado='OK', periodo=?, leidos=?, nuevos=?, fin=? WHERE id=?`,
       [lec.periodo.slice(0, 80), lec.transferencias.length, nuevos, ahoraChileSQL(), id]);
   } catch (e) {
@@ -96,6 +90,18 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
     leyendo = false;
   }
   return { lectura: (await ultimaLectura(clienteId))!, leyoAhora: true };
+}
+
+/** Guarda transferencias de Security (las repetidas se ignoran). Devuelve cuántas eran nuevas. */
+export async function guardarSecurity(clienteId: number, filas: TransferenciaSecurity[]): Promise<number> {
+  let nuevos = 0;
+  for (const t of filas) {
+    const [r] = await pool.query(
+      `INSERT IGNORE INTO banco_movimiento (cliente_id, banco, huella, fecha, descripcion, documento, cargo, abono, saldo, leido_at) VALUES (?,?,?,?,?,?,?,0,NULL,?)`,
+      [clienteId, BANCO, createHash('sha1').update(`tef|${t.numero}`).digest('hex'), t.fecha, descripcionTransferencia(t).slice(0, 300), t.numero.slice(0, 40), t.monto, ahoraChileSQL()]) as any;
+    nuevos += Number(r.affectedRows) || 0;
+  }
+  return nuevos;
 }
 
 /** Guarda lo que mandó la extensión (repetidas se ignoran) y deja registro de cuándo llegó. */

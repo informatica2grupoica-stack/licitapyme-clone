@@ -1,6 +1,6 @@
 # Bancos — saldos y movimientos
 
-## 2026-12-14 — «Comparar OC» va HACIA EL LADO (reemplaza los bloques hacia abajo; falta desplegar)
+## 2026-12-14 — «Comparar OC» va HACIA EL LADO (reemplaza los bloques hacia abajo; desplegado y visto en licitank.cl)
 Regla del dueño: el ciclo en columnas (costeo · cotización elegida · OC · factura · pagado), compacto, una fila por producto y neto/IVA/total al pie; los documentos en la cabecera de su etapa. No volver a apilar bloques ni repetir un resumen aparte. Visto en Chrome local con datos de ejemplo de la OC 4056 (1568 px, claro); sin ver en oscuro ni angosto.
 
 ## 2026-12-14 — «Comparar OC» reordenado a pedido del dueño (desplegado y visto en licitank.cl, OC 4056; el arreglo de combustible, que calza la línea de factura por monto, falta desplegar)
@@ -115,3 +115,9 @@ Visto en la sesión que abrió el dueño (solo lectura). Menú Cuentas → Chequ
 
 ## 2026-12-14 (tarde) — Primera pasada real
 Funcionó: 289 transferencias y 214 compras con débito (jul–nov) guardadas; el banco sí acepta fechas desde agosto y «Volver» funciona. 0.4.1: el cuadro aparece siempre y solo parte solo desde el inicio sin haber tocado. 0.4.2: la Cartola en Línea usa `glosaDoc`/`numDoc`/`fechaFront` (no `descripcion`/`documento`); sin verificar aún en el banco. Recargar la pestaña del banco cierra la sesión. OC 4054: no hay débito de $32.130 entre julio y noviembre.
+
+## 2026-12-14 — Security desde agosto (una vez) y pagos a mano por unir
+`leerTransferencias(o, desde?)` lee todos los meses desde el indicado; `scripts/banco-security-desde.mts 2026-08` lo ejecuta el DUEÑO (entra al banco). Sin verificar que el banco entregue meses tan atrás. Cruce de hoy: 63 pagos sin unir; con BancoEstado hay 14 seguros y 5 por revisar, sin unir todavía (esperan su OK); 44 sin movimiento.
+
+## 2026-12-14 — Segunda unión (aprobada por el dueño)
+15 pagos a mano unidos a 16 movimientos (BancoEstado, débito incluido), $18.089.984. Respaldo en Descargas (`respaldo-union-15-pagos-2026-12-14.json`). Pendientes de su revisión: OC 3869 (3 transferencias Security a Dercomaq) y los débitos 4100, 4102, 3987, 4006, 4058. 42 pagos sin movimiento. Security desde agosto: 161 leídas, 118 nuevas (el banco sí entrega esos meses).
