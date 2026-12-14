@@ -19,7 +19,7 @@
   // Cartola en línea e histórica: se busca la lista de movimientos (descripción + fecha) dentro de la respuesta.
   const lista = (v, nivel = 0) => {
     if (!v || typeof v !== 'object' || nivel > 4) return null;
-    if (Array.isArray(v)) return v.length && v[0] && 'descripcion' in v[0] && 'fecha' in v[0] ? v : null;
+    if (Array.isArray(v)) return v.length && v[0] && ('descripcion' in v[0] || 'glosaDoc' in v[0]) && 'fecha' in v[0] ? v : null;
     for (const x of Object.values(v)) { const r = lista(x, nivel + 1); if (r) return r; }
     return null;
   };
@@ -37,10 +37,11 @@
     const filas = lista(d);
     if (!filas) return null;
     return filas.map(x => ({
-      numero: String(x.documento ?? x.numeroOperacion ?? x.numeroDocumento ?? '').trim(),
-      fecha: fecha(String(x.fecha ?? '')),
+      // Histórica: documento / descripcion / «09/11». En línea: numDoc / glosaDoc / fechaFront.
+      numero: String(x.documento ?? x.numDoc ?? '').trim().replace(/^0+(?=\d)/, ''),
+      fecha: fecha(String(x.fechaFront ?? x.fecha ?? '')),
       monto: Math.round(Number(x.cargo_number ?? String(x.cargo ?? '').replace(/[^\d]/g, '')) || 0),
-      descripcion: String(x.descripcion ?? '').replace(/\s+/g, ' ').trim(),
+      descripcion: String(x.descripcion ?? x.glosaDoc ?? '').replace(/\s+/g, ' ').trim(),
     })).filter(x => x.monto > 0 && /^COMPRA /i.test(x.descripcion));
   };
 

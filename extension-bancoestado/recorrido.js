@@ -39,7 +39,7 @@
   const plano = t => String(t ?? '').replace(/\s+/g, '').toLowerCase();
   const todos = selector => documentos().flatMap(d => [...d.querySelectorAll(selector)]).filter(n => n.id !== ID && visible(n));
   /** El elemento más interno cuyo texto es exactamente ese. */
-  const porTexto = (texto, selector = 'a,button,span,div,p,li,h3,h4,h5') =>
+  const porTexto = (texto, selector = '*') =>
     todos(selector).filter(n => plano(n.textContent) === plano(texto)).pop();
   const pulsar = async (texto, selector) => {
     const n = await esperar(() => porTexto(texto, selector));
@@ -187,9 +187,14 @@
     }
   };
 
+  let tocado = false;   // usó la página antes de que partiera: no se le cambia de pantalla
   // Si la persona toca la página mientras recorre, se detiene para no pelearle el mouse.
   for (const tipo of ['mousedown', 'keydown']) {
-    const alTocar = e => { if (corriendo && e.isTrusted && !e.composedPath().some(n => n.id === ID)) detenido = 'Paraste el recorrido al usar la página.'; };
+    const alTocar = e => {
+      if (!e.isTrusted || e.composedPath().some(n => n.id === ID)) return;
+      tocado = true;
+      if (corriendo) detenido = 'Paraste el recorrido al usar la página.';
+    };
     window.addEventListener(tipo, alTocar, true);
     setInterval(() => { for (const d of documentos().slice(1)) d.addEventListener(tipo, alTocar, true); }, 1000);
   }
@@ -253,18 +258,22 @@
     document.body.append(anfitrion);
   };
 
-  // Aparece cuando ya se ve el inicio del banco (o sea, alguien entró).
+  // El cuadro aparece apenas hay una pantalla del banco ya ingresado. Parte solo únicamente si la persona está en el
+  // inicio y no ha tocado nada; si no, queda el botón.
   const arrancar = async () => {
-    if (!await esperar(() => porTexto(ACCESOS.transferencias), 120_000)) return;
     armar();
     const ultima = memoria().ultima;
-    if (ultima && Date.now() - ultima < HORAS_ENTRE_PASADAS * 3_600_000)
-      return terminar(`Actualizado el ${new Date(ultima).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`, [], 'Actualizar ahora', empezar);
+    const reciente = ultima && Date.now() - ultima < HORAS_ENTRE_PASADAS * 3_600_000;
+    const esperarBoton = titulo => terminar(titulo, [], 'Actualizar ahora', empezar);
+    esperarBoton(reciente ? `Actualizado el ${new Date(ultima).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Pagos sin actualizar');
+    if (reciente) return;
+    if (!await esperar(() => porTexto(ACCESOS.transferencias), 60_000) || tocado || corriendo) return;
     let cancelado = false;
     for (let s = 8; s > 0; s--) {
       terminar(`Voy a actualizar los pagos en ${s} s`, [ultima ? 'Solo lo nuevo, cerca de un minuto.' : 'La primera vez trae desde agosto y tarda varios minutos.'], 'Ahora no', () => { cancelado = true; });
       await pausa(1000);
-      if (cancelado) return terminar('No actualicé', [], 'Actualizar ahora', empezar);
+      if (corriendo) return;
+      if (cancelado || tocado) return esperarBoton('No actualicé');
     }
     empezar();
   };

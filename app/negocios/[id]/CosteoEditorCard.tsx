@@ -1562,9 +1562,6 @@ export function CosteoEditorCard({
   // ¿Alguien pisó el recargo global más adentro? (una hoja, o un ítem suelto). Solo cambia cómo se
   // rotula el número de arriba: pasa a ser la BASE de la que cuelgan las excepciones, no "el"
   // recargo del costeo.
-  const hojasConMargenPropio = grupos.filter(grp => Number.isFinite(grp.margenVenta as number)).length;
-  const itemsConMargenPropio = grupos.reduce((n, grp) => n + filasConMargenPropio(grp), 0);
-  const hayMargenPropio = hojasConMargenPropio > 0 || itemsConMargenPropio > 0;
   // En por_linea / por_categoria el campo de arriba edita SOLO la hoja abierta: el global movía a
   // todas las hojas que no tuvieran recargo propio, y la línea 1 cambiaba al ajustar la 2.
   const porHoja = estado.modalidad !== 'suma_alzada' && grupos.length > 1;

@@ -3,6 +3,10 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-14 (3) — El margen de arriba es el real de la hoja, no el «margen base»
+**Pedido del dueño (2908-16-LE26, negocio 729):** en la Línea 2 arriba decía 21,9 y la tabla y el cuadro 30,6.
+**Hecho:** la cabecera muestra el mismo margen del cuadro (con los ítems de margen propio incluidos); se quitaron «Margen base» y el aviso duplicado de arriba. «Aplicar a todas» copia ese número y pregunta si también van los ítems con margen propio. Probado en pantalla sin guardar (30,6 arriba y abajo).
+
 ## 2026-12-14 (2) — Un solo número de margen y escribirlo deja el costeo cuadrado
 **Pedido del dueño:** arriba decía 47,69 (recargo) y abajo 32,3 (margen): se confunde y cuesta cuadrar.
 **Hecho:** en el costeo ya no se muestra el recargo s/costo; cabecera, columna y cuadro dicen el mismo margen s/venta (1 decimal). Al escribirlo, si hay ítems con margen propio pregunta «Aplicar a todos / Dejar el propio». Arreglado: entrar y salir del campo de arriba sin escribir dejaba el margen en 0; el registro habla de margen. Probado en pantalla sin guardar; 104 tests. **Pendiente:** commit y desplegar (licitank.cl sigue con la versión anterior).

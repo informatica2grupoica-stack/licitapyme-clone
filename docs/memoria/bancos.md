@@ -109,3 +109,6 @@ Visto en la sesión que abrió el dueño (solo lectura). Menú Cuentas → Chequ
 - Débito: `banco_movimiento` banco `bancoestado`, descripción «COMPRA CON DÉBITO EN <comercio>», sin RUT ni OC; huella sha1(`deb|documento|fecha|monto`). Cruce: nombre del comercio + monto, o monto exacto solo si hay una compra y una orden; siempre «Revísalo».
 - Probado solo con banco simulado (envío, meses, cartolas, memoria). SIN VERIFICAR en el banco real: que acepte fechas desde agosto, la forma de la respuesta de «Cartola en Línea», el botón «Volver» de la cartola histórica y el texto de las tarjetas del inicio.
 - El dueño debe consultar si las condiciones de BancoEstado permiten un recorrido automático.
+
+## 2026-12-14 (tarde) — Primera pasada real
+Funcionó: 289 transferencias y 214 compras con débito (jul–nov) guardadas; el banco sí acepta fechas desde agosto y «Volver» funciona. 0.4.1: el cuadro aparece siempre y solo parte solo desde el inicio sin haber tocado. 0.4.2: la Cartola en Línea usa `glosaDoc`/`numDoc`/`fechaFront` (no `descripcion`/`documento`); sin verificar aún en el banco. Recargar la pestaña del banco cierra la sesión. OC 4054: no hay débito de $32.130 entre julio y noviembre.
