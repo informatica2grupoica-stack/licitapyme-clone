@@ -658,10 +658,13 @@ export function datosProveedorDesdeBody(body: any): DatosCrearProveedorObuma {
 /** Crea el proveedor en Obuma — escritura real, disparada SOLO por una acción explícita de la
  *  persona en el modal (nunca desde `crearOrdenCompraParaProveedor`). */
 export async function crearProveedorEnObumaExplicito(datos: DatosCrearProveedorObuma): Promise<{ proveedorId: string; noGuardados: string[] }> {
-  // Última barrera contra duplicados: un RUT ya registrado no se crea otra vez (con el genérico de extranjeros, el mismo nombre).
-  const ya = await verificarProveedorEnObuma(datos.rut, datos.razonSocial);
-  if (ya) throw new Error(`Ya existe en Obuma un proveedor con el RUT ${datos.rut}: «${ya.razonSocial}». Usa ese.`);
-  return crearProveedorObuma(datos);
+  // De a uno por proveedor: un extranjero se crea por la web (tarda) y un segundo clic lo dejaría repetido.
+  return conCandado(`prov-obuma-${nombreComparable(datos.razonSocial)}`.slice(0, 64), 'Ya se está creando este proveedor en Obuma. Espera unos segundos.', async () => {
+    // Última barrera contra duplicados: un RUT ya registrado no se crea otra vez (con el genérico de extranjeros, el mismo nombre).
+    const ya = await verificarProveedorEnObuma(datos.rut, datos.razonSocial);
+    if (ya) throw new Error(`Ya existe en Obuma un proveedor con el RUT ${datos.rut}: «${ya.razonSocial}». Usa ese.`);
+    return crearProveedorObuma(datos);
+  });
 }
 
 /** Crea la OC de verdad en Obuma para UN proveedor del escenario elegido (spec §11.1, escritura

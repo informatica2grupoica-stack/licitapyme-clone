@@ -335,7 +335,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   };
 
   /** Proveedor sin RUT: se escribe aquí, se guarda y se busca en Obuma. Si no existe, se abre «Crear proveedor» ya con ese RUT. No bloquea la orden. */
-  const guardarRutYBuscar = async (p: ProveedorOC, extranjero?: { obumaId?: string; nombreObuma?: string }) => {
+  const guardarRutYBuscar = async (p: ProveedorOC, extranjero?: { obumaId: string }) => {
     const rut = extranjero ? '55.555.555-5' : (rutEscrito[p.proveedorNombre] || '').trim();
     if (!rut) { toast.error('Escribe el RUT del proveedor', ''); return; }
     setBuscandoRut(p.proveedorNombre);
@@ -843,15 +843,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                         )}
                         {puedeOperar && e === 'no_existe' && <button type="button" onClick={() => abrirModalProveedor(p)} className="text-[12.5px] font-semibold text-white bg-amber-600 hover:bg-amber-700 px-3 py-1.5 rounded-lg">Crear proveedor en Obuma</button>}
                         {puedeOperar && e === 'no_existe' && esRutGenericoExtranjero(p.proveedorRut) && (
-                          <div className="w-full space-y-1.5">
+                          <div className="w-full">
                             <ElegirExtranjero nombre={p.proveedorNombre} disabled={buscandoRut === p.proveedorNombre} onElegir={x => void guardarRutYBuscar(p, { obumaId: x.obumaId })} />
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <input value={rutEscrito[`nom:${p.proveedorNombre}`] ?? ''} onChange={ev => setRutEscrito(r => ({ ...r, [`nom:${p.proveedorNombre}`]: ev.target.value }))}
-                                placeholder="Si recién lo creaste: su nombre exacto en Obuma" aria-label={`Nombre en Obuma de ${p.proveedorNombre}`}
-                                className="w-full max-w-md h-9 text-[13px] border border-amber-300 rounded-lg px-2.5 bg-white outline-none focus:ring-1 focus:ring-amber-500" />
-                              <Boton tamano="sm" disabled={buscandoRut === p.proveedorNombre || !(rutEscrito[`nom:${p.proveedorNombre}`] ?? '').trim()}
-                                onClick={() => void guardarRutYBuscar(p, { nombreObuma: rutEscrito[`nom:${p.proveedorNombre}`].trim() })}>Buscar por nombre</Boton>
-                            </div>
                           </div>
                         )}
                       </div>

@@ -77,13 +77,14 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
           <p className="flex items-center gap-2.5 flex-wrap">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/bancos/security.svg" alt="Banco Security" width={106} height={24} className="h-6 w-auto dark:rounded dark:bg-white dark:p-0.5" />
-            {bancoEstado && <img src={LOGO_BANCO.bancoestado.src} alt={LOGO_BANCO.bancoestado.alt} className="h-6 w-auto dark:rounded dark:bg-white dark:p-0.5" />}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={LOGO_BANCO.bancoestado.src} alt={LOGO_BANCO.bancoestado.alt} className="h-6 w-auto dark:rounded dark:bg-white dark:p-0.5" />
             <span className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50">Pagos desde el banco</span>
           </p>
           <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">
             Lee las transferencias (este mes y el anterior) y propone cuál pagó cada orden, partiendo por la OC escrita en el asunto. Nada se registra hasta que confirmes.
             {cuando && lectura?.estado === 'OK' && <> Última lectura de Security: {cuando}{lectura.periodo ? ` · ${lectura.periodo}` : ''}.</>}
-            {bancoEstado?.fin && <> BancoEstado: actualizado el {fecha(bancoEstado.fin)} a las {bancoEstado.fin.slice(11, 16)}.</>}
+            {bancoEstado?.fin ? <> BancoEstado: actualizado el {fecha(bancoEstado.fin)} a las {bancoEstado.fin.slice(11, 16)}.</> : <> BancoEstado: todavía no se han enviado transferencias desde la extensión.</>}
           </p>
         </div>
         {puedeForzar && <Boton tamano="sm" disabled={!!ocupado || minDesde! < 10} onClick={() => buscar(true)} title={minDesde! < 10 ? `Disponible en ${10 - minDesde!} min (se espera entre lecturas para cuidar la cuenta del banco)` : 'Entra al banco ahora para traer los pagos más nuevos'}>Leer de nuevo ahora</Boton>}

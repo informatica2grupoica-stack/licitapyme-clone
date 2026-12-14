@@ -1335,22 +1335,28 @@ export async function crearProveedorObuma(datos: DatosCrearProveedorObuma): Prom
     proveedoresSimulados.push({ ...payload, proveedor_id: proveedorId } as unknown as ObumaProveedor);
     return { proveedorId, noGuardados: [] };
   }
-  const json = await llamarPost<any>(BASE_V1, '/proveedores.create.json', payload);
-  const detalle: string = json.result?.result_detail || json.result_detail || '';
-  const proveedorId = json.data?.proveedor_id || json.proveedor_id || detalle.match(/proveedor_id\s*:\s*(\d+)/i)?.[1];
-  if (!proveedorId) throw new Error(`Obuma no devolvió el ID del proveedor creado: ${JSON.stringify(json).slice(0, 300)}`);
-
-  // Verificación de lectura — mismo criterio que crearProductoObuma/crearOrdenCompraObuma. Si se
-  // mandó algún dato financiero, se confirma además que quedó guardado tal cual (no solo que el
-  // proveedor existe): un campo que Obuma ignorara en silencio no se notaría de otra forma.
-  // RUT genérico de extranjeros: por RUT Obuma devuelve al primero (otro), así que se relee por el id. Y se compara el nombre: con un RUT
-  // ya registrado Obuma puede responder OK con el id de OTRO proveedor sin crear nada (RanSun quedó con el id de Xiamen Weiyou, 11-dic-2026).
+  // RUT genérico de extranjeros: la API no lo repite (responde OK con el id de OTRO proveedor), así que se crea por el formulario web
+  // y se busca por NOMBRE (quien llama ya comprobó que ese nombre no existía).
   const generico = esRutGenericoExtranjero(datos.rut);
-  const verificado = generico
-    ? (await proveedoresObumaCompleto()).find(x => String(x.proveedor_id) === String(proveedorId))
-    : await proveedorPorRut(datos.rut);
-  if (generico && claveNombre(String(verificado?.proveedor_razon_social ?? '')) !== claveNombre(datos.razonSocial))
-    throw new Error(`Obuma no creó «${datos.razonSocial}»${verificado ? `: devolvió el proveedor «${verificado.proveedor_razon_social}»` : ''}. Créalo a mano en Obuma (Proveedores, Nuevo proveedor) y después elígelo aquí.`);
+  let proveedorId: string | undefined;
+  let verificado: ObumaProveedor | null | undefined;
+  if (generico) {
+    const { crearExtranjeroEnLaWeb } = await import('@/app/lib/obuma-web-proveedor');
+    await crearExtranjeroEnLaWeb(datos);
+    verificado = (await proveedoresObumaCompleto())
+      .find(x => esRutGenericoExtranjero(x.proveedor_rut) && claveNombre(String(x.proveedor_razon_social ?? '')) === claveNombre(datos.razonSocial));
+    if (!verificado) throw new Error(`Obuma no creó «${datos.razonSocial}». Revisa en Obuma antes de reintentar; si no está, créalo allá y después elígelo aquí.`);
+    proveedorId = verificado.proveedor_id;
+  } else {
+    const json = await llamarPost<any>(BASE_V1, '/proveedores.create.json', payload);
+    const detalle: string = json.result?.result_detail || json.result_detail || '';
+    proveedorId = json.data?.proveedor_id || json.proveedor_id || detalle.match(/proveedor_id\s*:\s*(\d+)/i)?.[1];
+    if (!proveedorId) throw new Error(`Obuma no devolvió el ID del proveedor creado: ${JSON.stringify(json).slice(0, 300)}`);
+    // Verificación de lectura — mismo criterio que crearProductoObuma/crearOrdenCompraObuma. Si se
+    // mandó algún dato financiero, se confirma además que quedó guardado tal cual (no solo que el
+    // proveedor existe): un campo que Obuma ignorara en silencio no se notaría de otra forma.
+    verificado = await proveedorPorRut(datos.rut);
+  }
   if (!verificado) throw new Error(`Obuma creó el proveedor ${proveedorId} pero no se pudo releer por RUT para confirmarlo.`);
   const v: any = verificado;
   const discrepancias: string[] = [];

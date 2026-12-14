@@ -271,15 +271,26 @@ export interface ValidacionProveedorObuma {
   candidatos?: Array<{ obumaId: string; nombre: string; activo: boolean }>;
 }
 
-/** Todos los proveedores de Obuma que comparten el RUT genérico de extranjeros (del espejo, sin llamar a Obuma): activos primero, luego por nombre. */
+/** Todos los proveedores de Obuma que comparten el RUT genérico de extranjeros: activos primero, luego por nombre.
+ *  Se leen EN VIVO (el espejo se actualiza una vez al día y el recién creado no aparecía); el espejo queda de respaldo si Obuma no contesta. */
 export async function proveedoresConRutGenerico(): Promise<Array<{ obumaId: string; nombre: string; activo: boolean }>> {
-  const [rows] = await pool.query(
-    `SELECT obuma_id, contraparte_nombre, estado FROM obuma_registro
-     WHERE entidad = 'proveedor' AND REPLACE(REPLACE(UPPER(contraparte_rut), '.', ''), '-', '') = '555555555'
-       AND contraparte_nombre IS NOT NULL AND TRIM(contraparte_nombre) <> ''
-     ORDER BY (estado = 'ACTIVO') DESC, contraparte_nombre`,
-  ) as any;
-  return (rows as any[]).map(r => ({ obumaId: String(r.obuma_id), nombre: String(r.contraparte_nombre).replace(/\s+/g, ' ').trim(), activo: r.estado === 'ACTIVO' }));
+  let filas: Array<{ id: unknown; nombre: unknown; activo: boolean }>;
+  try {
+    // En modo pruebas Obuma contesta con respuestas grabadas (viejas): el espejo está más al día.
+    if (enModoPruebas()) throw new Error('modo pruebas');
+    filas = (await proveedoresObumaCompleto()).filter(p => esRutGenericoExtranjero(p.proveedor_rut))
+      .map(p => ({ id: p.proveedor_id, nombre: p.proveedor_razon_social, activo: String(p.proveedor_activo) === '1' }));
+  } catch (e) {
+    console.error('[compras-proveedores] extranjeros: Obuma no contestó, se usa el espejo', String(e).slice(0, 200));
+    const [rows] = await pool.query(
+      `SELECT obuma_id, contraparte_nombre, estado FROM obuma_registro
+       WHERE entidad = 'proveedor' AND REPLACE(REPLACE(UPPER(contraparte_rut), '.', ''), '-', '') = '555555555'`,
+    ) as any;
+    filas = (rows as any[]).map(r => ({ id: r.obuma_id, nombre: r.contraparte_nombre, activo: r.estado === 'ACTIVO' }));
+  }
+  return filas.map(f => ({ obumaId: String(f.id), nombre: String(f.nombre ?? '').replace(/\s+/g, ' ').trim(), activo: f.activo }))
+    .filter(f => f.nombre)
+    .sort((a, b) => Number(b.activo) - Number(a.activo) || a.nombre.localeCompare(b.nombre, 'es'));
 }
 
 /** Pedido explícito del usuario (14-sep-2026, tras registrar una cotización con un proveedor
