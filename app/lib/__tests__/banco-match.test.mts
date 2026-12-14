@@ -3,6 +3,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { destinatario, parecido, proponerPagos, foliosDelAsunto, descripcionTransferencia, type MovimientoBanco } from '../banco-match-core';
 
+test('salen todas las transferencias que nombran la OC, aunque la factura sume menos que la orden', () => {
+  const m = (id: number, fecha: string, cargo: number) => ({ id, fecha, cargo, descripcion: descripcionTransferencia({ banco: 'BCI', nombre: 'PROVEEDOR UNO', rut: '99522260-4', asunto: 'OC4128PR213' }) });
+  const [p] = proponerPagos([m(1, '2026-12-02', 5000000), m(2, '2026-12-03', 4651158)], [{ folio: '4128', proveedorNombre: 'Proveedor Uno', proveedorRut: '99522260-4', debido: 8447703, total: 9651158, pagado: 0 }]);
+  assert.deepEqual(p.movimientos.map(x => x.id), [1, 2]);
+  assert.equal(p.monto, 9651158);
+  assert.match(p.motivo, /factura registrada suma \$8\.447\.703/);
+});
+
 const mov = (id: number, fecha: string, cargo: number, para: string): MovimientoBanco =>
   ({ id, fecha, cargo, descripcion: `TRANSFERENCIA A Santander PARA ${para}` });
 

@@ -14,6 +14,8 @@ export interface OcPorPagar {
   montosRegistrados?: number[];
   /** Lo que hay que pagar en total (OC o facturas vigentes). */
   debido: number | null;
+  /** Total de la OC: la factura registrada puede sumar menos (faltan facturas) y los pagos llegar hasta la orden. */
+  total?: number | null;
   /** Lo ya registrado como pago. */
   pagado: number;
   /** Fecha desde la que el pago es creíble (fecha de la OC); null = sin filtro. */
@@ -108,21 +110,21 @@ export function proponerPagos(movimientos: MovimientoBanco[], ocs: OcPorPagar[],
     const falta = oc.debido - oc.pagado;
     if (falta <= TOLERANCIA) continue;
     const suyos = cargos.filter(m => foliosDelAsunto(m.descripcion).includes(oc.folio.toUpperCase())).sort((a, b) => a.fecha.localeCompare(b.fecha) || a.id - b.id);
-    const elegidos: MovimientoBanco[] = [];
-    let suma = 0;
-    for (const m of suyos) {
-      if (elegidos.some(e => e.id === m.id) || suma + m.cargo > falta + TOLERANCIA) continue;
-      elegidos.push(m); suma += m.cargo;
-    }
+    // Si el asunto nombra la OC, salen TODAS (lo pidió el dueño): si se pasan de lo que falta, se avisa; no se esconde ninguna.
+    const elegidos = suyos;
     if (!elegidos.length) continue;
+    const suma = elegidos.reduce((s, m) => s + m.cargo, 0);
+    const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+    const sobreOrden = suma > Math.max(oc.total ?? 0, oc.debido) - oc.pagado + TOLERANCIA;
+    const sobreFactura = !sobreOrden && suma > falta + TOLERANCIA;
     const completa = suma >= falta - TOLERANCIA;
     const coincide = elegidos.every(m => esProveedor(m, oc) >= umbralNombre);
     conOc.add(oc.folio);
     porAsunto.push({
       ocFolio: oc.folio, proveedorNombre: oc.proveedorNombre, movimientos: elegidos, monto: suma,
-      confianza: coincide ? 'alta' : 'media',
+      confianza: coincide && !sobreOrden ? 'alta' : 'media',
       tipos: elegidos.map((_, i) => !completa || i < elegidos.length - 1 ? 'ANTICIPO' : (oc.pagado > 0 || elegidos.length > 1 ? 'SALDO' : 'PAGO_TOTAL')),
-      motivo: `El asunto de la transferencia dice OC ${oc.folio}.${coincide ? '' : ' Ojo: el destinatario no es el proveedor de la OC.'}${completa ? '' : ` Queda por pagar $${Math.round(falta - suma).toLocaleString('es-CL')}.`}`,
+      motivo: `El asunto de la transferencia dice OC ${oc.folio}.${coincide ? '' : ' Ojo: el destinatario no es el proveedor de la OC.'}${completa ? '' : ` Queda por pagar ${pesos(falta - suma)}.`}${sobreOrden ? ` Ojo: suman ${pesos(suma)} y faltaban ${pesos(falta)}; revisa que ninguna esté repetida.` : ''}${sobreFactura ? ` Ojo: la factura registrada suma ${pesos(oc.debido)}, menos que la orden (${pesos(oc.total ?? 0)}).` : ''}`,
     });
   }
   // Una transferencia que nombra alguna OC (de este negocio o de otro) no se adivina para otra.

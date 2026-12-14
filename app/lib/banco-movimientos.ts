@@ -137,7 +137,7 @@ export async function propuestasDeNegocio(negocioId: number): Promise<{ propuest
   const porPagar = ocs.map(oc => {
     const pg = pagos.filter(p => p.ocFolio === oc.folio);
     const est = estadoPagoOc(pg, oc);
-    return { folio: oc.folio, proveedorNombre: oc.proveedorNombre ?? null, proveedorRut: oc.proveedorRut, montosRegistrados: pg.filter(p => !deTransferencia.has(p.id)).map(p => p.monto), debido: est.debido, pagado: est.pagado, desde: oc.fecha ?? null, pagada: est.estado === 'PAGADA' };
+    return { folio: oc.folio, proveedorNombre: oc.proveedorNombre ?? null, proveedorRut: oc.proveedorRut, montosRegistrados: pg.filter(p => !deTransferencia.has(p.id)).map(p => p.monto), debido: est.debido, total: oc.total ?? null, pagado: est.pagado, desde: oc.fecha ?? null, pagada: est.estado === 'PAGADA' };
   });
   const propuestas = proponerPagos(movs, porPagar);
   return { propuestas: propuestas.map(p => ({ ...p, movimientosTexto: p.movimientos })), sinCuadrar: porPagar.filter(o => !o.pagada).length - propuestas.length };

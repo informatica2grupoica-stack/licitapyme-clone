@@ -80,3 +80,6 @@ Panel rediseñado: botón abajo a la derecha con el ícono de Licitank y tarjeta
 
 ## 2026-12-14 — Prueba de ataque a la extensión y a la ruta (0.3.1)
 La extensión es solo para el equipo de LICITANK: se carga a mano, no se sube a la tienda de Chrome. Probado con banco, base y servidor simulados. Resistió: sin cabecera/sesión/permiso, SQL en los campos, código en el nombre (no se ejecuta), página ajena incrustada, pantalla de ingreso (no aparece). Se corrigió: un nombre con «·» podía imitar otro RUT/OC; fechas futuras; un mensaje fabricado dentro de la página enviaba sin clic. **Queda:** código del banco u otra extensión podría colar datos en los 5 s posteriores a un clic real; el servidor no puede saber si los datos son del banco (por eso el pago siempre se confirma a mano).
+
+## 2026-12-14 — Salen todas las transferencias que nombran la OC
+**Pedido del dueño.** Caso OC 4128: factura registrada $8.447.703, orden $9.651.158, dos transferencias de BancoEstado ($5.000.000 + $4.651.158); el tope por lo facturado escondía la segunda. Ahora, con la OC en el asunto, se proponen todas y se avisa si pasan de lo facturado o de la orden (en ese caso queda «Revísalo»). Primer envío real desde la extensión: 72 transferencias (14-12).
