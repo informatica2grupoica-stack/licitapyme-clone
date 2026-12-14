@@ -116,6 +116,21 @@ export function parsearRecargo(txt: string): number | null | undefined {
   return recargo <= -100 ? undefined : recargo;
 }
 
+/** Lo que se escribe en «% margen» es la utilidad sobre la VENTA (25 = un cuarto del precio), no el recargo sobre el costo
+ *  (decisión del dueño, 14-dic-2026). Se guarda el recargo, así que acá se traduce. "x2,1" sigue siendo multiplicador del costo.
+ *  Mismo contrato que parsearRecargo: '' ⇒ null; basura o margen ≥ 100 % ⇒ undefined. */
+export function parsearMargenVenta(txt: string): number | null | undefined {
+  const n = parsearRecargo(txt);
+  if (n == null || /x/i.test(txt)) return n;
+  return recargoParaMargen(n) ?? undefined;
+}
+
+/** Valor c/IVA que hace que un precio de venta escrito a mano deje exactamente el margen de la fila. El +0,5 deja el precio al
+ *  medio del peso, para que TRUNC(costo × (1 + recargo)) devuelva justo lo escrito. */
+export function valorConIvaParaPrecio(precio: number, recargo: number): number {
+  return Math.round(((precio + 0.5) / (1 + recargo / 100)) * (1 + IVA) * 100) / 100;
+}
+
 /** ¿Esto es de verdad el link de un producto? El costeo exige respaldo: toda fila cotizada tiene
  *  que decir DE DÓNDE salió ese precio (decisión del usuario, 04-sep-2026). Alcanza con que parezca
  *  una dirección web — se acepta con o sin protocolo ("https://falabella.cl/p/1", "falabella.cl/p/1"),

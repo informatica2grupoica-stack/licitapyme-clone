@@ -116,3 +116,9 @@ test('un abono ya registrado a mano no se vuelve a proponer; el segundo sí', ()
   const r = proponerPagos([tef(1, 500000, 'ABONO OC 4148'), tef(2, 400000, 'ABONO 2 OC 4148')], [{ ...hund, pagado: 500000, montosRegistrados: [500000] }]);
   assert.deepEqual(r[0].movimientos.map(m => m.id), [2]);
 });
+
+test('la OC se reconoce aunque venga pegada a la factura y al proyecto', () => {
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'F29332OC4047PR206').descripcion), ['4047']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'OC4121F125PR183').descripcion), ['4121']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'DESP16371-PR195').descripcion), []);
+});

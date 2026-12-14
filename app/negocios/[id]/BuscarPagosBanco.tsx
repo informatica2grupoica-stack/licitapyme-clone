@@ -6,7 +6,7 @@ import { useToast } from '@/app/components/ui/toast';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
-interface Mov { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null }
+interface Mov { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null; banco?: string }
 interface Propuesta { ocFolio: string; proveedorNombre: string | null; monto: number; confianza: 'alta' | 'media'; tipos: string[]; motivo: string; movimientos: Mov[] }
 interface Lectura { estado: string; fin: string | null; inicio: string; error: string | null; leidos: number | null; nuevos: number | null; periodo: string | null }
 
@@ -15,6 +15,11 @@ const fecha = (f: string) => f.slice(0, 10).split('-').reverse().join('-');
 const ETIQ: Record<string, string> = { ANTICIPO: 'Anticipo', PAGO_TOTAL: 'Pago total', SALDO: 'Saldo' };
 
 const rutCl = (r: string) => `${Number(r.slice(0, -1)).toLocaleString('es-CL')}-${r.slice(-1)}`;
+export const LOGO_BANCO: Record<string, { src: string; alt: string }> = {
+  security: { src: '/bancos/security.svg', alt: 'Banco Security' },
+  bancoestado: { src: '/bancos/bancoestado.svg', alt: 'BancoEstado' },
+};
+
 /** «TRANSFERENCIA A <banco> PARA <nombre> · RUT <rut> · Asunto: <texto>» (banco-match-core.ts) → sus partes, para mostrarlas rotuladas. */
 export function partes(d: string) {
   const m = /^TRANSFERENCIA A (.+?) PARA (.+?) · RUT (\w+) · Asunto: ?(.*)$/.exec(d);
@@ -25,7 +30,7 @@ async function llamar(negocioId: number, cuerpo?: object) {
   const res = await fetch(`/api/compras/${negocioId}/pagos-oc/banco`, cuerpo ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) } : undefined);
   const d = await res.json().catch(() => ({}));
   if (!res.ok || d.error) throw new Error(d.error || 'No se pudo completar.');
-  return d as { lectura: Lectura | null; propuestas: Propuesta[]; sinCuadrar: number; leyoAhora?: boolean };
+  return d as { bancoEstado?: Lectura | null; lectura: Lectura | null; propuestas: Propuesta[]; sinCuadrar: number; leyoAhora?: boolean };
 }
 
 export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
@@ -35,8 +40,9 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
   const [sinCuadrar, setSinCuadrar] = useState<number | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null); // 'buscar' o folio que se confirma
   const [aviso, setAviso] = useState<string | null>(null);
+  const [bancoEstado, setBancoEstado] = useState<Lectura | null>(null);
 
-  const aplicar = (d: { lectura: Lectura | null; propuestas: Propuesta[]; sinCuadrar: number }) => { setLectura(d.lectura); setPropuestas(d.propuestas); setSinCuadrar(d.sinCuadrar); };
+  const aplicar = (d: { bancoEstado?: Lectura | null; lectura: Lectura | null; propuestas: Propuesta[]; sinCuadrar: number }) => { if (d.bancoEstado !== undefined) setBancoEstado(d.bancoEstado); setLectura(d.lectura); setPropuestas(d.propuestas); setSinCuadrar(d.sinCuadrar); };
   const cargar = useCallback(async () => { try { aplicar(await llamar(negocioId)); } catch { /* sin banco a la vista: el botón sigue disponible */ } }, [negocioId]);
   useEffect(() => { void cargar(); }, [cargar]);
 
@@ -71,11 +77,13 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
           <p className="flex items-center gap-2.5 flex-wrap">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/bancos/security.svg" alt="Banco Security" width={106} height={24} className="h-6 w-auto dark:rounded dark:bg-white dark:p-0.5" />
+            {bancoEstado && <img src={LOGO_BANCO.bancoestado.src} alt={LOGO_BANCO.bancoestado.alt} className="h-6 w-auto dark:rounded dark:bg-white dark:p-0.5" />}
             <span className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50">Pagos desde el banco</span>
           </p>
           <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">
             Lee las transferencias (este mes y el anterior) y propone cuál pagó cada orden, partiendo por la OC escrita en el asunto. Nada se registra hasta que confirmes.
-            {cuando && lectura?.estado === 'OK' && <> Última lectura: {cuando}{lectura.periodo ? ` · ${lectura.periodo}` : ''}.</>}
+            {cuando && lectura?.estado === 'OK' && <> Última lectura de Security: {cuando}{lectura.periodo ? ` · ${lectura.periodo}` : ''}.</>}
+            {bancoEstado?.fin && <> BancoEstado: actualizado el {fecha(bancoEstado.fin)} a las {bancoEstado.fin.slice(11, 16)}.</>}
           </p>
         </div>
         {puedeForzar && <Boton tamano="sm" disabled={!!ocupado || minDesde! < 10} onClick={() => buscar(true)} title={minDesde! < 10 ? `Disponible en ${10 - minDesde!} min (se espera entre lecturas para cuidar la cuenta del banco)` : 'Entra al banco ahora para traer los pagos más nuevos'}>Leer de nuevo ahora</Boton>}
@@ -105,6 +113,8 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
                   return (
                     <li key={m.id} className="border-t border-linea py-2 text-xs dark:border-slate-800">
                       <p className="flex items-baseline gap-2 flex-wrap">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={LOGO_BANCO[m.banco ?? 'security'].src} alt={LOGO_BANCO[m.banco ?? 'security'].alt} className="h-3.5 w-auto self-center dark:rounded dark:bg-white dark:p-px" />
                         <span className="font-medium text-tinta dark:text-slate-100">{ETIQ[p.tipos[i]] ?? p.tipos[i]}</span>
                         <span className="text-tinta-2 dark:text-slate-400">{fecha(m.fecha)}</span>
                         <span className="ml-auto font-semibold tabular-nums text-tinta dark:text-slate-100">{fmt(m.cargo)}</span>

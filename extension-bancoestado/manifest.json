@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Licitank – Transferencias BancoEstado",
+  "version": "0.3.0",
+  "description": "Con la sesión que tú abriste, lee la consulta de transferencias de BancoEstado Empresas y, si aprietas «Enviar», la guarda en Licitank.",
+  "host_permissions": ["https://licitank.cl/*"],
+  "background": { "service_worker": "fondo.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://appempresas.bancoestado.cl/apps/consultas-transferencias-pj-app/*"],
+      "js": ["puente.js"],
+      "all_frames": true,
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://appempresas.bancoestado.cl/apps/consultas-transferencias-pj-app/*"],
+      "js": ["lector.js"],
+      "all_frames": true,
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}

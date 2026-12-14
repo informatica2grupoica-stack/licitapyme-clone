@@ -15,6 +15,12 @@ corrige (este), 6 avisan (5394-18-LE26, 1057891-19-LE26, 1546207-1-LP26, 1004823
 **Datos del 1482 corregidos en producción (autorizado):** minicargador = línea 1, camión = 2 en costeo, líneas
 ofertadas, checklist, Compras y viabilidad. Script y respaldo (solo en el PC, ignorados por git):
 `scripts/scratch/_corregir-lineas-1482.cjs` y `_respaldo-lineas-1482.json`. Sin ver en pantalla.
+**Regla del dueño:** una exigencia como «servicio técnico en la Provincia de Concepción» no es un producto y no va en
+el costeo. En el 1482 se quitó (costeo, Compras, lista de la viabilidad; respaldo `_respaldo-servicio-1482.json`).
+**Arreglo (sin commit ni desplegar):** `exigenciasEnLista` (`viabilidad-v4/productos.ts`) saca de la lista de la IA el
+servicio técnico/postventa exigido y la garantía mínima, los deja como característica del producto de la línea y avisa
+(revisión humana). No saca mantenciones, garantía extendida, ítems de MP, filas de planilla/anexo ni lo único de una
+línea. Capacitación e instalación NO se tocan (suelen cotizarse). Barrido de 485 informes: ninguno más afectado.
 
 ## 2026-12-11 (2) — Regla: nunca juntar ni botar ítems en silencio; si pasa, alerta
 **Regla del dueño:** «eso no debe realizarlo nunca, siempre tienen que ser los [ítems] que corresponden, y si lo va a

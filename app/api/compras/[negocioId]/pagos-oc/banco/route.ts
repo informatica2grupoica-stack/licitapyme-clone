@@ -37,8 +37,9 @@ export async function GET(request: NextRequest, { params }: Params) {
       const movimiento = await movimientoDeNegocio(a.id, movimientoId);
       return movimiento ? NextResponse.json({ success: true, movimiento }) : NextResponse.json({ error: 'No encontré esa transferencia.' }, { status: 404 });
     }
-    const [lectura, prop] = await Promise.all([ultimaLectura(await clienteActual(a.userId)), propuestasDeNegocio(a.id)]);
-    return NextResponse.json({ success: true, lectura, ...prop });
+    const clienteId = await clienteActual(a.userId);
+    const [lectura, bancoEstado, prop] = await Promise.all([ultimaLectura(clienteId), ultimaLectura(clienteId, 'bancoestado'), propuestasDeNegocio(a.id)]);
+    return NextResponse.json({ success: true, lectura, bancoEstado, ...prop });
   } catch (error) {
     console.error('[compras/pagos-oc/banco][GET]', String(error));
     return NextResponse.json({ error: 'No se pudieron cargar los pagos del banco.' }, { status: 500 });

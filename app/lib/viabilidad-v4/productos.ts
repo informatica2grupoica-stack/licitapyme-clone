@@ -304,3 +304,18 @@ export function productosDentroDe(manifiesto: FilaManifiesto[], itemsModelo: any
   const hallados = new Set(manifiesto.map(m => fichaDeLaFila(m.descripcion, itemsModelo)).filter(Boolean));
   return itemsModelo.length && hallados.size === itemsModelo.length ? itemsModelo.length : undefined;
 }
+
+// ─── Exigencias que no son productos ──────────────────────────────────────────────────────
+// «Servicio técnico en la Provincia de Concepción» (2785-91-LP26) es un requisito para ofertar, no algo que
+// se cotiza. La regla es angosta a propósito: una mantención o una garantía extendida sí se venden.
+const EXIGENCIA = /^(?:(?:servicio tecnico|servicio de post ?venta|post ?venta)(?: (?:en|autorizado|oficial|local)\b|$)|garantia (?:minima|de fabrica|tecnica|de \d))/;
+const sinParentesis = (s: unknown) => norm(String(s ?? '').replace(/\([^)]*\)/g, ' '));
+
+/** Filas de la lista que son exigencias. No toca las líneas donde es lo único que hay, ni lo que Mercado Público
+ *  pide como ítem. */
+export function exigenciasEnLista<T extends { linea: number; descripcion: string }>(manifiesto: T[], itemsMP: { nombre?: string; descripcion?: string }[]): T[] {
+  const esExigencia = (m: T) => EXIGENCIA.test(sinParentesis(m.descripcion));
+  const conProducto = new Set(manifiesto.filter(m => !esExigencia(m)).map(m => m.linea));
+  const pedidoPorMP = (m: T) => itemsMP.some(i => [i.nombre, i.descripcion].some(t => EXIGENCIA.test(sinParentesis(t))));
+  return manifiesto.filter(m => esExigencia(m) && conProducto.has(m.linea) && !pedidoPorMP(m));
+}

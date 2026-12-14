@@ -7,7 +7,7 @@
 
 export const TOLERANCIA = 100; // misma diferencia que se perdona en compras-pagos-oc-core (redondeos)
 
-export interface MovimientoBanco { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null }
+export interface MovimientoBanco { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null; banco?: string }
 export interface OcPorPagar {
   folio: string; proveedorNombre: string | null; proveedorRut?: string | null;
   /** Montos de pagos ya registrados a mano: la transferencia que corresponde a cada uno no se propone de nuevo. */
@@ -53,7 +53,7 @@ export function destinatario(descripcion: string): string | null {
 export function foliosDelAsunto(descripcion: string): string[] {
   const asunto = /· Asunto:\s*(.*)$/.exec(descripcion)?.[1] ?? '';
   const propias = asunto.match(/\bMP-\d{4}-\d+\b/gi) ?? [];
-  const obuma = [...asunto.matchAll(/\bOC\s*(?:N\s*[°º.]*\s*)?[:#]?\s*(\d{3,7})(?![-\d])/gi)].map(x => x[1]);
+  const obuma = [...asunto.matchAll(/(?<![A-Za-z])OC\s*(?:N\s*[°º.]*\s*)?[:#]?\s*(\d{3,7})(?![-\d])/gi)].map(x => x[1]);
   return [...new Set([...propias.map(x => x.toUpperCase()), ...obuma])];
 }
 

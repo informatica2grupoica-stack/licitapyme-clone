@@ -2,6 +2,7 @@
 // LECTURA DEL BANCO Y PROPUESTAS DE PAGO PARA «Pagos por OC» (docs/memoria/bancos.md, 2026-12-11).
 // · leerBanco(): corre el robot de Security (banco-security.ts), guarda los movimientos nuevos y deja registro de cada lectura.
 //   Nadie escribe la clave: sale del servidor. Una sola lectura a la vez y no antes de MIN_ENTRE_LECTURAS_MS desde la última.
+// · guardarBancoEstado(): BancoEstado no se lee desde el servidor; llega desde la extensión de Chrome de quien entró al banco.
 // · propuestasDeNegocio(): cruza los movimientos sin asignar con las OC del negocio (banco-match-core.ts). Solo propone.
 // · confirmarPropuesta(): una persona confirma → se registra cada pago en «Pagos por OC» con el movimiento como comprobante.
 // Multiempresa: todo con cliente_id. Cuenta de Security de Grupo ICA (cliente 1) = SECURITY_RUT/SECURITY_CLAVE del .env;
@@ -14,8 +15,11 @@ import { leerTransferencias, ErrorBanco } from '@/app/lib/banco-security';
 import { proponerPagos, descripcionTransferencia, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { listarPagosOc, ocsConFacturas, registrarPagoOc } from '@/app/lib/compras-pagos-oc';
+import type { TransferenciaRecibida } from '@/app/lib/banco-estado-recibir-core';
 
 const BANCO = 'security';
+const BANCOS = [BANCO, 'bancoestado'];
+const NOMBRE_BANCO: Record<string, string> = { security: 'Banco Security', bancoestado: 'BancoEstado' };
 const CLIENTE_ICA = 1;
 /** Entre una lectura real y la siguiente: protege la cuenta (menos ingresos, menos riesgo de bloqueo). */
 export const MIN_ENTRE_LECTURAS_MS = 10 * 60_000;
@@ -34,10 +38,10 @@ function credenciales(clienteId: number): { rut: string; clave: string } | null 
 // Las filas de «Saldos y movimientos» guardadas al principio no llevan RUT: se ignoran (la misma plata está como transferencia).
 const ES_TRANSFERENCIA = `descripcion LIKE '%· RUT %'`;
 
-export async function ultimaLectura(clienteId: number): Promise<EstadoLectura | null> {
+export async function ultimaLectura(clienteId: number, banco = BANCO): Promise<EstadoLectura | null> {
   const [rows] = await pool.query(
     `SELECT estado, DATE_FORMAT(inicio, '%Y-%m-%d %H:%i:%s') AS inicio, DATE_FORMAT(fin, '%Y-%m-%d %H:%i:%s') AS fin, error_texto, leidos, nuevos, periodo
-       FROM banco_lectura WHERE cliente_id = ? AND banco = ? ORDER BY id DESC LIMIT 1`, [clienteId, BANCO]) as any;
+       FROM banco_lectura WHERE cliente_id = ? AND banco = ? ORDER BY id DESC LIMIT 1`, [clienteId, banco]) as any;
   const r = (rows as any[])[0];
   return r ? { estado: r.estado, inicio: r.inicio, fin: r.fin, error: r.error_texto, leidos: r.leidos, nuevos: r.nuevos, periodo: r.periodo } : null;
 }
@@ -93,6 +97,22 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
   return { lectura: (await ultimaLectura(clienteId))!, leyoAhora: true };
 }
 
+/** Guarda lo que mandó la extensión (repetidas se ignoran) y deja registro de cuándo llegó. */
+export async function guardarBancoEstado(clienteId: number, usuarioId: number, filas: TransferenciaRecibida[]): Promise<{ nuevas: number }> {
+  const ahora = ahoraChileSQL();
+  let nuevas = 0;
+  for (const t of filas) {
+    const [r] = await pool.query(
+      `INSERT IGNORE INTO banco_movimiento (cliente_id, banco, huella, fecha, descripcion, documento, cargo, abono, saldo, leido_at) VALUES (?,'bancoestado',?,?,?,?,?,0,NULL,?)`,
+      [clienteId, createHash('sha1').update(`tef|${t.numero}`).digest('hex'), t.fecha, descripcionTransferencia({ banco: t.banco || '—', nombre: t.nombre || '—', rut: t.rut || '0', asunto: t.concepto }).slice(0, 300), t.numero, t.monto, ahora]) as any;
+    nuevas += Number(r.affectedRows) || 0;
+  }
+  const fechas = filas.map(t => t.fecha).sort();
+  await pool.query(`INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, periodo, leidos, nuevos, inicio, fin) VALUES (?,'bancoestado','OK',?,?,?,?,?,?)`,
+    [clienteId, usuarioId, `${fechas[0]} a ${fechas[fechas.length - 1]}`, filas.length, nuevas, ahora, ahora]);
+  return { nuevas };
+}
+
 async function clienteDeNegocio(negocioId: number): Promise<number> {
   const [rows] = await pool.query(`SELECT COALESCE(cliente_id, 1) AS c FROM negocios WHERE id = ? LIMIT 1`, [negocioId]) as any;
   return Number((rows as any[])[0]?.c) || 1;
@@ -100,9 +120,9 @@ async function clienteDeNegocio(negocioId: number): Promise<number> {
 
 async function movimientosLibres(clienteId: number): Promise<MovimientoBanco[]> {
   const [rows] = await pool.query(
-    `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento FROM banco_movimiento
-      WHERE cliente_id = ? AND banco = ? AND cargo > 0 AND pago_id IS NULL AND negocio_id IS NULL AND ${ES_TRANSFERENCIA} ORDER BY fecha, id`, [clienteId, BANCO]) as any;
-  return (rows as any[]).map(r => ({ id: Number(r.id), fecha: r.fecha, descripcion: r.descripcion, cargo: Number(r.cargo), documento: r.documento }));
+    `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento, banco FROM banco_movimiento
+      WHERE cliente_id = ? AND banco IN (?) AND cargo > 0 AND pago_id IS NULL AND negocio_id IS NULL AND ${ES_TRANSFERENCIA} ORDER BY fecha, id`, [clienteId, BANCOS]) as any;
+  return (rows as any[]).map(r => ({ id: Number(r.id), fecha: r.fecha, descripcion: r.descripcion, cargo: Number(r.cargo), documento: r.documento, banco: r.banco }));
 }
 
 export interface PropuestaVista extends Propuesta { movimientosTexto: Array<{ id: number; fecha: string; descripcion: string; cargo: number }> }
@@ -136,7 +156,7 @@ export async function completarPagosAntiguos(negocioId: number): Promise<void> {
     `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, pago_id, oc_folio, asignado_por FROM banco_movimiento
       WHERE negocio_id = ? AND cliente_id = ? AND pago_id IS NOT NULL AND NOT (${ES_TRANSFERENCIA})`, [negocioId, clienteId]) as any;
   if (!(rows as any[]).length) return;
-  let libres = await movimientosLibres(clienteId);
+  let libres = (await movimientosLibres(clienteId)).filter(m => m.banco === BANCO);   // las lecturas antiguas eran de Security
   for (const v of rows as any[]) {
     const desde = new Date(Date.parse(v.fecha) - 5 * 86_400_000).toISOString().slice(0, 10);
     const candidatas = libres.filter(m => m.cargo === Number(v.cargo) && m.fecha >= desde && m.fecha <= v.fecha
@@ -158,10 +178,10 @@ export async function completarPagosAntiguos(negocioId: number): Promise<void> {
 
 /** La transferencia de un pago ya confirmado: solo si es de este negocio. */
 export async function movimientoDeNegocio(negocioId: number, id: number) {
-  const [rows] = await pool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento FROM banco_movimiento WHERE id = ? AND negocio_id = ? AND cliente_id = ?`,
+  const [rows] = await pool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento, banco FROM banco_movimiento WHERE id = ? AND negocio_id = ? AND cliente_id = ?`,
     [id, negocioId, await clienteDeNegocio(negocioId)]) as any;
   const r = (rows as any[])[0];
-  return r ? { fecha: String(r.fecha), descripcion: String(r.descripcion), cargo: Number(r.cargo), documento: r.documento as string | null } : null;
+  return r ? { fecha: String(r.fecha), descripcion: String(r.descripcion), cargo: Number(r.cargo), documento: r.documento as string | null, banco: String(r.banco) } : null;
 }
 
 export async function confirmarPropuesta(negocioId: number, ocFolio: string, movimientoIds: number[], actorId: number, actorNombre: string | null): Promise<number> {
@@ -181,7 +201,7 @@ export async function confirmarPropuesta(negocioId: number, ocFolio: string, mov
     try {
       const pagoId = await registrarPagoOc(negocioId, {
         ocFolio, proveedorNombre: p.proveedorNombre, tipo: p.tipos[i], monto: m.cargo, fecha: m.fecha,
-        adjuntos: [{ url: `banco:${m.id}`, nombre: `Banco Security · ${m.fecha}` }],
+        adjuntos: [{ url: `banco:${m.id}`, nombre: `${NOMBRE_BANCO[m.banco ?? BANCO]} · ${m.fecha}` }],
         nota: notaDePago(m),
       }, actorId, actorNombre);
       await pool.query(`UPDATE banco_movimiento SET pago_id = ? WHERE id = ?`, [pagoId, m.id]);

@@ -64,7 +64,7 @@ import { NOTA_ART_32, brutoDesdeTexto, detectarPresupuestoExcluyente, escalarLin
 import { barridoConsecuencias, consolidarVisitaYMuestras, decidirSuministro, detectarSenalesSuministro, esObviedad } from '@/app/lib/viabilidad-v4/admisibilidad';
 import { corregirConsejos, reubicarCitaMultaAtraso } from '@/app/lib/viabilidad-v4/coherencia';
 import { normalizarTextosInforme } from '@/app/lib/viabilidad-v4/textos';
-import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, productosDentroDe, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/viabilidad-v4/productos';
+import { descartarItemsInventados, exigenciasEnLista, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, productosDentroDe, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/viabilidad-v4/productos';
 import { verificarSemantica, type ParSemantico } from '@/app/lib/viabilidad-v4/verificador-semantico';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
@@ -2074,8 +2074,22 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       }
     }
   }
+  // Una exigencia para ofertar («servicio técnico en Concepción») no es un producto. Solo en la lista de la IA:
+  // lo que viene de una planilla o anexo económico es una fila que hay que cotizar.
+  const exigencias = origenManifiesto === 'modelo' ? exigenciasEnLista(manifiesto, ctx.itemsMP || []) : [];
+  if (exigencias.length) {
+    manifiesto = manifiesto.filter(m => !exigencias.includes(m));
+    for (const m of exigencias) nombresDescartados.add(m.descripcion);
+    aRevision(`Productos: se sacaron de la lista por ser exigencias y no productos: ${exigencias.map(m => `«${m.descripcion}» (línea ${m.linea})`).join('; ')}. Si alguna se cobra aparte, agregarla como gasto en el costeo.`);
+  }
   if (nombresDescartados.size) huboDescartes = true;
   prod.items = construirListaUnica(manifiesto, itemsFuente.filter((it: any) => !nombresDescartados.has(_str(it.nombre))));
+  // La exigencia queda anotada como característica del producto de su línea.
+  for (const m of exigencias) {
+    const it = (prod.items as any[]).find(i => i.linea === `L${m.linea}`);
+    const ficha = itemsFuente.find((f: any) => _str(f.nombre) === m.descripcion);
+    if (it) it.caracteristicas = [...new Set([...it.caracteristicas, ...(ficha?.caracteristicas?.length ? ficha.caracteristicas : [m.descripcion])])];
+  }
   p3.manifiesto_productos = manifiesto;
   if (huboDescartes) {
     // El conteo que el modelo declaró incluía los ítems descartados: se alinea con la lista final.

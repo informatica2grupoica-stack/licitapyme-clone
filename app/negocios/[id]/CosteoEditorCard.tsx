@@ -29,12 +29,13 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useToast } from '@/app/components/ui/toast';
+import { useSession } from '@/app/lib/session-context';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { useCosteoFlotante, type CosteoEstadoHeredado } from '@/app/components/CosteoFlotanteContext';
 // Cuadro comparativo (venta/costo/utilidad/margen, estimado vs real, distancia al presupuesto):
 // misma aritmética que el bloque que el comercial arma a mano al pie del Excel. Módulo sin
 // dependencias, compartido — acá NO se duplica ninguna de esas fórmulas.
-import { calcularComparativo, entradaComparativoDeFilas, costoRealDeFila, alertasDeDesvio, recargoParaMargen, margenDeRecargo, parsearRecargo, esLinkDeProducto, tieneRespaldoLink, IVA, type Comparativo } from '@/app/lib/costeo-comparativo';
+import { calcularComparativo, entradaComparativoDeFilas, costoRealDeFila, alertasDeDesvio, recargoParaMargen, margenDeRecargo, parsearMargenVenta, valorConIvaParaPrecio, esLinkDeProducto, tieneRespaldoLink, IVA, type Comparativo } from '@/app/lib/costeo-comparativo';
 import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, IconCalculator as Calculator,IconLoader2 as Loader2, IconPlus as Plus, IconTrash as Trash2, IconRefresh as RefreshCw, IconDeviceFloppy as Save, IconAlertTriangle as AlertTriangle, IconShieldCheck as ShieldCheck, IconWand as Sparkles, IconMaximize as Maximize2, IconX as X, IconExternalLink as ExternalLink, IconArrowLeft as ArrowLeft, IconLayoutBoardSplit as SplitSquareHorizontal, IconArrowMerge as Combine, IconFileSearch as FileSearch, IconLink as LinkIcon, IconPictureInPicture as PictureInPicture2, IconMinimize as Minimize2, IconEye as Eye, IconPhotoPlus as PhotoPlus, IconFileSpreadsheet as FileSpreadsheet, IconDownload as Download, IconHistory as History } from '@tabler/icons-react';
 
 import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
@@ -344,12 +345,11 @@ function CeldaNumero({ value, onChange, disabled, moneda }: {
   );
 }
 
-/** «Precio unit. venta» editable: se escribe el precio al que se quiere vender el ítem y el sistema despeja SOLO el recargo (% margen) de esa
- *  fila. El recargo se guarda exacto (sin redondear) para que el precio resultante sea justo el escrito: precio = TRUNC(costo × (1 + recargo)).
- *  Vaciar la celda devuelve la fila al recargo del costeo. Pide un aviso antes de empezar a editar (la columna se calcula con fórmula). */
-function CeldaPrecioVenta({ precio, costoUnit, fondo, disabled, onAvisar, onFijarRecargo, onSinCosto }: {
-  precio: number | null; costoUnit: number | null; fondo: string; disabled?: boolean;
-  onAvisar: () => Promise<boolean>; onFijarRecargo: (recargo: number | null) => void; onSinCosto: () => void;
+/** «Precio unit. venta» editable, solo administradores (14-dic-2026): se escribe el precio y, con el margen de la fila, el sistema
+ *  despeja el Valor c/IVA; de ahí salen solos el costo unitario, el costo total y el precio total. Vaciar la celda no cambia nada. */
+function CeldaPrecioVenta({ precio, fondo, disabled, onAvisar, onFijarPrecio }: {
+  precio: number | null; fondo: string; disabled?: boolean;
+  onAvisar: () => Promise<boolean>; onFijarPrecio: (precio: number) => void;
 }) {
   const [borrador, setBorrador] = useState<string | null>(null);
   const mostrar = (n: number | null) => (n == null ? '' : new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(n));
@@ -357,12 +357,9 @@ function CeldaPrecioVenta({ precio, costoUnit, fondo, disabled, onAvisar, onFija
     const txt = borrador;
     setBorrador(null);
     if (txt == null) return;
-    const limpio = txt.replace(/[^\d,]/g, '').replace(',', '.');
-    if (limpio === '') { onFijarRecargo(null); return; }                  // vacío: vuelve a heredar el recargo del costeo
-    const p = Math.trunc(Number(limpio));
-    if (!Number.isFinite(p) || p <= 0 || p === precio) return;              // basura o sin cambios: no se toca nada
-    if (costoUnit == null || costoUnit <= 0) { onSinCosto(); return; }
-    onFijarRecargo(((p + 0.5) / costoUnit - 1) * 100);                      // +0,5: queda en el medio del peso → TRUNC da exactamente p
+    const p = Math.trunc(Number(txt.replace(/[^\d,]/g, '').replace(',', '.')));
+    if (!Number.isFinite(p) || p <= 0 || p === precio) return;              // vacío, basura o sin cambios: no se toca nada
+    onFijarPrecio(p);
   };
   return (
     <input
@@ -374,7 +371,7 @@ function CeldaPrecioVenta({ precio, costoUnit, fondo, disabled, onAvisar, onFija
       onBlur={confirmar}
       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setBorrador(null); }}
       placeholder="—"
-      title="Se calcula como costo × (1 + recargo). Escribe el precio de venta y el sistema calcula el % margen de esta fila."
+      title="Solo administradores: escribe el precio de venta y el sistema calcula el Valor c/IVA y el costo con el % margen de la fila."
       className={celdaInput('text-right tabular-nums text-zinc-600')}
       style={{ background: fondo }}
     />
@@ -430,12 +427,12 @@ function CeldaMargenFila({ propio, efectivo, onChange, disabled }: {
   disabled?: boolean;
 }) {
   const [borrador, setBorrador] = useState<string | null>(null);
-  const txtDe = (n: number) => (Math.round(n * 100) / 100).toString().replace('.', ',');
+  const txtDe = (n: number) => (Math.round(margenDeRecargo(n) * 100) / 100).toString().replace('.', ',');
   const confirmar = () => {
     const txt = borrador;
     setBorrador(null);
     if (txt == null) return;
-    const r = parsearRecargo(txt);
+    const r = parsearMargenVenta(txt);
     if (r === undefined) return;                                 // basura: se descarta, queda lo que había
     onChange(r);                                                 // null = vaciar, vuelve a heredar
   };
@@ -448,8 +445,8 @@ function CeldaMargenFila({ propio, efectivo, onChange, disabled }: {
       onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setBorrador(null); }}
       placeholder={txtDe(efectivo)}
       title={propio == null
-        ? `Hereda ${txtDe(efectivo)}% del costeo completo (×${(1 + efectivo / 100).toFixed(2).replace('.', ',')}). Escribe un número acá para venderle a ESTE ítem con otro margen — también vale "x2,1". Vacío = vuelve a heredar.`
-        : `Margen propio de este ítem: ${txtDe(propio)}% sobre el costo (×${(1 + propio / 100).toFixed(2).replace('.', ',')}) = ${margenDeRecargo(propio).toFixed(1).replace('.', ',')}% sobre la venta. Borra la celda para volver al del costeo completo.`}
+        ? `Hereda ${txtDe(efectivo)}% sobre la venta (×${(1 + efectivo / 100).toFixed(2).replace('.', ',')} del costo). Escribe un número acá para venderle a ESTE ítem con otro margen — también vale "x2,1". Vacío = vuelve a heredar.`
+        : `Margen propio de este ítem: ${txtDe(propio)}% sobre la venta (×${(1 + propio / 100).toFixed(2).replace('.', ',')} del costo). Borra la celda para volver al del costeo completo.`}
       className={`w-full h-full bg-transparent text-right text-[12.5px] tabular-nums px-1.5 py-1 outline-none disabled:opacity-60 ` +
         `focus:ring-2 focus:ring-inset focus:ring-[#1a73e8] focus:bg-[#e8f0fe]/40 ` +
         (propio == null ? 'text-zinc-400 placeholder:text-zinc-400' : 'font-semibold text-[#1a73e8]')}
@@ -554,7 +551,7 @@ const COLUMNAS_FILTRO: Record<string, { tipo: TipoFiltro; valor: (f: FilaEditor,
   'Valor c/IVA': { tipo: 'numero', valor: f => (f.esCostoAdicional ? null : f.valorConIva) },
   'Costo unit. neto': { tipo: 'numero', valor: (f, g, m) => (f.esCostoAdicional ? null : formulasDe(f, g, m).costoUnitario) },
   'Costo total neto': { tipo: 'numero', valor: (f, g, m) => (f.esCostoAdicional ? f.costoAdicionalNeto : formulasDe(f, g, m).costoTotal) },
-  '% margen': { tipo: 'numero', valor: (f, g, m) => (f.esCostoAdicional || f.agregadoPorCompras ? null : margenDeFila(f, g, m)) },
+  '% margen': { tipo: 'numero', valor: (f, g, m) => (f.esCostoAdicional || f.agregadoPorCompras ? null : margenDeRecargo(margenDeFila(f, g, m))) },
   'Precio unit. venta': { tipo: 'numero', valor: (f, g, m) => (f.esCostoAdicional ? null : formulasDe(f, g, m).precioUnitarioSinDecimales) },
   'Precio total neto': { tipo: 'numero', valor: (f, g, m) => (f.esCostoAdicional ? null : formulasDe(f, g, m).precioTotal) },
   'Costo unit. REAL': { tipo: 'numero', valor: f => f.costoRealUnitario },
@@ -1026,6 +1023,7 @@ export function CosteoEditorCard({
   modoFlotanteGlobal?: boolean; estadoHeredado?: CosteoEstadoHeredado | null;
 }) {
   const toast = useToast();
+  const esRolAdmin = useSession().usuario?.rol === 'admin';
   const confirmar = useConfirm();
   const flot = useCosteoFlotante();
   const [cargando, setCargando] = useState(!estadoHeredado);
@@ -1080,7 +1078,7 @@ export function CosteoEditorCard({
       : clave === 'precio'
       ? {
         titulo: 'Esta columna trabaja con una fórmula',
-        mensaje: 'El «Precio unit. venta» se calcula como costo × (1 + recargo). Si escribes aquí un precio, el sistema calculará el % margen de ESA fila para que el precio calce. Cuidado: puede cambiar el precio total, el margen del proyecto y lo que se ofrece en el anexo económico. Si luego cambias el costo del ítem, el precio se moverá con él.',
+        mensaje: 'Si escribes aquí un precio, el sistema mantiene el % margen de la fila y calcula el Valor c/IVA y el costo (reemplaza el costo que tenga). Cambia el precio total, el costo del proyecto y lo que se ofrece en el anexo económico.',
         confirmarLabel: 'Entendido, continuar',
       }
       : {
@@ -1689,26 +1687,30 @@ export function CosteoEditorCard({
               del costo (×1,25), NO la utilidad sobre la venta que muestra el cuadro comparativo.
               Con el rótulo viejo, un recargo de 25% arriba y un margen de 20% abajo parecían una
               contradicción. El equivalente se muestra al lado para que se lean juntos. */}
-          <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-500 px-2 py-1.5 border border-zinc-200 rounded-lg" title="Recargo SOBRE EL COSTO: precio de venta = costo neto × (1 + recargo). Es el ×1,27 de la plantilla, editable. No confundir con el '% Margen' del cuadro comparativo, que es la utilidad sobre la VENTA.">
-            {porHoja ? `Recargo · ${grpCabecera.linea != null ? `Línea ${grpCabecera.linea}` : grpCabecera.nombre}` : hayMargenPropio ? 'Recargo base' : 'Recargo s/costo'}
+          <label className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-500 px-2 py-1.5 border border-zinc-200 rounded-lg" title="Margen SOBRE LA VENTA: 25 % significa que un cuarto del precio es utilidad. Se escribe este número y el recargo sobre el costo se calcula solo.">
+            {porHoja ? `Margen · ${grpCabecera.linea != null ? `Línea ${grpCabecera.linea}` : grpCabecera.nombre}` : hayMargenPropio ? 'Margen base' : 'Margen s/venta'}
             <InputDecimalCL
-              valor={porHoja ? margenDeGrupo(grpCabecera, margen) : margen}
+              valor={margenDeRecargo(porHoja ? margenDeGrupo(grpCabecera, margen) : margen)}
               disabled={congelado}
-              onFijar={v => setEstado(prev => prev ? (porHoja
-                ? { ...prev, grupos: prev.grupos.map((x, i) => i !== giCabecera ? x : { ...x, margenVenta: v }) }
-                : { ...prev, margenVenta: v }) : prev)}
+              onFijar={m => setEstado(prev => {
+                const v = recargoParaMargen(m);
+                if (!prev || v == null) return prev;
+                return porHoja
+                  ? { ...prev, grupos: prev.grupos.map((x, i) => i !== giCabecera ? x : { ...x, margenVenta: v }) }
+                  : { ...prev, margenVenta: v };
+              })}
               title="Admite decimales con coma, ej. 14,45"
               className="w-14 bg-transparent text-right font-semibold text-zinc-800 outline-none disabled:opacity-60"
             />
             %
             {/* margen sobre la venta = recargo / (1 + recargo) — el mismo número que sale en el
                 cuadro comparativo, dicho acá para que no parezcan dos cifras en desacuerdo. */}
-            <span className="text-[10.5px] font-normal text-zinc-400" title="Equivalencia: un recargo del 25% sobre el costo deja una utilidad del 20% sobre la venta. Las hojas —y los ítems— con recargo propio no siguen este número.">
-              = {margenDeRecargo(porHoja ? margenDeGrupo(grpCabecera, margen) : margen).toFixed(1).replace('.', ',')}% s/venta
+            <span className="text-[10.5px] font-normal text-zinc-400" title="Equivalencia: un margen del 20% sobre la venta es un recargo del 25% sobre el costo. Las hojas —y los ítems— con margen propio no siguen este número.">
+              = {(porHoja ? margenDeGrupo(grpCabecera, margen) : margen).toFixed(2).replace(/\.?0+$/, '').replace('.', ',')}% recargo s/costo
               {!porHoja && hayMargenPropio && ` · ${[
                 hojasConMargenPropio ? `${hojasConMargenPropio} hoja${hojasConMargenPropio === 1 ? '' : 's'}` : '',
                 itemsConMargenPropio ? `${itemsConMargenPropio} ítem${itemsConMargenPropio === 1 ? '' : 's'}` : '',
-              ].filter(Boolean).join(' y ')} con recargo propio`}
+              ].filter(Boolean).join(' y ')} con margen propio`}
             </span>
           </label>
           {porHoja && (
@@ -2086,11 +2088,10 @@ export function CosteoEditorCard({
                   ) : (
                     <td style={{ ...celda, background: f.margenVenta != null ? '#e8f0fe' : celdaFormula.background }} className="p-0">
                       <CeldaPrecioVenta
-                        precio={precioUnitarioSinDecimales} costoUnit={costoUnitario} fondo="transparent"
-                        disabled={baseBloq || (modoCompras && !!f.agregadoPorCompras)}
+                        precio={precioUnitarioSinDecimales} fondo="transparent"
+                        disabled={!esRolAdmin || baseBloq || (modoCompras && !!f.agregadoPorCompras)}
                         onAvisar={() => avisarFormula('precio')}
-                        onFijarRecargo={r => actualizarFila(grupoActivo, fi, { margenVenta: r, ...(f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })}
-                        onSinCosto={() => toast.info('Primero ingresa el costo de este ítem', 'Escribe el «Valor c/IVA» o el «Costo total neto»: sin costo no se puede calcular el % margen.')}
+                        onFijarPrecio={p => actualizarFila(grupoActivo, fi, { valorConIva: valorConIvaParaPrecio(p, margenFila), ...(f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })}
                       />
                     </td>
                   )}

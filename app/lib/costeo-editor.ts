@@ -445,6 +445,7 @@ export function resumenCambiosCosteo(antes: EstadoCosteoEditor | null, despues: 
   const out: string[] = [];
   const pesos = (n: number | null | undefined) => n == null ? 'vacío' : `$${Math.round(n).toLocaleString('es-CL')}`;
   const num = (n: number | null | undefined, suf = '') => n == null ? 'vacío' : `${String(n).replace('.', ',')}${suf}`;
+  const pct = (n: number | null | undefined) => num(n == null ? n : Math.round(n * 100) / 100, '%');
   const txt = (s: string | null | undefined) => (s || '').trim() ? `"${(s || '').trim().slice(0, 60)}"` : 'vacío';
   const nombre = (f: FilaEditorCosteo) => `"${(f.detalle || `ítem ${f.item}`).slice(0, 50)}"`;
   // Qué traía un ítem recién agregado o eliminado (cantidad, precio, costo adicional).
@@ -462,7 +463,7 @@ export function resumenCambiosCosteo(antes: EstadoCosteoEditor | null, despues: 
     return ks.length ? `${ks.map(k => `link ${k.slice(-1)} ${!(a[k] || '').trim() ? 'agregado' : !(f[k] || '').trim() ? 'quitado' : 'cambiado'}`).join(', ')}` : '';
   };
 
-  if (antes.margenVenta !== despues.margenVenta) out.push(`Recargo general: ${num(antes.margenVenta, '%')} → ${num(despues.margenVenta, '%')}`);
+  if (antes.margenVenta !== despues.margenVenta) out.push(`Recargo general: ${pct(antes.margenVenta)} → ${pct(despues.margenVenta)}`);
   if (antes.modalidad !== despues.modalidad) out.push(`Estructura: ${antes.modalidad} → ${despues.modalidad}`);
 
   const hojasAntes = new Map(antes.grupos.map(g => [g.nombre, g]));
@@ -471,7 +472,7 @@ export function resumenCambiosCosteo(antes: EstadoCosteoEditor | null, despues: 
     const a = hojasAntes.get(g.nombre);
     if (!a) { out.push(`Nueva hoja ${g.nombre} (${g.filas.length} ítem(s))`); continue; }
     if (a.ofertamos !== g.ofertamos) out.push(`Hoja ${g.nombre}: ${g.ofertamos ? 'se vuelve a ofertar' : 'no se oferta'}`);
-    if ((a.margenVenta ?? null) !== (g.margenVenta ?? null)) out.push(`Hoja ${g.nombre}: recargo ${num(a.margenVenta, '%')} → ${num(g.margenVenta, '%')}`);
+    if ((a.margenVenta ?? null) !== (g.margenVenta ?? null)) out.push(`Hoja ${g.nombre}: recargo ${pct(a.margenVenta)} → ${pct(g.margenVenta)}`);
     if ((a.presupuestoNeto ?? null) !== (g.presupuestoNeto ?? null)) out.push(`Hoja ${g.nombre}: presupuesto ${pesos(a.presupuestoNeto)} → ${pesos(g.presupuestoNeto)}`);
   }
   for (const a of antes.grupos) if (!hojasDespues.has(a.nombre)) out.push(`Hoja ${a.nombre} eliminada o unida con otra (${a.filas.length} ítem(s))`);
@@ -496,7 +497,7 @@ export function resumenCambiosCosteo(antes: EstadoCosteoEditor | null, despues: 
     if ((a.valorConIva ?? null) !== (f.valorConIva ?? null)) campos.push(`valor c/IVA ${pesos(a.valorConIva)} → ${pesos(f.valorConIva)}`);
     if (!!a.esCostoAdicional !== !!f.esCostoAdicional) campos.push(f.esCostoAdicional ? 'pasó a costo adicional' : 'dejó de ser costo adicional');
     if ((a.costoAdicionalNeto ?? null) !== (f.costoAdicionalNeto ?? null)) campos.push(`costo adicional ${pesos(a.costoAdicionalNeto)} → ${pesos(f.costoAdicionalNeto)}`);
-    if ((a.margenVenta ?? null) !== (f.margenVenta ?? null)) campos.push(`recargo ${num(a.margenVenta, '%')} → ${num(f.margenVenta, '%')}`);
+    if ((a.margenVenta ?? null) !== (f.margenVenta ?? null)) campos.push(`recargo ${pct(a.margenVenta)} → ${pct(f.margenVenta)}`);
     if ((a.costoRealUnitario ?? null) !== (f.costoRealUnitario ?? null)) campos.push(`costo real ${pesos(a.costoRealUnitario)} → ${pesos(f.costoRealUnitario)}`);
     const links = linksCambiados(a, f);
     if (links) campos.push(links);
