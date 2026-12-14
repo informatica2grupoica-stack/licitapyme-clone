@@ -21,6 +21,14 @@ test('la factura se une por cantidad y precio; lo que no calza queda aparte', ()
   assert.equal(filas[0].factura, null); // no modifica la entrada
 });
 
+test('combustible: la factura en litros calza por el monto', () => {
+  const r = unirFactura([fila('combustible', celda(1, 34318), null), fila('impuesto específico', celda(1, 17138), null)],
+    [{ descripcion: 'Gasolina 93', cantidad: 36.19, precio: 948.273, monto: 34318 }]);
+  assert.equal(r.length, 2);
+  assert.equal(r[0].factura?.monto, 34318);
+  assert.equal(r[1].factura, null);
+});
+
 test('totales por etapa y reparto del IVA', () => {
   assert.deepEqual(totalEtapa(filas, 'costeo'), { neto: 6722600, faltan: 1 });
   assert.deepEqual(totalEtapa(filas, 'cotizacion'), { neto: 6806715, faltan: 0 });

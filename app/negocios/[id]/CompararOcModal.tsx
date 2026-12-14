@@ -40,7 +40,7 @@ const FILA = 'border-t border-linea dark:border-slate-800';
 /** Subtotal y, debajo, el unitario. En rojo o verde si el unitario cambió respecto de la etapa anterior. */
 function CeldaEtapa({ celda, antes, cantidadOc }: { celda: Celda | null; antes?: Celda | null; cantidadOc: number | null }) {
   if (!celda) return <td className={`${NUM} text-tinta-3`}>—</td>;
-  const dif = celda.precio != null && antes?.precio != null ? Math.round(celda.precio - antes.precio) : 0;
+  const dif = celda.precio != null && antes?.precio != null && celda.cantidad === antes.cantidad ? Math.round(celda.precio - antes.precio) : 0;
   return (
     <td className={NUM}>
       <span className="font-semibold text-tinta dark:text-slate-100">{fmt(celda.monto)}</span>

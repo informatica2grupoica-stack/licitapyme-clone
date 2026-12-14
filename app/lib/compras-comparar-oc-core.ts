@@ -7,6 +7,7 @@ export interface LineaLeida { descripcion: string; cantidad: number | null; prec
 
 /**
  * Pone cada línea de factura en la fila de la OC con la misma cantidad y el precio más parecido (hasta 5 %); a igualdad, en orden.
+ * Si no hay, en la que tenga el mismo monto.
  * Lo que no calza queda en una fila propia: no se esconde ni se suma a otro producto.
  */
 export function unirFactura(filas: FilaComparacion[], lineas: LineaLeida[]): FilaComparacion[] {
@@ -19,6 +20,8 @@ export function unirFactura(filas: FilaComparacion[], lineas: LineaLeida[]): Fil
       const d = Math.abs(f.oc.precio - l.precio) / (f.oc.precio || 1);
       if (d <= 0.05 && d < dif) { mejor = f; dif = d; }
     }
+    // Misma plata en otra unidad (combustible: la OC dice 1 y la factura 36,19 litros): calza por el monto.
+    mejor ??= libres.find(f => !f.factura && f.oc?.monto != null && l.monto != null && Math.abs(f.oc.monto - l.monto) <= 2) ?? null;
     const celda = { cantidad: l.cantidad, precio: l.precio, monto: l.monto };
     if (mejor) mejor.factura = celda;
     else sueltas.push({ producto: l.descripcion, sku: null, costeo: null, cotizacion: null, oc: null, factura: celda });

@@ -1,6 +1,6 @@
 # Bancos — saldos y movimientos
 
-## 2026-12-14 — «Comparar OC» reordenado a pedido del dueño (sin commit ni desplegar)
+## 2026-12-14 — «Comparar OC» reordenado a pedido del dueño (desplegado y visto en licitank.cl, OC 4056; el arreglo de combustible, que calza la línea de factura por monto, falta desplegar)
 Reemplaza las 5 columnas: **Resumen** (neto, IVA, total y «contra la OC» por etapa), **Productos** (una fila por producto con costeado, cotización, OC y factura), **Pagos** (anticipo, neto, IVA, total, falta, contra la factura) y **Documentos**. Regla: cada etapa da UN solo total (varias cotizaciones se suman), los pagos se muestran también en neto e IVA. Visto con datos de ejemplo de la OC 4056 (página temporal, borrada): texto y cifras correctos, sin desbordes a 1366; sin captura (falló el navegador) ni modo oscuro.
 
 ## 2026-12-14 — Pagos en «Comparar OC» y aviso de facturas nuevas (en código; sin commit, desplegar ni ver en pantalla)

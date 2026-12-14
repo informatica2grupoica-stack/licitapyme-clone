@@ -94,9 +94,12 @@
     await ir('transferencias');
     for (const mes of meses(desde)) {
       decir(`Transferencias de ${mes[0].toLocaleDateString('es-CL', { month: 'long' })}… (${transferencias.length} hasta ahora)`);
-      if (campos().length < 2) await ir('transferencias');
-      await rango(mes, 'Consultar');
-      const r = await respuesta('transferencias');
+      let r;
+      for (let intento = 0; intento < 2 && !r?.filas; intento++) {   // a veces el banco no responde la primera vez
+        if (intento || campos().length < 2) await ir('transferencias');
+        await rango(mes, 'Consultar');
+        r = await respuesta('transferencias');
+      }
       if (r?.filas) transferencias.push(...r.filas);
       else avisos.push(`El banco no entregó las transferencias de ${enBanco(mes[0])} a ${enBanco(mes[1])}.`);
       await pausa(800);
