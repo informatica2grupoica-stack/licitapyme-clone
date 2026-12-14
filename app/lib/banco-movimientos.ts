@@ -11,7 +11,7 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { resolverChromium } from '@/app/lib/mp-descarga-browser';
 import { leerTransferencias, ErrorBanco } from '@/app/lib/banco-security';
-import { proponerPagos, descripcionTransferencia, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
+import { proponerPagos, descripcionTransferencia, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { listarPagosOc, ocsConFacturas, registrarPagoOc } from '@/app/lib/compras-pagos-oc';
 
@@ -122,6 +122,38 @@ export async function propuestasDeNegocio(negocioId: number): Promise<{ propuest
 }
 
 /** Confirma una propuesta: la recalcula (no se confía en el navegador) y registra un pago por movimiento. */
+const notaDePago = (m: MovimientoBanco) => `Asunto: ${/· Asunto: (.*)$/.exec(m.descripcion)?.[1] || '—'} · N° de transacción ${m.documento || '—'}`.slice(0, 250);
+
+/**
+ * Pagos confirmados con la lectura antigua («Saldos y movimientos»: sin asunto ni RUT) pasan a apuntar a su transferencia:
+ * mismo monto y proveedor, hecha hasta 5 días antes de la fecha contable. Si hay dos candidatas con asuntos distintos, no se toca.
+ */
+export async function completarPagosAntiguos(negocioId: number): Promise<void> {
+  const clienteId = await clienteDeNegocio(negocioId);
+  const [rows] = await pool.query(
+    `SELECT id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, pago_id, oc_folio, asignado_por FROM banco_movimiento
+      WHERE negocio_id = ? AND cliente_id = ? AND pago_id IS NOT NULL AND NOT (${ES_TRANSFERENCIA})`, [negocioId, clienteId]) as any;
+  if (!(rows as any[]).length) return;
+  let libres = await movimientosLibres(clienteId);
+  for (const v of rows as any[]) {
+    const desde = new Date(Date.parse(v.fecha) - 5 * 86_400_000).toISOString().slice(0, 10);
+    const candidatas = libres.filter(m => m.cargo === Number(v.cargo) && m.fecha >= desde && m.fecha <= v.fecha
+      && parecido(destinatario(String(v.descripcion)), destinatario(m.descripcion)) >= 0.5
+      && (!foliosDelAsunto(m.descripcion).length || foliosDelAsunto(m.descripcion).includes(String(v.oc_folio).toUpperCase())));
+    if (!candidatas.length || new Set(candidatas.map(m => m.descripcion)).size > 1) continue;
+    const m = candidatas[0];
+    const [res] = await pool.query(
+      `UPDATE banco_movimiento SET negocio_id = ?, oc_folio = ?, pago_id = ?, asignado_por = ?, asignado_at = ? WHERE id = ? AND cliente_id = ? AND pago_id IS NULL AND negocio_id IS NULL`,
+      [negocioId, v.oc_folio, v.pago_id, v.asignado_por, ahoraChileSQL(), m.id, clienteId]) as any;
+    if (!Number(res.affectedRows)) continue;
+    await pool.query(
+      `UPDATE compras_oc_pago SET fecha = ?, archivo_url = ?, archivo_nombre = ?, nota = IF(nota LIKE 'Pago leído del banco%', ?, nota) WHERE id = ? AND negocio_id = ? AND archivo_url = ?`,
+      [m.fecha, `banco:${m.id}`, `Banco Security · ${m.fecha}`, notaDePago(m), v.pago_id, negocioId, `banco:${v.id}`]);
+    await pool.query(`UPDATE banco_movimiento SET negocio_id = NULL, oc_folio = NULL, pago_id = NULL, asignado_por = NULL, asignado_at = NULL WHERE id = ? AND cliente_id = ?`, [v.id, clienteId]);
+    libres = libres.filter(x => x.id !== m.id);
+  }
+}
+
 /** La transferencia de un pago ya confirmado: solo si es de este negocio. */
 export async function movimientoDeNegocio(negocioId: number, id: number) {
   const [rows] = await pool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento FROM banco_movimiento WHERE id = ? AND negocio_id = ? AND cliente_id = ?`,
@@ -148,7 +180,7 @@ export async function confirmarPropuesta(negocioId: number, ocFolio: string, mov
       const pagoId = await registrarPagoOc(negocioId, {
         ocFolio, proveedorNombre: p.proveedorNombre, tipo: p.tipos[i], monto: m.cargo, fecha: m.fecha,
         adjuntos: [{ url: `banco:${m.id}`, nombre: `Banco Security · ${m.fecha}` }],
-        nota: `Asunto: ${/· Asunto: (.*)$/.exec(m.descripcion)?.[1] || '—'} · N° de transacción ${m.documento || '—'}`.slice(0, 250),
+        nota: notaDePago(m),
       }, actorId, actorNombre);
       await pool.query(`UPDATE banco_movimiento SET pago_id = ? WHERE id = ?`, [pagoId, m.id]);
       creados++;

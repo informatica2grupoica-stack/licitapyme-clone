@@ -45,6 +45,7 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
     try {
       const d = await llamar(negocioId, { accion: 'buscar', forzar });
       aplicar(d);
+      window.dispatchEvent(new Event('compras-pagos-oc'));
       toast.success(d.leyoAhora ? 'Banco leído' : 'Usé la lectura reciente del banco', d.propuestas.length ? `${d.propuestas.length} pago(s) por confirmar.` : 'No encontré pagos que calcen con las órdenes.');
     } catch (e: any) { setAviso(e.message); toast.error('No se pudo leer el banco', e.message); } finally { setOcupado(null); }
   };
