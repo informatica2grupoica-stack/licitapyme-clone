@@ -151,6 +151,9 @@ Para cada módulo: tablas con dueño → todas sus rutas con chequeo de cliente 
 
 ## Bitácora
 
+## 2026-12-15 — /admin/usuarios mostraba a las personas de TODAS las empresas (corregido en código, SIN commit ni desplegar)
+**Causa:** `GET /api/admin/usuarios` leía `FROM usuarios` sin `cliente_id`; `PATCH` y `DELETE` actuaban sobre cualquier id y `POST` creaba sin empresa explícita. **Arreglo:** el panel es de la empresa de quien lo abre (ICA ve solo a ICA): GET filtra por su `cliente_id`, PATCH/DELETE responden 404 si el usuario es de otra empresa, POST crea con el `cliente_id` de la sesión. Las personas de las empresas-cliente se ven en su ficha de /admin/clientes o en «Mi equipo». tsc limpio. **No** probado en pantalla ni en el servidor; si alguna persona de una empresa-cliente quedó guardada con `cliente_id = 1` seguirá saliendo en ICA (revisar datos).
+
 ## 2026-12-03 (2) — ▶ Pruebas de perfiles en pausa (el dueño pidió dejarlo aquí): empieza aquí
 **Quedó en producción:** Comercial MP con tope **5** usuarios (antes 2) y un usuario de prueba activo, `prueba.gestor@comercialmp.invalid` (id 35).
 **Falta:** crear y probar Consulta (que no modifique negocios ajenos), Analista y Externo; ver en pantalla Descartadas/Historial/Empresas con el Gestor; desactivar los usuarios de prueba y volver el tope a 2; decidir si «Competencia» debe verse en empresas-cliente; pendientes de seguridad y legales de la revisión del 02-dic.

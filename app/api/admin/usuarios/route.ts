@@ -9,7 +9,7 @@ import bcrypt from 'bcryptjs';
 import { cerrarSesionesDeUsuario } from '@/app/lib/sesiones-revocadas';
 import { renovarSesion } from '@/app/lib/auth';
 import pool from '@/app/lib/db';
-import { tienePermiso, getAuthedUser } from '@/app/lib/api-auth';
+import { tienePermiso, getAuthedUser, clienteIdOrNull } from '@/app/lib/api-auth';
 import { validarContacto } from '@/app/lib/perfil-datos';
 
 const NO_AUTORIZADO = () => NextResponse.json({ error: 'Sin permisos de administrador' }, { status: 403 });
@@ -21,11 +21,19 @@ async function esSuperUsuarioId(id: unknown): Promise<boolean> {
   const [rows] = await pool.query('SELECT email FROM usuarios WHERE id = ? LIMIT 1', [id]);
   return String((rows as any[])[0]?.email || '').toLowerCase() === EMAIL_SUPER_USUARIO;
 }
+// Multiempresa: este panel es de la empresa de quien lo abre (ICA ve solo a ICA). Las personas de las
+// empresas-cliente se administran en su ficha de /admin/clientes o en «Mi equipo», nunca mezcladas aquí.
+async function usuarioEsDeMiEmpresa(id: unknown, clienteId: number): Promise<boolean> {
+  const [rows] = await pool.query('SELECT 1 FROM usuarios WHERE id = ? AND cliente_id = ? LIMIT 1', [id, clienteId]);
+  return (rows as any[]).length > 0;
+}
 const PROTEGIDO = (msg: string) => NextResponse.json({ error: msg }, { status: 403 });
 
 // GET — listar todos los usuarios
 export async function GET(request: NextRequest) {
   if (!(await tienePermiso(request, 'admin_usuarios'))) return NO_AUTORIZADO();
+  const clienteId = await clienteIdOrNull(request);
+  if (!clienteId) return NO_AUTORIZADO();
   try {
     // Intentar con las columnas permisos (migración 28) y modo_principiante (migración 56);
     // si alguna no existe todavía, se degrada sin ella (mismo patrón tolerante de siempre).
@@ -35,7 +43,7 @@ export async function GET(request: NextRequest) {
         const [rows] = await pool.query(
           `SELECT id, email, nombre, empresa, telefono, rut, cargo, area, foto IS NOT NULL AS tiene_foto,
                   rol, permisos, modo_principiante, activo, ultimo_login, created_at
-           FROM usuarios ORDER BY created_at DESC`
+           FROM usuarios WHERE cliente_id = ? ORDER BY created_at DESC`, [clienteId]
         );
         return NextResponse.json({ success: true, usuarios: rows });
       } catch (e: any) {
@@ -43,14 +51,14 @@ export async function GET(request: NextRequest) {
       }
       const [rows] = await pool.query(
         `SELECT id, email, nombre, empresa, rol, permisos, modo_principiante, activo, ultimo_login, created_at
-         FROM usuarios ORDER BY created_at DESC`
+         FROM usuarios WHERE cliente_id = ? ORDER BY created_at DESC`, [clienteId]
       );
       return NextResponse.json({ success: true, usuarios: rows });
     } catch (e: any) {
       if (e?.code !== 'ER_BAD_FIELD_ERROR') throw e;
       const [rows] = await pool.query(
         `SELECT id, email, nombre, empresa, rol, activo, ultimo_login, created_at
-         FROM usuarios ORDER BY created_at DESC`
+         FROM usuarios WHERE cliente_id = ? ORDER BY created_at DESC`, [clienteId]
       );
       return NextResponse.json({ success: true, usuarios: rows });
     }
@@ -62,6 +70,8 @@ export async function GET(request: NextRequest) {
 // POST — crear usuario (admin lo crea directamente, sin auto-registro)
 export async function POST(request: NextRequest) {
   if (!(await tienePermiso(request, 'admin_usuarios'))) return NO_AUTORIZADO();
+  const clienteId = await clienteIdOrNull(request);
+  if (!clienteId) return NO_AUTORIZADO();
   try {
     const body = await request.json();
     const { email, password, nombre, empresa, rol } = body;
@@ -87,9 +97,9 @@ export async function POST(request: NextRequest) {
     const passwordHash = await bcrypt.hash(password, 12);
 
     const [result] = await pool.query(
-      `INSERT INTO usuarios (email, password_hash, nombre, empresa, rol, activo)
-       VALUES (?, ?, ?, ?, ?, TRUE)`,
-      [emailLimpio, passwordHash, nombre?.trim() || null, empresa?.trim() || null, rol || 'usuario']
+      `INSERT INTO usuarios (email, password_hash, nombre, empresa, rol, activo, cliente_id)
+       VALUES (?, ?, ?, ?, ?, TRUE, ?)`,
+      [emailLimpio, passwordHash, nombre?.trim() || null, empresa?.trim() || null, rol || 'usuario', clienteId]
     );
 
     const nuevoId = (result as any).insertId;
@@ -125,6 +135,8 @@ export async function PATCH(request: NextRequest) {
     const { id, activo, rol, nombre, empresa, permisos, modoPrincipiante, email, password } = body;
 
     if (!id) return NextResponse.json({ error: 'ID requerido' }, { status: 400 });
+    const clienteId = await clienteIdOrNull(request);
+    if (!clienteId || !(await usuarioEsDeMiEmpresa(id, clienteId))) return NextResponse.json({ error: 'Usuario no encontrado' }, { status: 404 });
     const quienPide = await getAuthedUser(request); // se lee ANTES de cerrar sesiones
 
     // Perfil del super usuario: solo él mismo puede modificar sus datos de acceso/estado.
@@ -223,6 +235,8 @@ export async function DELETE(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'ID requerido' }, { status: 400 });
+    const clienteId = await clienteIdOrNull(request);
+    if (!clienteId || !(await usuarioEsDeMiEmpresa(id, clienteId))) return NextResponse.json({ error: 'Usuario no encontrado' }, { status: 404 });
     if (await esSuperUsuarioId(id)) return PROTEGIDO('El perfil de super usuario no se puede eliminar.');
 
     await pool.query('DELETE FROM usuarios WHERE id = ?', [id]);
