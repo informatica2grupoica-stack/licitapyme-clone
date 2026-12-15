@@ -521,6 +521,34 @@ function datosImportacionDesdeRaw(raw: unknown): { internacional: boolean; din: 
   } catch { return { internacional: false, din: [] }; }
 }
 
+/** Facturas que una persona asignó a mano a cada OC desde «Facturas recibidas» (tabla factura_recibida_oc, migration-225).
+ *  Obuma es la cuenta de Grupo ICA (cliente 1), igual que la copia obuma_registro. Sin la tabla, no hay asignadas y no se cae. */
+async function facturasAsignadasPorOc(folios: string[]): Promise<Map<string, FacturaObuma[]>> {
+  const mapa = new Map<string, FacturaObuma[]>();
+  if (!folios.length) return mapa;
+  const [filas] = await pool.query(
+    `SELECT a.oc_folio, d.obuma_id, d.tipo_dcto, d.folio, DATE_FORMAT(d.fecha, '%Y-%m-%d') AS fecha, d.total, d.iva, d.contraparte_nombre, d.contraparte_rut, d.raw_json
+       FROM factura_recibida_oc a JOIN obuma_registro d ON d.cliente_id = a.cliente_id AND d.entidad = 'compra_dte' AND d.obuma_id = a.dte_id
+      WHERE a.cliente_id = 1 AND a.oc_folio IN (?)`, [folios]).catch(() => [[]]) as any;
+  for (const r of filas as any[]) {
+    let s3: string | null = null; let relCompra: string | null = null;
+    try { const o = JSON.parse(String(r.raw_json)); s3 = o?.s3_link ? String(o.s3_link) : null; relCompra = o?.rel_compra_id && Number(o.rel_compra_id) > 0 ? String(o.rel_compra_id) : null; } catch { /* sin XML */ }
+    const f: FacturaObuma = {
+      tipoDcto: String(r.tipo_dcto ?? '33'), folioDte: String(r.folio), dteId: String(r.obuma_id), total: r.total != null ? Number(r.total) : null,
+      fecha: r.fecha, iva: r.iva != null ? Number(r.iva) : null, proveedorRazonSocial: r.contraparte_nombre, proveedorRut: r.contraparte_rut, s3Link: s3, relCompraId: relCompra,
+    };
+    mapa.set(String(r.oc_folio), [...(mapa.get(String(r.oc_folio)) ?? []), f]);
+  }
+  return mapa;
+}
+
+/** Suma las facturas asignadas a mano a las que Obuma ya enlazó a la OC (sin repetir la misma factura). */
+function sumarAsignadas(propias: FacturaObuma[], asignadas: FacturaObuma[] | undefined): FacturaObuma[] {
+  if (!asignadas?.length) return propias;
+  const hay = new Set(propias.map(f => `${f.tipoDcto}#${f.folioDte}`));
+  return [...propias, ...asignadas.filter(f => !hay.has(`${f.tipoDcto}#${f.folioDte}`))];
+}
+
 export async function comprasObumaDeLicitacion(codigo: string): Promise<CompraObumaFila[]> {
   const [rows] = await pool.query(
     `SELECT * FROM obuma_compras WHERE licitacion_codigo = ? ORDER BY fecha_ingreso DESC`,

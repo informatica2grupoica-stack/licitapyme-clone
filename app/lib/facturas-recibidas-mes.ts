@@ -44,6 +44,18 @@ async function asignaciones(clienteId: number): Promise<Map<string, string>> {
   return new Map(rows.map(r => [String(r.dte_id), String(r.oc_folio)]));
 }
 
+/** Facturas que Obuma ya enlazó a una OC (copia obuma_compras, la misma que usa Compras): {dte_id → folio de la OC}. */
+async function enlazadasPorObuma(): Promise<Map<string, string>> {
+  const [rows] = await pool.query(
+    `SELECT folio, facturas_json FROM obuma_compras WHERE facturas_json IS NOT NULL AND fecha_ingreso >= DATE_SUB(CURDATE(), INTERVAL 120 DAY)`)
+    .catch(() => [[]]) as unknown as [{ folio: string; facturas_json: string }[]];
+  const mapa = new Map<string, string>();
+  for (const r of rows) {
+    try { for (const f of JSON.parse(r.facturas_json) as { dteId?: string }[]) if (f.dteId) mapa.set(String(f.dteId), String(r.folio)); } catch { /* json roto: se ignora */ }
+  }
+  return mapa;
+}
+
 export async function facturasDelMes(clienteId: number, hoy = new Date().toISOString().slice(0, 10), forzar = false): Promise<{ desde: string; filas: FacturaDelMes[]; leidoEn: number }> {
   const desde = inicioDeMes(hoy);
   if (forzar || !guardado || guardado.desde !== desde || Date.now() - guardado.en >= VIDA_MS) {
@@ -75,8 +87,8 @@ export async function facturasDelMes(clienteId: number, hoy = new Date().toISOSt
     }
     guardado = { en: Date.now(), desde, filas };
   }
-  const asignadas = await asignaciones(clienteId);
-  const unidas = guardado.filas.map(({ automaticas, ...f }) => ({ ...f, union: unirConOc(f.tipo, automaticas, asignadas.get(f.id)) }));
+  const [asignadas, enlazadas] = await Promise.all([asignaciones(clienteId), enlazadasPorObuma()]);
+  const unidas = guardado.filas.map(({ automaticas, ...f }) => ({ ...f, union: unirConOc(f.tipo, automaticas, asignadas.get(f.id), enlazadas.get(f.id)) }));
   // Detalle de todas las OC que se muestran, en una sola consulta.
   const folios = [...new Set(unidas.flatMap(f => f.union.ocs))];
   const [rows] = folios.length

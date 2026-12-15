@@ -52,7 +52,7 @@ function UnionOc({ f, onVerOc }: { f: FacturaDelMes; onVerOc: (folio: string) =>
       {f.ocs.map(o => (
         <div key={o.folio}>
           <p className="text-[13px] font-medium text-tinta dark:text-slate-100">
-            <Estado color={u.estado === 'VARIAS' ? '#d97706' : '#16a34a'}><Tooltip label="Ver la OC emitida en Obuma"><button type="button" onClick={() => onVerOc(o.folio)} className="rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">OC {o.folio}</button></Tooltip>{u.estado === 'ASIGNADA' && ' · asignada'}</Estado>
+            <Estado color={u.estado === 'VARIAS' ? '#d97706' : '#16a34a'}><Tooltip label="Ver la OC emitida en Obuma"><button type="button" onClick={() => onVerOc(o.folio)} className="rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">OC {o.folio}</button></Tooltip>{u.estado === 'ASIGNADA' && ' · asignada'}{u.estado === 'OBUMA' && ' · enlazada en Obuma'}</Estado>
           </p>
           <DatosOc o={o} />
         </div>
@@ -220,7 +220,7 @@ export default function FacturasRecibidasPage() {
                         <UnionOc f={f} onVerOc={setViendoOc} />
                         {f.tipo !== '61' && (
                           <button type="button" onClick={() => setAsignando(f)} className="rounded-md px-1.5 py-0.5 text-xs font-medium text-marca hover:bg-marca-suave focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
-                            {f.union.estado === 'ASIGNADA' || f.union.estado === 'UNA' ? 'Cambiar' : 'Asignar'}
+                            {f.union.estado === 'ASIGNADA' || f.union.estado === 'OBUMA' || f.union.estado === 'UNA' ? 'Cambiar' : 'Asignar'}
                           </button>
                         )}
                       </div>

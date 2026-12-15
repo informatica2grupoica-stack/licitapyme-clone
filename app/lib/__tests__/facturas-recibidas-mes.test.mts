@@ -20,6 +20,12 @@ test('unirConOc: lo asignado a mano manda sobre lo automático', () => {
   assert.deepEqual(unirConOc('33', ['4056'], null), { estado: 'UNA', ocs: ['4056'] });
 });
 
+test('unirConOc: el enlace de Obuma manda sobre la búsqueda por monto, y lo manual sobre ambos', () => {
+  assert.deepEqual(unirConOc('33', [], null, '4128'), { estado: 'OBUMA', ocs: ['4128'] });
+  assert.deepEqual(unirConOc('33', ['4056'], null, '4128'), { estado: 'OBUMA', ocs: ['4128'] });
+  assert.deepEqual(unirConOc('33', [], '4130', '4128'), { estado: 'ASIGNADA', ocs: ['4130'] });
+});
+
 test('leerReferenciaOc saca la licitación y el proyecto del texto de la OC', () => {
   assert.deepEqual(leerReferenciaOc('611669-17-LE26 PR-195'), { licitacion: '611669-17-LE26', proyecto: 'PR-195' });
   assert.deepEqual(leerReferenciaOc('PR-195 ID611669-17-LE26 LUMINANCIMETROS'), { licitacion: '611669-17-LE26', proyecto: 'PR-195' });
