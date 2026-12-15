@@ -5,6 +5,7 @@
 (() => {
   if (window !== window.top) return;
 
+  const TOPE_PASO_MS = 120_000;
   const HORAS_ENTRE_PASADAS = 6;                     // sola, a lo más cada 6 horas
   const CLAVE = 'licitank-banco';
   const ID = 'licitank-banco';
@@ -40,10 +41,16 @@
   /** El elemento más interno cuyo texto es exactamente ese. */
   const porTexto = (texto, selector = '*') =>
     todos(selector).filter(n => plano(n.textContent) === plano(texto)).pop();
+  // Algunas tarjetas del banco son enlaces «javascript:…». Una extensión no puede ejecutar eso (Chrome lo bloquea y lo anota como error);
+  // se anula solo esa acción por defecto: el sitio sigue respondiendo al clic con sus propios eventos.
+  const tocar = n => {
+    n?.closest?.('a[href^="javascript:" i]')?.addEventListener('click', e => e.preventDefault(), { once: true, capture: true });
+    n?.click();
+  };
   const pulsar = async (texto, selector) => {
     const n = await esperar(() => porTexto(texto, selector));
     if (!n) throw new Error(`No encontré «${texto}» en la pantalla del banco.`);
-    n.click();
+    tocar(n);
   };
   const campos = () => todos('input[placeholder="dd/mm/aaaa"]');
   const boton = texto => todos('button').find(b => b.textContent.trim() === texto);
@@ -74,7 +81,7 @@
     await pulsar('Inicio');
     await pausa(1200);
     const tarjeta = await esperar(() => porTexto(ACCESOS[acceso]), 4000);
-    if (tarjeta) tarjeta.click();
+    if (tarjeta) tocar(tarjeta);
     else {
       const pasos = MENU[acceso];
       for (let i = 0; i < pasos.length; i++) {
@@ -95,7 +102,7 @@
     const b = await esperar(() => { const x = boton(nombreBoton); return x && !x.disabled && x; }, 8000);
     if (!b) throw new Error(`El banco no aceptó las fechas ${enBanco(desde)} a ${enBanco(hasta)}.`);
     recibidas.length = 0;
-    b.click();
+    tocar(b);
   };
 
   // ---------- El recorrido ----------
@@ -150,12 +157,12 @@
         const c = await esperar(celda);
         if (!c) { avisos.push(`No pude abrir la cartola ${numero}.`); continue; }
         recibidas.length = 0;
-        (c.querySelector('a,button,span,u') ?? c).click();
+        tocar(c.querySelector('a,button,span,u') ?? c);
         const r = await respuesta('cartola');
         if (r?.filas) { compras.push(...r.filas); leidas.push(clave); }
         else avisos.push(`No pude leer la cartola ${numero}.`);
         await pausa(800);
-        (boton('Volver') ?? boton('Regresar'))?.click();
+        tocar(boton('Volver') ?? boton('Regresar'));
         await pausa(1200);
       }
     }
@@ -167,7 +174,9 @@
   // ---------- Envío ----------
   const pedir = mensaje => new Promise(resolver => {
     const caida = { ok: false, error: 'La extensión se actualizó: recarga la página del banco.' };
-    try { chrome.runtime.sendMessage(mensaje, r => resolver(r ?? caida)); } catch { resolver(caida); }
+    const sinRespuesta = { ok: false, error: 'La extensión no respondió en 45 segundos: recarga la página del banco (F5) y vuelve a intentar.' };
+    const espera = setTimeout(() => resolver(sinRespuesta), 45_000);
+    try { chrome.runtime.sendMessage(mensaje, r => { clearTimeout(espera); resolver(r ?? caida); }); } catch { clearTimeout(espera); resolver(caida); }
   });
 
   let pendiente = null, corriendo = false;
@@ -217,6 +226,11 @@
     }
   };
 
+  // Si un paso no avanza en 2 minutos (el banco se colgó o cambió algo), se corta diciendo cuál era, en vez de quedar pegado.
+  setInterval(() => {
+    if (corriendo && !detenido && Date.now() - pasoDesde > TOPE_PASO_MS) detenido = `El banco no respondió en ${Math.round(TOPE_PASO_MS / 1000)} segundos. Se quedó en: ${paso}`;
+  }, 5000);
+
   let tocado = false;   // usó la página antes de que partiera: no se le cambia de pantalla
   // Si la persona toca la página mientras recorre, se detiene para no pelearle el mouse.
   for (const tipo of ['mousedown', 'keydown']) {
@@ -265,8 +279,9 @@
     button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }`;
 
   let estado, nota, boton_, accion, otro, accionOtro, paso = 'antes de empezar', informe = [];
+  let pasoDesde = Date.now();
   const decir = texto => {
-    paso = texto;
+    paso = texto; pasoDesde = Date.now();
     estado.textContent = texto;
     otro.hidden = true;
     nota.textContent = 'No toques la página mientras tanto.';
@@ -357,5 +372,8 @@
     }
     empezar();
   };
-  arrancar();
+  arrancar().catch(e => {
+    // Algo inesperado: al menos queda a la vista y se avisa, en vez de no mostrar nada.
+    try { if (!estado) armar(); fallo('Error inesperado', [String(e?.message ?? e).slice(0, 200)], 'Volver a intentar', empezar); } catch { /* sin pantalla donde mostrarlo */ }
+  });
 })();

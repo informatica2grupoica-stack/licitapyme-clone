@@ -54,3 +54,11 @@ test('OC cancelada: encargados (comercial y de Compras) y admins; el Área Compr
   assert.deepEqual(ids(elegirPersonas('oc_cancelada', equipo, [1, 4])), [1, 3, 4]);
   assert.deepEqual(ids(elegirPersonas('oc_cancelada', equipo, [1])), [1, 3]);   // el Área Compras sin ser encargado no entra
 });
+
+test('factura: la reciben administradores y Compras, nadie más (no hay encargado de una factura)', () => {
+  assert.deepEqual(ids(elegirPersonas('factura', equipo, [1, 2])).sort(), [3, 4]);
+  assert.equal(alertaAplicaAPerfil('factura', { rol: 'usuario', area: 'Compras' }), true);
+  assert.equal(alertaAplicaAPerfil('factura', { rol: 'usuario', area: 'Ventas' }), false);
+  assert.equal(alertaAplicaAPerfil('factura', { rol: 'externo', area: 'Compras' }), false);
+  assert.deepEqual(REGLAS.factura, ['admin', 'compras']);
+});

@@ -16,6 +16,7 @@ export const TIPOS_AVISO: { tipo: TipoAviso; label: string; desc: string }[] = [
   { tipo: 'oc_cancelada', label: 'Orden de compra cancelada',      desc: 'Cuando el organismo cancela la orden de compra de una licitación nuestra.' },
   { tipo: 'cierra_pronto', label: 'Cierra pronto',                  desc: 'Resumen de las licitaciones asignadas que están por cerrar.' },
   { tipo: 'radar',         label: 'Licitaciones nuevas del radar',  desc: 'Resumen de lo nuevo que calza con las palabras clave (solo administradores).' },
+  { tipo: 'factura',       label: 'Factura recibida',               desc: 'Cuando llega una factura o nota de un proveedor (administradores y Compras).' },
 ];
 
 export type Destinatario = Persona & { telefono: string | null };
@@ -82,6 +83,7 @@ const ENCABEZADO: Record<TipoAviso, { icono: string; titulo: string; frase: stri
   oc_cancelada:  { icono: '🚫', titulo: 'Orden de compra cancelada', frase: 'el organismo canceló la orden de compra de esta licitación:' },
   cierra_pronto: { icono: '⏰', titulo: 'Cierra pronto', frase: 'estas licitaciones asignadas están por cerrar:' },
   radar:         { icono: '📡', titulo: 'Licitaciones nuevas en el radar', frase: 'el radar encontró licitaciones nuevas:' },
+  factura:       { icono: '🧾', titulo: 'Factura recibida', frase: 'llegó una factura de un proveedor:' },
 };
 
 /** Texto del aviso: un emoji de encabezado por tipo, con negritas de WhatsApp (*así*) y un enlace que se abre solo con un toque. */
@@ -96,6 +98,10 @@ export function redactarAviso(d: DatosAviso): string {
       `${e.icono} *Licitank · ${e.titulo}*`, '', saludo, '', (d.detalle || '').trim(), '',
       `Ver en Licitank: ${base}${d.tipo === 'radar' ? '/radar' : '/negocios'}`,
     ].join('\n');
+  }
+  // Factura: no pertenece a una licitación; el detalle trae el texto y el enlace va a la pantalla de facturas.
+  if (d.tipo === 'factura') {
+    return [`${e.icono} *Licitank · ${e.titulo}*`, '', saludo, '', (d.detalle || '').trim(), '', `Ver en Licitank: ${base}/compras/facturas-recibidas`].join('\n');
   }
   const lineas = [
     `${e.icono} *Licitank · ${e.titulo}*`,

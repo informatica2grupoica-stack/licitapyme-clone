@@ -1,12 +1,15 @@
 // app/lib/facturas-recibidas-mes.ts
-// FACTURAS RECIBIDAS DEL MES, leídas de Obuma (comprasDte.list: más nuevas primero) y unidas con la OC del mismo proveedor y monto.
-// Lo que una persona asignó a mano (tabla factura_recibida_oc, migration-225) manda sobre la unión automática.
-// Costo: 1 a 4 llamadas a Obuma por lectura (100 documentos cada una); se guarda 3 minutos para no gastar el cupo diario
-// (1.500 por método, docs/memoria/obuma-api.md). Las asignaciones NO se guardan en ese caché: se leen siempre frescas.
+// FACTURAS RECIBIDAS, leídas de NUESTRA copia de Obuma (obuma_registro, entidad compra_dte, que llena el cron diario) y unidas con la OC
+// del mismo proveedor y monto. Lo que una persona asignó a mano (tabla factura_recibida_oc, migration-225) manda sobre la unión automática.
+// Costo en Obuma (cupo de 1.500 llamadas por método al día, docs/memoria/obuma-api.md):
+//  · leer cualquier mes o año = 0 llamadas (todo sale de nuestra base);
+//  · actualizar = trae solo lo nuevo (modo rápido del espejo: ≈1 llamada por entidad, facturas y OC);
+//  · verificar = 1 llamada para comparar el total que dice Obuma con lo que tenemos.
 // La cuenta de Obuma del .env es de Grupo ICA (cliente 1): otra empresa necesitará la suya.
 import pool from '@/app/lib/db';
-import { listarComprasDte, listarComprasOcItems, type ObumaDte } from '@/app/lib/obuma';
-import { delMes, inicioDeMes, leerReferenciaOc, TIPOS_QUE_AVISAN, unirConOc, type UnionOc } from '@/app/lib/facturas-recibidas-core';
+import { listarComprasDte, listarComprasOcItems } from '@/app/lib/obuma';
+import { sincronizarEntidadObuma } from '@/app/lib/obuma-espejo';
+import { leerReferenciaOc, rangoDePeriodo, TIPOS_QUE_AVISAN, unirConOc, type UnionOc } from '@/app/lib/facturas-recibidas-core';
 
 export interface FacturaDelMes {
   id: string; tipo: string; folio: string; proveedor: string; proveedorId: string; rut: string; fecha: string; recepcion: string | null;
@@ -28,11 +31,16 @@ export interface OcResumen {
   /** true = la OC solo trae el proyecto y la licitación se tomó de otra OC del mismo proyecto. */
   licitacionPorProyecto: boolean;
 }
-type Base = Omit<FacturaDelMes, 'union' | 'ocs'> & { automaticas: string[] };
-
-const VIDA_MS = 3 * 60_000;
-const MAX_PAGINAS = 4;
-let guardado: { en: number; desde: string; filas: Base[] } | null = null;
+/** Estado de la copia de facturas frente a Obuma (de la última sincronización: no gasta llamadas). */
+export interface EstadoEspejo { filasLocal: number; totalObuma: number | null; ultimaSync: string | null; ultimoError: string | null }
+export interface FacturasDePeriodo {
+  /** «2026-12» (un mes) o «2026» (el año entero). */
+  periodo: string; desde: string; hasta: string;
+  filas: FacturaDelMes[];
+  /** Cuántas facturas y notas hay por mes en la copia, para elegir. */
+  meses: Array<{ mes: string; n: number }>;
+  espejo: EstadoEspejo;
+}
 
 const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const horaValida = (v: unknown) => { const s = String(v ?? ''); return s && !s.startsWith('0000') ? s : null; };
@@ -45,9 +53,9 @@ async function asignaciones(clienteId: number): Promise<Map<string, string>> {
 }
 
 /** Facturas que Obuma ya enlazó a una OC (copia obuma_compras, la misma que usa Compras): {dte_id → folio de la OC}. */
-async function enlazadasPorObuma(): Promise<Map<string, string>> {
+async function enlazadasPorObuma(desde: string): Promise<Map<string, string>> {
   const [rows] = await pool.query(
-    `SELECT folio, facturas_json FROM obuma_compras WHERE facturas_json IS NOT NULL AND fecha_ingreso >= DATE_SUB(CURDATE(), INTERVAL 120 DAY)`)
+    `SELECT folio, facturas_json FROM obuma_compras WHERE facturas_json IS NOT NULL AND fecha_ingreso >= DATE_SUB(?, INTERVAL 120 DAY)`, [desde])
     .catch(() => [[]]) as unknown as [{ folio: string; facturas_json: string }[]];
   const mapa = new Map<string, string>();
   for (const r of rows) {
@@ -56,49 +64,81 @@ async function enlazadasPorObuma(): Promise<Map<string, string>> {
   return mapa;
 }
 
-export async function facturasDelMes(clienteId: number, hoy = new Date().toISOString().slice(0, 10), forzar = false): Promise<{ desde: string; filas: FacturaDelMes[]; leidoEn: number }> {
-  const desde = inicioDeMes(hoy);
-  if (forzar || !guardado || guardado.desde !== desde || Date.now() - guardado.en >= VIDA_MS) {
-    const crudas: ObumaDte[] = [];
-    for (let page = 1; page <= MAX_PAGINAS; page++) {
-      const r = await listarComprasDte({ limit: 100, page });
-      const datos = r.data || [];
-      crudas.push(...datos);
-      // Vienen las más nuevas primero: cuando la última ya es de un mes anterior, no hace falta seguir.
-      if (datos.length < 100 || String(datos[datos.length - 1]?.dte_fecha ?? '').slice(0, 10) < desde) break;
-    }
-    const base = delMes(
-      crudas.filter(d => TIPOS_QUE_AVISAN.includes(String(d.dte_tipo))).map(d => ({ d, fecha: String(d.dte_fecha ?? '').slice(0, 10), recepcion: horaValida(d.dte_fecharecepcion_xml) ?? horaValida(d.dte_fecharecepcion_sii) })),
-      desde,
-    );
-    const filas: Base[] = [];
-    for (const { d, fecha, recepcion } of base) {
-      const total = Number(d.dte_total) || 0;
-      // Las OC salen de la copia diaria de Obuma (obuma_registro): una OC creada hoy todavía puede no estar.
-      const [ocs] = await pool.query(
-        `SELECT folio FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_oc' AND contraparte_id = ? AND ABS(total - ?) <= 100 ORDER BY fecha DESC LIMIT 5`,
-        [clienteId, d.rel_proveedor_id, total]).catch(() => [[]]) as unknown as [{ folio: string }[]];
-      const iva = num(d.dte_total_iva);
-      filas.push({
-        id: String(d.dte_id), tipo: String(d.dte_tipo), folio: String(d.dte_folio), proveedor: String(d.dte_razonsocial_emisor ?? ''), proveedorId: String(d.rel_proveedor_id ?? ''),
-        rut: String(d.dte_rut_emisor ?? ''), fecha, recepcion, neto: iva != null ? total - iva : null, iva, total,
-        xmlUrl: d.s3_link ? String(d.s3_link) : null, registrada: Number(d.rel_compra_id) > 0, automaticas: ocs.map(o => String(o.folio)),
-      });
-    }
-    guardado = { en: Date.now(), desde, filas };
+type FilaDte = { obuma_id: string; tipo_dcto: string; folio: string; fecha: string; contraparte_id: string | null; contraparte_rut: string | null; contraparte_nombre: string | null; total: string | number | null; iva: string | number | null; rel_documento_id: string | null; raw_json: string };
+
+/** Facturas y notas de un mes («2026-12») o de un año («2026»), de la más nueva a la más vieja. Sin llamadas a Obuma. */
+export async function facturasDePeriodo(clienteId: number, periodo?: string): Promise<FacturasDePeriodo> {
+  const r = rangoDePeriodo(periodo);
+  const [rows] = await pool.query(
+    `SELECT obuma_id, tipo_dcto, folio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, contraparte_id, contraparte_rut, contraparte_nombre, total, iva, rel_documento_id, raw_json
+       FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_dte' AND tipo_dcto IN (?) AND fecha >= ? AND fecha < ?
+      ORDER BY fecha DESC, obuma_id DESC`, [clienteId, TIPOS_QUE_AVISAN, r.desde, r.hasta]) as unknown as [FilaDte[]];
+
+  // Las OC del mismo proveedor y monto (±$100), en una sola consulta. Una OC creada hoy puede no estar hasta la próxima copia.
+  const proveedores = [...new Set(rows.map(d => d.contraparte_id).filter((x): x is string => !!x))];
+  const [ocsDeProv] = proveedores.length
+    ? await pool.query(`SELECT folio, contraparte_id, total FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_oc' AND contraparte_id IN (?) ORDER BY fecha DESC`, [clienteId, proveedores])
+        .catch(() => [[]]) as unknown as [{ folio: string; contraparte_id: string; total: string | number | null }[]]
+    : [[] as { folio: string; contraparte_id: string; total: string | number | null }[]];
+  const porProveedor = new Map<string, { folio: string; total: number }[]>();
+  for (const o of ocsDeProv) {
+    const lista = porProveedor.get(String(o.contraparte_id)) ?? [];
+    lista.push({ folio: String(o.folio), total: Number(o.total) });
+    porProveedor.set(String(o.contraparte_id), lista);
   }
-  const [asignadas, enlazadas] = await Promise.all([asignaciones(clienteId), enlazadasPorObuma()]);
-  const unidas = guardado.filas.map(({ automaticas, ...f }) => ({ ...f, union: unirConOc(f.tipo, automaticas, asignadas.get(f.id), enlazadas.get(f.id)) }));
+
+  const [asignadas, enlazadas] = await Promise.all([asignaciones(clienteId), enlazadasPorObuma(r.desde)]);
+  const base = rows.map(d => {
+    const total = Number(d.total) || 0;
+    const iva = d.iva == null ? null : num(d.iva);
+    let raw: Record<string, unknown> = {};
+    try { raw = JSON.parse(d.raw_json); } catch { /* sin detalle extra */ }
+    const automaticas = (porProveedor.get(String(d.contraparte_id)) ?? []).filter(o => Math.abs(o.total - total) <= 100).slice(0, 5).map(o => o.folio);
+    return {
+      id: String(d.obuma_id), tipo: String(d.tipo_dcto), folio: String(d.folio ?? ''), proveedor: String(d.contraparte_nombre ?? ''), proveedorId: String(d.contraparte_id ?? ''),
+      rut: String(d.contraparte_rut ?? ''), fecha: d.fecha, recepcion: horaValida(raw.dte_fecharecepcion_xml) ?? horaValida(raw.dte_fecharecepcion_sii),
+      neto: iva != null ? total - iva : null, iva, total, xmlUrl: raw.s3_link ? String(raw.s3_link) : null, registrada: Number(d.rel_documento_id) > 0,
+      union: unirConOc(String(d.tipo_dcto), automaticas, asignadas.get(String(d.obuma_id)), enlazadas.get(String(d.obuma_id))),
+    };
+  });
   // Detalle de todas las OC que se muestran, en una sola consulta.
-  const folios = [...new Set(unidas.flatMap(f => f.union.ocs))];
-  const [rows] = folios.length
+  const folios = [...new Set(base.flatMap(f => f.union.ocs))];
+  const [ocRows] = folios.length
     ? await pool.query(`SELECT ${COLUMNAS_OC} FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_oc' AND folio IN (?)`, [clienteId, folios]).catch(() => [[]]) as unknown as [FilaOc[]]
     : [[] as FilaOc[]];
-  const detalle = new Map((await resumir(clienteId, rows)).map(o => [o.folio, o]));
+  const detalle = new Map((await resumir(clienteId, ocRows)).map(o => [o.folio, o]));
+
+  const [meses] = await pool.query(
+    `SELECT DATE_FORMAT(fecha, '%Y-%m') AS mes, COUNT(*) AS n FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_dte' AND tipo_dcto IN (?) AND fecha IS NOT NULL
+      GROUP BY mes ORDER BY mes DESC`, [clienteId, TIPOS_QUE_AVISAN]) as unknown as [{ mes: string; n: number }[]];
   return {
-    desde, leidoEn: guardado.en,
-    filas: unidas.map(f => ({ ...f, ocs: f.union.ocs.map(fo => detalle.get(fo)).filter((o): o is OcResumen => !!o) })),
+    periodo: r.periodo, desde: r.desde, hasta: r.hasta,
+    filas: base.map(f => ({ ...f, ocs: f.union.ocs.map(fo => detalle.get(fo)).filter((o): o is OcResumen => !!o) })),
+    meses: meses.map(m => ({ mes: String(m.mes), n: Number(m.n) })),
+    espejo: await estadoEspejo(clienteId),
   };
+}
+
+async function estadoEspejo(clienteId: number): Promise<EstadoEspejo> {
+  const [[e]] = await pool.query(
+    `SELECT total_obuma, filas_local, ultima_sync, ultimo_error FROM obuma_sync_estado WHERE cliente_id = ? AND entidad = 'compra_dte'`, [clienteId]) as unknown as [{ total_obuma: number | null; filas_local: number; ultima_sync: Date | null; ultimo_error: string | null }[]];
+  return { filasLocal: Number(e?.filas_local ?? 0), totalObuma: e?.total_obuma != null ? Number(e.total_obuma) : null, ultimaSync: e?.ultima_sync ? new Date(e.ultima_sync).toISOString() : null, ultimoError: e?.ultimo_error ?? null };
+}
+
+/** Trae SOLO lo nuevo de Obuma (facturas y OC) a nuestra copia: ≈2 llamadas. */
+export async function actualizarFacturas(clienteId: number): Promise<{ nuevas: number; cambiadas: number; llamadas: number; error?: string }> {
+  const dte = await sincronizarEntidadObuma('compra_dte', clienteId, 'rapido');
+  const oc = dte.error ? null : await sincronizarEntidadObuma('compra_oc', clienteId, 'rapido');
+  return { nuevas: dte.nuevas + (oc?.nuevas ?? 0), cambiadas: dte.cambiadas + (oc?.cambiadas ?? 0), llamadas: dte.llamadas + (oc?.llamadas ?? 0), error: dte.error ?? oc?.error };
+}
+
+/** ¿Nos falta alguna factura? 1 llamada a Obuma (pide 1 documento solo para leer el total) y compara con lo que tenemos. */
+export async function verificarFacturas(clienteId: number): Promise<{ obuma: number | null; local: number; faltan: number | null }> {
+  const r = await listarComprasDte({ limit: 1, page: 1 });
+  const obuma = r['data-total-items'] != null ? Number(r['data-total-items']) : null;
+  const [[c]] = await pool.query(`SELECT COUNT(*) AS n FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_dte'`, [clienteId]) as unknown as [{ n: number }[]];
+  const local = Number(c.n);
+  return { obuma, local, faltan: obuma == null ? null : Math.max(0, obuma - local) };
 }
 
 type FilaOc = { folio: string; fecha: string | null; neto: string | number | null; iva: string | number | null; total: string | number | null; estado: string | null; referencia: string | null };
@@ -141,18 +181,19 @@ export async function ocsDelProveedor(clienteId: number, proveedorId: string): P
   return resumir(clienteId, rows);
 }
 
-/** XML de una factura del mes, para dibujarla. La dirección sale de la lista que leyó Licitank (nunca de lo que mande el navegador). */
+/** XML de una factura, para dibujarla. La dirección sale de nuestra copia (nunca de lo que mande el navegador); el archivo está en S3, no gasta cupo de Obuma. */
 export async function xmlDeFactura(clienteId: number, dteId: string): Promise<{ xml: string; xmlUrl: string } | null> {
-  const { filas } = await facturasDelMes(clienteId);
-  const f = filas.find(x => x.id === dteId);
-  if (!f?.xmlUrl) return null;
-  const r = await fetch(f.xmlUrl, { signal: AbortSignal.timeout(15000) });
+  const [[fila]] = await pool.query(`SELECT raw_json FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_dte' AND obuma_id = ? LIMIT 1`, [clienteId, dteId]) as unknown as [{ raw_json: string }[]];
+  let xmlUrl: string | null = null;
+  try { const u = JSON.parse(fila?.raw_json ?? '{}').s3_link; xmlUrl = u ? String(u) : null; } catch { /* sin XML */ }
+  if (!xmlUrl) return null;
+  const r = await fetch(xmlUrl, { signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`Obuma respondió ${r.status} al pedir el XML`);
   const bytes = new Uint8Array(await r.arrayBuffer());
   // Los DTE del SII suelen venir en ISO-8859-1: se lee el encabezado para no romper tildes y ñ.
   const prolog = new TextDecoder('latin1').decode(bytes.slice(0, 200));
   const xml = new TextDecoder(/iso-8859-1/i.test(prolog) ? 'latin1' : 'utf-8').decode(bytes);
-  return { xml, xmlUrl: f.xmlUrl };
+  return { xml, xmlUrl };
 }
 
 /** Guarda (o cambia) la OC de una factura. Falla si la OC no existe en la copia de Obuma de esta empresa. */

@@ -5,17 +5,20 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppLayout } from '@/app/components/AppLayout';
 import { Banner } from '@/app/components/ui/Banner';
+import { Select } from '@/app/components/ui/Select';
 import { Tooltip } from '@/app/components/ui/Tooltip';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Encabezado, Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
 import { Boton } from '@/app/components/ui/kit/Boton';
-import { IconFileInvoice as FileInvoice, IconRefresh as Refresh, IconFileText as FileText, IconSearch as Search } from '@tabler/icons-react';
+import { IconFileInvoice as FileInvoice, IconRefresh as Refresh, IconFileText as FileText, IconSearch as Search, IconChecks as Verificar } from '@tabler/icons-react';
 import { FacturaVisor } from '@/app/negocios/[id]/FacturaVisor';
 import { OcVisor } from './OcVisor';
 import { Modal } from '@/app/components/ui/Modal';
 import { useToast } from '@/app/components/ui/toast';
-import type { FacturaDelMes, OcResumen } from '@/app/lib/facturas-recibidas-mes';
+import type { FacturaDelMes, FacturasDePeriodo, OcResumen } from '@/app/lib/facturas-recibidas-mes';
 
+const LIMITE_FILAS = 300; // un año entero son ~1.800 filas: se muestran por tandas
+const clp0 = (n: number) => n.toLocaleString('es-CL');
 const clp = (n: number | null) => n == null ? '—' : `$${Math.round(n).toLocaleString('es-CL')}`;
 const TIPO: Record<string, string> = { '33': 'Factura', '34': 'Factura exenta', '56': 'Nota de débito', '61': 'Nota de crédito' };
 const DIAS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
@@ -25,6 +28,7 @@ function fechaCorta(f: string) {
   if (!a || !m || !d) return f;
   return `${DIAS[new Date(a, m - 1, d).getDay()]} ${d} ${MESES[m - 1]}`;
 }
+const etiquetaPeriodo = (p: string) => /^\d{4}$/.test(p) ? `Todo ${p}` : nombreMes(`${p}-01`);
 const nombreMes = (desde: string) => { const [a, m] = desde.split('-').map(Number); return `${['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][m - 1]} de ${a}`; };
 
 /** Licitación y proyecto de la OC, y sus montos: siempre neto y con IVA. */
@@ -127,29 +131,27 @@ function AsignarOcModal({ factura, onCerrar, onCambio, onVerOc }: { factura: Fac
 }
 
 export default function FacturasRecibidasPage() {
-  const [filas, setFilas] = useState<FacturaDelMes[] | null>(null);
-  const [desde, setDesde] = useState('');
-  const [leidoEn, setLeidoEn] = useState<number | null>(null);
+  const { success, error: avisoError } = useToast();
+  const [datos, setDatos] = useState<FacturasDePeriodo | null>(null);
+  const [periodo, setPeriodo] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [cargando, setCargando] = useState(false);
+  const [trabajando, setTrabajando] = useState<'actualizar' | 'verificar' | null>(null);
   const [q, setQ] = useState('');
+  const [soloSinOc, setSoloSinOc] = useState(false);
+  const [limite, setLimite] = useState(LIMITE_FILAS);
   const [asignando, setAsignando] = useState<FacturaDelMes | null>(null);
   const [viendo, setViendo] = useState<FacturaDelMes | null>(null);
   const [viendoOc, setViendoOc] = useState<string | null>(null);
 
-  const leer = useCallback(async (actualizar: boolean) => {
+  // Leer de nuestra base no gasta llamadas a Obuma: se puede cambiar de mes todas las veces que se quiera.
+  const leer = useCallback(async (p: string) => {
     try {
-      const res = await fetch(`/api/compras/facturas-recibidas${actualizar ? '?actualizar=1' : ''}`, { cache: 'no-store' });
+      const res = await fetch(`/api/compras/facturas-recibidas${p ? `?periodo=${encodeURIComponent(p)}` : ''}`, { cache: 'no-store' });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error || 'No se pudieron leer las facturas.');
-      setFilas(j.filas); setDesde(j.desde); setLeidoEn(j.leidoEn); setError(null);
+      setDatos(j); setPeriodo(j.periodo); setError(null); setLimite(LIMITE_FILAS);
     } catch (e) { setError(e instanceof Error ? e.message : 'No se pudieron leer las facturas.'); }
   }, []);
-  const cargar = useCallback(async (actualizar = false) => {
-    setCargando(true); setError(null);
-    await leer(actualizar);
-    setCargando(false);
-  }, [leer]);
   // Primera lectura: el estado solo cambia cuando llega la respuesta.
   useEffect(() => {
     let vivo = true;
@@ -157,42 +159,74 @@ export default function FacturasRecibidasPage() {
       .then(async res => ({ ok: res.ok, j: await res.json().catch(() => ({})) }))
       .then(({ ok, j }) => {
         if (!vivo) return;
-        if (ok) { setFilas(j.filas); setDesde(j.desde); setLeidoEn(j.leidoEn); } else setError(j.error || 'No se pudieron leer las facturas.');
+        if (ok) { setDatos(j); setPeriodo(j.periodo); } else setError(j.error || 'No se pudieron leer las facturas.');
       })
       .catch(() => { if (vivo) setError('No se pudieron leer las facturas.'); });
     return () => { vivo = false; };
   }, []);
 
+  /** Pide algo a Obuma (gasta cupo): actualizar trae solo lo nuevo (≈2 llamadas); verificar usa 1 llamada para comparar el total. */
+  const pedirAObuma = async (accion: 'actualizar' | 'verificar') => {
+    setTrabajando(accion);
+    try {
+      const res = await fetch('/api/compras/facturas-recibidas', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j.error) { avisoError(j.error || 'Obuma no respondió. Intenta de nuevo.'); return; }
+      if (accion === 'actualizar') {
+        success(j.nuevas || j.cambiadas ? `Llegaron ${j.nuevas} documento${j.nuevas !== 1 ? 's' : ''} nuevo${j.nuevas !== 1 ? 's' : ''} (${j.llamadas} llamadas a Obuma)` : `Sin novedades en Obuma (${j.llamadas} llamadas)`);
+        await leer(periodo);
+      } else if (j.faltan == null) avisoError('Obuma no dijo cuántas facturas tiene.');
+      else if (j.faltan === 0) success(`Están todas: Obuma tiene ${clp0(j.obuma)} y nosotros ${clp0(j.local)} (1 llamada)`);
+      else avisoError(`Faltan ${clp0(j.faltan)}: Obuma tiene ${clp0(j.obuma)} y nosotros ${clp0(j.local)}. Pulsa «Actualizar» para traerlas.`);
+    } finally { setTrabajando(null); }
+  };
+
+  const filas = datos?.filas ?? null;
   const visibles = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return (filas ?? []).filter(f => !t || `${f.proveedor} ${f.rut} ${f.folio} ${f.union.ocs.join(' ')}`.toLowerCase().includes(t));
-  }, [filas, q]);
+    return (filas ?? []).filter(f => (!soloSinOc || f.union.estado === 'NINGUNA') && (!t || `${f.proveedor} ${f.rut} ${f.folio} ${f.union.ocs.join(' ')}`.toLowerCase().includes(t)));
+  }, [filas, q, soloSinOc]);
   const totalMes = useMemo(() => (filas ?? []).reduce((s, f) => s + (f.tipo === '61' ? -f.total : f.total), 0), [filas]);
   const sinOc = (filas ?? []).filter(f => f.union.estado === 'NINGUNA').length;
+  const opciones = useMemo(() => {
+    const m = datos?.meses ?? [];
+    const anios = [...new Set(m.map(x => x.mes.slice(0, 4)))].map(a => ({ value: a, label: `Todo ${a}`, count: m.filter(x => x.mes.startsWith(a)).reduce((s, x) => s + x.n, 0) }));
+    return [...m.slice(0, 36).map(x => ({ value: x.mes, label: nombreMes(`${x.mes}-01`), count: x.n })), ...anios];
+  }, [datos]);
+  const e = datos?.espejo;
 
   return (
     <AppLayout breadcrumb={[{ label: 'Compras', href: '/compras' }, { label: 'Facturas recibidas' }]}>
       <div className="@container w-full px-4 py-4 @3xl:px-8 @3xl:py-6 max-w-[1500px] mx-auto space-y-4">
         <Encabezado
           titulo="Facturas recibidas"
-          descripcion={filas
-            ? `${desde ? nombreMes(desde) : 'Este mes'} · ${filas.length} documento${filas.length !== 1 ? 's' : ''} · ${clp(totalMes)} con IVA${sinOc ? ` · ${sinOc} sin OC` : ''}`
-            : 'Facturas de proveedores que llegaron este mes, con su orden de compra.'}
-          acciones={<Boton variante="secundario" tamano="sm" icono={<Refresh size={16} stroke={1.75} />} disabled={cargando} onClick={() => cargar(true)}>{cargando ? 'Leyendo…' : 'Actualizar'}</Boton>}
+          descripcion={filas && datos
+            ? `${etiquetaPeriodo(datos.periodo)} · ${filas.length} documento${filas.length !== 1 ? 's' : ''} · ${clp(totalMes)} con IVA${sinOc ? ` · ${sinOc} sin OC` : ''}`
+            : 'Facturas de proveedores, con su orden de compra.'}
+          acciones={
+            <div className="flex items-center gap-2">
+              <Tooltip label="Compara con Obuma cuántas facturas tiene en total. Gasta 1 llamada."><span><Boton variante="fantasma" tamano="sm" icono={<Verificar size={16} stroke={1.75} />} disabled={trabajando !== null} onClick={() => pedirAObuma('verificar')}>{trabajando === 'verificar' ? 'Verificando…' : 'Verificar con Obuma'}</Boton></span></Tooltip>
+              <Tooltip label="Trae solo lo nuevo desde Obuma. Gasta unas 2 llamadas."><span><Boton variante="secundario" tamano="sm" icono={<Refresh size={16} stroke={1.75} />} disabled={trabajando !== null} onClick={() => pedirAObuma('actualizar')}>{trabajando === 'actualizar' ? 'Actualizando…' : 'Actualizar'}</Boton></span></Tooltip>
+            </div>
+          }
         />
 
-        {error && <Banner variante="error" accion={{ label: 'Reintentar', onClick: () => cargar() }}>{error}</Banner>}
+        {error && <Banner variante="error" accion={{ label: 'Reintentar', onClick: () => leer(periodo) }}>{error}</Banner>}
 
-        <div className="relative w-full @xl:w-80">
-          <Search size={16} stroke={1.75} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input value={q} onChange={e => setQ(e.target.value)} aria-label="Buscar facturas" placeholder="Buscar proveedor, RUT, folio u OC…"
-            className="h-9 w-full rounded-lg border border-linea bg-white pl-9 pr-3 text-sm placeholder:text-tinta-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:border-slate-700 dark:bg-slate-900" />
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={periodo} onChange={p => { setPeriodo(p); leer(p); }} options={opciones} placeholder="Mes" minWidth={220} />
+          <div className="relative w-full @xl:w-80">
+            <Search size={16} stroke={1.75} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input value={q} onChange={ev => setQ(ev.target.value)} aria-label="Buscar facturas" placeholder="Buscar proveedor, RUT, folio u OC…"
+              className="h-9 w-full rounded-lg border border-linea bg-white pl-9 pr-3 text-sm placeholder:text-tinta-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:border-slate-700 dark:bg-slate-900" />
+          </div>
+          <Boton variante={soloSinOc ? 'primario' : 'secundario'} tamano="sm" onClick={() => setSoloSinOc(v => !v)}>{soloSinOc ? 'Mostrando solo sin OC' : 'Solo sin OC'}</Boton>
         </div>
 
         {!filas && !error ? (
           <div className="space-y-2">{Array.from({ length: 6 }).map((_, i) => <Esqueleto key={i} className="h-11 rounded-lg" />)}</div>
         ) : filas && filas.length === 0 ? (
-          <Vacio icono={<FileInvoice size={28} stroke={1.5} />} titulo="Todavía no llegan facturas este mes" texto="Cuando un proveedor facture, aparece acá con su orden de compra." />
+          <Vacio icono={<FileInvoice size={28} stroke={1.5} />} titulo="No hay facturas en este período" texto="Elige otro mes, o pulsa «Actualizar» para traer lo nuevo de Obuma." />
         ) : filas && (
           <div className="overflow-x-auto rounded-xl border border-linea bg-white shadow-tarjeta dark:border-slate-800 dark:bg-slate-900">
             <table className="w-full min-w-[860px] text-sm">
@@ -208,7 +242,7 @@ export default function FacturasRecibidasPage() {
                 </tr>
               </thead>
               <tbody>
-                {visibles.map(f => (
+                {visibles.slice(0, limite).map(f => (
                   <tr key={f.id} className="border-b border-linea align-top last:border-0 dark:border-slate-800 [&>td]:py-2.5">
                     <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{fechaCorta(f.fecha)}{f.recepcion && <span className="ml-1.5 text-xs text-tinta-3">{f.recepcion.slice(11, 16)}</span>}</td>
                     <td className="max-w-[320px] px-4"><div className="truncate text-tinta dark:text-slate-100">{f.proveedor || '—'}</div><div className="text-xs text-tinta-3">{f.rut}</div></td>
@@ -232,15 +266,24 @@ export default function FacturasRecibidasPage() {
                     </td>
                   </tr>
                 ))}
-                {visibles.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-[13px] text-tinta-2">Ninguna factura coincide con «{q}».</td></tr>}
+                {visibles.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-[13px] text-tinta-2">{q.trim() ? `Ninguna factura coincide con «${q}».` : 'Ninguna factura de este período está sin OC.'}</td></tr>}
+                {visibles.length > limite && <tr><td colSpan={7} className="px-4 py-3 text-center"><Boton variante="secundario" tamano="sm" onClick={() => setLimite(l => l + LIMITE_FILAS)}>Mostrar más ({visibles.length - limite} restantes)</Boton></td></tr>}
               </tbody>
             </table>
           </div>
         )}
         {viendo && <FacturaVisor negocioId={0} urlDatos={`/api/compras/facturas-recibidas/visor?id=${encodeURIComponent(viendo.id)}`} onCerrar={() => setViendo(null)} />}
-        {asignando && <AsignarOcModal factura={asignando} onCerrar={() => setAsignando(null)} onCambio={() => cargar(false)} onVerOc={setViendoOc} />}
+        {asignando && <AsignarOcModal factura={asignando} onCerrar={() => setAsignando(null)} onCambio={() => leer(periodo)} onVerOc={setViendoOc} />}
         {viendoOc && <OcVisor folio={viendoOc} onCerrar={() => setViendoOc(null)} />}
-        {leidoEn && <p className="text-xs text-tinta-3">Leído de Obuma a las {new Date(leidoEn).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}. Se guarda 3 minutos; «Actualizar» vuelve a preguntar.</p>}
+        {e && (
+          <p className="text-xs text-tinta-3">
+            Copia de Obuma en Licitank: {clp0(e.filasLocal)}{e.totalObuma != null ? ` de ${clp0(e.totalObuma)}` : ''} documentos
+            {e.totalObuma != null && e.filasLocal >= e.totalObuma ? ' · no falta ninguno' : e.totalObuma != null ? ` · faltan ${clp0(e.totalObuma - e.filasLocal)}` : ''}
+            {e.ultimaSync && ` · se actualizó ${new Date(e.ultimaSync).toLocaleString('es-CL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`}.
+            {' '}Leer o cambiar de mes no gasta llamadas a Obuma; se actualiza sola cada día.
+            {e.ultimoError && <span className="text-urgente"> Último error: {e.ultimoError}</span>}
+          </p>
+        )}
       </div>
     </AppLayout>
   );

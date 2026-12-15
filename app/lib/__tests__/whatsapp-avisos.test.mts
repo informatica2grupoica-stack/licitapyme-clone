@@ -123,3 +123,13 @@ test('valores por defecto y clave de deduplicación', () => {
   for (const t of ['oc', 'oc_vencer', 'estado_mp', 'cierra_pronto', 'radar'] as const) assert.equal(porDefecto('admin', t), false);
   assert.equal(claveAviso('ganada', '2415-19-LE26', 7), 'ganada:2415-19-LE26:7');
 });
+
+test('factura: viene apagado para todos, solo recibe quien lo activó, y el mensaje lleva el detalle y el enlace a Facturas recibidas', () => {
+  assert.equal(porDefecto('admin', 'factura'), false);
+  const equipo = [u({ id: 3, rol: 'admin' }), u({ id: 4, area: 'Compras' }), u({ id: 5, area: 'Ventas' })];
+  assert.deepEqual(ids(elegirDestinatarios('factura', null, equipo, sinPrefs)), []);
+  assert.deepEqual(ids(elegirDestinatarios('factura', null, equipo, new Map([[4, { factura: true }], [5, { factura: true }]]))), [4]);
+  const t = redactarAviso({ tipo: 'factura', codigo: 'facturas', licitacionNombre: null, nombreDestinatario: 'Alexis Tobar', urlBase: 'https://app.licitank.cl/', detalle: 'Factura 33434 · HOLDING QB\n$450.486 con IVA' });
+  assert.match(t, /^🧾 \*Licitank · Factura recibida\*\n\nHola Alexis, llegó una factura de un proveedor:\n\nFactura 33434/);
+  assert.match(t, /Ver en Licitank: https:\/\/app\.licitank\.cl\/compras\/facturas-recibidas$/);
+});

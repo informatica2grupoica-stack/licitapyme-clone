@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Licitank – Pagos BancoEstado",
-  "version": "0.5.0",
+  "version": "0.5.2",
   "description": "Con la sesión que tú abriste, recorre BancoEstado Empresas y guarda en Licitank las transferencias y las compras con débito.",
   "host_permissions": [
     "https://licitank.cl/*",

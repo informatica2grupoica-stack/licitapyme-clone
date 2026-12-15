@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inicioDeMes, unirConOc, delMes, leerReferenciaOc } from '../facturas-recibidas-core';
+import { inicioDeMes, unirConOc, delMes, leerReferenciaOc, rangoDePeriodo } from '../facturas-recibidas-core';
 
 test('inicioDeMes toma el día 1 del mes de la fecha', () => {
   assert.equal(inicioDeMes('2026-12-15'), '2026-12-01');
@@ -42,4 +42,13 @@ test('delMes deja solo el mes y ordena lo más nuevo primero', () => {
     { fecha: '2026-12-14', recepcion: '2026-12-14 17:00:00', n: 'd' },
   ];
   assert.deepEqual(delMes(filas, '2026-12-01').map(f => f.n), ['d', 'c', 'b']);
+});
+
+test('rangoDePeriodo: mes, año, diciembre y valores inválidos', () => {
+  assert.deepEqual(rangoDePeriodo('2026-03'), { periodo: '2026-03', desde: '2026-03-01', hasta: '2026-04-01' });
+  assert.deepEqual(rangoDePeriodo('2026-12'), { periodo: '2026-12', desde: '2026-12-01', hasta: '2027-01-01' });
+  assert.deepEqual(rangoDePeriodo('2026'), { periodo: '2026', desde: '2026-01-01', hasta: '2027-01-01' });
+  assert.equal(rangoDePeriodo('basura', '2026-12-15').periodo, '2026-12');
+  assert.equal(rangoDePeriodo(undefined, '2026-07-02').periodo, '2026-07');
+  assert.equal(rangoDePeriodo('2026-13', '2026-07-02').periodo, '2026-07');
 });
