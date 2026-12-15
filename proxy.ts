@@ -26,6 +26,7 @@ const RUTAS_PUBLICAS = [
   '/api/auth/restablecer',      // valida el token y cambia la clave
   '/api/auth/google',           // entrar con Google (inicio y retorno del flujo OAuth)
   '/ayuda',                     // soporte para quien no puede entrar (formulario y seguimiento por enlace)
+  '/api/compras/banco/bancoestado/aviso', // la extensión de Chrome avisa por qué falló (aunque no tenga sesión): topes por IP y por día dentro de la ruta
   '/api/soporte/publico',       // ticket sin sesión: topes por IP y por correo dentro de la ruta
   '/api/auth/me',
   '/api/auth/logout',
@@ -52,7 +53,7 @@ const PERMISO_DE_RUTA_ADMIN: Array<[RegExp, Permiso]> = [
   [/^\/(api\/)?admin\/usuarios(\/|$)/, 'admin_usuarios'],
   [/^\/api\/admin\/whatsapp\/avisos(\/|$)/, 'admin_usuarios'],
   [/^\/admin\/etiquetas(\/|$)/, 'admin_etiquetas'],
-  [/^\/(api\/)?admin\/(errores|reportes-error|gasto-ia|test-email|whatsapp)(\/|$)/, 'soporte_tecnico'],
+  [/^\/(api\/)?admin\/(errores|reportes-error|gasto-ia|avisos-extension|test-email|whatsapp)(\/|$)/, 'soporte_tecnico'],
 ];
 
 // Rol EXTERNO (trabajador externo): acceso MUY restringido.

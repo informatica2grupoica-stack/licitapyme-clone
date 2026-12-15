@@ -3,7 +3,7 @@
 // asignar» iba de a una: el botón y los informes de otras empresas partían todos juntos (5 a la vez el 30-nov), y los
 // registros salían mezclados, sin decir de qué licitación era cada línea. Aquí:
 //  · tope GENERAL de análisis simultáneos (VIABILIDAD_MAX_SIMULTANEAS, 3 por defecto);
-//  · una sola empresa nunca ocupa todos los turnos (deja al menos uno libre para las demás);
+//  · un cliente nunca ocupa todos los turnos (deja uno libre); Grupo ICA, la plataforma, puede usar los 3;
 //  · al liberarse un turno entra primero la empresa que menos tiene corriendo, y entre iguales, la que llegó antes;
 //  · cada línea del registro dentro de un análisis lleva [código] (y la empresa si no es Grupo ICA).
 // La app corre en UN proceso: el estado vive en globalThis. Con más de una instancia habría que pasarlo a la base.
@@ -20,10 +20,11 @@ const g = globalThis as unknown as { __viabTurnos?: Estado };
 const estado: Estado = g.__viabTurnos ?? (g.__viabTurnos = { total: 0, activos: new Map(), cola: [], contexto: new AsyncLocalStorage(), registro: false });
 
 export const maximoSimultaneo = () => Math.max(1, Number(process.env.VIABILIDAD_MAX_SIMULTANEAS) || 3);
-const maximoPorEmpresa = () => Math.max(1, maximoSimultaneo() - 1);
+// Grupo ICA (la plataforma) puede usar todos los turnos; un cliente deja siempre uno libre para las demás empresas.
+const maximoPorEmpresa = (clienteId: number) => clienteId === CLIENTE_PLATAFORMA ? maximoSimultaneo() : Math.max(1, maximoSimultaneo() - 1);
 
 const corriendo = (clienteId: number) => estado.activos.get(clienteId) || 0;
-const puedeEntrar = (clienteId: number) => estado.total < maximoSimultaneo() && corriendo(clienteId) < maximoPorEmpresa();
+const puedeEntrar = (clienteId: number) => estado.total < maximoSimultaneo() && corriendo(clienteId) < maximoPorEmpresa(clienteId);
 
 function ocupar(clienteId: number): void {
   estado.total++;

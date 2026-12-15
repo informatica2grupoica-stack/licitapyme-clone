@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inicioDeMes, unirConOc, delMes } from '../facturas-recibidas-core';
+import { inicioDeMes, unirConOc, delMes, leerReferenciaOc } from '../facturas-recibidas-core';
 
 test('inicioDeMes toma el día 1 del mes de la fecha', () => {
   assert.equal(inicioDeMes('2026-12-15'), '2026-12-01');
@@ -18,6 +18,14 @@ test('unirConOc: lo asignado a mano manda sobre lo automático', () => {
   assert.deepEqual(unirConOc('33', ['4056', '4057'], '4057'), { estado: 'ASIGNADA', ocs: ['4057'] });
   assert.deepEqual(unirConOc('33', [], '4060'), { estado: 'ASIGNADA', ocs: ['4060'] });
   assert.deepEqual(unirConOc('33', ['4056'], null), { estado: 'UNA', ocs: ['4056'] });
+});
+
+test('leerReferenciaOc saca la licitación y el proyecto del texto de la OC', () => {
+  assert.deepEqual(leerReferenciaOc('611669-17-LE26 PR-195'), { licitacion: '611669-17-LE26', proyecto: 'PR-195' });
+  assert.deepEqual(leerReferenciaOc('PR-195 ID611669-17-LE26 LUMINANCIMETROS'), { licitacion: '611669-17-LE26', proyecto: 'PR-195' });
+  assert.deepEqual(leerReferenciaOc('2495-17-B226 PR-222'), { licitacion: '2495-17-B226', proyecto: 'PR-222' });
+  assert.deepEqual(leerReferenciaOc('pago planes moviles diciembre 2026'), { licitacion: null, proyecto: null });
+  assert.deepEqual(leerReferenciaOc(null), { licitacion: null, proyecto: null });
 });
 
 test('delMes deja solo el mes y ordena lo más nuevo primero', () => {

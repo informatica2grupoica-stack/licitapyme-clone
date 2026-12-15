@@ -2,6 +2,23 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-15 — El puente no analizaba solo: cola durable que se retoma y `deploy.sh` que la espera (sin commit ni desplegar)
+**Caso:** 4020-44-LE26 quedó PENDIENTE con 0 intentos en `puente_cola` desde el 14-dic (148 pendientes en total, 102 sin un solo
+intento desde octubre). Causa: la cola en memoria se pierde al reiniciar y el cron `puente-cola` (cada 10 min en el scheduler) no
+hacía nada con `NEXT_PUBLIC_AUTOMATIZACION_PAUSADA=1` (pausada: el scheduler lo omitía y la ruta devolvía `pausada`). La lentitud
+que se vio ese día (~14 min hasta la 1.ª llamada de IA) era la fila: «free demo» lanzó 8 análisis a la vez y el tope es 3 turnos.
+**Hecho:** el cron del puente ya no respeta la pausa (empujar al puente es una orden explícita; apaga `VIABILIDAD_AL_ASIGNAR=false`),
+en la ruta y en `scheduler.mjs` (`ignorarPausa`). Nuevo estado `PROCESANDO` en `puente_cola` mientras una fila corre (VARCHAR(12), sin
+migración); `reanudarPuenteCola` devuelve a PENDIENTE las PROCESANDO sin cambios por 35 min y solo retoma filas con actividad en los
+últimos 3 días (lo viejo no se toca). `deploy.sh` espera también las filas PROCESANDO recientes (hasta los mismos 15 min).
+**Regla del dueño (mismo día):** lo que se pasa al puente se descarga y se analiza solo, y se termina aunque se asigne a otro
+usuario (asignar solo borra de `puente_radar`; la cola `puente_cola` no depende de eso). Tope del análisis del puente 15 → 20 min.
+**Probado:** `tsc` limpio, `bash -n deploy.sh`, `node --check scheduler.mjs`. **NO probado:** el reintento real en el VPS ni el SQL nuevo de `deploy.sh`.
+**Pendiente:** las 102+ filas viejas siguen PENDIENTES (decidir cuáles se analizan o se cierran); la pantalla YA mostraba «En fila» (fase `en_cola`);
+se le agregó una línea que explica que el cronómetro cuenta la espera (sin ver en pantalla). El tope por empresa era 2 de 3 turnos; **ahora Grupo ICA
+(cliente 1, la plataforma) usa los 3** y cada cliente sigue dejando uno libre (`maximoPorEmpresa(clienteId)` en `viabilidad-turnos.ts`;
+prueba en `viabilidad-fallas-en-vivo.test.mts`, 7 de 7 verdes; sin desplegar). Sigue siendo una sola cola serial en un proceso.
+
 ## 2026-12-14 — Líneas cruzadas entre viabilidad/costeo y Mercado Público (pendiente)
 Caso 2785-91-LP26 (negocio 1482). Bases 6.1/6.2, anexo 8 y MP: línea 1 = minicargador ($60.618.600), línea 2 =
 camión ($173.000.000). El análisis (14-oct, «listado directo del modelo») numeró camión = 1 y minicargador = 2; los

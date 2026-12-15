@@ -60,6 +60,10 @@ const revisar = async () => {
   }));
 };
 
+if (new URLSearchParams(location.search).has('bienvenida')) {
+  document.body.classList.add('pestana');
+  document.getElementById('bienvenida').hidden = false;
+}
 document.getElementById('otra').onclick = revisar;
 document.getElementById('copiar').onclick = async e => {
   await navigator.clipboard.writeText(`Licitank – informe del computador\n${informe.join('\n')}`).catch(() => {});

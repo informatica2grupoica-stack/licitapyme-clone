@@ -77,9 +77,9 @@ test('turnos: tope general, una empresa no ocupa todo, entra primero la que meno
   const abiertos = new Map<string, () => void>();
   const pausa = () => new Promise(r => setTimeout(r, 5));
   const lanzar = (cod: string, cliente: number) => conTurno(cod, cliente, () => conTurno(cod, cliente, () => new Promise<void>(fin => { partidos.push(cod); abiertos.set(cod, fin); })));
-  const todos = [lanzar('A1', 1), lanzar('A2', 1), lanzar('A3', 1), lanzar('A4', 1)];
+  const todos = [lanzar('A1', 5), lanzar('A2', 5), lanzar('A3', 5), lanzar('A4', 5)];
   await pausa();
-  assert.deepEqual(partidos, ['A1', 'A2']); // la empresa 1 deja un turno libre
+  assert.deepEqual(partidos, ['A1', 'A2']); // un cliente deja un turno libre
   todos.push(lanzar('B1', 2));
   await pausa();
   assert.deepEqual(partidos, ['A1', 'A2', 'B1']);
@@ -91,6 +91,13 @@ test('turnos: tope general, una empresa no ocupa todo, entra primero la que meno
   await Promise.all(todos);
   assert.equal(partidos.length, 6);
   assert.deepEqual(situacionTurnos(), { corriendo: 0, esperando: 0, maximo: 3 });
+  // Grupo ICA (empresa 1, la plataforma) sí puede usar los 3 turnos
+  partidos.length = 0;
+  const ica = ['I1', 'I2', 'I3', 'I4'].map(c => lanzar(c, 1));
+  await pausa();
+  assert.deepEqual(partidos, ['I1', 'I2', 'I3']);
+  for (let i = 0; i < 8; i++) { for (const f of abiertos.values()) f(); await pausa(); }
+  await Promise.all(ica);
   // un análisis que falla también suelta su turno
   await assert.rejects(conTurno('X', 1, async () => { throw new Error('x'); }));
   assert.equal(situacionTurnos().corriendo, 0);

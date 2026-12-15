@@ -22,6 +22,15 @@ export function unirConOc(tipo: string, ocs: string[], asignada?: string | null)
   return { estado: ocs.length === 1 ? 'UNA' : 'VARIAS', ocs };
 }
 
+/** La OC de Obuma lleva la licitación en su texto de referencia («611669-17-LE26 PR-195», «PR-195 ID611669-17-LE26 LUMINANCIMETROS»). */
+export function leerReferenciaOc(referencia: string | null | undefined): { licitacion: string | null; proyecto: string | null } {
+  const t = String(referencia ?? '').toUpperCase();
+  return {
+    licitacion: t.match(/(?<!\d)\d{3,8}-\d{1,3}-[A-Z]{1,3}\d{2,3}(?!\d)/)?.[0] ?? null,
+    proyecto: t.match(/\bPR-\d+\b/)?.[0] ?? null,
+  };
+}
+
 /** Las más nuevas primero (por fecha y luego por hora de recepción) y solo las del mes que parte en `desde`. */
 export function delMes<T extends { fecha: string; recepcion?: string | null }>(filas: T[], desde: string): T[] {
   return filas.filter(f => f.fecha.slice(0, 10) >= desde)

@@ -177,12 +177,12 @@
     let nuevas = 0;
     for (let i = 0; i < Math.max(transferencias.length, compras.length); i += 2000) {
       const r = await pedir({ transferencias: transferencias.slice(i, i + 2000), compras: compras.slice(i, i + 2000) });
-      if (!r.ok) return terminar('No se envió', [r.error], 'Volver a enviar', enviar);
+      if (!r.ok) return fallo('No se envió', [r.error], 'Volver a enviar', enviar);
       nuevas += r.nuevas;
     }
     // Con algún aviso no se da por hecho el historial: la próxima pasada vuelve desde el principio lo que faltó.
     const m = memoria();
-    recordar({ cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length ? m.ultima : Date.now() });
+    recordar({ ...m, cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length ? m.ultima : Date.now() });
     pendiente = null;
     terminar(`Listo: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, avisos, 'Buscar pagos', empezar);
   };
@@ -195,13 +195,23 @@
     try {
       decir('Revisando tu sesión de Licitank…');
       const s = await pedir({ probar: true });
-      if (!s.ok) return terminar('No empecé', [s.error], 'Volver a intentar', empezar);
+      if (!s.ok) {
+        const d = await pedir({ diagnosticar: true });
+        const sondeo = d.sondeo ?? [], lineas = sondeo.map(x => `${x.direccion}: ${x.texto}`);
+        let causa;
+        if (d.faltan?.length) causa = `Chrome no le da a la extensión acceso a: ${d.faltan.join(', ')}. Toca su ícono en la barra de Chrome y aprieta «Dar acceso».`;
+        else if (sondeo.length && sondeo.every(x => x.estado === 0)) causa = 'Este computador no llega a Licitank: revisa el internet, el antivirus o el proxy.';
+        else if (sondeo.some(x => x.estado === 403)) causa = 'Tu usuario de Licitank no tiene permiso de Compras: pide a un administrador que te lo dé.';
+        else if (sondeo.some(x => x.estado === 401)) causa = 'Licitank no te reconoce en este Chrome: abre https://licitank.cl en este mismo Chrome (ventana normal) e inicia sesión.';
+        else causa = s.error;
+        return fallo('No empecé', [causa], 'Volver a intentar', empezar, lineas);
+      }
       pendiente = await recorrer();
       if (!pendiente.transferencias.length && !pendiente.compras.length)
-        return terminar('No encontré movimientos', pendiente.avisos, 'Volver a intentar', empezar);
+        return fallo('No encontré movimientos', pendiente.avisos, 'Volver a intentar', empezar);
       await enviar();
     } catch (e) {
-      terminar('Me detuve', [e.message], 'Volver a intentar', empezar);
+      fallo('Me detuve', [e.message], 'Volver a intentar', empezar);
     } finally {
       corriendo = false;
     }
@@ -254,18 +264,43 @@
     .caja.mini header .min { display: block; margin: 0; padding: 0 2px; font-size: 14px }
     button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }`;
 
-  let estado, nota, boton_, accion, otro, accionOtro;
+  let estado, nota, boton_, accion, otro, accionOtro, paso = 'antes de empezar', informe = [];
   const decir = texto => {
+    paso = texto;
     estado.textContent = texto;
     otro.hidden = true;
     nota.textContent = 'No toques la página mientras tanto.';
     if (corriendo) { boton_.hidden = false; boton_.textContent = 'Detener'; accion = () => { detenido = 'Lo detuviste.'; }; }
   };
+  const copiar = async () => {
+    await navigator.clipboard.writeText(`Licitank – informe del banco\n${informe.join('\n')}`).catch(() => {});
+    otro.textContent = 'Copiado';
+  };
+  /** Un fallo: lo muestra con su causa y deja el botón para copiar el informe completo. */
+  const fallo = (titulo, causas, texto, alPulsar, extra = []) => {
+    informe = [
+      `Extensión v${chrome.runtime.getManifest().version} · ${new Date().toLocaleString('es-CL')}`,
+      `Chrome ${navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] ?? '?'} · página del banco: ${location.pathname}`,
+      `Paso: ${paso}`, `Qué pasó: ${titulo}`, ...causas, ...extra,
+    ];
+    terminar(titulo, causas, texto, alPulsar, ['Copiar informe', copiar]);
+    avisarFallo(titulo, causas, extra);
+  };
+  // Le cuenta a Licitank el fallo (una vez por cada distinto), para verlo sin que nadie copie nada. Sin datos del banco.
+  const avisados = new Set();
+  const avisarFallo = (titulo, causas, extra) => {
+    const clave = titulo + causas.join('|');
+    if (avisados.has(clave)) return;
+    avisados.add(clave);
+    let equipo = memoria().equipo;
+    if (!equipo) { equipo = Math.random().toString(36).slice(2, 10); recordar({ ...memoria(), equipo }); }
+    pedir({ avisar: { equipo, version: chrome.runtime.getManifest().version, chrome: navigator.userAgent.match(/Chrome\/(\d+)/)?.[1] ?? '', pagina: location.pathname, paso, titulo, causa: causas.join(' '), detalle: extra } });
+  };
   const terminar = (titulo, lineas, texto, alPulsar, segundo) => {
     otro.hidden = !segundo;
     if (segundo) { otro.textContent = segundo[0]; accionOtro = segundo[1]; }
     estado.textContent = titulo;
-    nota.textContent = lineas.slice(0, 4).join(' ');
+    nota.textContent = lineas.slice(0, 5).join(' ');
     boton_.hidden = false;
     boton_.textContent = texto;
     accion = alPulsar;

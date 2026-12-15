@@ -28,7 +28,7 @@ function habilitado(): boolean {
 }
 
 /** Tope por análisis. Si se pasa, se abandona y queda para el cron — no bloquea la cola. */
-const TOPE_MS = Math.max(120_000, Number(process.env.VIABILIDAD_AL_ASIGNAR_TIMEOUT_MS) || 15 * 60_000);
+const TOPE_MS = Math.max(120_000, Number(process.env.VIABILIDAD_AL_ASIGNAR_TIMEOUT_MS) || 20 * 60_000);   // 20 min como el tope de la ruta del botón (a 15, 24 filas del puente se cortaban «tope de 15 min» y reintentaban de cero)
 
 /** Tope de la descarga + pre-OCR de una licitación del puente (antes no tenía: una descarga colgada
  *  bloqueaba toda la cola). */
@@ -80,6 +80,19 @@ async function persistirResultado(
     if (agotada) console.error(`[viabilidad-al-asignar] ${codigo}: AGOTADA tras ${intentos} intentos — ${r.error.slice(0, 160)}`);
   } catch { /* tabla ausente */ }
 }
+
+/** Marca la fila como en trabajo: `deploy.sh` espera mientras haya alguna reciente (reiniciar a mitad
+ *  mataba la descarga/viabilidad). Si el proceso muere, `reanudarPuenteCola` la devuelve a PENDIENTE. */
+async function persistirProcesando(codigo: string): Promise<void> {
+  try {
+    await pool.query(`UPDATE puente_cola SET estado='PROCESANDO' WHERE licitacion_codigo=?`, [codigo]);
+  } catch { /* tabla ausente */ }
+}
+
+/** Una fila PROCESANDO sin cambios por este tiempo se da por abandonada (descarga 10 min + análisis 20 min). */
+const PROCESANDO_ABANDONADA_MIN = 35;
+/** Solo se retoma solo lo de los últimos días: lo más viejo ya no se analiza sin que alguien lo pida. */
+const RETOMAR_DESDE_DIAS = 3;
 
 // `descargar`: viene del PUENTE (todavía no hay dueño ni documentos) → antes de la viabilidad se
 // bajan los documentos y se calienta el OCR. Al asignar los documentos ya vienen bajados.
@@ -156,6 +169,7 @@ async function vaciarCola(): Promise<void> {
         if (descargar) await persistirResultado(codigo, { ok: true });
         continue;
       }
+      if (descargar) await persistirProcesando(codigo);
       if (descargar) {
         try {
           const hay = await Promise.race([
@@ -255,6 +269,13 @@ export async function reanudarPuenteCola(): Promise<{ corriendo: boolean; encola
        SELECT pr.licitacion_codigo, 'PENDIENTE', ? FROM puente_radar pr
         WHERE NOT EXISTS (SELECT 1 FROM viabilidad_licitacion v WHERE v.licitacion_codigo = pr.licitacion_codigo)`,
       [ahoraChileSQL()]);
+    // Con la cola en memoria parada, una fila PROCESANDO sin cambios es de un proceso que murió.
+    if (!corriendo) {
+      await pool.query(
+        `UPDATE puente_cola SET estado='PENDIENTE', proximo_intento=?
+          WHERE estado='PROCESANDO' AND actualizado_en < NOW() - INTERVAL ${PROCESANDO_ABANDONADA_MIN} MINUTE`,
+        [ahoraChileSQL()]);
+    }
     const [tot] = await pool.query<RowDataPacket[]>(
       `SELECT COUNT(*) AS n FROM puente_cola WHERE estado='PENDIENTE'`);
     const pendientes = Number(tot[0]?.n ?? 0);
@@ -262,6 +283,7 @@ export async function reanudarPuenteCola(): Promise<{ corriendo: boolean; encola
     const [rows] = await pool.query<RowDataPacket[]>(
       `SELECT licitacion_codigo FROM puente_cola
         WHERE estado='PENDIENTE' AND proximo_intento <= ?
+          AND actualizado_en > NOW() - INTERVAL ${RETOMAR_DESDE_DIAS} DAY
         ORDER BY proximo_intento ASC LIMIT 30`, [ahoraChileSQL()]);
     let encoladas = 0;
     for (const r of rows) {

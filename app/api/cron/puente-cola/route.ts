@@ -7,7 +7,6 @@
 import { igualSecreto } from '@/app/lib/cron-secret';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { AUTOMATIZACION_PAUSADA } from '@/app/lib/automatizacion';
 import { reanudarPuenteCola } from '@/app/lib/viabilidad-al-asignar';
 
 export const runtime = 'nodejs';
@@ -34,7 +33,8 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   if (!autorizado(req)) return NextResponse.json({ error: 'No autorizado' }, { status: 401 });
-  if (AUTOMATIZACION_PAUSADA) return NextResponse.json({ success: true, pausada: true, completado: true });
+  // No respeta AUTOMATIZACION_PAUSADA a propósito: el puente es una orden explícita del asesor (empujar =
+  // descargar + analizar) y con el modo manual puesto quedaba sin retomar tras cada reinicio. Apagar: VIABILIDAD_AL_ASIGNAR=false.
   const r = await reanudarPuenteCola();
   // `completado` corta el loop del scheduler: el trabajo real sigue en segundo plano en el servidor.
   return NextResponse.json({ success: true, completado: true, ...r });

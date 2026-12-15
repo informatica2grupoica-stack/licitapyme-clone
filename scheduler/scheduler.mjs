@@ -88,8 +88,8 @@ async function registrarResultado(nombre, ok) {
 }
 
 // Ejecuta un endpoint resumible en LOOP hasta completar o agotar `maxPasadas`.
-async function loop(nombre, path, { lote, maxPasadas = 30, body = {} } = {}) {
-  if (PAUSADA) { console.log(`[scheduler] ⏸ ${nombre} omitido (AUTOMATIZACION_PAUSADA)`); return; }
+async function loop(nombre, path, { lote, maxPasadas = 30, body = {}, ignorarPausa = false } = {}) {
+  if (PAUSADA && !ignorarPausa) { console.log(`[scheduler] ⏸ ${nombre} omitido (AUTOMATIZACION_PAUSADA)`); return; }
   console.log(`[scheduler] ▶ ${nombre} — ${ahora()}`);
   let pasada = 0;
   let fallo = false;
@@ -138,7 +138,7 @@ async function jobViabilidad() { await loop('viabilidad',       '/api/cron/viabi
 // en el mismo instante; universo chico → lote/pasadas bajos.
 // Puente: retoma descarga + viabilidad de lo empujado que falló o quedó a medias (cola durable,
 // migration-136). Solo arranca la cola en el servidor; el trabajo sigue ahí aunque este job termine.
-async function jobPuenteCola() { await loop('puente (reintentos)', '/api/cron/puente-cola', { maxPasadas: 1 }); }
+async function jobPuenteCola() { await loop('puente (reintentos)', '/api/cron/puente-cola', { maxPasadas: 1, ignorarPausa: true }); }
 async function jobViabilidadPerfil() { await loop('viabilidad (perfil piloto)', '/api/cron/viabilidad-perfil', { lote: 2, maxPasadas: 3 }); }
 
 // ── RESULTADO (ganamos/perdimos): lo más importante, pero ya NO cada 5 min ────────────────

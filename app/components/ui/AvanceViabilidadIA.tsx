@@ -78,7 +78,11 @@ export function AvanceViabilidadIA({ fase, avance, elapsedMs }: { fase: string |
         </p>
         {segs != null && <p className="shrink-0 text-xs tabular-nums text-tinta-2">Lleva {Math.floor(segs / 60)}:{String(segs % 60).padStart(2, '0')}</p>}
       </div>
-      <p className="mt-0.5 text-xs text-tinta-2">Puedes seguir navegando: la pantalla se actualiza sola cuando termine.</p>
+      <p className="mt-0.5 text-xs text-tinta-2">
+        {fase === 'en_cola'
+          ? 'Espera su turno: el tiempo cuenta desde que lo pediste y el análisis parte solo cuando se libere uno. Puedes seguir navegando.'
+          : 'Puedes seguir navegando: la pantalla se actualiza sola cuando termine.'}
+      </p>
 
       <ol className="mt-3 space-y-2">
         {PASOS.map((p, i) => {

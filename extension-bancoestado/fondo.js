@@ -31,7 +31,28 @@ const sondear = () => Promise.all(DIRECCIONES.map(async base => {
   } catch { return { direccion: nombre(base), estado: 0, ok: false, texto: 'sin conexión' }; }
 }));
 
+// Avisa a Licitank por qué falló. Funciona aunque no haya sesión (ruta pública con topes); si hay sesión, queda con su empresa.
+const avisar = async aviso => {
+  for (const base of buena ? [buena, ...DIRECCIONES.filter(d => d !== buena)] : DIRECCIONES) {
+    try {
+      const r = await fetch(base + RUTA + '/aviso', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-licitank-extension': '1' }, body: JSON.stringify(aviso) });
+      if (r.ok) return true;
+    } catch { /* se prueba la otra dirección */ }
+  }
+  return false;
+};
+
+// Lo que le falta a este Chrome para funcionar: permisos sobre los sitios + qué responde cada dirección de Licitank.
+const diagnosticar = async () => {
+  const faltan = [];
+  for (const o of ['https://appempresas.bancoestado.cl/*', ...DIRECCIONES.map(d => d + '/*')])
+    if (!await chrome.permissions.contains({ origins: [o] }).catch(() => true)) faltan.push(o.replace('/*', '').replace('https://', ''));
+  return { faltan, sondeo: await sondear() };
+};
+
 chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
+  if (mensaje?.avisar && remitente.tab) { avisar(mensaje.avisar).then(ok => responder({ ok })); return true; }
+  if (mensaje?.diagnosticar) { diagnosticar().then(responder); return true; }
   if (mensaje?.sondear) { sondear().then(responder); return true; }
   if (!remitente.tab) return false;
   const cuerpo = mensaje?.probar ? {} : { transferencias: mensaje?.transferencias ?? [], compras: mensaje?.compras ?? [] };
@@ -48,3 +69,21 @@ chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
     .catch(() => responder({ ok: false, error: 'No pude conectar con Licitank. Revisa tu internet y vuelve a intentar.' }));
   return true;
 });
+
+// ---------- Acceso a los sitios ----------
+// Al instalar (y siempre que cambie un permiso) se revisa que Chrome le dé acceso al banco y a Licitank. Si falta algo, el ícono
+// muestra una «!» roja y, al instalar, se abre la ventana de revisión con el botón «Dar acceso» (pedir un permiso exige un clic de la persona).
+const ORIGENES = ['https://appempresas.bancoestado.cl/*', ...DIRECCIONES.map(d => d + '/*')];
+const revisarAcceso = async () => {
+  const ok = (await Promise.all(ORIGENES.map(o => chrome.permissions.contains({ origins: [o] }).catch(() => true)))).every(Boolean);
+  chrome.action.setBadgeBackgroundColor({ color: '#dc2626' });
+  chrome.action.setBadgeText({ text: ok ? '' : '!' });
+  return ok;
+};
+chrome.runtime.onInstalled.addListener(async detalle => {
+  const ok = await revisarAcceso();
+  if (detalle.reason === 'install' || !ok) chrome.tabs.create({ url: chrome.runtime.getURL('popup.html?bienvenida=1') });
+});
+chrome.runtime.onStartup.addListener(revisarAcceso);
+chrome.permissions.onAdded.addListener(revisarAcceso);
+chrome.permissions.onRemoved.addListener(revisarAcceso);

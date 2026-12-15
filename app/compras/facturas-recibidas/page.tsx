@@ -9,10 +9,12 @@ import { Tooltip } from '@/app/components/ui/Tooltip';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Encabezado, Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
 import { Boton } from '@/app/components/ui/kit/Boton';
-import { IconFileInvoice as FileInvoice, IconRefresh as Refresh, IconCode as Code, IconSearch as Search } from '@tabler/icons-react';
+import { IconFileInvoice as FileInvoice, IconRefresh as Refresh, IconFileText as FileText, IconSearch as Search } from '@tabler/icons-react';
+import { FacturaVisor } from '@/app/negocios/[id]/FacturaVisor';
+import { OcVisor } from './OcVisor';
 import { Modal } from '@/app/components/ui/Modal';
 import { useToast } from '@/app/components/ui/toast';
-import type { FacturaDelMes, OcCandidata } from '@/app/lib/facturas-recibidas-mes';
+import type { FacturaDelMes, OcResumen } from '@/app/lib/facturas-recibidas-mes';
 
 const clp = (n: number | null) => n == null ? '—' : `$${Math.round(n).toLocaleString('es-CL')}`;
 const TIPO: Record<string, string> = { '33': 'Factura', '34': 'Factura exenta', '56': 'Nota de débito', '61': 'Nota de crédito' };
@@ -25,19 +27,44 @@ function fechaCorta(f: string) {
 }
 const nombreMes = (desde: string) => { const [a, m] = desde.split('-').map(Number); return `${['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][m - 1]} de ${a}`; };
 
-function UnionOc({ f }: { f: FacturaDelMes }) {
+/** Licitación y proyecto de la OC, y sus montos: siempre neto y con IVA. */
+function DatosOc({ o }: { o: OcResumen }) {
+  return (
+    <>
+      <p className="text-xs text-tinta-2 dark:text-slate-400">
+        {o.licitacion ? <>Licitación <span className="font-mono text-tinta dark:text-slate-200">{o.licitacion}</span>{o.licitacionPorProyecto && <Tooltip label={`La OC solo dice ${o.proyecto}; la licitación sale de otra OC del mismo proyecto.`}><span className="ml-1 text-tinta-3">(por proyecto)</span></Tooltip>}</> : <span className="text-tinta-3">Sin licitación en la OC</span>}
+        {o.proyecto && <span className="ml-1.5">· {o.proyecto}</span>}
+      </p>
+      <p className="text-xs tabular-nums text-tinta-2 dark:text-slate-400">Neto {clp(o.neto)} · con IVA <span className="font-medium text-tinta dark:text-slate-200">{clp(o.total)}</span></p>
+    </>
+  );
+}
+
+function UnionOc({ f, onVerOc }: { f: FacturaDelMes; onVerOc: (folio: string) => void }) {
   const u = f.union;
-  if (u.estado === 'ASIGNADA') return <Estado color="#16a34a">OC {u.ocs[0]} · asignada</Estado>;
   if (u.estado === 'NOTA_CREDITO') return <Estado color="#64748b">Nota de crédito: revisa a qué factura afecta</Estado>;
-  if (u.estado === 'UNA') return <Estado color="#16a34a">OC {u.ocs[0]}</Estado>;
-  if (u.estado === 'VARIAS') return <Tooltip label="Hay más de una OC de este proveedor con el mismo monto: elige a mano la que corresponde."><span><Estado color="#d97706">Puede ser la OC {u.ocs.join(' o ')}</Estado></span></Tooltip>;
-  return <Estado color="#64748b">Sin OC del mismo proveedor y monto</Estado>;
+  if (u.estado === 'NINGUNA') return <Estado color="#64748b">Sin OC del mismo proveedor y monto</Estado>;
+  const marca = u.estado === 'VARIAS' ? <Estado color="#d97706">Puede ser cualquiera de estas {f.ocs.length} OC</Estado> : null;
+  return (
+    <div className="space-y-1.5">
+      {marca}
+      {f.ocs.length === 0 && <Estado color="#d97706">OC {u.ocs[0]}: no está en la copia de Obuma todavía</Estado>}
+      {f.ocs.map(o => (
+        <div key={o.folio}>
+          <p className="text-[13px] font-medium text-tinta dark:text-slate-100">
+            <Estado color={u.estado === 'VARIAS' ? '#d97706' : '#16a34a'}><Tooltip label="Ver la OC emitida en Obuma"><button type="button" onClick={() => onVerOc(o.folio)} className="rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">OC {o.folio}</button></Tooltip>{u.estado === 'ASIGNADA' && ' · asignada'}</Estado>
+          </p>
+          <DatosOc o={o} />
+        </div>
+      ))}
+    </div>
+  );
 }
 
 /** Ventana para elegir a qué OC del proveedor pertenece la factura (o quitar lo asignado). */
-function AsignarOcModal({ factura, onCerrar, onCambio }: { factura: FacturaDelMes; onCerrar: () => void; onCambio: () => void }) {
+function AsignarOcModal({ factura, onCerrar, onCambio, onVerOc }: { factura: FacturaDelMes; onCerrar: () => void; onCambio: () => void; onVerOc: (folio: string) => void }) {
   const { success, error } = useToast();
-  const [ocs, setOcs] = useState<OcCandidata[] | null>(null);
+  const [ocs, setOcs] = useState<OcResumen[] | null>(null);
   const [guardando, setGuardando] = useState<string | null>(null);
 
   useEffect(() => {
@@ -82,8 +109,9 @@ function AsignarOcModal({ factura, onCerrar, onCambio }: { factura: FacturaDelMe
             return (
               <li key={o.folio} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <p className="text-sm font-medium text-tinta dark:text-slate-100">OC {o.folio}{o.folio === actual && <span className="ml-2 text-xs font-normal text-[#16a34a]">asignada ahora</span>}</p>
-                  <p className="text-xs text-tinta-2 dark:text-slate-400">{o.fecha ? fechaCorta(o.fecha) : 'sin fecha'} · {clp(o.total)}{parecida && <span className="ml-1.5 text-[#16a34a]">mismo monto</span>}{o.estado && <span className="ml-1.5 text-tinta-3">{o.estado}</span>}</p>
+                  <p className="text-sm font-medium text-tinta dark:text-slate-100"><button type="button" onClick={() => onVerOc(o.folio)} className="rounded underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">OC {o.folio}</button>{o.folio === actual && <span className="ml-2 text-xs font-normal text-[#16a34a]">asignada ahora</span>}</p>
+                  <p className="text-xs text-tinta-2 dark:text-slate-400">{o.fecha ? fechaCorta(o.fecha) : 'sin fecha'}{parecida && <span className="ml-1.5 text-[#16a34a]">mismo monto</span>}{o.estado && <span className="ml-1.5 text-tinta-3">{o.estado}</span>}</p>
+                  <DatosOc o={o} />
                 </div>
                 <Boton variante={parecida ? 'primario' : 'secundario'} tamano="sm" disabled={guardando !== null || o.folio === actual} onClick={() => asignar(o.folio)}>
                   {guardando === o.folio ? 'Guardando…' : 'Asignar'}
@@ -106,6 +134,8 @@ export default function FacturasRecibidasPage() {
   const [cargando, setCargando] = useState(false);
   const [q, setQ] = useState('');
   const [asignando, setAsignando] = useState<FacturaDelMes | null>(null);
+  const [viendo, setViendo] = useState<FacturaDelMes | null>(null);
+  const [viendoOc, setViendoOc] = useState<string | null>(null);
 
   const leer = useCallback(async (actualizar: boolean) => {
     try {
@@ -179,7 +209,7 @@ export default function FacturasRecibidasPage() {
               </thead>
               <tbody>
                 {visibles.map(f => (
-                  <tr key={f.id} className="h-11 border-b border-linea last:border-0 dark:border-slate-800">
+                  <tr key={f.id} className="border-b border-linea align-top last:border-0 dark:border-slate-800 [&>td]:py-2.5">
                     <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{fechaCorta(f.fecha)}{f.recepcion && <span className="ml-1.5 text-xs text-tinta-3">{f.recepcion.slice(11, 16)}</span>}</td>
                     <td className="max-w-[320px] px-4"><div className="truncate text-tinta dark:text-slate-100">{f.proveedor || '—'}</div><div className="text-xs text-tinta-3">{f.rut}</div></td>
                     <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{TIPO[f.tipo] ?? `Documento ${f.tipo}`} <span className="tabular-nums">N° {f.folio}</span>{!f.registrada && <Tooltip label="Obuma la recibió pero nadie la ha ingresado como compra."><span className="ml-1.5 text-xs text-[#d97706]">sin ingresar</span></Tooltip>}</td>
@@ -187,7 +217,7 @@ export default function FacturasRecibidasPage() {
                     <td className="px-4 text-right font-medium tabular-nums text-tinta dark:text-slate-100">{f.tipo === '61' ? '−' : ''}{clp(f.total)}</td>
                     <td className="px-4">
                       <div className="flex items-center gap-2.5">
-                        <UnionOc f={f} />
+                        <UnionOc f={f} onVerOc={setViendoOc} />
                         {f.tipo !== '61' && (
                           <button type="button" onClick={() => setAsignando(f)} className="rounded-md px-1.5 py-0.5 text-xs font-medium text-marca hover:bg-marca-suave focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
                             {f.union.estado === 'ASIGNADA' || f.union.estado === 'UNA' ? 'Cambiar' : 'Asignar'}
@@ -197,7 +227,7 @@ export default function FacturasRecibidasPage() {
                     </td>
                     <td className="px-4 text-right">
                       {f.xmlUrl
-                        ? <Tooltip label="Abrir el XML de la factura"><a href={f.xmlUrl} target="_blank" rel="noopener noreferrer" aria-label={`Abrir XML de la factura ${f.folio}`} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-tinta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:hover:bg-white/[0.06]"><Code size={16} stroke={1.75} /></a></Tooltip>
+                        ? <Tooltip label="Ver la factura"><button type="button" onClick={() => setViendo(f)} aria-label={`Ver la factura ${f.folio}`} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-tinta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:hover:bg-white/[0.06]"><FileText size={16} stroke={1.75} /></button></Tooltip>
                         : <Tooltip label="Obuma la registró desde el SII, sin el documento XML."><span className="text-xs text-tinta-3">sin XML</span></Tooltip>}
                     </td>
                   </tr>
@@ -207,7 +237,9 @@ export default function FacturasRecibidasPage() {
             </table>
           </div>
         )}
-        {asignando && <AsignarOcModal factura={asignando} onCerrar={() => setAsignando(null)} onCambio={() => cargar(false)} />}
+        {viendo && <FacturaVisor negocioId={0} urlDatos={`/api/compras/facturas-recibidas/visor?id=${encodeURIComponent(viendo.id)}`} onCerrar={() => setViendo(null)} />}
+        {asignando && <AsignarOcModal factura={asignando} onCerrar={() => setAsignando(null)} onCambio={() => cargar(false)} onVerOc={setViendoOc} />}
+        {viendoOc && <OcVisor folio={viendoOc} onCerrar={() => setViendoOc(null)} />}
         {leidoEn && <p className="text-xs text-tinta-3">Leído de Obuma a las {new Date(leidoEn).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}. Se guarda 3 minutos; «Actualizar» vuelve a preguntar.</p>}
       </div>
     </AppLayout>
