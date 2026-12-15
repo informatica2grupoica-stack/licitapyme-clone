@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Licitank – Revisión</title>
+<style>
+  * { box-sizing: border-box; font-family: Roboto, "Segoe UI", system-ui, sans-serif; margin: 0 }
+  body { width: 380px; background: #0b1f26; color: #fff; padding: 14px; font-size: 13px }
+  h1 { font-size: 14px; font-weight: 600; letter-spacing: .06em; display: flex; justify-content: space-between }
+  h1 span { color: #b6c7cc; font-weight: 400; letter-spacing: 0 }
+  ul { list-style: none; margin-top: 10px; padding: 0 }
+  li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; padding: 8px 0; border-top: 1px solid #1d3640; line-height: 1.4 }
+  .marca { font-weight: 700 }
+  .ok .marca { color: #3AD5B4 } .mal .marca { color: #ff7a7a } .aviso .marca { color: #ffc857 }
+  .det { color: #b6c7cc; font-size: 12px; margin-top: 2px }
+  button { cursor: pointer; border: 0; border-radius: 8px; background: #0f766e; color: #fff; font-size: 13px; font-weight: 500; padding: 8px 14px; margin: 8px 8px 0 0 }
+  button.sec { background: #1d3640 }
+  button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }
+  .pie { color: #b6c7cc; font-size: 12px; margin-top: 10px; line-height: 1.4 }
+</style>
+</head>
+<body>
+  <h1>LICITANK · revisión del computador <span id="version"></span></h1>
+  <ul id="lista" aria-live="polite"><li><span></span><span>Revisando…</span></li></ul>
+  <button id="otra" class="sec" type="button">Revisar de nuevo</button><button id="copiar" class="sec" type="button">Copiar informe</button>
+  <p class="pie">Si esta ventana no se abre al tocar el ícono de la extensión, está desactivada o bloqueada: escribe <b>chrome://extensions</b> en la barra de Chrome. Si dice «bloqueada por tu administrador», solo quien administra el computador puede autorizarla.</p>
+  <script src="popup.js"></script>
+</body>
+</html>

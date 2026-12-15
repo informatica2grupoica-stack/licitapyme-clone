@@ -3,30 +3,44 @@
 const RUTA = '/api/compras/banco/bancoestado';
 const DIRECCIONES = ['https://licitank.cl', 'https://www.licitank.cl'];
 let buena = null;
+const nombre = base => base.replace('https://', '');
 
 const llamar = async (cuerpo) => {
   const orden = buena ? [buena, ...DIRECCIONES.filter(d => d !== buena)] : DIRECCIONES;
-  let ultima = null;
+  const intentos = [];
   for (const base of orden) {
     try {
       const r = await fetch(base + RUTA, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-licitank-extension': '1' }, body: JSON.stringify(cuerpo) });
       // Sin sesión en esa dirección: 401 o un redirect a la página de bienvenida/login.
-      if (r.status === 401 || r.redirected) { ultima = { status: 401, d: {} }; continue; }
+      if (r.status === 401 || r.redirected) { intentos.push(`${nombre(base)}: sin sesión`); continue; }
       buena = base;
-      return { status: r.status, ok: r.ok, d: await r.json().catch(() => ({})) };
-    } catch { ultima = null; }
+      return { status: r.status, ok: r.ok, d: await r.json().catch(() => ({})), intentos };
+    } catch { intentos.push(`${nombre(base)}: sin conexión`); }
   }
-  if (ultima) return ultima;
-  throw new Error('sin conexión');
+  return { status: intentos.every(i => i.endsWith('sin conexión')) ? 0 : 401, ok: false, d: {}, intentos };
 };
 
+// Para la revisión del computador: prueba cada dirección por separado y dice qué pasó en cada una.
+const sondear = () => Promise.all(DIRECCIONES.map(async base => {
+  try {
+    const r = await fetch(base + RUTA, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-licitank-extension': '1' }, body: '{}' });
+    if (r.status === 400) return { direccion: nombre(base), estado: 400, ok: true, texto: 'te reconoce' };
+    if (r.status === 401 || r.redirected) return { direccion: nombre(base), estado: 401, ok: false, texto: 'sin sesión' };
+    if (r.status === 403) return { direccion: nombre(base), estado: 403, ok: false, texto: 'sesión sin permiso de Compras' };
+    return { direccion: nombre(base), estado: r.status, ok: false, texto: `error ${r.status}` };
+  } catch { return { direccion: nombre(base), estado: 0, ok: false, texto: 'sin conexión' }; }
+}));
+
 chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
+  if (mensaje?.sondear) { sondear().then(responder); return true; }
   if (!remitente.tab) return false;
   const cuerpo = mensaje?.probar ? {} : { transferencias: mensaje?.transferencias ?? [], compras: mensaje?.compras ?? [] };
   llamar(cuerpo)
     .then(r => {
       const d = r.d;
-      const sinSesion = 'Abre Licitank en este Chrome, inicia sesión y vuelve a intentar.';
+      const detalle = r.intentos?.length ? ` (${r.intentos.join(' · ')})` : '';
+      const sinSesion = `Abre Licitank en este Chrome, inicia sesión y vuelve a intentar.${detalle} Si sigue igual, toca el ícono de la extensión en la barra de Chrome: te dice qué falla.`;
+      if (r.status === 0) return responder({ ok: false, error: `No pude conectar con Licitank${detalle}. Revisa tu internet.` });
       // Prueba de sesión: con el cuerpo vacío, un 400 significa «te reconozco y no llegó nada».
       if (mensaje?.probar) responder(r.status === 400 ? { ok: true } : { ok: false, error: r.status === 401 ? sinSesion : d.error || `Licitank respondió con error ${r.status}.` });
       else responder(r.ok && d.success ? { ok: true, recibidas: d.recibidas, nuevas: d.nuevas } : { ok: false, error: d.error || `Licitank respondió con error ${r.status}.` });

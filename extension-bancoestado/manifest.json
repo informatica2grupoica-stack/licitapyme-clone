@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Licitank – Pagos BancoEstado",
-  "version": "0.4.6",
+  "version": "0.4.7",
   "description": "Con la sesión que tú abriste, recorre BancoEstado Empresas y guarda en Licitank las transferencias y las compras con débito.",
   "host_permissions": [
     "https://licitank.cl/*",
-    "https://www.licitank.cl/*"
+    "https://www.licitank.cl/*",
+    "https://appempresas.bancoestado.cl/*"
   ],
   "background": {
     "service_worker": "fondo.js"
@@ -45,6 +46,7 @@
       "48": "icono-48.png",
       "128": "icono-128.png"
     },
-    "default_title": "Licitank – Pagos BancoEstado"
+    "default_title": "Licitank – Pagos BancoEstado",
+    "default_popup": "popup.html"
   }
 }

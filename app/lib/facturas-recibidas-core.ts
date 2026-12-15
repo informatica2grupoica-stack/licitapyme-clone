@@ -11,10 +11,12 @@ export interface FacturaRecibida {
 /** Primer día del mes (aaaa-mm-dd) de una fecha aaaa-mm-dd o ISO. */
 export function inicioDeMes(fecha: string): string { return `${fecha.slice(0, 7)}-01`; }
 
-export type UnionOc = { estado: 'UNA' | 'VARIAS' | 'NINGUNA' | 'NOTA_CREDITO'; ocs: string[] };
+export type UnionOc = { estado: 'ASIGNADA' | 'UNA' | 'VARIAS' | 'NINGUNA' | 'NOTA_CREDITO'; ocs: string[] };
 
-/** Une una factura con las OC del mismo proveedor y monto (±$100). Una nota de crédito no se une: afecta a una factura. */
-export function unirConOc(tipo: string, ocs: string[]): UnionOc {
+/** Une una factura con las OC del mismo proveedor y monto (±$100). Lo que una persona asignó a mano manda sobre lo automático.
+ *  Una nota de crédito no se une: afecta a una factura. */
+export function unirConOc(tipo: string, ocs: string[], asignada?: string | null): UnionOc {
+  if (asignada) return { estado: 'ASIGNADA', ocs: [asignada] };
   if (tipo === '61') return { estado: 'NOTA_CREDITO', ocs: [] };
   if (ocs.length === 0) return { estado: 'NINGUNA', ocs: [] };
   return { estado: ocs.length === 1 ? 'UNA' : 'VARIAS', ocs };

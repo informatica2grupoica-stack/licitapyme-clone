@@ -14,6 +14,12 @@ test('unirConOc: una, varias, ninguna y nota de crédito', () => {
   assert.deepEqual(unirConOc('61', ['4056']), { estado: 'NOTA_CREDITO', ocs: [] });
 });
 
+test('unirConOc: lo asignado a mano manda sobre lo automático', () => {
+  assert.deepEqual(unirConOc('33', ['4056', '4057'], '4057'), { estado: 'ASIGNADA', ocs: ['4057'] });
+  assert.deepEqual(unirConOc('33', [], '4060'), { estado: 'ASIGNADA', ocs: ['4060'] });
+  assert.deepEqual(unirConOc('33', ['4056'], null), { estado: 'UNA', ocs: ['4056'] });
+});
+
 test('delMes deja solo el mes y ordena lo más nuevo primero', () => {
   const filas = [
     { fecha: '2026-11-30', recepcion: null, n: 'vieja' },

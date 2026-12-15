@@ -248,6 +248,10 @@
     button { cursor: pointer; border: 0; border-radius: 8px; background: #0f766e; color: #fff; font-size: 13px; font-weight: 500; padding: 8px 14px; margin-top: 10px }
     button[hidden] { display: none }
     .otro { background: transparent; color: #b6c7cc; margin-left: 6px }
+    header .min { margin: 0 0 0 auto; padding: 2px 8px; background: transparent; color: #b6c7cc; font-size: 16px; line-height: 1 }
+    .caja.mini { width: auto; padding: 8px; border-radius: 999px; cursor: pointer }
+    .caja.mini header > :not(.logo), .caja.mini p, .caja.mini button:not(.min) { display: none }
+    .caja.mini header .min { display: block; margin: 0; padding: 0 2px; font-size: 14px }
     button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }`;
 
   let estado, nota, boton_, accion, otro, accionOtro;
@@ -272,7 +276,13 @@
     anfitrion.id = ID;
     const raiz = anfitrion.attachShadow({ mode: 'closed' });
     const caja = el('div', 'caja'), cabeza = el('header');
-    cabeza.append(logo(24), el('span', null, 'LICITANK'), el('span', 'nota', `v${chrome.runtime.getManifest().version}`));
+    const marca = logo(24); marca.classList.add('logo');
+    const min = el('button', 'min', '–'); min.type = 'button'; min.setAttribute('aria-label', 'Minimizar');
+    const poner = mini => { caja.classList.toggle('mini', mini); min.textContent = mini ? '+' : '–'; min.setAttribute('aria-label', mini ? 'Mostrar' : 'Minimizar'); sessionStorage.setItem(CLAVE + '-mini', mini ? '1' : ''); };
+    min.onclick = e => { if (e.isTrusted) poner(!caja.classList.contains('mini')); };
+    cabeza.append(marca, el('span', null, 'LICITANK'), el('span', 'nota', `v${chrome.runtime.getManifest().version}`), min);
+    // Un cuadro minimizado se vuelve a abrir al tocarlo.
+    caja.addEventListener('click', e => { if (e.isTrusted && caja.classList.contains('mini') && e.target !== min) poner(false); });
     estado = el('p'); estado.setAttribute('role', 'status');
     nota = el('p', 'nota');
     boton_ = el('button'); boton_.type = 'button';
@@ -281,8 +291,16 @@
     otro.onclick = e => { if (e.isTrusted) accionOtro(); };
     caja.append(cabeza, estado, nota, boton_, otro);
     raiz.append(el('style', null, CSS), caja);
+    if (sessionStorage.getItem(CLAVE + '-mini')) poner(true);
     document.body.append(anfitrion);
   };
+
+  // La revisión del computador (ícono de la extensión) pregunta si la extensión está viva en esta pestaña.
+  chrome.runtime.onMessage.addListener((m, _, responder) => {
+    if (!m?.ping) return false;
+    responder({ ok: true, enInicio: /\/home\/?$/.test(location.pathname) });
+    return false;
+  });
 
   // El cuadro aparece apenas hay una pantalla del banco ya ingresado. Parte solo únicamente si la persona está en el
   // inicio y no ha tocado nada; si no, queda el botón.
