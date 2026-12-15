@@ -72,6 +72,8 @@ const NAV_GROUPS: NavGroup[] = [
       // Vista transversal de las OC de las dos empresas (ver app/lib/ordenes-compra.ts). Admin-only
       // porque toca RUT/montos de ambas empresas a la vez, igual criterio que Compras.
       { label: 'Órdenes de compra', href: '/ordenes-compra', icon: <Receipt size={17} />, adminOnly: true },
+      // Facturas de proveedores que llegaron este mes (de Obuma), con su OC. Pedido del dueño 15-dic-2026: menú aparte, junto a las OC.
+      { label: 'Facturas recibidas', href: '/compras/facturas-recibidas', icon: <FileInvoice size={17} />, adminOnly: true },
       // OC que Comercial MP emite desde Licitank (migration-180), de todas las licitaciones, con su factura. Pedido del dueño 05-nov-2026.
       { label: 'OC Comercial MP', href: '/compras/oc-comercial-mp', icon: <FileInvoice size={17} />, adminOnly: true },
       // «Entregas» salió del menú (2026-11-24, pedido del dueño): el acuse de proyecto ganado ya llega solo con
@@ -165,7 +167,7 @@ const PERMISO_DE_NAV: Record<string, 'ver_descartadas' | 'analisis_licitacion' |
   '/': 'buscador_licitaciones', '/admin/etiquetas': 'admin_etiquetas', '/admin/usuarios': 'admin_usuarios',
   '/admin/errores': 'soporte_tecnico', '/admin/soporte': 'soporte_tecnico', '/admin/gasto-ia': 'soporte_tecnico', '/admin/whatsapp': 'soporte_tecnico', '/empresas': 'config_empresa',
 };
-const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/logistica/fleteros', '/logistica/notas-venta', '/logistica/guias-sin-licitacion', '/ordenes-compra', '/entregas', '/mis-reportes', '/soporte'];
+const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/compras/facturas-recibidas', '/logistica/fleteros', '/logistica/notas-venta', '/logistica/guias-sin-licitacion', '/ordenes-compra', '/entregas', '/mis-reportes', '/soporte'];
 const PAGINAS_SOLO_COMPRAS = ['/compras', '/logistica', '/ordenes-compra', '/entregas', '/perfil', '/mis-reportes', '/soporte', '/negocios/', '/licitacion/'];
 
 const AVATAR_BG: Record<string, string> = {
@@ -461,6 +463,7 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (i.href === '/compras/proveedores' && puedeVerCompras) return true;
       if (i.href === '/compras/proyectos' && puedeVerCompras) return true;
       if (i.href === '/compras/oc-comercial-mp' && puedeVerCompras) return true;
+      if (i.href === '/compras/facturas-recibidas' && puedeVerCompras) return true;
       return false;
     }),
   })).map(group => ({

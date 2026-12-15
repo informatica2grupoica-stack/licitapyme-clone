@@ -1,5 +1,10 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-15 (2) — APLICADAS también 7 OC del negocio 86 (3872, 3863, 3862, 3859, 3858, 3852, 3853): 8 pagos; unidos 156 → 164 movimientos; respaldo en Descargas `union-pagos-2026-12-15-b/`; opción `--sin-oc-en-asunto` del script (sin commit). 3970 volvió a fallar por la nota de crédito.
+## 2026-12-15 — APLICADA (OK del dueño): 71 pagos creados en 57 OC, $ unidos 85 → 156 movimientos; falló solo la OC 3970 (factura con nota de crédito en Obuma; sus 2 movimientos quedaron libres). Respaldo y resultado en Descargas del dueño `union-pagos-2026-12-15/`. Lo de abajo es el plan previo.
+## 2026-12-15 — Unión en bloque de transferencias a OC: plan listo
+Revisión en producción: 88 OC desde julio tienen transferencias sin unir que nombran su número. `scripts/banco-unir-masivo.mts <carpeta>` arma el plan con la misma lógica de «Buscar pagos» (no escribe); con `--aplicar --actor <id> "<nombre>"` guarda respaldo de `banco_movimiento` y confirma cada propuesta. Se unirían 58 OC (73 movimientos, $92,6 M); quedan para revisar 30: anticipos que no completan la OC, transferencias de prueba de $100 (OC 3960 a 3967), RUT que no calza, monto+nombre sin OC en el asunto (negocio 86) y las que pasan de lo que falta (3844, 3855, 4016). 27 movimientos nombran OC que no existen en `obuma_compras`. Plan en el scratchpad de la sesión; sin commit.
+
 ## 2026-12-14 — «Comparar OC» va HACIA EL LADO (reemplaza los bloques hacia abajo; desplegado y visto en licitank.cl)
 Regla del dueño: el ciclo en columnas (costeo · cotización elegida · OC · factura · pagado), compacto, una fila por producto y neto/IVA/total al pie; los documentos en la cabecera de su etapa. No volver a apilar bloques ni repetir un resumen aparte. Visto en Chrome local con datos de ejemplo de la OC 4056 (1568 px, claro); sin ver en oscuro ni angosto.
 
@@ -127,3 +132,6 @@ Ya no parte en agosto (esa carga quedó hecha): lee este mes y el anterior, o de
 
 ## 2026-12-14 — Extensión 0.4.5
 Botón «Buscar pagos» apenas aparece el cuadro (la cuenta atrás sigue, con «Ahora no»). Si un usuario no tiene los «Accesos rápidos», entra por el menú. El cuadro muestra la versión. Probado en banco simulado con y sin accesos; sin verificar con el segundo usuario real (le quedaba pegado en «Transferencias enviadas…», causa sin confirmar).
+
+## 2026-12-15 — Extensión 0.4.6
+La sesión de Licitank es de la dirección exacta donde se inició (cookie sin dominio). Si un usuario entra por www.licitank.cl, la extensión (que solo miraba licitank.cl) decía «Abre Licitank…». Ahora prueba licitank.cl y www.licitank.cl (permiso nuevo en el manifest: Chrome puede pedir aceptarlo al actualizar). Probado: recorrido en banco simulado y ambas direcciones responden 401 sin sesión; el cambio de dirección con sesión real no se vio.

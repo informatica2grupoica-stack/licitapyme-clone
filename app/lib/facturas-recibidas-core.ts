@@ -8,6 +8,24 @@ export interface FacturaRecibida {
   ocs: string[];
 }
 
+/** Primer día del mes (aaaa-mm-dd) de una fecha aaaa-mm-dd o ISO. */
+export function inicioDeMes(fecha: string): string { return `${fecha.slice(0, 7)}-01`; }
+
+export type UnionOc = { estado: 'UNA' | 'VARIAS' | 'NINGUNA' | 'NOTA_CREDITO'; ocs: string[] };
+
+/** Une una factura con las OC del mismo proveedor y monto (±$100). Una nota de crédito no se une: afecta a una factura. */
+export function unirConOc(tipo: string, ocs: string[]): UnionOc {
+  if (tipo === '61') return { estado: 'NOTA_CREDITO', ocs: [] };
+  if (ocs.length === 0) return { estado: 'NINGUNA', ocs: [] };
+  return { estado: ocs.length === 1 ? 'UNA' : 'VARIAS', ocs };
+}
+
+/** Las más nuevas primero (por fecha y luego por hora de recepción) y solo las del mes que parte en `desde`. */
+export function delMes<T extends { fecha: string; recepcion?: string | null }>(filas: T[], desde: string): T[] {
+  return filas.filter(f => f.fecha.slice(0, 10) >= desde)
+    .sort((a, b) => b.fecha.localeCompare(a.fecha) || String(b.recepcion ?? '').localeCompare(String(a.recepcion ?? '')));
+}
+
 const TIPOS: Record<string, string> = { '33': 'Factura', '34': 'Factura exenta', '56': 'Nota de débito', '61': 'Nota de crédito', '52': 'Guía de despacho' };
 /** Los documentos que avisan: facturas y sus notas (una guía no se paga). */
 export const TIPOS_QUE_AVISAN = ['33', '34', '56', '61'];

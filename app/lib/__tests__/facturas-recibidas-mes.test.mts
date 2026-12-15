@@ -1,0 +1,25 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { inicioDeMes, unirConOc, delMes } from '../facturas-recibidas-core';
+
+test('inicioDeMes toma el día 1 del mes de la fecha', () => {
+  assert.equal(inicioDeMes('2026-12-15'), '2026-12-01');
+  assert.equal(inicioDeMes('2026-01-31T10:00:00'), '2026-01-01');
+});
+
+test('unirConOc: una, varias, ninguna y nota de crédito', () => {
+  assert.deepEqual(unirConOc('33', ['4056']), { estado: 'UNA', ocs: ['4056'] });
+  assert.deepEqual(unirConOc('33', ['4056', '4057']), { estado: 'VARIAS', ocs: ['4056', '4057'] });
+  assert.deepEqual(unirConOc('33', []), { estado: 'NINGUNA', ocs: [] });
+  assert.deepEqual(unirConOc('61', ['4056']), { estado: 'NOTA_CREDITO', ocs: [] });
+});
+
+test('delMes deja solo el mes y ordena lo más nuevo primero', () => {
+  const filas = [
+    { fecha: '2026-11-30', recepcion: null, n: 'vieja' },
+    { fecha: '2026-12-10', recepcion: '2026-12-10 09:00:00', n: 'b' },
+    { fecha: '2026-12-14', recepcion: '2026-12-14 12:00:00', n: 'c' },
+    { fecha: '2026-12-14', recepcion: '2026-12-14 17:00:00', n: 'd' },
+  ];
+  assert.deepEqual(delMes(filas, '2026-12-01').map(f => f.n), ['d', 'c', 'b']);
+});
