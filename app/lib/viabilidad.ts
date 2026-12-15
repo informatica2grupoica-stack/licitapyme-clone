@@ -618,7 +618,8 @@ export async function calcularViabilidad(
   const area = juicio.area_negocio;
 
   // C1 — Presupuesto (neto). Asumimos el monto extraído como neto salvo señal de IVA.
-  const conIva = sinTildes(`${ins.resumenAdminTexto} ${ins.requisitosTexto}`).includes('iva incluido');
+  // «IVA incluido», «impuestos incluidos» o «impuesto incluido» (1171317-108-LE26: «$21.500.000 impuestos incluidos» se tomaba por neto).
+  const conIva = /\b(iva|impuestos?)\s+(incluid[oa]s?|inc\.)/.test(sinTildes(`${ins.resumenAdminTexto} ${ins.requisitosTexto}`));
   const montoBruto = ins.montoAnalisis ?? ins.montoMP ?? ins.montoAlerta ?? null;
   const reservado = montoBruto == null || montoBruto === 0;
   const valorNeto = reservado ? null : (conIva ? Math.round(montoBruto / 1.19) : montoBruto);
@@ -792,7 +793,8 @@ export async function calcularViabilidad(
     },
     informe_ejecutivo: {
       resumen: juicio.informe.resumen,
-      presupuesto_display: presupuesto.valor_extraido + (valorNeto ? ' neto' : ''),
+      // Con IVA el monto extraído es el BRUTO: no se rotula «neto» (el neto va aparte, ÷ 1,19).
+      presupuesto_display: valorNeto ? (conIva ? `${presupuesto.valor_extraido} con IVA (neto ${fmtCLP(valorNeto)})` : `${presupuesto.valor_extraido} neto`) : presupuesto.valor_extraido,
       plazo_presentacion: plazoDisplay,
       ventaja_competitiva: juicio.informe.ventaja_competitiva,
       riesgos: juicio.informe.riesgos,

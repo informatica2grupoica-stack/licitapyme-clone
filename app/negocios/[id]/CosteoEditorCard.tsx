@@ -26,7 +26,7 @@
 // Los ítems iniciales salen del manifiesto de viabilidad (adaptarViabilidadACosteo, mismo
 // adaptador que usa generar-costeo.ts): una sola hoja si la licitación es global (suma alzada), o
 // una hoja por línea si es por línea — el backend ya decide cuál corresponde.
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useToast } from '@/app/components/ui/toast';
 import { useSession } from '@/app/lib/session-context';
@@ -38,7 +38,7 @@ import { useCosteoFlotante, type CosteoEstadoHeredado } from '@/app/components/C
 import { calcularComparativo, entradaComparativoDeFilas, costoRealDeFila, alertasDeDesvio, recargoParaMargen, margenDeRecargo, parsearMargenVenta, valorConIvaParaPrecio, truncarPrecio, esLinkDeProducto, tieneRespaldoLink, IVA, type Comparativo } from '@/app/lib/costeo-comparativo';
 import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, IconCalculator as Calculator,IconLoader2 as Loader2, IconPlus as Plus, IconTrash as Trash2, IconRefresh as RefreshCw, IconDeviceFloppy as Save, IconAlertTriangle as AlertTriangle, IconShieldCheck as ShieldCheck, IconWand as Sparkles, IconMaximize as Maximize2, IconX as X, IconExternalLink as ExternalLink, IconArrowLeft as ArrowLeft, IconLayoutBoardSplit as SplitSquareHorizontal, IconArrowMerge as Combine, IconFileSearch as FileSearch, IconLink as LinkIcon, IconPictureInPicture as PictureInPicture2, IconMinimize as Minimize2, IconEye as Eye, IconPhotoPlus as PhotoPlus, IconFileSpreadsheet as FileSpreadsheet, IconDownload as Download, IconHistory as History } from '@tabler/icons-react';
 
-import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
+import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, separarPorSecciones, seccionesDelCosteo, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
 
 const MARGEN_VENTA_DEFECTO = 27;
 
@@ -1040,6 +1040,9 @@ export function CosteoEditorCard({
   const [migracionPendiente, setMigracionPendiente] = useState(false);
   const [congelado, setCongelado] = useState(false);
   const [grupoActivo, setGrupoActivo] = useState(0);
+  // «Todas juntas»: una pestaña más que muestra las filas de todas las hojas en una sola planilla, separadas por un
+  // rótulo con el nombre de cada hoja (A, B…). Solo es una VISTA: cada fila se sigue editando en su hoja.
+  const [vistaJunta, setVistaJunta] = useState(false);
   // Filtros por columna (ver COLUMNAS_FILTRO). Atados al nombre de la hoja: al cambiar de hoja no aplican.
   const [autofiltro, setAutofiltro] = useState<{ hoja: string; filtros: Record<string, FiltroColumna>; orden: OrdenColumna | null; vista: VistaFiltrada } | null>(null);
   const [menuFiltro, setMenuFiltro] = useState<{ col: string; x: number; y: number } | null>(null);
@@ -1564,7 +1567,9 @@ export function CosteoEditorCard({
   // recargo del costeo.
   // En por_linea / por_categoria el campo de arriba edita SOLO la hoja abierta: el global movía a
   // todas las hojas que no tuvieran recargo propio, y la línea 1 cambiaba al ajustar la 2.
-  const porHoja = estado.modalidad !== 'suma_alzada' && grupos.length > 1;
+  // En «Todas juntas» el margen de arriba es el de todo el costeo, no el de una hoja.
+  const juntas = vistaJunta && grupos.length > 1;
+  const porHoja = estado.modalidad !== 'suma_alzada' && grupos.length > 1 && !juntas;
   const giCabecera = Math.min(grupoActivo, grupos.length - 1);
   const grpCabecera = grupos[giCabecera];
   // Ítems cotizados a los que les falta el link — el guardado queda bloqueado hasta completarlos
@@ -1595,21 +1600,24 @@ export function CosteoEditorCard({
   // cuadro que mezclara las dos contra el global daría una distancia que no existe (pedido del
   // usuario, 03-sep-2026). Solo filas con algún dato, igual que editorAFilasCosteo del backend
   // (una fila recién agregada y vacía no debe contar como "ítem sin costo real").
+  const entradasDeHoja = (grp: GrupoEditor) => grp.filas.map(f => ({
+    esExtra: !!f.agregadoPorCompras,
+    soloCosto: !!f.esCostoAdicional,
+    tieneDatos: f.detalle.trim() !== '' || f.cantidad != null || f.valorConIva != null || (!!f.esCostoAdicional && f.costoAdicionalNeto != null),
+    venta: f.esCostoAdicional ? 0 : (calcularFormulas(f, margenDeFila(f, grp, margen)).precioTotal ?? 0),
+    costoEstimado: f.esCostoAdicional ? (f.costoAdicionalNeto ?? 0) : (calcularFormulas(f, margenDeFila(f, grp, margen)).costoTotal ?? 0),
+    cantidad: f.cantidad, costoRealUnitario: f.costoRealUnitario,
+  }));
   const compDeHoja = (grp: GrupoEditor) => calcularComparativo(entradaComparativoDeFilas(
-    grp.filas.map(f => ({
-      esExtra: !!f.agregadoPorCompras,
-      soloCosto: !!f.esCostoAdicional,
-      tieneDatos: f.detalle.trim() !== '' || f.cantidad != null || f.valorConIva != null || (!!f.esCostoAdicional && f.costoAdicionalNeto != null),
-      venta: f.esCostoAdicional ? 0 : (calcularFormulas(f, margenDeFila(f, grp, margen)).precioTotal ?? 0),
-      costoEstimado: f.esCostoAdicional ? (f.costoAdicionalNeto ?? 0) : (calcularFormulas(f, margenDeFila(f, grp, margen)).costoTotal ?? 0),
-      cantidad: f.cantidad, costoRealUnitario: f.costoRealUnitario,
-    })),
+    entradasDeHoja(grp),
     presupuestoDeHoja(grp, grupos, presupuestosPorLinea, presupuestoPublicado).valor,
   ));
+  // Todas las hojas ofertadas juntas contra el presupuesto publicado de toda la licitación (A + B).
+  const compJunto = calcularComparativo(entradaComparativoDeFilas(gruposOfertados.flatMap(entradasDeHoja), presupuestoPublicado));
 
   // El margen de arriba es el MISMO del cuadro de abajo: el que de verdad queda, con los ítems de margen propio incluidos
   // (14-dic-2026: mostraba el margen base, 21,9, mientras la hoja estaba en 30,6). Sin venta todavía, el base.
-  const margenCabecera = Math.round((compDeHoja(grpCabecera).margenEstimado ?? margenDeRecargo(margenDeGrupo(grpCabecera, margen))) * 10) / 10;
+  const margenCabecera = Math.round(((juntas ? compJunto : compDeHoja(grpCabecera)).margenEstimado ?? margenDeRecargo(margenDeGrupo(grpCabecera, margen))) * 10) / 10;
 
   const cuadroDeHoja = (grp: GrupoEditor, gi: number, ancho = false) => {
     const { fuente } = presupuestoDeHoja(grp, grupos, presupuestosPorLinea, presupuestoPublicado);
@@ -1632,6 +1640,24 @@ export function CosteoEditorCard({
       />
     );
   };
+
+  // Todas las hojas ofertadas sumadas (A + B) contra el presupuesto publicado de TODA la licitación. Solo lectura: el tope
+  // se escribe en el cuadro de cada hoja, y el margen se cambia arriba.
+  const cuadroJunto = (ancho = false) => (
+    <CuadroComparativo
+      key="juntas"
+      ancho={ancho}
+      comp={compJunto}
+      titulo={`Todas juntas · ${gruposOfertados.map(x => x.nombre).join(' + ')}`}
+      fuente={presupuestoPublicado != null ? 'global' : null}
+      presupuestoManual={null}
+      apagada={false}
+      congelado
+      itemsConRecargoPropio={gruposOfertados.reduce((n, x) => n + filasConMargenPropio(x), 0)}
+      onPresupuesto={() => {}}
+      onMargenObjetivo={() => {}}
+    />
+  );
 
   // Escribir el margen (cabecera o cuadro) es para que el costeo quede EN ese margen (pedido del dueño, 14-dic-2026): si hay
   // ítems con margen propio se pregunta si también van. `gi` = solo esa hoja (por línea); null = todo el costeo.
@@ -1847,6 +1873,23 @@ export function CosteoEditorCard({
         </div>
       )}
 
+      {/* Las bases traen varios presupuestos en una misma lista («A) …», «B) …»): cada uno pasa a su hoja y queda la pestaña
+          «Todas juntas» para verlos a la vez. Los rótulos «A)/B)» se usan de corte y salen de la lista. */}
+      {!congelado && seccionesDelCosteo(estado).length >= 1 && (
+        <div className="mt-2 flex items-center gap-2 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2">
+          <AlertTriangle size={13} className="text-teal-600 flex-shrink-0" />
+          <p className="text-[11.5px] text-teal-900 flex-1">
+            La lista trae secciones ({seccionesDelCosteo(estado).map(l => `${l})`).join(' ')}). Sepáralas en una hoja cada una para costear y revisar por sección; con «Todas juntas» las ves a la vez.
+          </p>
+          <button
+            onClick={() => { setEstado(prev => prev ? separarPorSecciones(prev) : prev); setGrupoActivo(0); setVistaJunta(false); }}
+            className="flex items-center gap-1 flex-shrink-0 text-[11.5px] font-semibold text-teal-800 hover:text-teal-950 bg-white border border-teal-300 rounded px-2 py-1"
+          >
+            <SplitSquareHorizontal size={12} /> Separar por sección
+          </button>
+        </div>
+      )}
+
       {alertas && alertas.length > 0 && (
         <div className="mt-2 space-y-1">
           {alertas.map(a => (
@@ -1865,13 +1908,23 @@ export function CosteoEditorCard({
   );
 
   const giActivo = Math.min(grupoActivo, grupos.length - 1);
-  const g = grupos[giActivo];
+  // «Todas juntas»: una hoja VIRTUAL con las filas de las hojas ofertadas (las mismas filas, no copias); cada fila guarda
+  // en `posicion` de qué hoja y qué lugar es, para que editarla actúe sobre la hoja de verdad.
+  const posicion = new Map<string, { gi: number; fi: number }>();
+  grupos.forEach((grp, gi) => grp.filas.forEach((f, fi) => posicion.set(f.id, { gi, fi })));
+  const g: GrupoEditor = juntas
+    ? { nombre: 'Todas juntas', linea: null, ofertamos: true, filas: gruposOfertados.flatMap(x => x.filas) }
+    : grupos[giActivo];
+  // Totales de la fila de abajo: los de la hoja abierta, o la suma de las ofertadas (cada una con su margen) en «Todas juntas».
+  const costoDeEstaHoja = juntas ? costoGeneral : costoGrupo(g, margen);
+  const ventaDeEstaHoja = juntas ? totalGeneral : totalGrupo(g, margen);
+  const costoRealDeEstaHoja = costoRealGrupo(g);
   const af = autofiltro?.hoja === g.nombre ? autofiltro : null;
   const aplicarAutofiltro = (filtros: Record<string, FiltroColumna>, orden: OrdenColumna | null) =>
     setAutofiltro(Object.keys(filtros).length || orden ? { hoja: g.nombre, filtros, orden, vista: calcularVista(g, margen, filtros, orden) } : null);
   // Filas a dibujar con su índice REAL en la hoja (actualizarFila/eliminarFila trabajan con él):
   // las de la foto del filtro, en su orden, y al final las agregadas después de filtrar.
-  let filasVista = g.filas.map((f, fi) => ({ f, fi }));
+  let filasVista = g.filas.map((f, i) => ({ f, fi: posicion.get(f.id)?.fi ?? i, gi: posicion.get(f.id)?.gi ?? giActivo }));
   if (af) {
     const pos = new Map(af.vista.visibles.map((id, i) => [id, i]));
     const conocidas = new Set(af.vista.conocidas);
@@ -1999,9 +2052,10 @@ export function CosteoEditorCard({
             </tr>
           </thead>
           <tbody>
-            {filasVista.map(({ f, fi }) => {
-              const margenFila = margenDeFila(f, g, margen);
-              const leFaltaLink = g.ofertamos && faltaLink(f);
+            {filasVista.map(({ f, fi, gi }, pos) => {
+              const hojaDeFila = grupos[gi] ?? g;
+              const margenFila = margenDeFila(f, hojaDeFila, margen);
+              const leFaltaLink = hojaDeFila.ofertamos && faltaLink(f);
               const { costoUnitario, costoTotal, precioUnitarioSinDecimales, precioTotal } = calcularFormulas(f, margenFila);
               const bajoCosto = costoTotal != null && precioTotal != null && precioTotal < costoTotal;
               // VARIACIÓN de la fila — misma fórmula que la columna N del Excel: =(L/G)−1, en %.
@@ -2012,40 +2066,50 @@ export function CosteoEditorCard({
               const realBloq = congelado && !modoCompras;
               const celda = { border: `1px solid ${GRID_BORDE}`, height: 24 };
               const celdaFormula = { ...celda, background: bajoCosto ? '#fdeceb' : '#f8f9fb' };
+              // «Todas juntas»: rótulo con el nombre de la hoja cada vez que cambia (A, B…), con su cantidad de ítems.
+              const rotuloHoja = juntas && (pos === 0 || filasVista[pos - 1].gi !== gi) ? (
+                <tr key={`hoja-${gi}`}>
+                  <td colSpan={21} className="px-2 py-1 text-[11.5px] font-semibold text-teal-800" style={{ border: `1px solid ${GRID_BORDE}`, background: '#e6f4f1' }}>
+                    {hojaDeFila.nombre} <span className="font-normal text-teal-700/70">· {hojaDeFila.filas.length} ítem(s)</span>
+                  </td>
+                </tr>
+              ) : null;
               return (
-                <tr key={f.id} className="group">
+                <Fragment key={f.id}>
+                {rotuloHoja}
+                <tr className="group">
                   {/* Número de fila real; en azul mientras hay filtro, como Excel. */}
                   <td className={`text-[11px] text-center ${af ? 'text-[#1a73e8]' : 'text-zinc-400'}`} style={{ ...celda, background: '#f3f2f1' }}>{fi + 2}</td>
                   <td style={celda} className="text-[12px] text-center tabular-nums text-zinc-700" title={f.lineaReal != null ? `Línea ${f.lineaReal} de la licitación` : undefined}>{f.item}</td>
                   <td style={celda} className="p-0">
                     <CeldaDetalle value={f.detalle} base={f.detalleBase} disabled={baseBloq}
-                      onChange={v => actualizarFila(grupoActivo, fi, { detalle: v, detalleBase: f.detalleBase == null ? (f.detalle.trim() && !esAdic ? f.detalle : null) : f.detalleBase.startsWith(v) ? v : f.detalleBase })}
+                      onChange={v => actualizarFila(gi, fi, { detalle: v, detalleBase: f.detalleBase == null ? (f.detalle.trim() && !esAdic ? f.detalle : null) : f.detalleBase.startsWith(v) ? v : f.detalleBase })}
                       placeholder={esAdic ? 'Costo adicional (ej. Flete a Punta Arenas)' : 'Descripción del ítem'} />
                   </td>
                   <td style={celda} className="p-0">
-                    <CeldaComplemento value={f.complemento} onChange={v => actualizarFila(grupoActivo, fi, { complemento: v })} disabled={baseBloq} />
+                    <CeldaComplemento value={f.complemento} onChange={v => actualizarFila(gi, fi, { complemento: v })} disabled={baseBloq} />
                   </td>
                   <td style={celda} className="p-0">
                     <CeldaImagen url={f.imagenUrl} subiendo={subiendoImagen.has(f.id)} disabled={baseBloq}
-                      onSubir={archivo => subirImagenFila(grupoActivo, fi, f, archivo)}
-                      onQuitar={() => actualizarFila(grupoActivo, fi, { imagenUrl: null })}
+                      onSubir={archivo => subirImagenFila(gi, fi, f, archivo)}
+                      onQuitar={() => actualizarFila(gi, fi, { imagenUrl: null })}
                       onVer={() => setVerImagen({ url: f.imagenUrl as string, detalle: f.detalle })} />
                   </td>
                   <td style={celda} className="p-0">
-                    <input value={f.unidad} onChange={e => actualizarFila(grupoActivo, fi, { unidad: e.target.value })} disabled={baseBloq || esAdic} className={celdaInput()} />
+                    <input value={f.unidad} onChange={e => actualizarFila(gi, fi, { unidad: e.target.value })} disabled={baseBloq || esAdic} className={celdaInput()} />
                   </td>
                   <td style={celda} className="p-0">
-                    <input value={f.skuProveedor} onChange={e => actualizarFila(grupoActivo, fi, { skuProveedor: e.target.value })} disabled={baseBloq || esAdic} className={celdaInput()} placeholder={esAdic ? '' : 'Tienda / SKU'} />
+                    <input value={f.skuProveedor} onChange={e => actualizarFila(gi, fi, { skuProveedor: e.target.value })} disabled={baseBloq || esAdic} className={celdaInput()} placeholder={esAdic ? '' : 'Tienda / SKU'} />
                   </td>
-                  <td style={celda} className="p-0"><CeldaNumero value={f.cantidad} onChange={v => actualizarFila(grupoActivo, fi, { cantidad: v })} disabled={baseBloq || esAdic} /></td>
-                  <td style={celda} className="p-0" title={f.agregadoPorCompras ? 'Gasto extra de Compras: no se vende, solo tiene costo real.' : esAdic ? 'Costo adicional: no tiene valor de mercado, se escribe el Costo total neto.' : undefined}><CeldaNumero value={esAdic ? null : f.valorConIva} moneda onChange={v => actualizarFila(grupoActivo, fi, { valorConIva: v, ...(v != null && f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })} disabled={baseBloq || (modoCompras && !!f.agregadoPorCompras) || esAdic} /></td>
+                  <td style={celda} className="p-0"><CeldaNumero value={f.cantidad} onChange={v => actualizarFila(gi, fi, { cantidad: v })} disabled={baseBloq || esAdic} /></td>
+                  <td style={celda} className="p-0" title={f.agregadoPorCompras ? 'Gasto extra de Compras: no se vende, solo tiene costo real.' : esAdic ? 'Costo adicional: no tiene valor de mercado, se escribe el Costo total neto.' : undefined}><CeldaNumero value={esAdic ? null : f.valorConIva} moneda onChange={v => actualizarFila(gi, fi, { valorConIva: v, ...(v != null && f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })} disabled={baseBloq || (modoCompras && !!f.agregadoPorCompras) || esAdic} /></td>
                   <td style={celdaFormula} onClick={() => !esAdic && explicarCeldaGris('Costo unit. neto')} className="px-1.5 text-right text-[12.5px] tabular-nums text-zinc-600" title="= Valor c/IVA / 1.19">{esAdic ? '—' : fmtCLP(costoUnitario != null ? Math.round(costoUnitario) : null)}</td>
                   {/* COSTO TOTAL NETO: en un ítem normal es una fórmula (cantidad × costo unitario) y no se escribe. En un COSTO ADICIONAL es lo único
                       que se tipea: el monto a mano que suma al costo total y baja el margen (no se vende). */}
                   {esAdic ? (
                     <td style={{ ...celda, background: '#fff7e6' }} className="p-0" title="Costo adicional escrito a mano: suma al costo total y baja el margen del proyecto, pero NO se vende ni va al anexo económico.">
                       <CeldaNumero value={f.costoAdicionalNeto ?? null} moneda disabled={baseBloq}
-                        onChange={v => actualizarFila(grupoActivo, fi, v == null && f.cantidad != null ? { costoAdicionalNeto: null, esCostoAdicional: false } : { costoAdicionalNeto: v })} />
+                        onChange={v => actualizarFila(gi, fi, v == null && f.cantidad != null ? { costoAdicionalNeto: null, esCostoAdicional: false } : { costoAdicionalNeto: v })} />
                     </td>
                   ) : (
                     <td style={celda} className="p-0">
@@ -2055,8 +2119,8 @@ export function CosteoEditorCard({
                         onAvisar={() => avisarFormula('total')}
                         onFijarTotal={t => {
                           // Solo el costo total neto: no se rellena Valor c/IVA, cantidad ni precio. La fila pasa a costo a mano (suma al costo, no se vende).
-                          if (t == null) { actualizarFila(grupoActivo, fi, { valorConIva: null }); return; }
-                          actualizarFila(grupoActivo, fi, { esCostoAdicional: true, costoAdicionalNeto: t, agregadoPorCompras: false });
+                          if (t == null) { actualizarFila(gi, fi, { valorConIva: null }); return; }
+                          actualizarFila(gi, fi, { esCostoAdicional: true, costoAdicionalNeto: t, agregadoPorCompras: false });
                         }}
                       />
                     </td>
@@ -2067,7 +2131,7 @@ export function CosteoEditorCard({
                     <CeldaMargenFila
                       propio={Number.isFinite(f.margenVenta as number) ? (f.margenVenta as number) : null}
                       efectivo={margenFila}
-                      onChange={v => actualizarFila(grupoActivo, fi, { margenVenta: v, ...(v != null && f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })}
+                      onChange={v => actualizarFila(gi, fi, { margenVenta: v, ...(v != null && f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })}
                       disabled={baseBloq || (modoCompras && !!f.agregadoPorCompras) || esAdic}
                     />
                   </td>
@@ -2080,7 +2144,7 @@ export function CosteoEditorCard({
                         precio={precioUnitarioSinDecimales} fondo="transparent"
                         disabled={!esRolAdmin || baseBloq || (modoCompras && !!f.agregadoPorCompras)}
                         onAvisar={() => avisarFormula('precio')}
-                        onFijarPrecio={p => actualizarFila(grupoActivo, fi, { valorConIva: valorConIvaParaPrecio(p, margenFila), ...(f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })}
+                        onFijarPrecio={p => actualizarFila(gi, fi, { valorConIva: valorConIvaParaPrecio(p, margenFila), ...(f.agregadoPorCompras ? { agregadoPorCompras: false } : {}) })}
                       />
                     </td>
                   )}
@@ -2093,7 +2157,7 @@ export function CosteoEditorCard({
                       title={f.costoRealUnitario != null && f.cantidad == null && !f.agregadoPorCompras
                         ? 'Falta la Cantidad de esta fila: sin ella el costo real no se puede sumar al comparativo. Si es un costo que no se vendió (flete, horas extra), bórrala y usa "Agregar gasto extra".'
                         : 'Costo unitario NETO realmente pagado al proveedor. Se llena después de comprar; alimenta el bloque REAL del cuadro comparativo.'}>
-                    <CeldaNumero value={f.costoRealUnitario} moneda onChange={v => actualizarFila(grupoActivo, fi, { costoRealUnitario: v })} disabled={realBloq} />
+                    <CeldaNumero value={f.costoRealUnitario} moneda onChange={v => actualizarFila(gi, fi, { costoRealUnitario: v })} disabled={realBloq} />
                   </td>
                   <td style={celdaFormula} className="px-1.5 text-right text-[12.5px] tabular-nums text-zinc-600" title="= Cantidad × Costo unitario REAL">{fmtCLP(costoRealFila(f))}</td>
                   <td style={celdaFormula} className={`px-1.5 text-right text-[12.5px] tabular-nums font-semibold ${variacion == null ? 'text-zinc-400' : variacion > 0 ? 'text-rose-600' : 'text-emerald-700'}`}
@@ -2105,7 +2169,7 @@ export function CosteoEditorCard({
                     return (
                       <td key={k} style={{ ...celda, background: vacio ? '#fdeceb' : undefined }} className="p-0"
                           title={vacio ? 'Este ítem ya tiene precio: escribe aquí un link o un comentario (Link 2 y 3 son opcionales) — sin eso el costeo no se guarda.' : undefined}>
-                        <CeldaLink value={f[k]} onChange={v => actualizarFila(grupoActivo, fi, { [k]: v })} disabled={realBloq} label={vacio ? 'Link o comentario' : `Link ${n + 1}`} />
+                        <CeldaLink value={f[k]} onChange={v => actualizarFila(gi, fi, { [k]: v })} disabled={realBloq} label={vacio ? 'Link o comentario' : `Link ${n + 1}`} />
                       </td>
                     );
                   })}
@@ -2128,19 +2192,20 @@ export function CosteoEditorCard({
                     {/* Una fila sin precio de mercado que en realidad es un costo que no se vendió (flete, horas
                         extra) se pasa a "gasto extra" en un clic, sin tener que borrarla y volver a escribirla. */}
                     {!congelado && !modoCompras && !f.agregadoPorCompras && !esAdic && f.valorConIva == null && (
-                      <button onClick={() => actualizarFila(grupoActivo, fi, { agregadoPorCompras: true, margenVenta: null, cantidad: f.cantidad ?? 1 })}
+                      <button onClick={() => actualizarFila(gi, fi, { agregadoPorCompras: true, margenVenta: null, cantidad: f.cantidad ?? 1 })}
                         title="Convertir en gasto extra: un costo que no se le vendió al cliente. Suma al costo real (gastos adicionales) y deja de contar como ítem ofertado."
                         className="opacity-0 group-hover:opacity-100 px-1 text-[9.5px] font-semibold text-zinc-400 hover:text-teal-600 transition-opacity">
                         GASTO
                       </button>
                     )}
                     {(!congelado || (modoCompras && (f.agregadoPorCompras || f.propiaCompras))) && (
-                      <button onClick={() => eliminarFila(grupoActivo, fi)} className="opacity-0 group-hover:opacity-100 p-0.5 text-zinc-300 hover:text-rose-600 transition-opacity">
+                      <button onClick={() => eliminarFila(gi, fi)} className="opacity-0 group-hover:opacity-100 p-0.5 text-zinc-300 hover:text-rose-600 transition-opacity">
                         <Trash2 size={11} />
                       </button>
                     )}
                   </td>
                 </tr>
+                </Fragment>
               );
             })}
             {g.filas.length === 0 && (
@@ -2153,24 +2218,24 @@ export function CosteoEditorCard({
                 suma queda justo bajo SU columna (Costo total neto / Precio total neto). */}
             <tr>
               <td className="text-[11px] text-zinc-400 text-center" style={{ border: `1px solid ${GRID_BORDE}`, background: '#f3f2f1', height: 26 }}>{g.filas.length + 2}</td>
-              <td colSpan={8} className="px-1.5 text-[11.5px] font-semibold text-zinc-500" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5' }}>TOTALES DE ESTA HOJA</td>
+              <td colSpan={8} className="px-1.5 text-[11.5px] font-semibold text-zinc-500" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5' }}>{juntas ? 'TOTAL DE TODAS LAS HOJAS JUNTAS' : 'TOTALES DE ESTA HOJA'}</td>
               <td style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5' }} />
-              <td className="px-1.5 text-right text-[12.5px] font-semibold text-zinc-800 tabular-nums" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5', borderTop: `2px solid ${GRID_BORDE}` }}>{fmtCLP(costoGrupo(g, margen))}</td>
+              <td className="px-1.5 text-right text-[12.5px] font-semibold text-zinc-800 tabular-nums" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5', borderTop: `2px solid ${GRID_BORDE}` }}>{fmtCLP(costoDeEstaHoja)}</td>
               <td colSpan={2} style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5' }} />
-              <td className="px-1.5 text-right text-[12.5px] font-semibold text-emerald-700 tabular-nums" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5', borderTop: `2px solid ${GRID_BORDE}` }}>{fmtCLP(totalGrupo(g, margen))}</td>
+              <td className="px-1.5 text-right text-[12.5px] font-semibold text-emerald-700 tabular-nums" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5', borderTop: `2px solid ${GRID_BORDE}` }}>{fmtCLP(ventaDeEstaHoja)}</td>
               <td style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5' }} />
-              <td className="px-1.5 text-right text-[12.5px] font-semibold text-amber-700 tabular-nums" title="Costo REAL total de esta hoja (solo las filas que ya tienen costo real cargado)" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5', borderTop: `2px solid ${GRID_BORDE}` }}>{costoRealGrupo(g) > 0 ? fmtCLP(costoRealGrupo(g)) : '—'}</td>
+              <td className="px-1.5 text-right text-[12.5px] font-semibold text-amber-700 tabular-nums" title="Costo REAL total de esta hoja (solo las filas que ya tienen costo real cargado)" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5', borderTop: `2px solid ${GRID_BORDE}` }}>{costoRealDeEstaHoja > 0 ? fmtCLP(costoRealDeEstaHoja) : '—'}</td>
               {/* Variación de la hoja: sobre los TOTALES, no el promedio de las filas (el AVERAGE
                   del Excel le da el mismo peso a un ítem de $80.000 que a uno de $3.000.000). */}
               <td className="px-1.5 text-right text-[12.5px] font-semibold tabular-nums text-zinc-600" title="= (Costo total REAL / Costo total neto) − 1, sobre los totales de la hoja" style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5', borderTop: `2px solid ${GRID_BORDE}` }}>
-                {costoRealGrupo(g) > 0 && costoGrupo(g, margen) > 0 ? fmtPct((costoRealGrupo(g) / costoGrupo(g, margen) - 1) * 100) : '—'}
+                {costoRealDeEstaHoja > 0 && costoDeEstaHoja > 0 ? fmtPct((costoRealDeEstaHoja / costoDeEstaHoja - 1) * 100) : '—'}
               </td>
               <td colSpan={4} style={{ border: `1px solid ${GRID_BORDE}`, background: '#eef1f5' }} />
             </tr>
           </tbody>
         </table>
       </div>
-      {(!congelado || modoCompras) && (puedeAgregar.fila || puedeAgregar.gasto || puedeAgregar.adicional) && (
+      {!juntas && (!congelado || modoCompras) && (puedeAgregar.fila || puedeAgregar.gasto || puedeAgregar.adicional) && (
         <div className="px-2 py-1.5 border-t border-[#c6c6c6] flex-shrink-0" style={{ background: '#f9fafb' }}>
           <div className="flex items-center gap-4">
             {puedeAgregar.fila && (
@@ -2205,11 +2270,11 @@ export function CosteoEditorCard({
             <div
               key={grp.nombre}
               className={`flex-shrink-0 flex items-center gap-1.5 pl-2 pr-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer ${
-                i === grupoActivo
+                !juntas && i === grupoActivo
                   ? 'bg-white text-zinc-900 border border-b-0 border-[#c6c6c6] rounded-t-sm -mb-px'
                   : 'text-zinc-500 hover:text-zinc-800 hover:bg-white/60 rounded-t-sm'
               } ${!grp.ofertamos ? 'opacity-50' : ''}`}
-              onClick={() => setGrupoActivo(i)}
+              onClick={() => { setGrupoActivo(i); setVistaJunta(false); }}
             >
               {!congelado && (
                 <input
@@ -2224,6 +2289,18 @@ export function CosteoEditorCard({
               <span className={!grp.ofertamos ? 'line-through' : ''}>{grp.linea != null ? `Línea ${grp.linea}` : grp.nombre}</span>
             </div>
           ))}
+          {/* Vista de todas las hojas a la vez (A + B): no mueve nada, solo las muestra juntas con un rótulo por hoja. */}
+          <div
+            className={`flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+              juntas
+                ? 'bg-white text-teal-800 border border-b-0 border-[#c6c6c6] rounded-t-sm -mb-px'
+                : 'text-teal-700 hover:text-teal-900 hover:bg-white/60 rounded-t-sm'
+            }`}
+            onClick={() => setVistaJunta(true)}
+            title="Ver las filas de todas las hojas juntas, con el total de todas"
+          >
+            Todas juntas
+          </div>
           {!congelado && (
             <button
               onClick={() => setEstado(prev => prev ? unirEnUnaHoja(prev) : prev)}
@@ -2256,7 +2333,7 @@ export function CosteoEditorCard({
           <div className="flex-1 min-h-0 p-2 flex flex-col gap-2">
             {/* La planilla toma todo el alto que sobra; el resumen queda fijo debajo. */}
             <div className="flex-1 min-h-0 min-w-0 flex">{Hoja}</div>
-            <div className="flex-shrink-0">{cuadroDeHoja(g, giActivo, true)}</div>
+            <div className="flex-shrink-0">{juntas ? cuadroJunto(true) : cuadroDeHoja(g, giActivo, true)}</div>
           </div>
         </div>
       ) : (
@@ -2293,7 +2370,7 @@ export function CosteoEditorCard({
           <div className="flex-1 min-h-0 min-w-0 flex">{Hoja}</div>
           {/* El cuadro de la hoja que se está mirando — el de las otras líneas se ve al cambiar de
               pestaña, para no comparar dos topes distintos en el mismo lugar. */}
-          <div className="flex-shrink-0">{cuadroDeHoja(g, giActivo, true)}</div>
+          <div className="flex-shrink-0">{juntas ? cuadroJunto(true) : cuadroDeHoja(g, giActivo, true)}</div>
         </div>
       </div>,
       document.body,

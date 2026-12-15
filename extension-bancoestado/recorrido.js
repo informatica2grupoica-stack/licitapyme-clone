@@ -5,7 +5,6 @@
 (() => {
   if (window !== window.top) return;
 
-  const DESDE_PRIMERA = new Date(2026, 7, 1);        // la primera pasada trae desde agosto (pedido del dueño)
   const HORAS_ENTRE_PASADAS = 6;                     // sola, a lo más cada 6 horas
   const CLAVE = 'licitank-banco';
   const ID = 'licitank-banco';
@@ -65,10 +64,26 @@
   };
   const respuesta = tipo => esperar(() => recibidas.find(r => r.tipo === tipo), 25_000);
 
+  // Los «Accesos rápidos» del inicio no son iguales para todos los usuarios: si falta, se entra por el menú de la izquierda.
+  const MENU = {
+    transferencias: ['Transferencias', 'Consultar'],
+    linea: ['Cuentas', 'Chequera Electrónica', 'Cartola en Línea'],
+    historica: ['Cuentas', 'Chequera Electrónica', 'Cartola Histórica'],
+  };
   const ir = async acceso => {
     await pulsar('Inicio');
     await pausa(1200);
-    await pulsar(ACCESOS[acceso]);
+    const tarjeta = await esperar(() => porTexto(ACCESOS[acceso]), 4000);
+    if (tarjeta) tarjeta.click();
+    else {
+      const pasos = MENU[acceso];
+      for (let i = 0; i < pasos.length; i++) {
+        // Un grupo ya abierto no se aprieta de nuevo (se cerraría).
+        if (i < pasos.length - 1 && porTexto(pasos[i + 1])) continue;
+        await pulsar(pasos[i]);
+        await pausa(900);
+      }
+    }
     await pausa(1500);
   };
 
@@ -87,7 +102,9 @@
   const recorrer = async () => {
     const m = memoria();
     const hoy = new Date();
-    const desde = m.ultima ? new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1) : DESDE_PRIMERA;
+    // Día a día: este mes y el anterior. Si nadie entró hace más tiempo, desde la última pasada completa (no quedan huecos).
+    const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+    const desde = m.ultima && m.ultima < anterior.getTime() ? new Date(m.ultima) : anterior;
     const transferencias = [], compras = [], leidas = [], avisos = [];
 
     decir('Transferencias enviadas…');
@@ -167,7 +184,7 @@
     const m = memoria();
     recordar({ cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length ? m.ultima : Date.now() });
     pendiente = null;
-    terminar(`Listo: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, avisos, 'Actualizar de nuevo', empezar);
+    terminar(`Listo: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, avisos, 'Buscar pagos', empezar);
   };
 
   const empezar = async () => {
@@ -230,15 +247,19 @@
     .nota { color: #b6c7cc; font-size: 12px }
     button { cursor: pointer; border: 0; border-radius: 8px; background: #0f766e; color: #fff; font-size: 13px; font-weight: 500; padding: 8px 14px; margin-top: 10px }
     button[hidden] { display: none }
+    .otro { background: transparent; color: #b6c7cc; margin-left: 6px }
     button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }`;
 
-  let estado, nota, boton_, accion;
+  let estado, nota, boton_, accion, otro, accionOtro;
   const decir = texto => {
     estado.textContent = texto;
+    otro.hidden = true;
     nota.textContent = 'No toques la página mientras tanto.';
     if (corriendo) { boton_.hidden = false; boton_.textContent = 'Detener'; accion = () => { detenido = 'Lo detuviste.'; }; }
   };
-  const terminar = (titulo, lineas, texto, alPulsar) => {
+  const terminar = (titulo, lineas, texto, alPulsar, segundo) => {
+    otro.hidden = !segundo;
+    if (segundo) { otro.textContent = segundo[0]; accionOtro = segundo[1]; }
     estado.textContent = titulo;
     nota.textContent = lineas.slice(0, 4).join(' ');
     boton_.hidden = false;
@@ -251,12 +272,14 @@
     anfitrion.id = ID;
     const raiz = anfitrion.attachShadow({ mode: 'closed' });
     const caja = el('div', 'caja'), cabeza = el('header');
-    cabeza.append(logo(24), el('span', null, 'LICITANK'));
+    cabeza.append(logo(24), el('span', null, 'LICITANK'), el('span', 'nota', `v${chrome.runtime.getManifest().version}`));
     estado = el('p'); estado.setAttribute('role', 'status');
     nota = el('p', 'nota');
     boton_ = el('button'); boton_.type = 'button';
     boton_.onclick = e => { if (e.isTrusted) accion(); };
-    caja.append(cabeza, estado, nota, boton_);
+    otro = el('button', 'otro'); otro.type = 'button'; otro.hidden = true;
+    otro.onclick = e => { if (e.isTrusted) accionOtro(); };
+    caja.append(cabeza, estado, nota, boton_, otro);
     raiz.append(el('style', null, CSS), caja);
     document.body.append(anfitrion);
   };
@@ -267,13 +290,14 @@
     armar();
     const ultima = memoria().ultima;
     const reciente = ultima && Date.now() - ultima < HORAS_ENTRE_PASADAS * 3_600_000;
-    const esperarBoton = titulo => terminar(titulo, [], 'Actualizar ahora', empezar);
+    const esperarBoton = titulo => terminar(titulo, [], 'Buscar pagos', empezar);
     esperarBoton(reciente ? `Actualizado el ${new Date(ultima).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Pagos sin actualizar');
     if (reciente) return;
-    if (!await esperar(() => porTexto(ACCESOS.transferencias), 60_000) || tocado || corriendo) return;
+    const enInicio = () => /\/home\/?$/.test(location.pathname) && porTexto('Inicio') && (porTexto(ACCESOS.transferencias) || porTexto('Transferencias'));
+    if (!await esperar(enInicio, 60_000) || tocado || corriendo) return;
     let cancelado = false;
     for (let s = 8; s > 0; s--) {
-      terminar(`Voy a actualizar los pagos en ${s} s`, [ultima ? 'Solo lo nuevo, cerca de un minuto.' : 'La primera vez trae desde agosto y tarda varios minutos.'], 'Ahora no', () => { cancelado = true; });
+      terminar(`Voy a actualizar los pagos en ${s} s`, [ultima ? 'Solo lo nuevo, cerca de un minuto.' : 'La primera vez en este computador tarda unos minutos.'], 'Buscar pagos', empezar, ['Ahora no', () => { cancelado = true; }]);
       await pausa(1000);
       if (corriendo) return;
       if (cancelado || tocado) return esperarBoton('No actualicé');

@@ -350,3 +350,56 @@ test('727202-72-LP26: el costeo avisa cuando tiene menos ítems que la lista de 
   // Con una línea apagada, manda la lista de las líneas que se ofertan.
   assert.deepEqual(itemsEsperadosDelInforme({ ...informe, manifiesto_productos: [{ linea: 1 }, { linea: 2 }] }, [2]), { viabilidad: 1 });
 });
+
+// 1171317-108-LE26 (negocio 1931): dos presupuestos (A cancha de rugby, B sede social) en una lista, con productos que se
+// repiten con cantidades distintas. El costeo quedó con el nombre y la cantidad de A en cinco filas de B.
+const lineaUno = (detalle: string, cantidad: number | null): FilaEditorCosteo => ({ ...fila(detalle, cantidad as number), lineaReal: 1, cantidad });
+
+test('1171317-108-LE26: el producto repetido en A y B se corrige con SU copia, no con la primera', () => {
+  const guardado = estado([
+    lineaUno('PERFIL ACERO CINTAC REDONDO 8MMX6M ESTRIADO', 150),
+    lineaUno('PERFIL ACERO CINTAC REDONDO 8 MMX6 M ESTRIADO', 218),
+    lineaUno('MADERA VERDE -2"X3"X3,2 M', 15),
+    lineaUno('MADERA VERDE 2"X3"X3,2M', 485),
+  ]);
+  const r = corregirDesdeViabilidad(guardado, guardado, guardado);
+  assert.equal(r.corregidos, 0);
+  assert.deepEqual(r.estado.grupos[0].filas.map(f => f.cantidad), [150, 218, 15, 485]);
+});
+
+test('separarPorSecciones: A y B en hojas, sin los rótulos, con nombres y totales de ítems intactos', async () => {
+  const { separarPorSecciones, seccionesDelCosteo } = await import('../costeo-editor-fusion');
+  const e = estado([
+    lineaUno('Madera impregnada', 224), lineaUno('Cemento', 297),
+    lineaUno('B) PRESUPUESTO ADQUISICIÓN DE MATERIALES SEDE SOCIAL', null),
+    lineaUno('Cemento', 1040), lineaUno('Perfil', 218),
+  ]);
+  assert.deepEqual(seccionesDelCosteo(e), ['B']);
+  const r = separarPorSecciones(e, { A: 'A · Cancha', B: 'B · Sede social' });
+  assert.equal(r.modalidad, 'por_categoria');
+  assert.deepEqual(r.grupos.map(g => [g.nombre, g.filas.length]), [['A · Cancha', 2], ['B · Sede social', 2]]);
+  assert.deepEqual(r.grupos[1].filas.map(f => [f.item, f.cantidad]), [[1, 1040], [2, 218]]);
+  // Sin rótulos o con varias hojas ya hechas, no hace nada.
+  assert.equal(separarPorSecciones(estado([lineaUno('Cemento', 1)])).grupos.length, 1);
+  assert.equal(seccionesDelCosteo(r).length, 0);
+});
+
+test('un rótulo con cantidad o precio NO es una sección', async () => {
+  const { seccionesDelCosteo } = await import('../costeo-editor-fusion');
+  assert.deepEqual(seccionesDelCosteo(estado([lineaUno('B) Cemento 25 kg', 3)])), []);
+  assert.deepEqual(seccionesDelCosteo(estado([lineaUno('PRESUPUESTO TOTAL (A + B)', null)])), []);
+});
+
+test('1171317-108-LE26: rótulos de la planilla (encabezado, total, firma) no son productos; los de sección no cuentan como ítems', async () => {
+  const { esFilaNoProducto } = await import('../fila-no-producto');
+  const { itemsEsperadosDelInforme } = await import('../costeo-editor-fusion');
+  for (const t of ['DESCRIPCION', 'Descripción', 'PRESUPUESTO TOTAL (A + B)', 'Nombre y Firma del Oferente o Representante U.T.P.']) assert.equal(esFilaNoProducto(t), true, t);
+  // Productos reales que usan esas palabras siguen siendo productos.
+  for (const t of ['Descripción técnica de bomba', 'CEMENTO POLPAICO SACO 25 KG', 'Total station Leica', 'Firma digital token USB']) assert.equal(esFilaNoProducto(t), false, t);
+  // El rótulo «B) PRESUPUESTO…» se queda (sirve de corte) pero no se cuenta como ítem esperado.
+  const informe = { manifiesto_productos: [
+    { linea: 1, descripcion: 'Cemento', cantidad: 297 }, { linea: 1, descripcion: 'B) PRESUPUESTO ADQUISICIÓN DE MATERIALES SEDE SOCIAL', cantidad: null },
+    { linea: 1, descripcion: 'Cemento', cantidad: 1040 },
+  ] };
+  assert.deepEqual(itemsEsperadosDelInforme(informe), { viabilidad: 2 });
+});

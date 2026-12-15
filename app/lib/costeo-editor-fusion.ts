@@ -155,12 +155,71 @@ export function buscarMismoProducto<T extends { detalle: string }>(filas: T[], d
  *  que tenía recargo 0 %, y su precio bajó en silencio de $774.687 a $609.989. Si el nombre calza con
  *  productos de más de una línea, vale el de la línea de la fila; si ninguno es de su línea, no se sabe
  *  cuál es: undefined. */
-export function mismoProductoEnSuLinea<T extends { detalle: string; lineaReal?: number | null }>(
-  filas: T[], detalle: string, lineaReal: number | null | undefined,
+export function mismoProductoEnSuLinea<T extends { detalle: string; lineaReal?: number | null; cantidad?: number | null }>(
+  filas: T[], detalle: string, lineaReal: number | null | undefined, cantidad?: number | null,
 ): T | undefined {
   const candidatos = filas.filter(f => mismoProducto(f.detalle, detalle));
-  if (new Set(candidatos.map(f => f.lineaReal ?? null)).size <= 1) return candidatos[0];
-  return candidatos.find(f => (f.lineaReal ?? null) === (lineaReal ?? null));
+  const deLaLinea = new Set(candidatos.map(f => f.lineaReal ?? null)).size <= 1
+    ? candidatos : candidatos.filter(f => (f.lineaReal ?? null) === (lineaReal ?? null));
+  // El mismo producto pedido dos veces en la MISMA línea (1171317-108-LE26: cemento, perfiles y madera en los
+  // presupuestos A y B, con cantidades distintas): con `cantidad` se elige la copia que la fila ya tiene, y no
+  // siempre la primera — que le pisaba a la fila de B el nombre y la cantidad de A.
+  if (cantidad != null && deLaLinea.length > 1) {
+    const mismaCantidad = deLaLinea.filter(f => f.cantidad === cantidad);
+    return mismaCantidad.find(f => normDesc(f.detalle) === normDesc(detalle)) ?? mismaCantidad[0] ?? deLaLinea[0];
+  }
+  return deLaLinea[0];
+}
+
+/** Rótulo de sección dentro de la lista de productos: «B) PRESUPUESTO ADQUISICIÓN DE MATERIALES…», «A. Cancha». Sin
+ *  cantidad ni precio, y la letra sola seguida de «)» o «.» y un texto. */
+const RE_ROTULO_SECCION = /^\s*([A-Za-z])\s*[).]\s+\S/;
+export function letraDeSeccion(f: FilaEditorCosteo): string | null {
+  if (f.cantidad != null || f.valorConIva != null || f.esCostoAdicional || f.agregadoPorCompras) return null;
+  const m = RE_ROTULO_SECCION.exec(f.detalle || '');
+  return m ? m[1].toUpperCase() : null;
+}
+
+/** ¿Hay rótulos de sección («B) PRESUPUESTO…») en una sola hoja que tiene también ítems? Para ofrecer «Separar en hojas». */
+export function seccionesDelCosteo(estado: EstadoCosteoEditor): string[] {
+  if (estado.grupos.length !== 1) return [];
+  const letras = estado.grupos[0].filas.map(letraDeSeccion).filter((x): x is string => !!x);
+  return [...new Set(letras)];
+}
+
+/** Reparte una hoja con secciones A), B)… en una hoja por sección (suma alzada con varios presupuestos: 1171317-108-LE26).
+ *  Los rótulos sirven de corte y se quitan; lo que va ANTES del primero es la sección anterior a esa letra (si el primer
+ *  rótulo es «B)», lo de antes es la A). Los ítems no se tocan. `nombres` pone el nombre de cada hoja (por defecto «A», «B»…).
+ *  Una sola hoja o sin rótulos: devuelve el mismo estado. */
+export function separarPorSecciones(estado: EstadoCosteoEditor, nombres: Record<string, string> = {}): EstadoCosteoEditor {
+  if (estado.grupos.length !== 1) return estado;
+  const origen = estado.grupos[0];
+  const letras = seccionesDelCosteo(estado);
+  if (!letras.length) return estado;
+  const nombreDe = (l: string) => nombres[l] ?? `Sección ${l}`;
+  const orden: string[] = [];
+  const porLetra = new Map<string, FilaEditorCosteo[]>();
+  const poner = (l: string, f?: FilaEditorCosteo) => {
+    if (!porLetra.has(l)) { porLetra.set(l, []); orden.push(l); }
+    if (f) porLetra.get(l)!.push(f);
+  };
+  const primera = letras[0];
+  let actual: string | null = null;
+  for (const f of origen.filas) {
+    const l = letraDeSeccion(f);
+    if (l) { actual = l; poner(l); continue; }
+    if (actual == null) {
+      // Lo anterior al primer rótulo: la letra que le precede, o «Sin sección» si el primero ya es A.
+      actual = primera > 'A' ? String.fromCharCode(primera.charCodeAt(0) - 1) : 'Sin sección';
+      poner(actual);
+    }
+    poner(actual, f);
+  }
+  const grupos: GrupoEditorCosteo[] = orden.map(l => ({
+    nombre: l === 'Sin sección' ? l : nombreDe(l), linea: null, ofertamos: true,
+    filas: (porLetra.get(l) ?? []).map((f, i) => ({ ...f, item: i + 1 })),
+  })).filter(g => g.filas.length);
+  return { ...estado, modalidad: 'por_categoria', grupos };
 }
 
 /** Palabras que no dicen qué producto es («igual o superior», «o equivalente»…). */
@@ -332,7 +391,9 @@ export interface ItemsEsperados { viabilidad: number | null }
 export function itemsEsperadosDelInforme(informe: any, lineasApagadas: number[] = []): ItemsEsperados {
   const man: any[] = Array.isArray(informe?.manifiesto_productos) ? informe.manifiesto_productos : [];
   const fuera = new Set(lineasApagadas);
-  return { viabilidad: man.length ? man.filter(m => !fuera.has(Number(m?.linea) || 1)).length : null };
+  // Los rótulos de sección («B) PRESUPUESTO…», sin cantidad) no son ítems: el costeo los usa de corte y los quita al separar.
+  const esRotulo = (m: any) => (m?.cantidad == null || m.cantidad === 0) && RE_ROTULO_SECCION.test(String(m?.descripcion ?? ''));
+  return { viabilidad: man.length ? man.filter(m => !fuera.has(Number(m?.linea) || 1) && !esRotulo(m)).length : null };
 }
 
 /** Regla del dueño (11-dic-2026, 727202-72-LP26: 141 de 146): el costeo nunca puede tener menos ítems que la lista de

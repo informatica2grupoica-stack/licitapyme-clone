@@ -187,9 +187,19 @@ const RE_ARRANQUE_DE_PROSA = /^(de|del|en|con|por|sin|hasta|desde|para|que|se|lo
 const RE_VOCABULARIO_DE_BASES =
   /\b(bases|oferta|ofertas|licitaci[óo]n|contrato|contratante|adjudicaci[óo]n|orden\s+de\s+compra|recepci[óo]n\s+conforme|mandante|art[íi]culo|numeral)\b/i;
 
+// ─── ROTULOS DE LA PLANILLA DE OFERTA ECONÓMICA ──────────────────────────────────────────
+// (15-dic-2026, 1171317-108-LE26.) El Formulario N°5 en Excel trae, entre los productos, el encabezado de la columna
+// («DESCRIPCION»), el total de los presupuestos («PRESUPUESTO TOTAL (A + B)») y la línea de firma («Nombre y Firma del
+// Oferente o Representante U.T.P.»): entraron al costeo como productos sin cantidad. Son exactos o anclados al inicio,
+// para no tocar un producto que use la palabra. NO se filtran los rótulos de sección «A) PRESUPUESTO…» / «B) PRESUPUESTO…»:
+// el costeo los usa de corte para «Separar por sección» (costeo-editor-fusion.ts) y se descuentan al contar ítems.
+const RE_ROTULO_PLANILLA =
+  /^(descripci[óo]n|detalle|[íi]tem|unidad|cantidad|marca|p\.?\s*unitario|total)$|^presupuesto\s+total\b|^(nombre\s+y\s+)?firma\b.{0,40}\b(oferente|representante|proveedor|u\.?t\.?p)/i;
+
 export function esFilaNoProducto(descripcion: string): boolean {
   const d = (descripcion || '').trim();
   if (!d) return false;
+  if (RE_ROTULO_PLANILLA.test(d)) return true;
   if (RE_PONDERACION_CRITERIO.test(d) || RE_TRAMO_PUNTAJE.test(d) || RE_RANKING_LUGAR.test(d) || RE_SIN_INFORMACION.test(d)) return true;
   if (RE_ORACION_SOBRE_EL_OFERENTE.test(d) || RE_VERBO_DE_CUMPLIMIENTO.test(d) || RE_NO_PRESENTA_INFO.test(d)) return true;
   if (RE_TRAMO_PORCENTAJE.test(d)) return true;

@@ -121,3 +121,9 @@ Funcionó: 289 transferencias y 214 compras con débito (jul–nov) guardadas; e
 
 ## 2026-12-14 — Segunda unión (aprobada por el dueño)
 15 pagos a mano unidos a 16 movimientos (BancoEstado, débito incluido), $18.089.984. Respaldo en Descargas (`respaldo-union-15-pagos-2026-12-14.json`). Pendientes de su revisión: OC 3869 (3 transferencias Security a Dercomaq) y los débitos 4100, 4102, 3987, 4006, 4058. 42 pagos sin movimiento. Security desde agosto: 161 leídas, 118 nuevas (el banco sí entrega esos meses).
+
+## 2026-12-14 — Extensión 0.4.4: día a día
+Ya no parte en agosto (esa carga quedó hecha): lee este mes y el anterior, o desde la última pasada completa si es más antigua. No se actualiza sola en otros equipos: está «sin empaquetar»; hay que copiar la carpeta y recargar.
+
+## 2026-12-14 — Extensión 0.4.5
+Botón «Buscar pagos» apenas aparece el cuadro (la cuenta atrás sigue, con «Ahora no»). Si un usuario no tiene los «Accesos rápidos», entra por el menú. El cuadro muestra la versión. Probado en banco simulado con y sin accesos; sin verificar con el segundo usuario real (le quedaba pegado en «Transferencias enviadas…», causa sin confirmar).
