@@ -151,8 +151,9 @@ export function normalizarLineas(entrada: unknown, textoDoc: string, netoDocumen
       // Con descuento, el unitario final puede no estar impreso (solo "P. c/Desc"): se recalcula abajo desde el total.
       if (!(total != null && cantidad)) { avisos.push(`El precio de «${descripcion.slice(0, 40)}» (${unit}) no aparece en el documento: se ignoró.`); unit = null; }
     }
-    if (total != null && cantidad) {
-      const calc = Math.round((total / cantidad) * 100) / 100;
+    // Sin cantidad, un unitario MAYOR que el total de su línea es el precio de lista (Garoen #145704: unitario 54.628.200, total 47.600.000).
+    if (total != null && (cantidad || (total > 0 && unit != null && unit > total * 1.001))) {
+      const calc = Math.round((total / (cantidad || 1)) * 100) / 100;
       if (unit != null && !cerca(unit, calc, 0.015) && !(desc && cerca(unit * (1 - desc / 100), calc, 0.015))) {
         avisos.push(`«${descripcion.slice(0, 40)}»: precio × cantidad no cuadra con el total; se usó total ÷ cantidad.`);
       }

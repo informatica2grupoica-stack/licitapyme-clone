@@ -11,7 +11,10 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - **Arreglado el mismo día (sin commit ni desplegar; pantalla sin ver):** los 3 fallos, y regla del dueño: **la cotización avisa que trae descuento y si
   está aplicado o no**, con botones «Aplicar descuento» / «No aplicarlo» (`compras-descuento-core.ts`, ruta `cotizaciones/[id]/descuento`). Solo avisa si las
   cifras del documento lo prueban. 401 cotizaciones reales: 10 con descuento, 8 aplicado, 2 NO (#214 negocio 1333 y #635). **migration-226 APLICADA en
-  producción** el 2026-12-16 con OK del dueño (montos sin cambios); falta desplegar.
+  producción** el 2026-12-16 con OK del dueño (montos sin cambios).
+- **Desplegado y re-subida la de Garoen (#639 reemplaza a #635):** total $47.600.000 y vigencia 18-12-2026 bien, pero el producto quedó a lista
+  ($54.628.200) y el aviso decía «aplicado». La IA puso unitario de lista + total descontado, sin cantidad. Corregido en `normalizarLineas` y en
+  `compras-descuento-core.ts` (**sin commit ni desplegar**). Falta corregir el precio de #639 en producción.
 
 ## 2026-12-10 — «Compara y elige»: productos numerados (en código; sin commit ni desplegar)
 

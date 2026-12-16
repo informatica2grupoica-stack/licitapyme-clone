@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { descuentoDelDocumento, estadoDelDescuento } from '../compras-descuento-core';
+import { normalizarLineas, descuentoGlobalPorAplicar } from '../compras-cotizacion-lineas';
 import { vigenciaDelTexto } from '../compras-cotizacion-lectura';
 
 // 5300-65-LP26, Garoen #145704.
@@ -28,6 +29,18 @@ test('Garoen: dice si lo guardado lo tiene aplicado', () => {
   assert.equal(estadoDelDescuento(d, [54628200]), 'no_aplicado');
   assert.equal(estadoDelDescuento(d, [56644000]), 'con_iva');
   assert.equal(estadoDelDescuento(d, [51000000]), 'revisar');
+});
+
+// La misma cotización releída en producción: la línea trae el unitario de LISTA y el total ya descontado.
+test('Garoen releída: el unitario de lista no se toma por el descontado', () => {
+  const d = descuentoDelDocumento(GAROEN.replace('total 54628200', 'total 47600000'))!;
+  assert.equal(estadoDelDescuento(d, [54628200]), 'no_aplicado');
+  assert.equal(estadoDelDescuento(d, [47600000]), 'aplicado');
+  const r = normalizarLineas([{ descripcion: 'Tractor', precioUnitario: 54628200, total: 47600000 }], GAROEN, 47600000);
+  assert.equal(r.lineas[0].precioUnitario, 47600000);
+  // El paso siguiente de la lectura no vuelve a descontar: la línea ya suma el neto.
+  assert.equal(r.suma, 47600000);
+  assert.equal(descuentoGlobalPorAplicar(r, null, 7028200, 47600000, GAROEN).pct, null);
 });
 
 test('sin descuento, o sin cifras que lo prueben, no avisa', () => {

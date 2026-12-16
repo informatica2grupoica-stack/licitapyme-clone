@@ -36,7 +36,9 @@ export function descuentoDelDocumento(texto: string | null | undefined): Descuen
   const factor = c.neto / c.lista;
   const lineasALista = c.lista === suma;
   const unitarios = lineas.flatMap(l => {
-    const u = l.precioUnitario ?? l.total;
+    // Si el unitario por la cantidad supera el total de la línea, ese unitario es de lista: manda el total.
+    const porTotal = l.total != null ? l.total / (l.cantidad || 1) : null;
+    const u = porTotal != null && (l.precioUnitario == null || l.precioUnitario > porTotal * 1.001) ? porTotal : l.precioUnitario;
     if (u == null || !(u > 0)) return [];
     return [lineasALista ? { lista: u, neto: u * factor } : { lista: u / factor, neto: u }];
   });
