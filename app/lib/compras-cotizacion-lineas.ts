@@ -224,6 +224,12 @@ export function descuentoMontoDelTexto(texto: string): number | null {
   return n != null && n > 0 ? n : null;
 }
 
+/** % de un descuento impreso como monto: con 2 decimales si así vuelve a dar el peso; si no, con 8 (con 2, $7.028.200 quedaba $2.449 corto; migration-226). */
+export function pctDeMonto(monto: number, lista: number): number {
+  const corto = Math.round((monto / lista) * 10000) / 100;
+  return Math.abs(lista * corto / 100 - monto) <= 1 ? corto : Math.round((monto / lista) * 1e10) / 1e8;
+}
+
 /**
  * El descuento global que de verdad falta aplicar a los precios de línea (en %), o null si ya viene adentro o no se puede confirmar.
  *  · descuento por línea ("% Desc." / "P. c/Desc.") → ya está en el total de la línea: null (caso 30464, 10 % dos veces);
@@ -242,13 +248,13 @@ export function descuentoGlobalPorAplicar(
   const suma = norm.suma;
   if (pct == null && monto && suma && monto < suma
       && ((netoDoc != null && cerca(suma - monto, netoDoc, 0.005)) || numeroApareceEnTexto(suma - monto, textoDoc))) {
-    pct = Math.round((monto / suma) * 10000) / 100;
+    pct = pctDeMonto(monto, suma);
   }
   if (pct == null || !(pct > 0 && pct < 100)) return { pct: null, aviso: null };
   if (suma == null) return { pct, aviso: null };
   const neto = suma * (1 - pct / 100);
   const fmt = (n: number) => '$' + Math.round(n).toLocaleString('es-CL');
-  const aplicado = { pct, aviso: `Descuento ${pct} % del documento aplicado sobre ${fmt(suma)}: neto ${fmt(netoDoc != null && cerca(neto, netoDoc, 0.01) ? netoDoc : neto)}.` };
+  const aplicado = { pct, aviso: `Descuento ${Math.round(pct * 100) / 100} % del documento aplicado sobre ${fmt(suma)}: neto ${fmt(netoDoc != null && cerca(neto, netoDoc, 0.01) ? netoDoc : neto)}.` };
   if (norm.ajuste === 'descuento' || norm.ajuste === 'descuento+flete') return aplicado;
   if (netoDoc != null && cerca(neto, netoDoc, 0.01)) return aplicado;
   if (numeroApareceEnTexto(suma - neto, textoDoc) && numeroApareceEnTexto(neto, textoDoc)) return aplicado;

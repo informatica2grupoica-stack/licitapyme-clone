@@ -31,6 +31,7 @@ export interface CotizacionFilaUI {
   notas?: string | null;
   tipoCambioUsado?: number | null;
   tipoCambioFecha?: string | null; tipoCambioFuente?: string | null;
+  descuentoDoc?: { monto: number; lista: number; neto: number; estado: 'aplicado' | 'no_aplicado' | 'con_iva' | 'revisar' } | null;
   items: Array<{ productoId: number; precioUnitario: number | null; precioBase?: number | null; adicionales: unknown[]; set?: SetGuardado | null; vinculos?: Array<{ texto: string; cantidad: number; precioUnitario: number }> }>;
 }
 
@@ -123,6 +124,14 @@ export function explicarLineas(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcion
 }
 
 const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+/** Monto en la moneda del documento. */
+const enMoneda = (n: number, moneda: string) => moneda === 'CLP' ? clp(n) : `${moneda} ${n.toLocaleString('es-CL', { maximumFractionDigits: 2 })}`;
+const ESTADO_DESCUENTO = {
+  aplicado: { corto: 'aplicado', texto: 'Está aplicado: se compara el precio con descuento.', tono: 'text-exito', punto: 'bg-exito' },
+  no_aplicado: { corto: 'NO aplicado', texto: 'NO está aplicado: se está comparando el precio de lista.', tono: 'text-alerta', punto: 'bg-alerta' },
+  con_iva: { corto: 'precio con IVA', texto: 'Ojo: el precio guardado es el valor CON IVA del documento. Los precios se comparan netos.', tono: 'text-urgente', punto: 'bg-urgente' },
+  revisar: { corto: 'revisar', texto: 'No se reconoce si los precios guardados lo tienen aplicado: compáralos con el documento.', tono: 'text-alerta', punto: 'bg-alerta' },
+} as const;
 const corto = (t: string, n = 60) => (t.length > n ? `${t.slice(0, n).trim()}…` : t);
 const hoy = () => new Date().toISOString().slice(0, 10);
 /** Nombre legible del archivo subido (la URL trae un prefijo numérico de subida). Conserva la extensión: el visor la usa para elegir cómo mostrarlo. */
@@ -275,6 +284,20 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
       await onCambio?.();
     } catch (e: any) { toast.error('No se pudo quitar el flete', e.message); } finally { setQuitandoFlete(null); }
   };
+  const [descontando, setDescontando] = useState<number | null>(null);
+  const cambiarDescuento = async (c: CotizacionFilaUI, aplicar: boolean) => {
+    if (negocioId == null || !c.descuentoDoc) return;
+    const d = c.descuentoDoc;
+    if (!window.confirm(`¿${aplicar ? 'Aplicar' : 'No aplicar'} el descuento de ${enMoneda(d.monto, c.moneda)}? La cotización queda en ${enMoneda(aplicar ? d.neto : d.lista, c.moneda)} y las aprobaciones de compra del negocio quedan por aprobar de nuevo.`)) return;
+    setDescontando(c.id);
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/cotizaciones/${c.id}/descuento`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ aplicar }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo cambiar');
+      toast.success(aplicar ? 'Descuento aplicado' : 'Descuento quitado', 'Los precios de la cotización se recalcularon.');
+      await onCambio?.();
+    } catch (e: any) { toast.error('No se pudo cambiar el descuento', e.message); } finally { setDescontando(null); }
+  };
   const guardarCambio = async () => {
     if (negocioId == null || !cambio) return;
     const valor = parsearMontoCL(cambio.valor);
@@ -422,7 +445,9 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                   <span className="min-w-0">
                     <span className="block text-[13px] font-semibold text-zinc-900 truncate leading-tight"><span className="tabular-nums text-zinc-500 mr-1.5">{numeroDe.get(c.id)}.</span>{c.proveedorNombre}{c.proveedorNuevo != null && <span className="ml-1.5 text-[10px] font-medium text-zinc-400">{c.proveedorNuevo ? 'nuevo' : 'antiguo'}</span>}</span>
                     <span className="block text-[11px] text-zinc-400 truncate leading-tight">#{c.id} · {origenLabel[c.origen] ?? c.origen}{c.proveedorRut ? ` · ${c.proveedorRut}` : ''}</span>
-                    <span className={`block text-[11px] truncate leading-tight ${c.descuentoPct ? 'font-semibold text-emerald-700' : 'text-zinc-400'}`}>{c.descuentoPct ? `Descuento ${textoDescuento(c.descuentoPct, (c as { descuentoSobreTotal?: boolean }).descuentoSobreTotal)}` : textoDescuento(null)}</span>
+                    {c.descuentoDoc
+                      ? <span className={`flex items-center gap-1 text-[11px] leading-tight font-semibold ${ESTADO_DESCUENTO[c.descuentoDoc.estado].tono}`}><span aria-hidden className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${ESTADO_DESCUENTO[c.descuentoDoc.estado].punto}`} /><span className="truncate">Trae descuento {enMoneda(c.descuentoDoc.monto, c.moneda)} · {ESTADO_DESCUENTO[c.descuentoDoc.estado].corto}</span></span>
+                      : <span className={`block text-[11px] truncate leading-tight ${c.descuentoPct ? 'font-semibold text-emerald-700' : 'text-zinc-400'}`}>{c.descuentoPct ? `Descuento ${textoDescuento(c.descuentoPct, (c as { descuentoSobreTotal?: boolean }).descuentoSobreTotal)}` : textoDescuento(null)}</span>}
                     <span className="block @3xl:hidden text-[11.5px] truncate leading-tight mt-0.5">{resumenCubre}</span>
                   </span>
                 </button>
@@ -477,7 +502,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                     {flete > 0 && <div className="min-w-0"><dt className="text-[11px] text-zinc-500">Total</dt>
                       <dd className="mt-0.5 text-zinc-700 tabular-nums">Productos {clp(subtotal)} + flete {clp(flete)}</dd></div>}
                     {c.descuentoPct != null && c.precioUnitarioBruto != null && <div className="min-w-0"><dt className="text-[11px] text-zinc-500">Descuento</dt>
-                      <dd className="mt-0.5 text-emerald-700 tabular-nums">bruto {clp(c.precioUnitarioBruto)} − {c.descuentoPct} %</dd></div>}
+                      <dd className="mt-0.5 text-emerald-700 tabular-nums">bruto {clp(c.precioUnitarioBruto)} − {String(Math.round(c.descuentoPct * 100) / 100).replace('.', ',')} %</dd></div>}
                     {c.moneda !== 'CLP' && <div className="min-w-0" data-testid={`cotizacion-cambio-${c.id}`}><dt className="text-[11px] text-zinc-500">Tipo de cambio</dt>
                       <dd className="mt-0.5 text-zinc-700 tabular-nums">
                         {cambio?.id === c.id ? (
@@ -496,6 +521,21 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                         </>)}
                       </dd></div>}
                   </dl>
+
+                  {c.descuentoDoc && (
+                    <div className="rounded-lg border border-linea bg-white px-2.5 py-2" data-testid={`cotizacion-descuento-${c.id}`}>
+                      <p className="text-[12px] text-tinta tabular-nums">El documento trae un descuento: lista {enMoneda(c.descuentoDoc.lista, c.moneda)} − {enMoneda(c.descuentoDoc.monto, c.moneda)} = <b className="font-semibold">{enMoneda(c.descuentoDoc.neto, c.moneda)}</b></p>
+                      <p className={`text-[12px] font-semibold ${ESTADO_DESCUENTO[c.descuentoDoc.estado].tono}`}>{ESTADO_DESCUENTO[c.descuentoDoc.estado].texto}</p>
+                      {puedeOperar && negocioId != null && onCambio != null && (
+                        <div className="mt-1.5 flex flex-wrap gap-2">
+                          {c.descuentoDoc.estado !== 'aplicado' && <button type="button" disabled={descontando === c.id} onClick={() => cambiarDescuento(c, true)}
+                            className="text-[11.5px] font-semibold text-white bg-marca hover:bg-marca-fuerte disabled:opacity-50 rounded-lg px-2.5 py-1">{descontando === c.id ? 'Guardando…' : 'Aplicar descuento'}</button>}
+                          {c.descuentoDoc.estado !== 'no_aplicado' && <button type="button" disabled={descontando === c.id} onClick={() => cambiarDescuento(c, false)}
+                            className="text-[11.5px] font-semibold text-marca border border-linea hover:bg-marca-suave disabled:opacity-50 rounded-lg px-2.5 py-1">No aplicarlo</button>}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {String(c.notas || '').includes('IVA sin confirmar:') && !String(c.notas || '').includes('÷ 1,19') && (
                     <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2" data-testid={`cotizacion-iva-aviso-${c.id}`}>

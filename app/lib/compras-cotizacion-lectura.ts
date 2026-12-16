@@ -50,7 +50,7 @@ function fechaUTC(dia: number, mes: number, anio: number): Date | null {
 function primeraFecha(texto: string, desde = 0): { fecha: Date; fin: number } | null {
   const t = texto.slice(desde);
   const numerica = /(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/.exec(t);
-  const larga = /(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\s+(?:de\s+|del\s+)?(\d{4})/i.exec(t);
+  const larga = /(\d{1,2})\s+(?:de\s+)?(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\s+(?:de\s+|del\s+)?(\d{4})/i.exec(t);
   const cand: Array<{ fecha: Date | null; idx: number; fin: number }> = [];
   if (numerica) cand.push({ fecha: fechaUTC(Number(numerica[1]), Number(numerica[2]), Number(numerica[3])), idx: numerica.index, fin: numerica.index + numerica[0].length });
   if (larga) cand.push({ fecha: fechaUTC(Number(larga[1]), MESES[larga[2].toLowerCase()], Number(larga[3])), idx: larga.index, fin: larga.index + larga[0].length });
@@ -68,6 +68,13 @@ export function vigenciaDelTexto(texto: string): string | null {
   const t = texto.replace(/\s+/g, ' ').replace(/\b([Vv]) (alid|igen|álid)/g, '$1$2');
   const hasta = /(?:v[aá]lid[ao]|vigente|vigencia)[^.\d]{0,30}hasta(?:\s+el)?\s*:?\s*/i.exec(t);
   if (hasta) { const f = primeraFecha(t.slice(hasta.index + hasta[0].length, hasta.index + hasta[0].length + 40)); if (f) return aISO(f.fecha); }
+  // «Validez de la Oferta | 18-12-2026» y «Fecha Vigencia: 30 Noviembre 2026»: la fecha va pegada al rótulo, sin «hasta» ni días.
+  const rotulo = /(?:validez|vigencia)(?:\s+de\s+(?:la\s+)?(?:oferta|cotizaci[oó]n|presupuesto))?[\s:|‖]*/gi;
+  for (let r = rotulo.exec(t); r; r = rotulo.exec(t)) {
+    const resto = t.slice(r.index + r[0].length, r.index + r[0].length + 30);
+    const f = /^\d{1,2}(?:[-/.]\d{1,2}[-/.]\d{2,4}|\s+(?:de\s+)?[a-z]{4,10}\s+(?:de\s+|del\s+)?\d{4})/i.test(resto) ? primeraFecha(resto) : null;
+    if (f) return aISO(f.fecha);
+  }
   const dias = /(?:validez|vigencia|v[aá]lid[ao]\s+por|duraci[oó]n)\s+(?:de\s+(?:la\s+)?)?(?:oferta|cotizaci[oó]n|presupuesto)?[^.\d]{0,25}?(\d{1,3})\s*d[ií]as?/i.exec(t)
     ?? /offer\s+valid\s+for\s+(\d{1,3})\s*days/i.exec(t);
   if (!dias) return null;

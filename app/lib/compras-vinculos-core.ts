@@ -73,7 +73,7 @@ export const numerosDeCotizacion = (cotizaciones: Array<{ id: number }>): Map<nu
 /** El descuento general de una cotización, dicho siempre igual. */
 export function textoDescuento(pct: number | null | undefined, sobreTotal?: boolean): string {
   if (pct == null || !(pct > 0)) return 'Sin descuento general';
-  return `${String(pct).replace('.', ',')} % · ${sobreTotal ? 'sobre el total' : 'ya en el precio'}`;
+  return `${String(Math.round(pct * 100) / 100).replace('.', ',')} % · ${sobreTotal ? 'sobre el total' : 'ya en el precio'}`;
 }
 
 /** Unidades que cotiza el documento para un producto SIN líneas repartidas, a partir de «cómo se leyó el documento». null = no se sabe. */

@@ -16,6 +16,7 @@ import { precioClpDeItemIA } from '@/app/lib/compras-precio-homologacion';
 import { marcarCotizandoSiHayCotizacion } from '@/app/lib/compras-avance-estados';
 import { programarPareoGlobal } from '@/app/lib/compras-pareo-global';
 import pool from '@/app/lib/db';
+import { descuentoDelDocumento, estadoDelDescuento, clasificarPrecio, type EstadoDescuento } from '@/app/lib/compras-descuento-core';
 import { setsDeCotizaciones, setVigente } from '@/app/lib/compras-sets';
 import { vinculosDeCotizaciones } from '@/app/lib/compras-vinculos';
 import { vinculosVigentes, type Vinculo } from '@/app/lib/compras-vinculos-core';
@@ -338,8 +339,11 @@ export async function actualizarCotizacion(
   const plazoEntregaDias = parsearDiasDeTexto(datos.plazoEntregaTexto);
 
   // Precio de cabecera ANTES de editar: los productos asignados que tenían ESE precio (cotización de un solo precio) lo siguen (ver más abajo).
-  const [[previo]]: any = await pool.query(`SELECT precio_unitario_clp FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]);
+  const [[previo]]: any = await pool.query(`SELECT precio_unitario_clp, precio_unitario_bruto, descuento_pct, tipo_cambio_usado FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]);
+  const enClp = (v: unknown, tc: unknown) => v == null ? null : Math.round(Number(v) * (moneda !== 'CLP' && Number(tc) > 0 ? Number(tc) : 1) * 100) / 100;
   const precioCabeceraPrevio = previo?.precio_unitario_clp != null ? Number(previo.precio_unitario_clp) : null;
+  const brutoPrevio = enClp(previo?.precio_unitario_bruto, previo?.tipo_cambio_usado);
+  const pctCambio = Math.abs(Number(previo?.descuento_pct ?? 0) - Number(datos.descuentoPct ?? 0)) >= 0.005;
 
   await pool.query(
     `UPDATE compras_cotizacion SET
@@ -360,12 +364,20 @@ export async function actualizarCotizacion(
 
   await guardarDespacho(cotizacionId, datos);
 
-  // «Edité el precio y no se refleja» (#305, despachos de camas $84.034 → $84.123): el precio de cada producto asignado vive aparte (compras_cotizacion_item)
-  // y esta edición no lo tocaba. Si el producto tenía EXACTAMENTE el precio de cabecera de antes (cotización de un solo precio), ahora lo sigue.
+  // «Edité el precio y no se refleja» (#305, despachos de camas $84.034 → $84.123): el precio de cada producto asignado vive aparte (compras_cotizacion_item).
+  // Si el producto tenía el precio de cabecera de antes, con o sin descuento (cotización de un solo precio), ahora lo sigue.
   // Los productos con precio propio (cotizaciones de varias líneas) no se mueven: su precio se corrige con «Editar adicionales / precio del producto».
-  if (precioUnitarioClp != null && precioCabeceraPrevio != null && Math.abs(precioUnitarioClp - precioCabeceraPrevio) >= 0.5) {
-    const [r]: any = await pool.query(`UPDATE compras_cotizacion_item SET precio_base = ? WHERE cotizacion_id = ? AND ABS(precio_base - ?) < 0.5`, [precioUnitarioClp, cotizacionId, precioCabeceraPrevio]);
-    if (Number(r?.affectedRows || 0) > 0) await recalcularPreciosDeCotizacion(cotizacionId);   // vuelve a sumar los adicionales sobre el base nuevo
+  if (precioUnitarioClp != null && precioCabeceraPrevio != null) {
+    const [[st]]: any = await pool.query(`SELECT descuento_sobre_total AS m FROM compras_cotizacion WHERE id = ?`, [cotizacionId]).catch(() => [[null]] as any);
+    // Con descuento sobre el total (migration-195) el producto va a precio de LISTA y el % se aplica al recalcular.
+    const nuevaBase = Number(st?.m) === 1 && datos.descuentoPct != null ? enClp(precioUnitarioBruto, tipoCambioUsado) : precioUnitarioClp;
+    let movidos = 0;
+    if (pctCambio || Math.abs(precioUnitarioClp - precioCabeceraPrevio) >= 0.5) {
+      const [r]: any = await pool.query(`UPDATE compras_cotizacion_item SET precio_base = ? WHERE cotizacion_id = ? AND (ABS(precio_base - ?) < 1 OR ABS(precio_base - ?) < 1)`,
+        [nuevaBase, cotizacionId, precioCabeceraPrevio, brutoPrevio ?? precioCabeceraPrevio]);
+      movidos = Number(r?.affectedRows || 0);
+    }
+    if (pctCambio || movidos > 0) await recalcularPreciosDeCotizacion(cotizacionId);   // vuelve a sumar los adicionales y el descuento sobre el base nuevo
   }
 
   // Un precio o proveedor editado puede cambiar lo que ya se había aprobado a comprar — mismo
@@ -378,6 +390,47 @@ export async function actualizarCotizacion(
     tipo: 'COMPRAS_COTIZACION_EDITADA', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
     mensaje: `Se editó la cotización de "${proveedorNombre}"${datos.precioUnitario ? ` — ${fmtMonto(datos.precioUnitario)}` : ''}.`,
     metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId },
+  });
+}
+
+/** Aplica (o deja de aplicar) el descuento general que trae el documento: cabecera y productos, con las cifras del propio documento. */
+export async function cambiarDescuentoDocumento(
+  negocioId: number, cotizacionId: number, aplicar: boolean, actorId: number, actorNombre: string | null,
+): Promise<void> {
+  const [[c]]: any = await pool.query(
+    `SELECT proveedor_nombre, descripcion_libre, moneda, tipo_cambio_usado, descuento_pct, descuento_sobre_total FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]);
+  if (!c) throw new Error('Cotización no encontrada.');
+  const d = descuentoDelDocumento(c.descripcion_libre);
+  if (!d || !d.unitarios.length) throw new Error('El documento no muestra un descuento que se pueda comprobar: corrige el precio con «Editar datos».');
+  const tc = c.moneda && c.moneda !== 'CLP' ? Number(c.tipo_cambio_usado) : 1;
+  if (!(tc > 0)) throw new Error('La cotización no tiene tipo de cambio: ponlo primero.');
+  const factorPrevio = Number(c.descuento_sobre_total) === 1 && c.descuento_pct != null ? 1 - Number(c.descuento_pct) / 100 : 1;
+  const redondo = (n: number) => Math.round(n * 100) / 100;
+
+  const [items]: any = await pool.query(`SELECT id, precio_unitario, precio_base FROM compras_cotizacion_item WHERE cotizacion_id = ?`, [cotizacionId]);
+  const u = d.unitarios[0];
+  const unitario = aplicar ? u.neto : u.lista;
+  const total = aplicar ? d.neto : d.lista;
+  await pool.query(
+    `UPDATE compras_cotizacion SET descuento_pct = ?, descuento_sobre_total = ?, precio_unitario_bruto = ?, precio_unitario = ?, precio_total = ?,
+        precio_unitario_clp = ?, precio_total_clp = ? WHERE id = ? AND negocio_id = ?`,
+    [aplicar ? d.pct : null, aplicar ? 1 : 0, aplicar ? redondo(u.lista) : null, redondo(unitario), redondo(total),
+      Math.round(unitario * tc), Math.round(total * tc), cotizacionId, negocioId]);
+  // Cada producto cuyo precio se reconoce en el documento vuelve al precio de LISTA; el % (si se aplica) lo pone el recálculo.
+  // Un precio propio que no es de ninguna línea (puesto a mano, set armado) no se toca.
+  for (const it of items as any[]) {
+    const base = Number(it.precio_base ?? it.precio_unitario ?? 0);
+    const visto = base > 0 ? clasificarPrecio(d, base * factorPrevio / tc) ?? clasificarPrecio(d, base / tc) : null;
+    if (visto) await pool.query(`UPDATE compras_cotizacion_item SET precio_base = ? WHERE id = ?`, [Math.round(visto.unitario.lista * tc), it.id]);
+  }
+  await recalcularPreciosDeCotizacion(cotizacionId);
+
+  await invalidarAprobacionesCompras(negocioId, 'Cambió el descuento de una cotización.');
+  auditarCotizacionEnSegundoPlano(negocioId, cotizacionId, { id: actorId, nombre: actorNombre });
+  await registrarEvento({
+    tipo: 'COMPRAS_COTIZACION_EDITADA', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
+    mensaje: `${aplicar ? 'Aplicó' : 'Quitó'} el descuento de ${fmtMonto(d.monto)} de la cotización de "${c.proveedor_nombre}".`,
+    metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId, aplicar },
   });
 }
 
@@ -595,6 +648,8 @@ export interface CotizacionFila {
   // `iniciarEdicion` en el frontend no tenía de dónde sacarlo y lo dejaba fijo en '' — se perdía
   // literalmente lo que la persona había escrito, cada vez que abría "Editar".
   descripcionLibre: string | null;
+  /** Descuento general que trae el documento y si los precios guardados lo tienen aplicado. null = no trae (o no se puede probar). */
+  descuentoDoc?: { monto: number; lista: number; neto: number; estado: EstadoDescuento } | null;
   /** YYYY-MM-DD. Antes no se traía: al editar una cotización la vigencia se perdía (el formulario la dejaba en blanco). */
   vigenciaAt: string | null;
   items: Array<{ productoId: number; precioUnitario: number | null; precioBase: number | null; adicionales: AdicionalFila[]; cumple: CumpleItem; detalleDesviacion: string | null;
@@ -645,7 +700,17 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
   }
   const sobreTotalIds = new Set<number>((sobreRows as any[]).map(r => r.id));
   const despachoDe = new Map<number, { m: string | null; c: string | null }>((despRows as any[]).map(r => [r.id, { m: r.despacho_modalidad ?? null, c: r.flete_condicion ?? null }]));
+  /** Precios guardados (netos, moneda del documento) de los productos; sin productos asignados, el de la cabecera. */
+  const descuentoDe = (c: any) => {
+    const d = descuentoDelDocumento(c.descripcion_libre);
+    if (!d) return null;
+    const tc = c.moneda && c.moneda !== 'CLP' && Number(c.tipo_cambio_usado) > 0 ? Number(c.tipo_cambio_usado) : 1;
+    const factor = sobreTotalIds.has(c.id) && c.descuento_pct != null ? 1 - Number(c.descuento_pct) / 100 : 1;
+    const deProductos = (itemsPorCotiz.get(c.id) || []).map(it => Number(it.precio_base ?? it.precio_unitario ?? 0) * factor / tc).filter(p => p > 0);
+    return { monto: d.monto, lista: d.lista, neto: d.neto, estado: estadoDelDescuento(d, deProductos.length ? deProductos : [Number(c.precio_unitario ?? 0)]) };
+  };
   return cotizaciones.map(c => ({
+    descuentoDoc: descuentoDe(c),
     descuentoSobreTotal: sobreTotalIds.has(c.id),
     despachoModalidad: despachoDe.get(c.id)?.m ?? null, fleteCondicion: despachoDe.get(c.id)?.c ?? null,
     registradoPorNombre: c.registrado_por_nombre ?? null, registradoAt: c.registrado_at ?? null, archivoNombre: c.archivo_nombre ?? null, notas: c.notas ?? null,

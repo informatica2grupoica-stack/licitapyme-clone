@@ -3,6 +3,16 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-16 — Revisión de la cotización Garoen en 5300-65-LP26 (negocio 1240, cot. #635): pendiente
+- El documento es neto **$47.600.000** (lista 54.628.200 − 7.028.200; con IVA 56.644.000). Al subirla quedó en $47.597.551; después se editó a mano
+  poniendo 56.644.000 (con IVA) y sin descuento, y el producto quedó en $54.628.200. Solo se revisó (lectura en producción); dato sin corregir.
+- Fallos vistos en código, sin arreglar: (1) descuento en monto se pasa a % con 2 decimales (−$2.449); (2) `vigenciaDelTexto` no lee
+  «Validez de la Oferta: 18-12-2026»; (3) al editar la cabecera quitando el descuento, el precio del producto no la sigue.
+- **Arreglado el mismo día (sin commit ni desplegar; pantalla sin ver):** los 3 fallos, y regla del dueño: **la cotización avisa que trae descuento y si
+  está aplicado o no**, con botones «Aplicar descuento» / «No aplicarlo» (`compras-descuento-core.ts`, ruta `cotizaciones/[id]/descuento`). Solo avisa si las
+  cifras del documento lo prueban. 401 cotizaciones reales: 10 con descuento, 8 aplicado, 2 NO (#214 negocio 1333 y #635). **migration-226 APLICADA en
+  producción** el 2026-12-16 con OK del dueño (montos sin cambios); falta desplegar.
+
 ## 2026-12-10 — «Compara y elige»: productos numerados (en código; sin commit ni desplegar)
 
 - Pedido del dueño: cada fila lleva su número (el de la lista completa; no cambia al buscar).
