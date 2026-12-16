@@ -158,14 +158,20 @@ function obtenerPdf(url: string): Promise<Buffer> {
 }
 
 // Página (1-based) donde está la frase TEXTUAL; null si no está (no se adivina ninguna).
-async function localizarPagina(pdf: Buffer, frase: string): Promise<{ pagina: number | null; total: number }> {
+// `y` = a qué altura de esa página parte la frase (0 a 1), para que el visor abra justo ahí.
+async function localizarPagina(pdf: Buffer, frase: string): Promise<{ pagina: number | null; total: number; y?: number }> {
   const mupdf = await import('mupdf');
   const doc = mupdf.Document.openDocument(pdf, 'application/pdf');
   const total = doc.countPages();
   let texto = '';
   for (let i = 0; i < total; i++) texto += `\n[[PÁGINA ${i + 1}]]\n${doc.loadPage(i).toStructuredText().asText()}`;
   const cita = new LocalizadorCitas([{ nombre: 'doc', texto }]).localizar({ documento: 'doc', frase });
-  return { pagina: cita.pagina ?? null, total };
+  if (!cita.pagina) return { pagina: null, total };
+  const page = doc.loadPage(cita.pagina - 1);
+  const [, arriba, , abajo] = page.getBounds();
+  const hallado = page.search(frase.split(/\s+/).slice(0, 4).join(' '));
+  const y = hallado.length ? (hallado[0][0][1] - arriba) / (abajo - arriba) : undefined;
+  return { pagina: cita.pagina, total, y };
 }
 
 export async function GET(request: NextRequest) {

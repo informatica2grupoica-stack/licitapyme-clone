@@ -7,8 +7,8 @@ Un `.docx` no trae páginas, así que el botón «Cita» caía a un enlace al ar
 documento en el visor, marca en amarillo de dónde salió y no inventa. Ahora `/api/pdf-pagina` convierte el Word a PDF
 (conversor de anexos, cache en R2), busca la frase textual y abre esa página; si no la encuentra lo dice. Vale para informes
 ya guardados, sin reanalizar (equipo y empresas-cliente). Probado: 121 de 124 citas ubicadas, 3 imágenes generadas y 2 vistas.
-**Ojo:** en local necesita el contenedor `conversor-doc` o LibreOffice. Desplegado (commit 2fb35fb3) y visto en licitank.cl el 16-dic. **Pendiente:** el visor abre en la página anterior (de
-contexto), no en la citada, y en las páginas de contexto marca palabras sueltas.
+**Ojo:** en local necesita el contenedor `conversor-doc` o LibreOffice. Desplegado (commit 2fb35fb3) y visto en licitank.cl el 16-dic. Luego (mismo día): el visor abre en la página citada (en bases Word, a la altura de la frase) y marca solo en ella.
+**Pendiente:** commit y desplegar esto último; verlo en pantalla ya desplegado.
 
 ## 2026-12-16 — «El puente se queda pegado»: la pantalla responde bien; lo lento es la fila de análisis (solo diagnóstico)
 Probado en producción: pasar 2 (con informe) 49 ms, abrir `/puente` 162 ms, simular 38 ms, sacarlas 32 ms; se dejó igual.

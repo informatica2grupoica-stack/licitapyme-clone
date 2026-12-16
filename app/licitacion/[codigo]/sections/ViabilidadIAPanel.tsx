@@ -187,13 +187,24 @@ function Gauge({ score, sem }: { score: number; sem: { ring: string } }) {
 // UNA página del documento renderizada a imagen (con resaltado amarillo del texto `q`). Maneja su
 // propio estado de carga/error/zoom, así el visor puede apilar VARIAS páginas cuando la cita abarca
 // un rango. Clic en la imagen = ampliar/reducir.
-function PaginaImg({ url, pagina, q, esCitada = true }: { url: string; pagina: number; q?: string; esCitada?: boolean }) {
+function PaginaImg({ url, pagina, q, esCitada = true, ancla, y }: { url: string; pagina: number; q?: string; esCitada?: boolean; ancla?: boolean; y?: number }) {
+  const raiz = useRef<HTMLDivElement>(null);
   const [cargada, setCargada] = useState(false);
   const [error, setError] = useState(false);
   const [zoom, setZoom] = useState(false);
   const src = `/api/pdf-pagina?url=${encodeURIComponent(url)}&pagina=${pagina}${q ? `&q=${encodeURIComponent(q)}` : ''}`;
+  // Al cargar cada página se vuelve a la citada: las de arriba la empujan hacia abajo.
+  useEffect(() => {
+    if (!cargada) return;
+    const caja = raiz.current?.closest('[data-visor]');
+    const citada = caja?.querySelector<HTMLElement>('[data-ancla]');
+    const img = citada?.querySelector('img');
+    if (!caja || !citada || !img) return;
+    const alto = Number(citada.dataset.y) || 0;
+    caja.scrollTop += citada.getBoundingClientRect().top - caja.getBoundingClientRect().top + (alto ? alto * img.offsetHeight - 80 : 0);
+  }, [cargada]);
   return (
-    <div className="w-full flex flex-col items-center">
+    <div ref={raiz} data-ancla={ancla || undefined} data-y={y} className="w-full flex flex-col items-center">
       <div className={`text-[11px] font-semibold rounded-full px-2 py-0.5 my-1 sticky top-0 z-10 ${esCitada ? 'text-amber-800 bg-amber-100 ring-1 ring-amber-300' : 'text-slate-400 bg-white/80'}`}>
         Página {pagina}{esCitada ? ' · citada' : ' · referencia'}
       </div>
@@ -220,7 +231,7 @@ function VisorPagina({ estado, onClose }: { estado: VisorOpts; onClose: () => vo
 
   // Sin página (bases en Word): se busca la frase textual en el documento convertido a PDF.
   const porBuscar = !estado.pagina && !estado.paginas?.length && !!estado.q;
-  const [hallada, setHallada] = useState<{ pagina?: number | null; total?: number; error?: string } | null>(null);
+  const [hallada, setHallada] = useState<{ pagina?: number | null; total?: number; y?: number; error?: string } | null>(null);
   useEffect(() => {
     if (!porBuscar) return;
     let vigente = true;
@@ -265,8 +276,8 @@ function VisorPagina({ estado, onClose }: { estado: VisorOpts; onClose: () => vo
             <button onClick={onClose} title="Cerrar (Esc)" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><X size={16} /></button>
           </div>
         </div>
-        <div className="overflow-auto bg-slate-100 flex-1 flex flex-col justify-start items-center gap-3 p-3">
-          {lista && paginas.map(p => <PaginaImg key={p} url={estado.url} pagina={p} q={estado.q} esCitada={citSet.has(p)} />)}
+        <div data-visor className="overflow-auto bg-slate-100 flex-1 flex flex-col justify-start items-center gap-3 p-3">
+          {lista && paginas.map(p => <PaginaImg key={p} url={estado.url} pagina={p} q={citSet.has(p) ? estado.q : undefined} esCitada={citSet.has(p)} ancla={p === primera} y={hallada?.y} />)}
           {!lista && !hallada && <div className="flex items-center gap-2 text-slate-400 text-[13px] py-16"><Loader2 size={18} className="animate-spin" /> Buscando la frase en el documento…</div>}
           {!lista && hallada && (
             <div className="text-slate-500 text-[13px] py-16 text-center max-w-xl">
