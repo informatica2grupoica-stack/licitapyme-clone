@@ -24,7 +24,9 @@ abandonó por el tope. Sacar del puente NO saca de la cola en memoria: las 40 si
 en segundo plano, de a una, al empujar y al abrir (`traerDetallesEnSegundoPlano`, `licitacion-ubicacion.ts`). Probado con MP
 simulado de 2 s: la pantalla responde en 2 ms y no se piden repetidas; `tsc` limpio; SIN ver en navegador.
 **Multiempresa:** usa el ticket y cupo de MP de la empresa que abre o empuja (`conCliente`); el caché de licitaciones es público.
-Sigue pendiente: simular/repartir «por monto» o «por región» leen `puente_radar`, que no tiene lo completado en pantalla.
+**También arreglado:** simular/repartir «por monto» o «por región» ahora completan igual que la pantalla (`contextoReparto`);
+antes no veían esos datos. Probado con BD simulada; `puente-reparto.test.mts` 13/13. Si los datos llegan entre simular y
+confirmar, puede pedir simular de nuevo.
 
 ## 2026-12-15 — El puente no analizaba solo: cola durable que se retoma y `deploy.sh` que la espera (sin commit ni desplegar)
 **Caso:** 4020-44-LE26 quedó PENDIENTE con 0 intentos en `puente_cola` desde el 14-dic (148 pendientes en total, 102 sin un solo

@@ -6,6 +6,7 @@
 
 import pool from '@/app/lib/db';
 import { cargaDeEquipo } from '@/app/lib/carga-perfiles';
+import { completarUbicacion } from '@/app/lib/licitacion-ubicacion';
 import type { ConfigReparto, Estrategia, LicitacionPuente, PerfilDestino } from '@/app/lib/puente-reparto';
 
 const ESTRATEGIAS: Estrategia[] = ['equitativa', 'carga', 'categoria', 'monto', 'region', 'viabilidad', 'manual'];
@@ -39,7 +40,9 @@ export async function contextoReparto(clienteId: number): Promise<{ licitaciones
   ]);
 
   const mapCarga = new Map(carga.map(c => [c.usuario_id, c.total]));
-  const licitaciones = ((licRes as any)[0] as any[]).map(l => ({
+  // Mismo completado que la pantalla (región y monto): si no, las reglas por monto o región no ven lo que se muestra.
+  const filas = await completarUbicacion((licRes as any)[0] as any[]);
+  const licitaciones = filas.map(l => ({
     ...l,
     // MySQL devuelve DECIMAL como string: sin esto los tramos de monto comparan texto.
     licitacion_monto: l.licitacion_monto == null ? null : Number(l.licitacion_monto),
