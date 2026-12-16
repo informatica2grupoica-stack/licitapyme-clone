@@ -4,6 +4,7 @@
 import pool from '@/app/lib/db';
 import { getMercadoPublicoClient } from '@/app/lib/mercado-publico';
 import { guardarCache } from '@/app/lib/licitaciones-cache';
+import { conCliente } from '@/app/lib/medidor-cliente';
 
 type Fila = {
   licitacion_codigo: string;
@@ -25,9 +26,34 @@ async function leer(codigos: string[], conComuna: boolean): Promise<any[]> {
   return out;
 }
 
-// `traerFaltantes`: cuántas licitaciones que no están en el caché se piden al detalle de Mercado Público
-// (de a una, con tope) y se guardan. Solo para listas chicas como el puente.
-export async function completarUbicacion<T extends Fila>(filas: T[], traerFaltantes = 0): Promise<T[]> {
+// Pedir el detalle a Mercado Público tarda (de a una, con reintentos): nunca se espera dentro de una pantalla.
+const pedidas = new Set<string>();             // en camino: no se piden dos veces
+let cadena: Promise<void> = Promise.resolve(); // una consulta a la vez en todo el proceso
+
+/** Pide en segundo plano el detalle de las que no están en el caché y lo guarda una por una. No espera y nunca lanza. */
+export function traerDetallesEnSegundoPlano(codigos: string[], clienteId: number): void {
+  const nuevas = Array.from(new Set(codigos.filter(c => c && !pedidas.has(c))));
+  if (nuevas.length === 0) return;
+  nuevas.forEach(c => pedidas.add(c));
+  // conCliente: fuera de la petición igual se usa el ticket y el cupo de la empresa que lo pidió.
+  cadena = cadena.then(() => conCliente(clienteId, async () => {
+    const guardadas = new Set((await leer(nuevas, false)).map(d => d.codigo));
+    const cliente = getMercadoPublicoClient();
+    for (const c of nuevas) {
+      if (!guardadas.has(c)) {
+        try {
+          const lic = await cliente.obtenerPorCodigo(c);
+          if (lic) await guardarCache([lic]);
+        } catch { /* sigue con las demás; se vuelve a pedir la próxima vez */ }
+      }
+      pedidas.delete(c);
+    }
+  }))
+    .catch(e => { console.warn('[licitacion-ubicacion] detalle en segundo plano:', String(e).slice(0, 200)); })
+    .finally(() => { nuevas.forEach(c => pedidas.delete(c)); });
+}
+
+export async function completarUbicacion<T extends Fila>(filas: T[]): Promise<T[]> {
   const codigos = Array.from(new Set(filas.map(f => f.licitacion_codigo).filter(Boolean)));
   if (codigos.length === 0) return filas;
   let datos: any[];
@@ -36,18 +62,6 @@ export async function completarUbicacion<T extends Fila>(filas: T[], traerFaltan
     try { datos = await leer(codigos, false); } catch { return filas; }
   }
   const mapa = new Map(datos.map(d => [d.codigo, d]));
-  if (traerFaltantes > 0) {
-    const faltan = codigos.filter(c => !mapa.has(c)).slice(0, traerFaltantes);
-    const cliente = getMercadoPublicoClient();
-    const traidas = [];
-    for (const c of faltan) {
-      try { const lic = await cliente.obtenerPorCodigo(c); if (lic) traidas.push(lic); } catch { /* sigue con las demás */ }
-    }
-    if (traidas.length) {
-      await guardarCache(traidas).catch(() => {});
-      for (const l of traidas) mapa.set(l.Codigo, { codigo: l.Codigo, organismo: l.Organismo, region: l.Region, comuna: l.ComunaUnidad, monto: l.MontoEstimado ?? null });
-    }
-  }
   // Sin monto publicado: el presupuesto que sacó el análisis de viabilidad desde las bases (neto).
   const sinMonto = codigos.filter(c => !(Number(mapa.get(c)?.monto) > 0));
   const presupuestoBases = new Map<string, number>();

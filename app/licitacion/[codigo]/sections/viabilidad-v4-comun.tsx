@@ -90,8 +90,10 @@ export function Cita({ cita, etiqueta, compacta }: { cita?: any; etiqueta?: stri
     </>
   );
   const cls = `inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs leading-none transition-colors duration-150 ${estilo}`;
-  const abrir = doc && pagina && abrirVisor
-    ? () => abrirVisor({ url: doc.url, pagina, paginas: [pagina], q: frase || undefined, titulo: texto })
+  // Un Word no trae páginas: el visor busca la frase en su versión PDF.
+  const esWord = !!doc && /\.docx?$/i.test(doc.url);
+  const abrir = doc && abrirVisor && (esWord ? !!frase : !!pagina)
+    ? () => abrirVisor({ url: doc.url, pagina: esWord ? null : pagina, paginas: esWord ? undefined : [pagina!], q: frase || undefined, titulo: texto })
     : null;
   // La cita Y el ojo son lo mismo: un solo botón que abre el visor en la página y resalta la frase.
   // Sin visor disponible (documento no encontrado o sin página) cae a abrir el documento, o queda como texto.
@@ -101,7 +103,7 @@ export function Cita({ cita, etiqueta, compacta }: { cita?: any; etiqueta?: stri
       {abrir
         ? <button type="button" onClick={abrir} title={`Ver la página y resaltar la frase — ${texto}`} className={`${cls} cursor-pointer`}>{etiquetaCita}</button>
         : doc
-          ? <a href={pagina ? `${doc.url}#page=${pagina}` : doc.url} target="_blank" rel="noopener noreferrer" title={texto} className={cls}>{etiquetaCita}</a>
+          ? <a href={esWord ? `/api/pdf-pagina?url=${encodeURIComponent(doc.url)}&pdf=1` : pagina ? `${doc.url}#page=${pagina}` : doc.url} target="_blank" rel="noopener noreferrer" title={texto} className={cls}>{etiquetaCita}</a>
           : <span title={texto} className={cls}>{etiquetaCita}</span>}
       {noVerificada && (
         <span className="flex-shrink-0 text-xs font-medium text-alerta cursor-help" title={aviso}>no verificado</span>

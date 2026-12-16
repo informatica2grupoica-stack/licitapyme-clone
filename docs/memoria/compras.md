@@ -14,7 +14,15 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
   producción** el 2026-12-16 con OK del dueño (montos sin cambios).
 - **Desplegado y re-subida la de Garoen (#639 reemplaza a #635):** total $47.600.000 y vigencia 18-12-2026 bien, pero el producto quedó a lista
   ($54.628.200) y el aviso decía «aplicado». La IA puso unitario de lista + total descontado, sin cantidad. Corregido en `normalizarLineas` y en
-  `compras-descuento-core.ts` (**sin commit ni desplegar**). Falta corregir el precio de #639 en producción.
+  `compras-descuento-core.ts`.
+- **Cierre 2026-12-16 (desplegado, visto en producción):** re-subida (#640) se leyó bien: TRACTOR $47.600.000, compra $64.225.000 (margen 42,8 %).
+  Compra aprobada por el dueño; margen enviado al jefe de ventas. Queda sin resolver: flete sin confirmar y VOLTEADORA (Elitex) con pérdida (−17,1 %).
+- **Pendiente (fichas dentro de la cotización):** la de Garoen trae la ficha en la página 2 como IMAGEN y el sistema no la leyó («solo trae marca, modelo y
+  año»). Subida a mano como JPG: de 3 a 10 de 24 requisitos.
+- **Arreglado en código (2026-12-16, sin commit ni desplegar):** `pdf-paginas-imagen.ts` pasa por OCR las páginas con una imagen grande; lo usan el Lector
+  (`transcribirDocumento`) y el filtro automático de fichas (`fichasDesdeCotizacion`). Probado con el PDF real (Tesseract local). Las cotizaciones leídas
+  antes conservan su lectura guardada: ahí la ficha se sube a mano.
+- **OC 4155 (Garoen) dice «SIN CABINA»** y las bases piden cabina cerrada con aire: avisado al dueño.
 
 ## 2026-12-10 — «Compara y elige»: productos numerados (en código; sin commit ni desplegar)
 

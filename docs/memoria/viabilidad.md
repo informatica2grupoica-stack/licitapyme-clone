@@ -2,6 +2,30 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-16 — Las citas sobre bases en Word descargaban el archivo (633-90-LP26); ahora abren la página marcada
+Un `.docx` no trae páginas, así que el botón «Cita» caía a un enlace al archivo. **Regla del dueño:** la cita abre el
+documento en el visor, marca en amarillo de dónde salió y no inventa. Ahora `/api/pdf-pagina` convierte el Word a PDF
+(conversor de anexos, cache en R2), busca la frase textual y abre esa página; si no la encuentra lo dice. Vale para informes
+ya guardados, sin reanalizar (equipo y empresas-cliente). Probado: 121 de 124 citas ubicadas, 3 imágenes generadas y 2 vistas.
+**Ojo:** en local necesita el contenedor `conversor-doc` o LibreOffice. **Pendiente:** desplegar, commit y ver en pantalla.
+
+## 2026-12-16 — «El puente se queda pegado»: la pantalla responde bien; lo lento es la fila de análisis (solo diagnóstico)
+Probado en producción: pasar 2 (con informe) 49 ms, abrir `/puente` 162 ms, simular 38 ms, sacarlas 32 ms; se dejó igual.
+La fila es serial: 14 empujadas a las 17:04-17:05 y la 1.ª (3253-132-LE26) seguía en análisis 10 min después, con
+glm-4.7-flashx cortando por tiempo y pasando a respaldo. **Pendiente (sin reproducir):** el GET del puente pide a MP, de a
+una, hasta 12 licitaciones que no están en caché antes de pintar (`completarUbicacion`), lo que con MP lento puede tardar minutos.
+
+**Reproducido con 40 nuevas (mismo día, sin asignar):** abrir `/puente` tardó 49, 29 y 21 s (pantalla en gris), por las
+consultas a MP de `completarUbicacion` (con HTTP 429); sacarlas, 0,03 s. Además 3253-132-LE26 trancó la fila 20 min y se
+abandonó por el tope. Sacar del puente NO saca de la cola en memoria: las 40 siguieron en fila (se borraron sus marcas de
+`puente_cola`, así que un reinicio las cancela). **Pendiente:** no esperar a MP al abrir; decidir si sacar del puente cancela el análisis.
+
+**Arreglado (autorizado por el dueño; sin commit ni desplegar):** `/puente` solo lee lo guardado; el detalle de MP se pide
+en segundo plano, de a una, al empujar y al abrir (`traerDetallesEnSegundoPlano`, `licitacion-ubicacion.ts`). Probado con MP
+simulado de 2 s: la pantalla responde en 2 ms y no se piden repetidas; `tsc` limpio; SIN ver en navegador.
+**Multiempresa:** usa el ticket y cupo de MP de la empresa que abre o empuja (`conCliente`); el caché de licitaciones es público.
+Sigue pendiente: simular/repartir «por monto» o «por región» leen `puente_radar`, que no tiene lo completado en pantalla.
+
 ## 2026-12-15 — El puente no analizaba solo: cola durable que se retoma y `deploy.sh` que la espera (sin commit ni desplegar)
 **Caso:** 4020-44-LE26 quedó PENDIENTE con 0 intentos en `puente_cola` desde el 14-dic (148 pendientes en total, 102 sin un solo
 intento desde octubre). Causa: la cola en memoria se pierde al reiniciar y el cron `puente-cola` (cada 10 min en el scheduler) no

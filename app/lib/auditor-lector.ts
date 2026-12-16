@@ -132,7 +132,10 @@ export async function transcribirDocumento(url: string, opts: { combinar?: boole
             return { texto: `TEXTO DIGITAL DEL PDF (puede ser parcial: las tablas e imágenes no vienen aquí)\n${t}\n\n${unirTranscripciones(g, o)}`, metodo: 'pdf-parse+ocr' };
           }
         }
-        return { texto: t, metodo: 'pdf-parse' };
+        // Con texto abundante puede haber igual una página que es imagen (ficha técnica dentro de la cotización).
+        const { textoDePaginasConImagen } = await import('@/app/lib/pdf-paginas-imagen');
+        const img = await textoDePaginasConImagen(buffer);
+        return img ? { texto: `${t}\n\n${img}`, metodo: 'pdf-parse+imagenes' } : { texto: t, metodo: 'pdf-parse' };
       }
     } catch (e) { console.warn('[auditor-lector] pdf-parse falló:', String(e).slice(0, 120)); }
     if (opts.combinar) {

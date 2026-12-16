@@ -120,7 +120,7 @@ function anclaDeFuente(fuente: string): string | undefined {
 
 // A qué documento apunta la cita: solape de palabras clave del nombre del archivo
 // con el texto de la cita. Devuelve la URL con #page=N para el visor nativo del navegador.
-function resolverCita(fuente: string, docs: DocRef[]): { href: string; pagina: number | null; paginas: number[] } | null {
+function resolverCita(fuente: string, docs: DocRef[]): { url: string; href: string; pagina: number | null; paginas: number[] } | null {
   if (!fuente || !docs.length) return null;
   // El formato de la cita es "NOMBRE_DOCUMENTO · sección · pág. N". Para elegir el documento SOLO
   // se usa el PRIMER segmento (el nombre citado), NUNCA la sección: antes se puntuaba contra TODA
@@ -151,7 +151,9 @@ function resolverCita(fuente: string, docs: DocRef[]): { href: string; pagina: n
   }
   if (!mejor || mejorScore === 0) return null;
   const pag = paginaDeCita(fuente);
-  return { href: pag ? `${mejor.url}#page=${pag}` : mejor.url, pagina: pag, paginas: rangoDeCita(fuente) };
+  // Un Word enlazado directo se descarga: se abre su versión PDF.
+  const abre = /\.docx?$/i.test(mejor.url) ? `/api/pdf-pagina?url=${encodeURIComponent(mejor.url)}&pdf=1` : mejor.url;
+  return { url: mejor.url, href: pag ? `${abre}#page=${pag}` : abre, pagina: pag, paginas: rangoDeCita(fuente) };
 }
 
 const SEM: Record<string, { label: string; ring: string; text: string; bg: string; soft: string }> = {
@@ -216,19 +218,36 @@ function VisorPagina({ estado, onClose }: { estado: VisorOpts; onClose: () => vo
     };
   }, [onClose]);
 
-  // Páginas CITADAS por el análisis (una o varias) o, de respaldo, la página única.
-  const citadas = (estado.paginas && estado.paginas.length ? estado.paginas : [estado.pagina ?? 1]);
+  // Sin página (bases en Word): se busca la frase textual en el documento convertido a PDF.
+  const porBuscar = !estado.pagina && !estado.paginas?.length && !!estado.q;
+  const [hallada, setHallada] = useState<{ pagina?: number | null; total?: number; error?: string } | null>(null);
+  useEffect(() => {
+    if (!porBuscar) return;
+    let vigente = true;
+    setHallada(null);
+    fetch(`/api/pdf-pagina?url=${encodeURIComponent(estado.url)}&localizar=1&q=${encodeURIComponent(estado.q!)}`)
+      .then(r => r.json())
+      .then(j => { if (vigente) setHallada(j); })
+      .catch(() => { if (vigente) setHallada({ error: 'sin respuesta' }); });
+    return () => { vigente = false; };
+  }, [porBuscar, estado.url, estado.q]);
+  const esWord = /\.docx?$/i.test(estado.url);
+  const hrefDoc = esWord ? `/api/pdf-pagina?url=${encodeURIComponent(estado.url)}&pdf=1` : estado.url;
+
+  // Páginas CITADAS por el análisis (una o varias), la hallada o, de respaldo, la página única.
+  const citadas = (estado.paginas && estado.paginas.length ? estado.paginas : [estado.pagina ?? hallada?.pagina ?? 1]);
+  const lista = !porBuscar || !!hallada?.pagina;
   // Añadimos PÁGINAS DE CONTEXTO (una antes y una después del rango citado): la numeración de
   // página de una cita puede venir corrida ±1 (el nº impreso no siempre coincide con el índice del
   // PDF, y el OCR a veces cae en la página vecina). Mostrar las de al lado como REFERENCIA evita
   // que el usuario tenga que abrir el PDF y scrollear para encontrar el texto real.
   const citSet = new Set(citadas);
   const desde = Math.max(1, citadas[0] - 1);
-  const hasta = citadas[citadas.length - 1] + 1;
+  const hasta = Math.min(citadas[citadas.length - 1] + 1, hallada?.total ?? Infinity);
   const paginas: number[] = [];
   for (let p = desde; p <= hasta; p++) paginas.push(p);
   const primera = citadas[0];
-  const etiqueta = citadas.length > 1 ? `Páginas ${citadas[0]}–${citadas[citadas.length - 1]} (+contexto)` : `Página ${primera} (+contexto)`;
+  const etiqueta = !lista ? 'Buscando en el documento' : citadas.length > 1 ? `Páginas ${citadas[0]}–${citadas[citadas.length - 1]} (+contexto)` : `Página ${primera} (+contexto)`;
 
   // createPortal a body: los ancestros con animación (.fade-in, fill-mode both) dejan un
   // transform residual que crea un containing block y confina el `fixed` a la sección.
@@ -242,12 +261,20 @@ function VisorPagina({ estado, onClose }: { estado: VisorOpts; onClose: () => vo
             <p className="text-[11px] text-slate-400 truncate">{etiqueta}{estado.q ? ` · resaltado: “${estado.q}”` : ''}</p>
           </div>
           <div className="flex items-center gap-1 flex-shrink-0">
-            <a href={`${estado.url}#page=${primera}`} target="_blank" rel="noopener noreferrer" title="Abrir el PDF completo" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><ExternalLink size={16} /></a>
+            <a href={lista ? `${hrefDoc}#page=${primera}` : hrefDoc} target="_blank" rel="noopener noreferrer" title="Abrir el PDF completo" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><ExternalLink size={16} /></a>
             <button onClick={onClose} title="Cerrar (Esc)" className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"><X size={16} /></button>
           </div>
         </div>
         <div className="overflow-auto bg-slate-100 flex-1 flex flex-col justify-start items-center gap-3 p-3">
-          {paginas.map(p => <PaginaImg key={p} url={estado.url} pagina={p} q={estado.q} esCitada={citSet.has(p)} />)}
+          {lista && paginas.map(p => <PaginaImg key={p} url={estado.url} pagina={p} q={estado.q} esCitada={citSet.has(p)} />)}
+          {!lista && !hallada && <div className="flex items-center gap-2 text-slate-400 text-[13px] py-16"><Loader2 size={18} className="animate-spin" /> Buscando la frase en el documento…</div>}
+          {!lista && hallada && (
+            <div className="text-slate-500 text-[13px] py-16 text-center max-w-xl">
+              <p>{hallada.error ? 'No se pudo preparar el documento para mostrarlo.' : 'No encontré la frase textual en el documento, así que no marco ninguna página.'}</p>
+              <p className="italic mt-2">“{estado.q}”</p>
+              <a href={hallada.error ? estado.url : hrefDoc} target="_blank" rel="noopener noreferrer" className="text-marca underline mt-2 inline-block">Abrir el documento</a>
+            </div>
+          )}
         </div>
       </div>
     </div>,
@@ -275,7 +302,7 @@ function Fuente({ children, destacar }: { children?: string; destacar?: string }
           <FileSearch size={10} />{children}
         </a>
         {tienePagina && abrirVisor ? (
-          <button type="button" onClick={() => abrirVisor({ url: cita.href.split('#')[0], pagina: cita.pagina, paginas: cita.paginas, q: aResaltar, titulo: children })}
+          <button type="button" onClick={() => abrirVisor({ url: cita.url, pagina: cita.pagina, paginas: cita.paginas, q: aResaltar, titulo: children })}
             title="Ver y resaltar en el documento"
             className="inline-flex items-center text-teal-600 hover:text-marca-fuerte">
             <Eye size={13} />

@@ -4,6 +4,8 @@
 // Sin migración: usa las mismas tablas de fichas. No toca precios ni la cotización: solo AGREGA la ficha.
 import pool from '@/app/lib/db';
 import type { Actor } from '@/app/lib/auditor-opciones';
+import { fetchSeguro } from '@/app/lib/url-segura';
+import { textoDePaginasConImagen } from '@/app/lib/pdf-paginas-imagen';
 import { procesarFicha, type ResultadoRuteo } from '@/app/lib/compras-fichas';
 import { pareceTenerEspecificaciones, proveedorUtilizable } from '@/app/lib/compras-cotizacion-specs-core';
 
@@ -12,6 +14,15 @@ export interface ResultadoFichasDeCotizacion {
   /** Por qué no se hizo (sin archivo, sin señales técnicas…) o resumen de lo que pasó. */
   motivo: string;
   ruteo?: ResultadoRuteo;
+}
+
+/** Texto de las páginas-imagen del PDF de la cotización: la ficha puede venir solo ahí. '' si no es PDF o no se pudo bajar. */
+async function textoEnImagenes(url: string): Promise<string> {
+  if (!/\.pdf(\?|$)/i.test(url)) return '';
+  try {
+    const res = await fetchSeguro(url);
+    return res.ok ? await textoDePaginasConImagen(Buffer.from(await res.arrayBuffer())) : '';
+  } catch (e) { console.warn('[compras-fichas] no se pudo revisar las imágenes de la cotización:', String(e).slice(0, 150)); return ''; }
 }
 
 /** Revisa UNA cotización ya registrada y, si trae especificaciones técnicas, deja esos productos como fichas.
@@ -24,7 +35,7 @@ export async function fichasDesdeCotizacion(params: { negocioId: number; cotizac
   const c = (rows as any[])[0];
   if (!c) return { hecho: false, motivo: 'La cotización no existe en este negocio.' };
   if (!c.archivo_url) return { hecho: false, motivo: 'La cotización no tiene archivo: no hay de dónde sacar especificaciones.' };
-  if (!forzar && !pareceTenerEspecificaciones(c.descripcion_libre)) return { hecho: false, motivo: 'El texto de la cotización no muestra especificaciones técnicas (solo precio y descripción).' };
+  if (!forzar && !pareceTenerEspecificaciones(c.descripcion_libre) && !pareceTenerEspecificaciones(await textoEnImagenes(c.archivo_url))) return { hecho: false, motivo: 'El texto de la cotización no muestra especificaciones técnicas (solo precio y descripción).' };
   const ruteo = await procesarFicha({
     negocioId, url: c.archivo_url, nombre: c.archivo_nombre || 'cotización', actor,
     desdeCotizacion: { proveedor: proveedorUtilizable(c.proveedor_nombre), rut: c.proveedor_rut || null },

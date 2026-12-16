@@ -6,11 +6,17 @@
 // La imagen se CACHEA en R2 con una key determinista (url + página): los PDFs son
 // inmutables, así que cada página se renderiza una sola vez y las siguientes cargas son
 // instantáneas.
+//
+// Las bases en WORD (.doc/.docx) no tienen páginas ni se pueden mostrar en el navegador: se
+// convierten a PDF una vez (cache en R2). `localizar=1` devuelve la página donde está la frase
+// citada y `pdf=1` entrega ese PDF para abrirlo en vez de descargar el Word.
 import { NextRequest, NextResponse } from 'next/server';
-import { PutObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { PutObjectCommand, HeadObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { createHash } from 'crypto';
 import { r2Client } from '@/app/lib/r2';
 import { hostMercadoPublico, hostR2Propio, fetchHostSeguro } from '@/app/lib/url-propia';
+import { convertirDocADocx, convertirDocxAPdf } from '@/app/lib/anexos-doc-legacy';
+import { LocalizadorCitas } from '@/app/lib/viabilidad-v4/citas';
 
 export const runtime = 'nodejs';   // mupdf usa WASM + Buffer: requiere runtime Node, no edge.
 
@@ -110,12 +116,64 @@ async function resaltarPorOcr(
   }
 }
 
+// Las 3 páginas del visor piden a la vez: una sola conversión por documento.
+const enCurso = new Map<string, Promise<Buffer>>();
+
+async function descargar(url: string): Promise<Buffer> {
+  const res = await fetchHostSeguro(url, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      'Accept': 'application/pdf,*/*',
+      'Referer': 'https://www.mercadopublico.cl/',
+    },
+  });
+  if (!res.ok) throw new Error(`No se pudo descargar el documento (${res.status})`);
+  return Buffer.from(await res.arrayBuffer());
+}
+
+async function wordAPdf(url: string, esDoc: boolean): Promise<Buffer> {
+  const bucket = process.env.R2_BUCKET_NAME;
+  const key = `previews/${createHash('sha1').update(url).digest('hex')}.pdf`;
+  try {
+    const obj = await r2Client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    return Buffer.from(await obj.Body!.transformToByteArray());
+  } catch { /* no existe → convertir */ }
+  let word = await descargar(url);
+  if (esDoc) word = await convertirDocADocx(word);
+  const pdf = await convertirDocxAPdf(word);
+  r2Client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: pdf, ContentType: 'application/pdf', ContentDisposition: 'inline' }))
+    .catch(e => console.warn('[pdf-pagina] no se pudo cachear el PDF en R2:', e instanceof Error ? e.message : e));
+  return pdf;
+}
+
+function obtenerPdf(url: string): Promise<Buffer> {
+  const ext = new URL(url).pathname.match(/\.(docx?)$/i)?.[1]?.toLowerCase();
+  if (!ext) return descargar(url);
+  let p = enCurso.get(url);
+  if (!p) {
+    p = wordAPdf(url, ext === 'doc').finally(() => enCurso.delete(url));
+    enCurso.set(url, p);
+  }
+  return p;
+}
+
+// Página (1-based) donde está la frase TEXTUAL; null si no está (no se adivina ninguna).
+async function localizarPagina(pdf: Buffer, frase: string): Promise<{ pagina: number | null; total: number }> {
+  const mupdf = await import('mupdf');
+  const doc = mupdf.Document.openDocument(pdf, 'application/pdf');
+  const total = doc.countPages();
+  let texto = '';
+  for (let i = 0; i < total; i++) texto += `\n[[PÁGINA ${i + 1}]]\n${doc.loadPage(i).toStructuredText().asText()}`;
+  const cita = new LocalizadorCitas([{ nombre: 'doc', texto }]).localizar({ documento: 'doc', frase });
+  return { pagina: cita.pagina ?? null, total };
+}
+
 export async function GET(request: NextRequest) {
   const sp = request.nextUrl.searchParams;
   const url = sp.get('url');
   const pagina = Math.max(1, Math.min(MAX_PAGINA, parseInt(sp.get('pagina') || '1', 10) || 1));
   // q = texto a RESALTAR en la página (se busca con mupdf y se pinta amarillo).
-  const q = (sp.get('q') || '').trim().slice(0, 120);
+  const q = (sp.get('q') || '').trim().slice(0, 500);
 
   if (!url) return NextResponse.json({ error: 'Falta el parámetro url' }, { status: 400 });
 
@@ -124,14 +182,25 @@ export async function GET(request: NextRequest) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return NextResponse.json({ error: 'Protocolo no permitido' }, { status: 403 });
   if (!hostPermitido(parsed.hostname)) return NextResponse.json({ error: 'URL no permitida' }, { status: 403 });
 
+  if (sp.get('localizar') === '1' || sp.get('pdf') === '1') {
+    try {
+      const pdf = await obtenerPdf(url);
+      if (sp.get('localizar') === '1') return NextResponse.json(await localizarPagina(pdf, q));
+      return new NextResponse(new Uint8Array(pdf), { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'inline' } });
+    } catch (error) {
+      console.error('[pdf-pagina] error preparando el documento:', error instanceof Error ? error.message : error);
+      return NextResponse.json({ error: 'No se pudo preparar el documento' }, { status: 500 });
+    }
+  }
+
   const bucket = process.env.R2_BUCKET_NAME;
   const publicBase = process.env.R2_PUBLIC_URL || `https://pub-${process.env.R2_ACCOUNT_ID}.r2.dev`;
   const hash = createHash('sha1').update(url).digest('hex');
   // El sufijo de q en la key separa la versión resaltada de la limpia (cache distinto).
-  // `h4` = versión del algoritmo de resaltado (búsqueda por frase + respaldo por palabras +
+  // `h5` = versión del algoritmo de resaltado (búsqueda por frase + respaldo por palabras +
   // FALLBACK OCR con coordenadas para escaneados); subir el número invalida los PNG cacheados
   // con la lógica anterior.
-  const qSuf = q ? `_h4${createHash('sha1').update(q).digest('hex').slice(0, 10)}` : '';
+  const qSuf = q ? `_h5${createHash('sha1').update(q).digest('hex').slice(0, 10)}` : '';
   const key = `previews/${hash}_p${pagina}_x${SCALE}${qSuf}.png`;
   const cacheHeaders = { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=31536000, immutable' };
 
@@ -142,16 +211,8 @@ export async function GET(request: NextRequest) {
   } catch { /* no existe → renderizar */ }
 
   try {
-    // 2) Descargar el PDF.
-    const res = await fetchHostSeguro(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Accept': 'application/pdf,*/*',
-        'Referer': 'https://www.mercadopublico.cl/',
-      },
-    });
-    if (!res.ok) return NextResponse.json({ error: `No se pudo descargar el PDF (${res.status})` }, { status: 502 });
-    const buffer = Buffer.from(await res.arrayBuffer());
+    // 2) Descargar el PDF (o convertir el Word).
+    const buffer = await obtenerPdf(url);
 
     // 3) Renderizar la página a PNG con mupdf.
     const mupdf = await import('mupdf');
@@ -177,6 +238,13 @@ export async function GET(request: NextRequest) {
         };
         const claves = palabrasClave(q);
         let quads = buscar(q);                       // 1) frase completa (capa de texto)
+        if (!quads.length) {                         // 1b) por tramos seguidos: marca solo la frase
+          const w = q.split(/\s+/);
+          for (let i = 0; i < w.length; i += 6) {
+            const tramo = w.slice(i, i + 6);
+            if (tramo.length >= 3) quads = quads.concat(buscar(tramo.join(' ')));
+          }
+        }
         if (!quads.length) {                         // 2) respaldo: palabras clave sueltas
           // Trocear conservando las TILDES: mupdf.search es case-insensitive pero SÍ distingue
           // acentos, así que hay que buscar la palabra ORIGINAL ("Económica"), no "economica".

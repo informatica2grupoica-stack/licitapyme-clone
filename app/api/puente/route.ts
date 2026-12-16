@@ -11,7 +11,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { completarUbicacion } from '@/app/lib/licitacion-ubicacion';
+import { completarUbicacion, traerDetallesEnSegundoPlano } from '@/app/lib/licitacion-ubicacion';
 import { getAuthedUser, tienePermiso } from '@/app/lib/api-auth';
 import { cargaDeEquipo } from '@/app/lib/carga-perfiles';
 import { registrarActividad } from '@/app/lib/actividad';
@@ -75,7 +75,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: true, licitaciones: [], perfiles: [], _migrationPending: true });
     }
 
-    const licitaciones = await completarUbicacion(((licRes.value as any)[0] || []) as any[], 12);
+    // Solo lo ya guardado: lo que falte se pide a Mercado Público sin hacer esperar a la pantalla.
+    const licitaciones = await completarUbicacion(((licRes.value as any)[0] || []) as any[]);
+    traerDetallesEnSegundoPlano(licitaciones.map(l => l.licitacion_codigo), clienteId!);
     const usuarios = usuRes.status === 'fulfilled' ? (((usuRes.value as any)[0] || []) as any[]).filter(recibeLicitaciones) : [];
     const carga = cargaRes.status === 'fulfilled' ? cargaRes.value : [];
     const mapCarga = new Map(carga.map(c => [c.usuario_id, c]));
@@ -214,6 +216,9 @@ export async function POST(request: NextRequest) {
         metadata: { codigos: agregadas },
       });
     }
+
+    // Organismo, región y monto quedan guardados antes de que alguien abra el puente.
+    traerDetallesEnSegundoPlano(agregadas, clienteId);
 
     // Descarga de documentos + viabilidad automática en segundo plano (cola serial, no bloquea).
     if (agregadas.length > 0 && await usaViabilidadDeICA(clienteId)) {
