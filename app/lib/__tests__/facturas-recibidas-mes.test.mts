@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inicioDeMes, unirConOc, delMes, leerReferenciaOc, rangoDePeriodo } from '../facturas-recibidas-core';
+import { inicioDeMes, unirConOc, delMes, leerReferenciaOc, rangoDePeriodo, porLlegada } from '../facturas-recibidas-core';
 
 test('inicioDeMes toma el día 1 del mes de la fecha', () => {
   assert.equal(inicioDeMes('2026-12-15'), '2026-12-01');
@@ -51,4 +51,15 @@ test('rangoDePeriodo: mes, año, diciembre y valores inválidos', () => {
   assert.equal(rangoDePeriodo('basura', '2026-12-15').periodo, '2026-12');
   assert.equal(rangoDePeriodo(undefined, '2026-07-02').periodo, '2026-07');
   assert.equal(rangoDePeriodo('2026-13', '2026-07-02').periodo, '2026-07');
+  assert.deepEqual(rangoDePeriodo('todas'), { periodo: 'todas', desde: '2000-01-01', hasta: '2100-01-01' });
+});
+
+test('porLlegada: manda la hora en que llegó, no la emisión; sin recepción usa la emisión y desempata el id', () => {
+  const filas = [
+    { id: '1', fecha: '2026-12-14', recepcion: '2026-12-14 10:00:00' },
+    { id: '2', fecha: '2026-12-01', recepcion: '2026-12-15 09:00:00' },
+    { id: '3', fecha: '2026-12-14', recepcion: null },
+    { id: '4', fecha: '2026-12-14', recepcion: null },
+  ];
+  assert.deepEqual(porLlegada(filas).map(f => f.id), ['2', '1', '4', '3']);
 });

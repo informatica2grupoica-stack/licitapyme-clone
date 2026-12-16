@@ -39,6 +39,8 @@ import { calcularComparativo, entradaComparativoDeFilas, costoRealDeFila, alerta
 import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, IconCalculator as Calculator,IconLoader2 as Loader2, IconPlus as Plus, IconTrash as Trash2, IconRefresh as RefreshCw, IconDeviceFloppy as Save, IconAlertTriangle as AlertTriangle, IconShieldCheck as ShieldCheck, IconWand as Sparkles, IconMaximize as Maximize2, IconX as X, IconExternalLink as ExternalLink, IconArrowLeft as ArrowLeft, IconLayoutBoardSplit as SplitSquareHorizontal, IconArrowMerge as Combine, IconFileSearch as FileSearch, IconLink as LinkIcon, IconPictureInPicture as PictureInPicture2, IconMinimize as Minimize2, IconEye as Eye, IconPhotoPlus as PhotoPlus, IconFileSpreadsheet as FileSpreadsheet, IconDownload as Download, IconHistory as History } from '@tabler/icons-react';
 
 import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, separarPorSecciones, seccionesDelCosteo, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
+import { alertasIntegridad, type ReferenciaIntegridad } from '@/app/lib/costeo-integridad';
+import { validarCosteo, resumenValidacion, type FuenteDocumento } from '@/app/lib/costeo-validacion';
 
 const MARGEN_VENTA_DEFECTO = 27;
 
@@ -1106,6 +1108,8 @@ export function CosteoEditorCard({
   // Señal roja arriba del costeo: la última vez que alguien cambió la cantidad de un ítem (no es parte del registro).
   const [alertaCantidad, setAlertaCantidad] = useState<{ quien: string; fecha: string; cambios: string[] } | null>(null);
   const [itemsEsperados, setItemsEsperados] = useState<ItemsEsperados | null>(null);
+  const [integridad, setIntegridad] = useState<ReferenciaIntegridad | null>(null);
+  const [fuentesDoc, setFuentesDoc] = useState<FuenteDocumento[]>([]);
 
   const cargar = useCallback(async () => {
     try {
@@ -1124,6 +1128,8 @@ export function CosteoEditorCard({
       setRegistro(Array.isArray(d.registro) ? d.registro : []);
       setAlertaCantidad(d.alertaCantidad ?? null);
       setItemsEsperados(d.itemsEsperados ?? null);
+      setIntegridad(d.integridad ?? null);
+      setFuentesDoc(d.fuentesDocumentos ?? []);
       const pub =Number(d.presupuestoPublicado); // ojo: Number(null) es 0, no NaN
       setPresupuestoPublicado(d.presupuestoPublicado != null && Number.isFinite(pub) && pub > 0 ? pub : null);
       setPresupuestosPorLinea(d.presupuestosPorLinea && typeof d.presupuestosPorLinea === 'object' ? d.presupuestosPorLinea : {});
@@ -1555,6 +1561,9 @@ export function CosteoEditorCard({
   const margen = estado.margenVenta ?? MARGEN_VENTA_DEFECTO;
   // Regla del dueño (11-dic-2026): el costeo nunca queda con menos ítems que la lista de la viabilidad sin avisarlo.
   const faltanItems = itemsFaltantes(estado, itemsEsperados);
+  const validacion = resumenValidacion(validarCosteo(estado, fuentesDoc));
+  // Si los documentos cuadran uno a uno, el «conteo declarado» por la IA ya no dice nada.
+  const avisosIntegridad = alertasIntegridad(estado, integridad).filter(a => !(validacion.nivel === 'ok' && a.corto.startsWith('Revisar conteo')));
   // Los totales de arriba reflejan SOLO lo que se va a guardar de verdad — las hojas apagadas
   // (ofertamos=false) no cuentan, igual que en editorAFilasCosteo del backend.
   const gruposOfertados = grupos.filter(g => g.ofertamos);
@@ -1682,6 +1691,24 @@ export function CosteoEditorCard({
   // ── Cabecera + resumen (siempre visible, dentro o fuera de pantalla completa) ──────────────
   const Cabecera = (
     <div className="bg-white p-4" style={pantallaCompleta ? { borderBottom: `1px solid ${GRID_BORDE}` } : undefined}>
+      <div role={validacion.nivel === 'error' ? 'alert' : 'status'} className={`mb-2 rounded-lg border px-3 py-2 text-[12px] leading-snug ${validacion.nivel === 'error' ? 'border-red-300 bg-red-50 text-red-800' : validacion.nivel === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-zinc-200 bg-zinc-50 text-zinc-600'}`}>
+        <p className="font-bold">{validacion.titulo}</p>
+        {validacion.lineas.length > 0 && <ul className="mt-1 space-y-0.5 max-h-40 overflow-y-auto">{validacion.lineas.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      </div>
+      {avisosIntegridad.length > 0 && (() => {
+        const incompleto = avisosIntegridad.some(a => a.nivel === 'incompleto');
+        return (
+          <div role="alert" className={`mb-3 rounded-lg border px-3 py-2 text-[12px] leading-snug ${incompleto ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+            <p className="flex items-center gap-1.5 font-bold text-[12.5px]">
+              <AlertTriangle size={14} />
+              {incompleto ? 'COSTEO INCOMPLETO: no cotices ni postules todavía' : 'Revisa el costeo contra las bases'}
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {avisosIntegridad.map(a => <li key={a.corto}><b>{a.corto}.</b> {a.detalle}</li>)}
+            </ul>
+          </div>
+        );
+      })()}
       <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center flex-shrink-0">

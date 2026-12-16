@@ -44,6 +44,7 @@ import { evaluarCoberturaLectura, resumirCobertura, esFormatoLegible, esDocument
 import { ocrTieneHuecos, esTextoBasuraOCR, numeracionTablaIncompleta, leidoConOcrLocal, glmOcrDisponible } from '@/app/lib/zai-ocr';
 import { cargarReglasLectura, bloqueReglasLectura, cargarReglasAprendidasConId, bloqueReglasAprendidas, cargarReglasLecturaConFirma, bloqueReglasLecturaSimilares, calcularFirmaDocumentos, firmasSimilares } from '@/app/lib/viabilidad-feedback';
 import { problemasCalidadGrupo } from '@/app/lib/viabilidad-v4/saneo';
+import { tandasDeLineas, sufijoTanda, fusionarTandasProductos, lineasSinProductos, type Tanda } from '@/app/lib/viabilidad-v4/tandas';
 import { anularPuntajesMinimosCero, validarInformeViabilidad, autocorregirHallazgos, escalarARevisionHumana, validarNivelV27 } from '@/app/lib/validador-viabilidad';
 import { analizarRemisionACriterios, hayTablaDeCriterios, motivoCriteriosNoConfiables, extraerSeccionCriteriosEvaluacion } from '@/app/lib/criterios-en-anexo';
 import { esMensajeSinSaldo, marcarAnalisisCaidoPorSaldo, MENSAJE_SIN_SALDO } from '@/app/lib/ia-saldo';
@@ -495,7 +496,7 @@ export interface TrazaLlamada { modelo?: string; reparado?: boolean; gruposFalli
 // en paralelo sobre el MISMO prompt, cada una con claves de primer nivel DISTINTAS (el sufijo va al
 // final para que el prefijo —y su caché— sea idéntico). Cada una genera ~1/4 del JSON (< 60s) y si
 // una falla se repite SOLO esa. Se apaga con VIABILIDAD_DIVIDIR=0 (vuelve a la llamada única).
-const GRUPOS_ANALISIS: { nombre: string; claves: string[]; critico: boolean }[] = [
+const GRUPOS_ANALISIS: { nombre: string; claves: string[]; critico: boolean; tanda?: Tanda }[] = [
   { nombre: 'decisiones', critico: true, claves: ['meta', 'objeto_principal', 'exclusion', 'presupuesto', 'adjudicacion', 'plazos', 'multas'] },
   { nombre: 'productos', critico: true, claves: ['productos'] },
   { nombre: 'admisibilidad_criterios', critico: false, claves: ['requisitos_admisibilidad', 'criterios_evaluacion'] },
@@ -525,8 +526,8 @@ export function fusionarGrupos(parciales: { claves: string[]; valor: any }[]): a
 // documento o una regla, no se reutiliza nada viejo. Vive en el temporal del sistema, 3 h de vigencia.
 // Se apaga con VIABILIDAD_CHECKPOINT=0.
 const CHECKPOINT_VIGENCIA_MS = 3 * 60 * 60 * 1000;
-function rutaCheckpoint(systemPrompt: string, userPrompt: string, claves: string[]): string {
-  const h = createHash('sha256').update(systemPrompt).update('|').update(userPrompt).update('|').update(claves.join(',')).digest('hex').slice(0, 40);
+function rutaCheckpoint(systemPrompt: string, userPrompt: string, claves: string[], tanda?: Tanda): string {
+  const h = createHash('sha256').update(systemPrompt).update('|').update(userPrompt).update('|').update(claves.join(',') + (tanda ? `#${tanda.etiqueta}` : '')).digest('hex').slice(0, 40);
   return join(tmpdir(), 'viab-ckpt', `${h}.json`);
 }
 function leerCheckpoint(ruta: string): { valor: any; modelo?: string; reparado?: boolean } | null {
@@ -548,36 +549,49 @@ function escribirCheckpoint(ruta: string, dato: { valor: any; modelo?: string; r
   } catch { /* el checkpoint es una optimización: si no se puede escribir, se sigue sin él */ }
 }
 
-async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, traza?: TrazaLlamada, opts: OpcionesAnalisis = {}, codigo = ''): Promise<any> {
+async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, traza?: TrazaLlamada, opts: OpcionesAnalisis = {}, codigo = '', lineasApi = 0): Promise<any> {
   const modelos = new Set<string>();
   let reparado = false;
   const fallidos: string[] = [];
   let sinSaldo = false;
-  const resultados = await Promise.all(GRUPOS_ANALISIS.map(async g => {
+  // Con muchas líneas, «productos» no cabe en una respuesta: se pide por tramos de líneas (ver viabilidad-v4/tandas.ts).
+  const tandas = tandasDeLineas(lineasApi);
+  if (tandas.length) console.log(`[viabilidad-ia] ${codigo}: ${lineasApi} líneas — la lista de productos se pide en ${tandas.length} tandas (${tandas.map(t => t.etiqueta).join(', ')}).`);
+  const grupos = tandas.length
+    ? GRUPOS_ANALISIS.flatMap(g => g.nombre === 'productos' ? tandas.map(t => ({ ...g, nombre: `productos ${t.etiqueta}`, tanda: t })) : [g])
+    : GRUPOS_ANALISIS;
+  const resultados = await Promise.all(grupos.map(async g => {
     let ultimo = '';
+    const sufijo = sufijoAlcance(g.claves) + (g.tanda ? sufijoTanda(g.tanda) : '');
     avanceParte(1, codigo, g.nombre, 'en_curso');
-    const ruta = rutaCheckpoint(systemPrompt, userPrompt, g.claves);
+    const ruta = rutaCheckpoint(systemPrompt, userPrompt, g.claves, g.tanda);
     const previo = opts.fresco ? null : leerCheckpoint(ruta);
     if (previo?.valor && g.claves.some(k => previo.valor[k] !== undefined && previo.valor[k] !== null)) {
       console.log(`[viabilidad-ia] grupo "${g.nombre}" reutilizado de un intento anterior (checkpoint, sin gastar IA).`);
       if (previo.modelo) modelos.add(previo.modelo);
       if (previo.reparado) reparado = true;
       avanceParte(1, codigo, g.nombre, 'listo');
-      return { claves: g.claves, valor: previo.valor };
+      return { claves: g.claves, valor: previo.valor, tanda: g.tanda };
     }
     const MAX_INTENTOS_GRUPO = g.critico ? 3 : 2; // un grupo crítico que falla tumba todo el análisis: un intento más antes de rendirse
     for (let intento = 0; intento < MAX_INTENTOS_GRUPO; intento++) {
       const t: TrazaLlamada = {};
       const t0 = Date.now();
       try {
-        const v = await llamarGlmJSON(systemPrompt, userPrompt + sufijoAlcance(g.claves), t);
+        const v = await llamarGlmJSON(systemPrompt, userPrompt + sufijo, t);
         const traeAlgo = v && typeof v === 'object' && g.claves.some(k => v[k] !== undefined && v[k] !== null);
         if (traeAlgo) {
           // ESCALADO POR CALIDAD (H-20): una respuesta válida pero pobre no activaba el respaldo, que solo
           // saltaba por error o timeout. Si el grupo trae señales claras de mala lectura, se repite UNA vez
           // con un modelo mayor y se queda el que tenga menos problemas. VIABILIDAD_ESCALAR_CALIDAD=0 lo apaga.
           let valor = v, modelo = t.modelo, repar = t.reparado;
-          const problemas = problemasCalidadGrupo(g.nombre, v, !!t.reparado);
+          const revisar = (val: any, rep: boolean) => {
+            const out = problemasCalidadGrupo(g.nombre, val, rep);
+            // Una línea sin ningún producto en la tanda = respuesta a medias: cuenta como un problema por línea.
+            if (g.tanda) for (const n of lineasSinProductos(g.tanda, val, lineasApi)) out.push(`la línea ${n} vino sin productos`);
+            return out;
+          };
+          const problemas = revisar(v, !!t.reparado);
           if (problemas.length && process.env.VIABILIDAD_ESCALAR_CALIDAD !== '0') {
             const mayor = process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7';
             console.warn(`[viabilidad-ia] grupo "${g.nombre}" con mala calidad (${problemas.join('; ')}) — se repite con ${mayor}.`);
@@ -586,11 +600,11 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
               // Tope propio: el escalado es un extra, no puede llevar el análisis más allá del tope duro del job (10 min).
               const topeMs = Math.max(60_000, Number(process.env.VIABILIDAD_ESCALAR_MAX_MS) || 240_000);
               const v2 = await Promise.race([
-                llamarGlmJSON(systemPrompt, userPrompt + sufijoAlcance(g.claves), t2, mayor),
+                llamarGlmJSON(systemPrompt, userPrompt + sufijo, t2, mayor),
                 new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`escalado sin respuesta en ${Math.round(topeMs / 1000)}s`)), topeMs)),
               ]);
               const trae2 = v2 && typeof v2 === 'object' && g.claves.some(k => v2[k] !== undefined && v2[k] !== null);
-              const problemas2 = trae2 ? problemasCalidadGrupo(g.nombre, v2, !!t2.reparado) : problemas;
+              const problemas2 = trae2 ? revisar(v2, !!t2.reparado) : problemas;
               if (trae2 && problemas2.length < problemas.length) {
                 valor = v2; modelo = t2.modelo; repar = t2.reparado;
                 console.log(`[viabilidad-ia] grupo "${g.nombre}": el modelo mayor mejoró la respuesta (${problemas.length} → ${problemas2.length} problema(s)).`);
@@ -602,7 +616,7 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
           console.log(`[viabilidad-ia] grupo "${g.nombre}" listo en ${((Date.now() - t0) / 1000).toFixed(0)}s (${modelo || '?'}${repar ? ', reparado' : ''}).`);
           escribirCheckpoint(ruta, { valor, modelo, reparado: repar });
           avanceParte(1, codigo, g.nombre, 'listo');
-          return { claves: g.claves, valor };
+          return { claves: g.claves, valor, tanda: g.tanda };
         }
         ultimo = 'respuesta sin ninguna de sus claves';
       } catch (e: any) { if (esMensajeSinSaldo(String(e?.message || e))) sinSaldo = true; ultimo = String(e?.message || e).slice(0, 200); }
@@ -610,13 +624,16 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
     }
     fallidos.push(g.nombre);
     avanceParte(1, codigo, g.nombre, 'error');
-    return { claves: g.claves, valor: null, critico: g.critico };
+    return { claves: g.claves, valor: null, critico: g.critico, tanda: g.tanda };
   }));
   const criticoFallo = resultados.some((r: any) => r.valor === null && r.critico);
   if (criticoFallo && sinSaldo) { marcarAnalisisCaidoPorSaldo(); throw new Error(MENSAJE_SIN_SALDO); }
   if (criticoFallo) throw new Error(`Análisis dividido: falló un grupo crítico (${fallidos.join(', ')})`);
   if (traza) { traza.modelo = [...modelos].join(' + '); traza.reparado = reparado; traza.gruposFallidos = fallidos; traza.dividido = true; }
-  return fusionarGrupos(resultados as any);
+  if (!tandas.length) return fusionarGrupos(resultados as any);
+  const sinTandas = fusionarGrupos((resultados as any[]).filter(r => !r.tanda));
+  sinTandas.productos = fusionarTandasProductos((resultados as any[]).filter(r => r.tanda).map(r => ({ tanda: r.tanda as Tanda, valor: r.valor })));
+  return sinTandas;
 }
 
 async function llamarGeminiJSON(systemPrompt: string, userPrompt: string, traza?: TrazaLlamada): Promise<any> {
@@ -1504,7 +1521,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   const traza: TrazaLlamada = {};
   // Solo ESTA llamada (el informe completo) se divide; las auxiliares (verificadores, extracciones) son chicas.
   const parsed = (IA_TEXT_PROVIDER !== 'gemini' && process.env.VIABILIDAD_DIVIDIR !== '0')
-    ? await llamarAnalisisDividido(systemPrompt, userPrompt, traza, opts, codigo)
+    ? await llamarAnalisisDividido(systemPrompt, userPrompt, traza, opts, codigo, Array.isArray(ctx.itemsMP) ? ctx.itemsMP.length : 0)
     : await llamarGeminiJSON(systemPrompt, userPrompt, traza);
   console.log(`[viabilidad-ia] ${codigo}: modelo ${traza.modelo || '?'} respondió en ${((Date.now() - tIA0) / 1000).toFixed(1)}s${parsed ? '' : ' — SIN respuesta utilizable'}${traza.reparado ? ' — JSON REPARADO' : ''}.`);
   if (!parsed || typeof parsed !== 'object') return null;

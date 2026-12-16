@@ -403,3 +403,12 @@ test('1171317-108-LE26: rótulos de la planilla (encabezado, total, firma) no so
   ] };
   assert.deepEqual(itemsEsperadosDelInforme(informe), { viabilidad: 2 });
 });
+
+test('re-análisis: una línea entera que no vino NO se borra sola (1002584-15-LR26)', async () => {
+  const { quitarFilasQueViabilidadYaNoTrae } = await import('../costeo-editor-fusion');
+  const fila = (id: string, lineaReal: number, detalle: string) => ({ id, item: 1, lineaReal, detalle, cantidad: 1, valorConIva: null, costoRealUnitario: null, link1: '', link2: '', link3: '', skuProveedor: '', unidad: 'un' });
+  const est = (filas: any[]) => ({ modalidad: 'por_linea', margenVenta: 25, grupos: [{ nombre: 'x', linea: null, ofertamos: true, filas }] }) as any;
+  const actual = est([fila('a', 1, 'silla escolar'), fila('b', 1, 'fila sucia'), fila('c', 3, 'estante librero')]);
+  const r = quitarFilasQueViabilidadYaNoTrae(actual, est([fila('z', 1, 'silla escolar')]), { soloDelDocumento: true });
+  assert.deepEqual(r.quitadas.map(f => f.id), ['b']);
+});

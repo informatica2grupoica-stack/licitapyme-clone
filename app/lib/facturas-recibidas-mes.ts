@@ -9,7 +9,7 @@
 import pool from '@/app/lib/db';
 import { listarComprasDte, listarComprasOcItems } from '@/app/lib/obuma';
 import { sincronizarEntidadObuma } from '@/app/lib/obuma-espejo';
-import { leerReferenciaOc, rangoDePeriodo, TIPOS_QUE_AVISAN, unirConOc, type UnionOc } from '@/app/lib/facturas-recibidas-core';
+import { leerReferenciaOc, porLlegada, rangoDePeriodo, TIPOS_QUE_AVISAN, unirConOc, type UnionOc } from '@/app/lib/facturas-recibidas-core';
 
 export interface FacturaDelMes {
   id: string; tipo: string; folio: string; proveedor: string; proveedorId: string; rut: string; fecha: string; recepcion: string | null;
@@ -64,13 +64,26 @@ async function enlazadasPorObuma(desde: string): Promise<Map<string, string>> {
   return mapa;
 }
 
-type FilaDte = { obuma_id: string; tipo_dcto: string; folio: string; fecha: string; contraparte_id: string | null; contraparte_rut: string | null; contraparte_nombre: string | null; total: string | number | null; iva: string | number | null; rel_documento_id: string | null; raw_json: string };
+type FilaDte = { obuma_id: string; tipo_dcto: string; folio: string; fecha: string; contraparte_id: string | null; contraparte_rut: string | null; contraparte_nombre: string | null; total: string | number | null; iva: string | number | null; rel_documento_id: string | null; s3: string | null; rec_xml: string | null; rec_sii: string | null };
 
-/** Facturas y notas de un mes («2026-12») o de un año («2026»), de la más nueva a la más vieja. Sin llamadas a Obuma. */
+/** Cada OC de Obuma anota las facturas que la cubren en «compra_oc_facturada_tipo_dcto» («33#2000579», «T33 # 4086», varias separadas por coma). 
+ *  Devuelve {proveedor|tipo|folio → folio de la OC} de TODAS las OC de la copia (no solo las de licitaciones). */
+async function enlazadasPorDocumento(clienteId: number): Promise<Map<string, string>> {
+  const [rows] = await pool.query(
+    `SELECT folio, contraparte_id, JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.compra_oc_facturada_tipo_dcto')) AS docs FROM obuma_registro
+      WHERE cliente_id = ? AND entidad = 'compra_oc' AND JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.compra_oc_facturada_tipo_dcto')) REGEXP '[0-9] *# *[0-9]' ORDER BY fecha ASC`, [clienteId])
+    .catch(() => [[]]) as unknown as [{ folio: string; contraparte_id: string; docs: string }[]];
+  const mapa = new Map<string, string>();
+  for (const r of rows) for (const m of String(r.docs).matchAll(/(\d+)\s*#\s*(\d+)/g)) mapa.set(`${r.contraparte_id}|${m[1]}|${m[2]}`, String(r.folio));
+  return mapa;
+}
+
+/** Facturas y notas de un mes («2026-12») o de un año («2026»), la última que llegó primero. Sin llamadas a Obuma. */
 export async function facturasDePeriodo(clienteId: number, periodo?: string): Promise<FacturasDePeriodo> {
   const r = rangoDePeriodo(periodo);
   const [rows] = await pool.query(
-    `SELECT obuma_id, tipo_dcto, folio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, contraparte_id, contraparte_rut, contraparte_nombre, total, iva, rel_documento_id, raw_json
+    `SELECT obuma_id, tipo_dcto, folio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, contraparte_id, contraparte_rut, contraparte_nombre, total, iva, rel_documento_id,
+            JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.s3_link')) AS s3, JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.dte_fecharecepcion_xml')) AS rec_xml, JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.dte_fecharecepcion_sii')) AS rec_sii
        FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_dte' AND tipo_dcto IN (?) AND fecha >= ? AND fecha < ?
       ORDER BY fecha DESC, obuma_id DESC`, [clienteId, TIPOS_QUE_AVISAN, r.desde, r.hasta]) as unknown as [FilaDte[]];
 
@@ -87,18 +100,16 @@ export async function facturasDePeriodo(clienteId: number, periodo?: string): Pr
     porProveedor.set(String(o.contraparte_id), lista);
   }
 
-  const [asignadas, enlazadas] = await Promise.all([asignaciones(clienteId), enlazadasPorObuma(r.desde)]);
+  const [asignadas, enlazadas, porDocumento] = await Promise.all([asignaciones(clienteId), enlazadasPorObuma(r.desde), enlazadasPorDocumento(clienteId)]);
   const base = rows.map(d => {
     const total = Number(d.total) || 0;
     const iva = d.iva == null ? null : num(d.iva);
-    let raw: Record<string, unknown> = {};
-    try { raw = JSON.parse(d.raw_json); } catch { /* sin detalle extra */ }
     const automaticas = (porProveedor.get(String(d.contraparte_id)) ?? []).filter(o => Math.abs(o.total - total) <= 100).slice(0, 5).map(o => o.folio);
     return {
       id: String(d.obuma_id), tipo: String(d.tipo_dcto), folio: String(d.folio ?? ''), proveedor: String(d.contraparte_nombre ?? ''), proveedorId: String(d.contraparte_id ?? ''),
-      rut: String(d.contraparte_rut ?? ''), fecha: d.fecha, recepcion: horaValida(raw.dte_fecharecepcion_xml) ?? horaValida(raw.dte_fecharecepcion_sii),
-      neto: iva != null ? total - iva : null, iva, total, xmlUrl: raw.s3_link ? String(raw.s3_link) : null, registrada: Number(d.rel_documento_id) > 0,
-      union: unirConOc(String(d.tipo_dcto), automaticas, asignadas.get(String(d.obuma_id)), enlazadas.get(String(d.obuma_id))),
+      rut: String(d.contraparte_rut ?? ''), fecha: d.fecha, recepcion: horaValida(d.rec_xml) ?? horaValida(d.rec_sii),
+      neto: iva != null ? total - iva : null, iva, total, xmlUrl: d.s3 && d.s3 !== 'null' ? String(d.s3) : null, registrada: Number(d.rel_documento_id) > 0,
+      union: unirConOc(String(d.tipo_dcto), automaticas, asignadas.get(String(d.obuma_id)), enlazadas.get(String(d.obuma_id)) ?? porDocumento.get(`${d.contraparte_id}|${d.tipo_dcto}|${d.folio}`)),
     };
   });
   // Detalle de todas las OC que se muestran, en una sola consulta.
@@ -113,7 +124,7 @@ export async function facturasDePeriodo(clienteId: number, periodo?: string): Pr
       GROUP BY mes ORDER BY mes DESC`, [clienteId, TIPOS_QUE_AVISAN]) as unknown as [{ mes: string; n: number }[]];
   return {
     periodo: r.periodo, desde: r.desde, hasta: r.hasta,
-    filas: base.map(f => ({ ...f, ocs: f.union.ocs.map(fo => detalle.get(fo)).filter((o): o is OcResumen => !!o) })),
+    filas: porLlegada(base).map(f => ({ ...f, ocs: f.union.ocs.map(fo => detalle.get(fo)).filter((o): o is OcResumen => !!o) })),
     meses: meses.map(m => ({ mes: String(m.mes), n: Number(m.n) })),
     espejo: await estadoEspejo(clienteId),
   };

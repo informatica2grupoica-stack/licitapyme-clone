@@ -493,7 +493,11 @@ export function quitarFilasQueViabilidadYaNoTrae(
   // `soloDelDocumento` (re-análisis, que quita sin preguntar): solo filas con línea asignada, o sea las que vinieron
   // del documento. Una fila sin línea la agregó una persona a mano (842: Fassi, carrocería, cajoneras aún sin precio)
   // y borrarla sin confirmar sería borrar su trabajo; «Actualizar» sí pregunta y no usa esta opción.
-  const quitables = filasQueViabilidadYaNoTrae(actual, nuevo).quitables.filter(f => !opciones.soloDelDocumento || f.lineaReal != null);
+  // Una línea ENTERA que el informe nuevo no trae es casi siempre una lectura incompleta de la IA, no un documento que
+  // cambió (1002584-15-LR26: una respuesta corta borró las líneas 3 a 7): sin que alguien confirme, no se borra.
+  const lineasFrescas = new Set(nuevo.grupos.flatMap(g => g.filas).filter(f => f.detalle?.trim()).map(f => f.lineaReal));
+  const quitables = filasQueViabilidadYaNoTrae(actual, nuevo).quitables
+    .filter(f => !opciones.soloDelDocumento || (f.lineaReal != null && lineasFrescas.has(f.lineaReal)));
   if (!quitables.length) return { estado: actual, quitadas: [], hojasVaciadas: [] };
   const fuera = new Set(quitables.map(f => f.id));
   const hojasVaciadas: string[] = [];

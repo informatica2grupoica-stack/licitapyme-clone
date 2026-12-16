@@ -26,9 +26,9 @@ const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'o
 function fechaCorta(f: string) {
   const [a, m, d] = f.split('-').map(Number);
   if (!a || !m || !d) return f;
-  return `${DIAS[new Date(a, m - 1, d).getDay()]} ${d} ${MESES[m - 1]}`;
+  return `${DIAS[new Date(a, m - 1, d).getDay()]} ${d} ${MESES[m - 1]}${a === new Date().getFullYear() ? '' : ` ${a}`}`;
 }
-const etiquetaPeriodo = (p: string) => /^\d{4}$/.test(p) ? `Todo ${p}` : nombreMes(`${p}-01`);
+const etiquetaPeriodo = (p: string) => p === 'todas' ? 'Todas las facturas' : /^\d{4}$/.test(p) ? `Todo ${p}` : nombreMes(`${p}-01`);
 const nombreMes = (desde: string) => { const [a, m] = desde.split('-').map(Number); return `${['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'][m - 1]} de ${a}`; };
 
 /** Licitación y proyecto de la OC, y sus montos: siempre neto y con IVA. */
@@ -188,11 +188,18 @@ export default function FacturasRecibidasPage() {
   }, [filas, q, soloSinOc]);
   const totalMes = useMemo(() => (filas ?? []).reduce((s, f) => s + (f.tipo === '61' ? -f.total : f.total), 0), [filas]);
   const sinOc = (filas ?? []).filter(f => f.union.estado === 'NINGUNA').length;
-  const opciones = useMemo(() => {
+  // Dos filtros: año (o todas) y, dentro del año, el mes. Ambos arman el período: «todas», «2026» o «2026-12».
+  const elegir = (p: string) => { setPeriodo(p); leer(p); };
+  const anio = periodo === 'todas' ? 'todas' : periodo.slice(0, 4);
+  const opcionesAnio = useMemo(() => {
     const m = datos?.meses ?? [];
-    const anios = [...new Set(m.map(x => x.mes.slice(0, 4)))].map(a => ({ value: a, label: `Todo ${a}`, count: m.filter(x => x.mes.startsWith(a)).reduce((s, x) => s + x.n, 0) }));
-    return [...m.slice(0, 36).map(x => ({ value: x.mes, label: nombreMes(`${x.mes}-01`), count: x.n })), ...anios];
+    const suma = (l: typeof m) => l.reduce((s, x) => s + x.n, 0);
+    return [{ value: 'todas', label: 'Todos los años', count: suma(m) }, ...[...new Set(m.map(x => x.mes.slice(0, 4)))].map(a => ({ value: a, label: a, count: suma(m.filter(x => x.mes.startsWith(a))) }))];
   }, [datos]);
+  const opcionesMes = useMemo(() => {
+    const del = (datos?.meses ?? []).filter(x => x.mes.startsWith(anio));
+    return [{ value: anio, label: 'Todo el año', count: del.reduce((s, x) => s + x.n, 0) }, ...del.map(x => ({ value: x.mes, label: nombreMes(`${x.mes}-01`), count: x.n }))];
+  }, [datos, anio]);
   const e = datos?.espejo;
 
   return (
@@ -214,7 +221,8 @@ export default function FacturasRecibidasPage() {
         {error && <Banner variante="error" accion={{ label: 'Reintentar', onClick: () => leer(periodo) }}>{error}</Banner>}
 
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={periodo} onChange={p => { setPeriodo(p); leer(p); }} options={opciones} placeholder="Mes" minWidth={220} />
+          <Select value={anio} onChange={a => elegir(a)} options={opcionesAnio} placeholder="Año" minWidth={180} />
+          {anio !== 'todas' && <Select value={periodo} onChange={p => elegir(p)} options={opcionesMes} placeholder="Mes" minWidth={200} />}
           <div className="relative w-full @xl:w-80">
             <Search size={16} stroke={1.75} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input value={q} onChange={ev => setQ(ev.target.value)} aria-label="Buscar facturas" placeholder="Buscar proveedor, RUT, folio u OC…"
@@ -244,7 +252,7 @@ export default function FacturasRecibidasPage() {
               <tbody>
                 {visibles.slice(0, limite).map(f => (
                   <tr key={f.id} className="border-b border-linea align-top last:border-0 dark:border-slate-800 [&>td]:py-2.5">
-                    <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{fechaCorta(f.fecha)}{f.recepcion && <span className="ml-1.5 text-xs text-tinta-3">{f.recepcion.slice(11, 16)}</span>}</td>
+                    <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{fechaCorta((f.recepcion ?? f.fecha).slice(0, 10))}{f.recepcion && <span className="ml-1.5 text-xs text-tinta-3">{f.recepcion.slice(11, 16)}</span>}{f.recepcion && f.recepcion.slice(0, 10) !== f.fecha && <div className="text-xs text-tinta-3">emitida {fechaCorta(f.fecha)}</div>}</td>
                     <td className="max-w-[320px] px-4"><div className="truncate text-tinta dark:text-slate-100">{f.proveedor || '—'}</div><div className="text-xs text-tinta-3">{f.rut}</div></td>
                     <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{TIPO[f.tipo] ?? `Documento ${f.tipo}`} <span className="tabular-nums">N° {f.folio}</span>{!f.registrada && <Tooltip label="Obuma la recibió pero nadie la ha ingresado como compra."><span className="ml-1.5 text-xs text-[#d97706]">sin ingresar</span></Tooltip>}</td>
                     <td className="px-4 text-right tabular-nums text-tinta-2 dark:text-slate-300">{clp(f.neto)}</td>

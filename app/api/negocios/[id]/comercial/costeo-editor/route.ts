@@ -20,6 +20,8 @@ import {
   datosCosteoAEditor, fusionarConViabilidad, editorAFilasCosteo, filasSinLink, resumenCambiosCosteo, MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor,
 } from '@/app/lib/costeo-editor';
 import { itemsEsperadosDelInforme } from '@/app/lib/costeo-editor-fusion';
+import { referenciaIntegridad } from '@/app/lib/costeo-integridad';
+import { fuentesDeDocumentos } from '@/app/lib/costeo-validacion-fuentes';
 import { IVA } from '@/app/lib/costeo-comparativo';
 import { lineasDelInforme, lineasOfertablesDelInforme } from '@/app/lib/checklist-comercial';
 import { leerDecisionLineas, guardarLineasOfertadas } from '@/app/lib/lineas-oferta';
@@ -282,6 +284,10 @@ export async function GET(request: NextRequest, { params }: Params) {
       alertaCantidad: await ultimaAlertaCantidad(negocio),
       // Cuántos ítems piden las bases y trae la viabilidad: el editor avisa si el costeo tiene menos (727202-72-LP26).
       itemsEsperados: itemsEsperadosDelInforme(informe, (estado?.grupos || []).filter(g => g.ofertamos === false && g.linea != null).map(g => g.linea as number)),
+      // Líneas de MP, productos declarados y si el informe salió cortado: avisos de costeo incompleto.
+      integridad: referenciaIntegridad(informe),
+      // Producto y cantidad leídos de los propios documentos (sin IA): el editor cruza el costeo contra ellos.
+      fuentesDocumentos: await fuentesDelNegocio(negocio.licitacion_codigo, Number(negocio.cliente_id ?? 1)),
       // congelado = el editor deshabilita todos los campos: así el perfil de Compras lo ve sin poder tocarlo.
       congelado: soloLectura || await costeoCongelado(negocio.id, userId, rol),
       // El editor habilita SOLO costo real, links y filas nuevas cuando esto es true (ver PATCH).
@@ -488,5 +494,21 @@ async function propagarDecisionDeLineas(
   } catch (e) {
     // La decisión de líneas es un efecto lateral del guardado: si falla, el costeo igual se guarda.
     console.error('[comercial/costeo-editor] propagar decisión de líneas falló (no bloquea):', String(e).slice(0, 200));
+  }
+}
+
+/** Lectura de los documentos para validar el costeo. Los compartidos tienen cliente_id 0; los propios, el de la empresa.
+ *  Si falla, el costeo se abre igual y queda «sin validar» (nunca «validado»). */
+async function fuentesDelNegocio(codigo: string, clienteId: number) {
+  try {
+    const [docs] = await pool.query(
+      `SELECT documento_nombre AS nombre, categoria, texto_extraido AS texto FROM documentos_cache
+        WHERE licitacion_codigo = ? AND cliente_id IN (0, ?) AND texto_extraido IS NOT NULL`,
+      [codigo, clienteId],
+    ) as any[];
+    return fuentesDeDocumentos(docs as any[]);
+  } catch (e) {
+    console.error(`[costeo-validacion] ${codigo}:`, String(e).slice(0, 160));
+    return [];
   }
 }

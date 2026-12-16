@@ -11,15 +11,21 @@ export interface FacturaRecibida {
 /** Primer día del mes (aaaa-mm-dd) de una fecha aaaa-mm-dd o ISO. */
 export function inicioDeMes(fecha: string): string { return `${fecha.slice(0, 7)}-01`; }
 
-/** Rango [desde, hasta) de un período: «2026-12» = un mes, «2026» = el año entero. Cualquier otra cosa = el mes de `hoy`. */
+/** Rango [desde, hasta) de un período: «2026-12» = un mes, «2026» = el año entero, «todas» = todo lo que hay. Cualquier otra cosa = el mes de `hoy`. */
 export function rangoDePeriodo(periodo: string | null | undefined, hoy = new Date().toISOString().slice(0, 10)): { periodo: string; desde: string; hasta: string } {
   const p = String(periodo ?? '').trim();
+  if (p === 'todas') return { periodo: p, desde: '2000-01-01', hasta: '2100-01-01' };
   if (/^\d{4}$/.test(p)) return { periodo: p, desde: `${p}-01-01`, hasta: `${Number(p) + 1}-01-01` };
   const m = p.match(/^(\d{4})-(0[1-9]|1[0-2])$/);
   const [a, mes] = m ? [Number(m[1]), Number(m[2])] : [Number(hoy.slice(0, 4)), Number(hoy.slice(5, 7))];
   const sig = mes === 12 ? { a: a + 1, m: 1 } : { a, m: mes + 1 };
   const dos = (n: number) => String(n).padStart(2, '0');
   return { periodo: `${a}-${dos(mes)}`, desde: `${a}-${dos(mes)}-01`, hasta: `${sig.a}-${dos(sig.m)}-01` };
+}
+
+/** La última que llegó, primero: por fecha y hora de recepción (sin ella, la de emisión) y, en empate, el id de Obuma (crece al entrar). */
+export function porLlegada<T extends { id: string; fecha: string; recepcion?: string | null }>(filas: T[]): T[] {
+  return [...filas].sort((a, b) => (b.recepcion ?? b.fecha).localeCompare(a.recepcion ?? a.fecha) || Number(b.id) - Number(a.id));
 }
 
 export type UnionOc = { estado: 'ASIGNADA' | 'OBUMA' | 'UNA' | 'VARIAS' | 'NINGUNA' | 'NOTA_CREDITO'; ocs: string[] };
