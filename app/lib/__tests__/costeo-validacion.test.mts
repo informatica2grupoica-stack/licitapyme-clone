@@ -70,3 +70,13 @@ test('estados: sin verificar no sale; la firma vale mientras no cambien filas ni
   assert.notEqual(huellaCosteo(estado([1, 'Pupitre unipersonal', 421]), ['a.pdf']), huellaCosteo(estado([1, 'Pupitre unipersonal', 420]), ['a.pdf']));
   assert.notEqual(huellaCosteo(e, ['a.pdf', 'aclaracion.pdf']), huella);
 });
+
+test('tablas: cantidad antes del nombre, HTML por columnas y lista de firmantes que no es producto', () => {
+  const plana = ['CANT', 'U.MEDIDA', 'DETALLE', 'VALOR TOTAL NETO', '1500', 'Unidad', 'Pino 2 x 3 cepillado', '2000', 'Unidad', 'Pino 1 x 4 cepillado'].join('\n');
+  assert.deepEqual(fuentesDeDocumentos([{ nombre: 'a.docx', texto: plana }])[0].items.map(i => [i.nombre, i.cantidad]), [['Pino 2 x 3 cepillado', 1500], ['Pino 1 x 4 cepillado', 2000]]);
+  const html = '<table><tr><td>N</td><td>Descripción</td><td>Cantidad</td><td>Unidad</td></tr><tr><td>1</td><td>Aluminio compuesto 4 mm</td><td>100</td><td>Set</td></tr></table>'
+    + '<table><tr><td>2</td><td>Perno coche inoxidable</td><td>30</td><td>Set</td></tr></table>'
+    + '<table><tr><td colspan="4">COMISIÓN EVALUADORA</td></tr><tr><td>1</td><td>Ricardo Jopia</td><td>15</td><td>Referente</td></tr></table>';
+  const items = fuentesDeDocumentos([{ nombre: 'b.pdf', texto: html }])[0].items;
+  assert.deepEqual(items.map(i => [i.nombre, i.cantidad, i.unidad]), [['Aluminio compuesto 4 mm', 100, 'Set'], ['Perno coche inoxidable', 30, 'Set']]);
+});

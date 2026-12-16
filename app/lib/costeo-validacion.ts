@@ -92,6 +92,13 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     if (c.usados.size < c.fuente.items.length * 0.8) continue; // no es la misma lista
     c.fuente.items.forEach((it, i) => { if (!c.usados.has(i) && !faltan.some(f => norm(f.nombre) === norm(it.nombre))) faltan.push(it); });
   }
+  // Un documento que repite la tabla a medias no suma productos, SIEMPRE que otra lectura muestre la lista
+  // completa con cada uno una sola vez y calce exacta con el costeo.
+  if (buenas.some(c => c.usados.size === filas.length && c.fuente.items.length === filas.length)) {
+    const clave = (i: ItemDocumento) => `${norm(i.nombre).replace(/ /g, '')}|${i.cantidad}`;
+    const vistos = new Set([...principal.usados].map(i => clave(principal.fuente.items[i])));
+    for (let k = faltan.length - 1; k >= 0; k--) if (vistos.has(clave(faltan[k]))) faltan.splice(k, 1);
+  }
   const unidadDistinta: ResultadoValidacion['unidadDistinta'] = [];
   const contradicciones: string[] = [];
   const cantidadDistinta: ResultadoValidacion['cantidadDistinta'] = [];
