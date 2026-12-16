@@ -28,6 +28,14 @@ export function porLlegada<T extends { id: string; fecha: string; recepcion?: st
   return [...filas].sort((a, b) => (b.recepcion ?? b.fecha).localeCompare(a.recepcion ?? a.fecha) || Number(b.id) - Number(a.id));
 }
 
+/** Qué le hacen sus notas de crédito a una factura. CodRef 2 solo corrige texto; el resto rebaja montos (si cubren el total, queda anulada). */
+export function efectoNotas(totalFactura: number, notas: Array<{ total: number; codigo: string | null }>): 'ANULADA' | 'REBAJADA' | 'TEXTO' | null {
+  if (notas.length === 0) return null;
+  const rebajan = notas.filter(n => n.codigo !== '2');
+  if (rebajan.length === 0) return 'TEXTO';
+  return rebajan.reduce((s, n) => s + n.total, 0) >= totalFactura - 100 ? 'ANULADA' : 'REBAJADA';
+}
+
 export type UnionOc = { estado: 'ASIGNADA' | 'OBUMA' | 'UNA' | 'VARIAS' | 'NINGUNA' | 'NOTA_CREDITO'; ocs: string[] };
 
 /** Une una factura con las OC del mismo proveedor y monto (±$100). Manda lo que una persona asignó a mano; luego el enlace que Obuma ya hizo; al final la búsqueda por proveedor y monto.

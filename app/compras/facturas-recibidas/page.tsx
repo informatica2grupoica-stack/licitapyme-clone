@@ -46,8 +46,10 @@ function DatosOc({ o }: { o: OcResumen }) {
 
 function UnionOc({ f, onVerOc }: { f: FacturaDelMes; onVerOc: (folio: string) => void }) {
   const u = f.union;
-  if (u.estado === 'NOTA_CREDITO') return <Estado color="#64748b">Nota de crédito: revisa a qué factura afecta</Estado>;
-  if (u.estado === 'NINGUNA') return <Estado color="#64748b">Sin OC del mismo proveedor y monto</Estado>;
+  if (u.estado === 'NOTA_CREDITO') return f.afecta
+    ? <Estado color="#64748b">{f.afecta.codigo === '1' ? 'Anula' : f.afecta.codigo === '2' ? 'Corrige el texto de' : 'Rebaja'} la factura {f.afecta.folio}</Estado>
+    : <Estado color="#d97706">Nota de crédito sin XML: revisa a qué factura afecta</Estado>;
+  if (u.estado === 'NINGUNA') return <Tooltip label="No hay una OC del mismo proveedor y monto, ni enlace en Obuma."><span><Estado color="#64748b">Sin OC</Estado></span></Tooltip>;
   const marca = u.estado === 'VARIAS' ? <Estado color="#d97706">Puede ser cualquiera de estas {f.ocs.length} OC</Estado> : null;
   return (
     <div className="space-y-1.5">
@@ -184,10 +186,10 @@ export default function FacturasRecibidasPage() {
   const filas = datos?.filas ?? null;
   const visibles = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return (filas ?? []).filter(f => (!soloSinOc || f.union.estado === 'NINGUNA') && (!t || `${f.proveedor} ${f.rut} ${f.folio} ${f.union.ocs.join(' ')}`.toLowerCase().includes(t)));
+    return (filas ?? []).filter(f => (!soloSinOc || (f.union.estado === 'NINGUNA' && f.efecto !== 'ANULADA')) && (!t || `${f.proveedor} ${f.rut} ${f.folio} ${f.union.ocs.join(' ')}`.toLowerCase().includes(t)));
   }, [filas, q, soloSinOc]);
   const totalMes = useMemo(() => (filas ?? []).reduce((s, f) => s + (f.tipo === '61' ? -f.total : f.total), 0), [filas]);
-  const sinOc = (filas ?? []).filter(f => f.union.estado === 'NINGUNA').length;
+  const sinOc = (filas ?? []).filter(f => f.union.estado === 'NINGUNA' && f.efecto !== 'ANULADA').length;
   // Dos filtros: año (o todas) y, dentro del año, el mes. Ambos arman el período: «todas», «2026» o «2026-12».
   const elegir = (p: string) => { setPeriodo(p); leer(p); };
   const anio = periodo === 'todas' ? 'todas' : periodo.slice(0, 4);
@@ -237,45 +239,52 @@ export default function FacturasRecibidasPage() {
           <Vacio icono={<FileInvoice size={28} stroke={1.5} />} titulo="No hay facturas en este período" texto="Elige otro mes, o pulsa «Actualizar» para traer lo nuevo de Obuma." />
         ) : filas && (
           <div className="overflow-x-auto rounded-xl border border-linea bg-white shadow-tarjeta dark:border-slate-800 dark:bg-slate-900">
-            <table className="w-full min-w-[860px] text-sm">
+            <table className="w-full min-w-[720px] table-fixed text-sm">
+              <colgroup><col className="w-[118px]" /><col /><col className="w-[128px]" /><col className="w-[38%]" /><col className="w-[52px]" /></colgroup>
               <thead>
                 <tr className="border-b border-linea text-left text-[11px] text-tinta-2 dark:border-slate-800 dark:text-slate-400">
-                  <th className="px-4 py-2.5 font-medium">Llegó</th>
-                  <th className="px-4 py-2.5 font-medium">Proveedor</th>
-                  <th className="px-4 py-2.5 font-medium">Documento</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Neto</th>
-                  <th className="px-4 py-2.5 text-right font-medium">Total con IVA</th>
-                  <th className="px-4 py-2.5 font-medium">Orden de compra</th>
-                  <th className="px-4 py-2.5 font-medium"><span className="sr-only">XML</span></th>
+                  <th className="px-3 py-2.5 font-medium">Llegó</th>
+                  <th className="px-3 py-2.5 font-medium">Proveedor y documento</th>
+                  <th className="px-3 py-2.5 font-medium text-right">Total con IVA</th>
+                  <th className="px-3 py-2.5 font-medium">Orden de compra</th>
+                  <th className="px-3 py-2.5 font-medium"><span className="sr-only">XML</span></th>
                 </tr>
               </thead>
               <tbody>
                 {visibles.slice(0, limite).map(f => (
                   <tr key={f.id} className="border-b border-linea align-top last:border-0 dark:border-slate-800 [&>td]:py-2.5">
-                    <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{fechaCorta((f.recepcion ?? f.fecha).slice(0, 10))}{f.recepcion && <span className="ml-1.5 text-xs text-tinta-3">{f.recepcion.slice(11, 16)}</span>}{f.recepcion && f.recepcion.slice(0, 10) !== f.fecha && <div className="text-xs text-tinta-3">emitida {fechaCorta(f.fecha)}</div>}</td>
-                    <td className="max-w-[320px] px-4"><div className="truncate text-tinta dark:text-slate-100">{f.proveedor || '—'}</div><div className="text-xs text-tinta-3">{f.rut}</div></td>
-                    <td className="whitespace-nowrap px-4 text-tinta dark:text-slate-100">{TIPO[f.tipo] ?? `Documento ${f.tipo}`} <span className="tabular-nums">N° {f.folio}</span>{!f.registrada && <Tooltip label="Obuma la recibió pero nadie la ha ingresado como compra."><span className="ml-1.5 text-xs text-[#d97706]">sin ingresar</span></Tooltip>}</td>
-                    <td className="px-4 text-right tabular-nums text-tinta-2 dark:text-slate-300">{clp(f.neto)}</td>
-                    <td className="px-4 text-right font-medium tabular-nums text-tinta dark:text-slate-100">{f.tipo === '61' ? '−' : ''}{clp(f.total)}</td>
-                    <td className="px-4">
-                      <div className="flex items-center gap-2.5">
-                        <UnionOc f={f} onVerOc={setViendoOc} />
-                        {f.tipo !== '61' && (
-                          <button type="button" onClick={() => setAsignando(f)} className="rounded-md px-1.5 py-0.5 text-xs font-medium text-marca hover:bg-marca-suave focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
-                            {f.union.estado === 'ASIGNADA' || f.union.estado === 'OBUMA' || f.union.estado === 'UNA' ? 'Cambiar' : 'Asignar'}
-                          </button>
-                        )}
-                      </div>
+                    <td className="px-3 text-tinta dark:text-slate-100">
+                      <div className="whitespace-nowrap">{fechaCorta((f.recepcion ?? f.fecha).slice(0, 10))}</div>
+                      {f.recepcion && <div className="text-xs text-tinta-3">{f.recepcion.slice(11, 16)}</div>}
+                      {f.recepcion && f.recepcion.slice(0, 10) !== f.fecha && <div className="text-xs text-tinta-3">emitida {fechaCorta(f.fecha)}</div>}
                     </td>
-                    <td className="px-4 text-right">
+                    <td className="px-3">
+                      <div className="truncate text-tinta dark:text-slate-100" title={f.proveedor}>{f.proveedor || '—'}</div>
+                      <div className="text-xs text-tinta-2 dark:text-slate-400">{TIPO[f.tipo] ?? `Documento ${f.tipo}`} <span className="tabular-nums">N° {f.folio}</span> <span className="text-tinta-3">· {f.rut}</span></div>
+                      {!f.registrada && <Tooltip label="Obuma la recibió pero nadie la ha ingresado como compra."><span className="text-xs text-[#d97706]">sin ingresar</span></Tooltip>}
+                      {f.efecto && <div className="text-xs"><Estado color={f.efecto === 'ANULADA' ? '#dc2626' : f.efecto === 'REBAJADA' ? '#d97706' : '#64748b'}>{f.efecto === 'ANULADA' ? 'Anulada' : f.efecto === 'REBAJADA' ? 'Rebajada' : 'Texto corregido'} por nota de crédito {f.notas.map(n => n.folio).join(', ')}{f.efecto === 'REBAJADA' && ` (−${clp(f.notas.reduce((t, n) => t + n.total, 0))})`}</Estado></div>}
+                    </td>
+                    <td className="px-3 text-right tabular-nums">
+                      <div className={`font-medium ${f.efecto === 'ANULADA' ? 'text-tinta-3 line-through' : 'text-tinta dark:text-slate-100'}`}>{f.tipo === '61' ? '−' : ''}{clp(f.total)}</div>
+                      <div className="text-xs text-tinta-3">neto {clp(f.neto)}</div>
+                    </td>
+                    <td className="px-3">
+                      <UnionOc f={f} onVerOc={setViendoOc} />
+                      {f.tipo !== '61' && (
+                        <button type="button" onClick={() => setAsignando(f)} className="-ml-1.5 mt-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-marca hover:bg-marca-suave focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
+                          {f.union.estado === 'ASIGNADA' || f.union.estado === 'OBUMA' || f.union.estado === 'UNA' ? 'Cambiar' : 'Asignar'}
+                        </button>
+                      )}
+                    </td>
+                    <td className="px-2 text-right">
                       {f.xmlUrl
                         ? <Tooltip label="Ver la factura"><button type="button" onClick={() => setViendo(f)} aria-label={`Ver la factura ${f.folio}`} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-tinta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:hover:bg-white/[0.06]"><FileText size={16} stroke={1.75} /></button></Tooltip>
                         : <Tooltip label="Obuma la registró desde el SII, sin el documento XML."><span className="text-xs text-tinta-3">sin XML</span></Tooltip>}
                     </td>
                   </tr>
                 ))}
-                {visibles.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-[13px] text-tinta-2">{q.trim() ? `Ninguna factura coincide con «${q}».` : 'Ninguna factura de este período está sin OC.'}</td></tr>}
-                {visibles.length > limite && <tr><td colSpan={7} className="px-4 py-3 text-center"><Boton variante="secundario" tamano="sm" onClick={() => setLimite(l => l + LIMITE_FILAS)}>Mostrar más ({visibles.length - limite} restantes)</Boton></td></tr>}
+                {visibles.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-[13px] text-tinta-2">{q.trim() ? `Ninguna factura coincide con «${q}».` : 'Ninguna factura de este período está sin OC.'}</td></tr>}
+                {visibles.length > limite && <tr><td colSpan={5} className="px-4 py-3 text-center"><Boton variante="secundario" tamano="sm" onClick={() => setLimite(l => l + LIMITE_FILAS)}>Mostrar más ({visibles.length - limite} restantes)</Boton></td></tr>}
               </tbody>
             </table>
           </div>

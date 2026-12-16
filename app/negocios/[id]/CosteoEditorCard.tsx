@@ -40,7 +40,7 @@ import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, Ico
 
 import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, separarPorSecciones, seccionesDelCosteo, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
 import { alertasIntegridad, type ReferenciaIntegridad } from '@/app/lib/costeo-integridad';
-import { validarCosteo, resumenValidacion, type FuenteDocumento } from '@/app/lib/costeo-validacion';
+import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo, type FuenteDocumento, type Confirmacion } from '@/app/lib/costeo-validacion';
 
 const MARGEN_VENTA_DEFECTO = 27;
 
@@ -1109,7 +1109,9 @@ export function CosteoEditorCard({
   const [alertaCantidad, setAlertaCantidad] = useState<{ quien: string; fecha: string; cambios: string[] } | null>(null);
   const [itemsEsperados, setItemsEsperados] = useState<ItemsEsperados | null>(null);
   const [integridad, setIntegridad] = useState<ReferenciaIntegridad | null>(null);
-  const [fuentesDoc, setFuentesDoc] = useState<FuenteDocumento[]>([]);
+  const [controlDoc, setControlDoc] = useState<{ documentos: string[]; fuentes: FuenteDocumento[]; confirmacion: Confirmacion | null }>({ documentos: [], fuentes: [], confirmacion: null });
+  const [notaConfirmacion, setNotaConfirmacion] = useState('');
+  const [confirmando, setConfirmando] = useState(false);
 
   const cargar = useCallback(async () => {
     try {
@@ -1129,7 +1131,7 @@ export function CosteoEditorCard({
       setAlertaCantidad(d.alertaCantidad ?? null);
       setItemsEsperados(d.itemsEsperados ?? null);
       setIntegridad(d.integridad ?? null);
-      setFuentesDoc(d.fuentesDocumentos ?? []);
+      if (d.control) setControlDoc(d.control);
       const pub =Number(d.presupuestoPublicado); // ojo: Number(null) es 0, no NaN
       setPresupuestoPublicado(d.presupuestoPublicado != null && Number.isFinite(pub) && pub > 0 ? pub : null);
       setPresupuestosPorLinea(d.presupuestosPorLinea && typeof d.presupuestosPorLinea === 'object' ? d.presupuestosPorLinea : {});
@@ -1561,9 +1563,31 @@ export function CosteoEditorCard({
   const margen = estado.margenVenta ?? MARGEN_VENTA_DEFECTO;
   // Regla del dueño (11-dic-2026): el costeo nunca queda con menos ítems que la lista de la viabilidad sin avisarlo.
   const faltanItems = itemsFaltantes(estado, itemsEsperados);
-  const validacion = resumenValidacion(validarCosteo(estado, fuentesDoc));
+  const cruce = validarCosteo(estado, controlDoc.fuentes);
+  const validacion = resumenValidacion(cruce);
   // Si los documentos cuadran uno a uno, el «conteo declarado» por la IA ya no dice nada.
   const avisosIntegridad = alertasIntegridad(estado, integridad).filter(a => !(validacion.nivel === 'ok' && a.corto.startsWith('Revisar conteo')));
+  const control = controlDeCosteo({
+    validacion: cruce, incompleto: avisosIntegridad.some(a => a.nivel === 'incompleto'),
+    huella: huellaCosteo(estado, controlDoc.documentos), confirmacion: controlDoc.confirmacion,
+  });
+
+  // Se firma lo GUARDADO: primero se guarda lo que está en pantalla.
+  const confirmarCosteo = async () => {
+    setConfirmando(true);
+    try {
+      if (!congelado && !(await guardar())) return;
+      const r = await fetch(`/api/negocios/${negocioId}/comercial/costeo-editor/confirmar`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nota: notaConfirmacion }),
+      });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'No se pudo confirmar'); return; }
+      setControlDoc(c => ({ ...c, confirmacion: d.confirmacion }));
+      setNotaConfirmacion('');
+    } catch (e: any) {
+      toast.error(e?.message || 'Error de red al confirmar');
+    } finally { setConfirmando(false); }
+  };
   // Los totales de arriba reflejan SOLO lo que se va a guardar de verdad — las hojas apagadas
   // (ofertamos=false) no cuentan, igual que en editorAFilasCosteo del backend.
   const gruposOfertados = grupos.filter(g => g.ofertamos);
@@ -1691,9 +1715,26 @@ export function CosteoEditorCard({
   // ── Cabecera + resumen (siempre visible, dentro o fuera de pantalla completa) ──────────────
   const Cabecera = (
     <div className="bg-white p-4" style={pantallaCompleta ? { borderBottom: `1px solid ${GRID_BORDE}` } : undefined}>
-      <div role={validacion.nivel === 'error' ? 'alert' : 'status'} className={`mb-2 rounded-lg border px-3 py-2 text-[12px] leading-snug ${validacion.nivel === 'error' ? 'border-red-300 bg-red-50 text-red-800' : validacion.nivel === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-zinc-200 bg-zinc-50 text-zinc-600'}`}>
-        <p className="font-bold">{validacion.titulo}</p>
-        {validacion.lineas.length > 0 && <ul className="mt-1 space-y-0.5 max-h-40 overflow-y-auto">{validacion.lineas.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+      <div role={control.permitido ? 'status' : 'alert'} className={`mb-2 rounded-lg border px-3 py-2 text-[12px] leading-snug ${control.permitido ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : control.estado === 'diferencias' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
+        <p className="font-bold">
+          {control.estado === 'confirmado'
+            ? `Confirmado por ${controlDoc.confirmacion?.por ?? 'una persona'}${controlDoc.confirmacion?.en ? ` el ${controlDoc.confirmacion.en}` : ''}${controlDoc.confirmacion?.nota ? `: ${controlDoc.confirmacion.nota}` : ''}`
+            : validacion.titulo}
+        </p>
+        {control.estado !== 'confirmado' && validacion.lineas.length > 0 && <ul className="mt-1 space-y-0.5 max-h-40 overflow-y-auto">{validacion.lineas.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+        {!control.permitido && !congelado && (
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span>No se puede exportar ni enviar a aprobar.</span>
+            {control.estado === 'diferencias' && (
+              <input value={notaConfirmacion} onChange={e => setNotaConfirmacion(e.target.value)} aria-label="Por qué el costeo está bien"
+                placeholder="Si está bien así, escribe por qué" className="min-w-[220px] flex-1 rounded border border-red-300 bg-white px-2 py-1 text-zinc-800" />
+            )}
+            <button type="button" onClick={confirmarCosteo} disabled={confirmando || (control.estado === 'diferencias' && notaConfirmacion.trim().length < 10)}
+              className="rounded border border-current bg-white px-2 py-1 font-semibold disabled:opacity-40">
+              {confirmando ? 'Confirmando…' : 'Lo comparé con las bases: confirmar'}
+            </button>
+          </div>
+        )}
       </div>
       {avisosIntegridad.length > 0 && (() => {
         const incompleto = avisosIntegridad.some(a => a.nivel === 'incompleto');
@@ -1796,8 +1837,8 @@ export function CosteoEditorCard({
           </button>
           {esAdmin && <button
             onClick={exportarExcel}
-            disabled={exportando}
-            title="Descarga este costeo en el mismo Excel que el costeo automático (plantilla, hojas por línea, resumen y AUDITORIA), con lo que está en pantalla aunque no esté guardado"
+            disabled={exportando || !control.permitido}
+            title={!control.permitido ? 'El costeo no está verificado: revisa el aviso de arriba' : "Descarga este costeo en el mismo Excel que el costeo automático (plantilla, hojas por línea, resumen y AUDITORIA), con lo que está en pantalla aunque no esté guardado"}
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-semibold text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg border border-zinc-200 transition-colors disabled:opacity-50"
           >
             {exportando ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}

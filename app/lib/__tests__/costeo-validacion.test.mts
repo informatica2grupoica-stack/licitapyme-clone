@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validarCosteo, resumenValidacion } from '../costeo-validacion';
+import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo } from '../costeo-validacion';
 import { fuentesDeDocumentos } from '../costeo-validacion-fuentes';
 
 const anexo = ['LÍNEA N° 01 – Mobiliario', 'Código', 'Producto tipo', 'Cantidad (a)', 'EQP-L01-P01', 'Silla escolar normada N°5', '590', '$31.585',
@@ -46,4 +46,27 @@ test('un costeo muy incompleto (menos de la mitad) sale «faltan», no «sin val
   const v = validarCosteo(estado(...items.slice(0, 7).map(i => [1, i.nombre, 3] as [number, string, number])), [{ documento: 'd', items }]);
   assert.equal(v.estado, 'diferencias');
   assert.equal(v.faltan.length, 13);
+});
+
+test('compara TODOS los documentos: unidad distinta, contradicción y producto que solo trae el segundo', () => {
+  const base = [{ linea: null, nombre: 'Silla escolar', cantidad: 10 }, { linea: null, nombre: 'Pupitre unipersonal', cantidad: 5 }, { linea: null, nombre: 'Balón de vóleibol', cantidad: 2, unidad: 'CAJA' }, { linea: null, nombre: 'Red de vóleibol', cantidad: 1 }, { linea: null, nombre: 'Arco de fútbol', cantidad: 4 }];
+  const otro = base.map((i, k) => (k === 0 ? { ...i, cantidad: 12 } : { ...i, unidad: undefined }));
+  const v = validarCosteo(estado(...base.map(i => [1, i.nombre, i.cantidad] as [number, string, number])), [{ documento: 'anexo', items: base }, { documento: 'bases', items: [...otro, { linea: null, nombre: 'Colchoneta gimnasia', cantidad: 3 }] }]);
+  assert.equal(v.unidadDistinta.length, 1);
+  assert.equal(v.contradicciones.length, 1);
+  assert.deepEqual(v.faltan.map(f => f.nombre), ['Colchoneta gimnasia']);
+  assert.equal(v.estado, 'diferencias');
+});
+
+test('estados: sin verificar no sale; la firma vale mientras no cambien filas ni documentos', () => {
+  const e = estado(...completo);
+  const v = validarCosteo(e, []);
+  const huella = huellaCosteo(e, ['a.pdf']);
+  const conf = { huella, por: 'Ana', en: null, nota: null };
+  assert.deepEqual(controlDeCosteo({ validacion: v, incompleto: false, huella, confirmacion: null }), { estado: 'por_confirmar', permitido: false });
+  assert.deepEqual(controlDeCosteo({ validacion: v, incompleto: false, huella, confirmacion: conf }), { estado: 'confirmado', permitido: true });
+  assert.equal(controlDeCosteo({ validacion: validarCosteo(e, fuentes), incompleto: false, huella, confirmacion: null }).estado, 'verificado');
+  assert.equal(controlDeCosteo({ validacion: validarCosteo(e, fuentes), incompleto: true, huella, confirmacion: null }).permitido, false);
+  assert.notEqual(huellaCosteo(estado([1, 'Pupitre unipersonal', 421]), ['a.pdf']), huellaCosteo(estado([1, 'Pupitre unipersonal', 420]), ['a.pdf']));
+  assert.notEqual(huellaCosteo(e, ['a.pdf', 'aclaracion.pdf']), huella);
 });

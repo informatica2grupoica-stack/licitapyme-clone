@@ -30,6 +30,8 @@ import {
   marcarNoOfertada, reofertarLinea, agregarCostoAsociado, estimarCostoAsociado, anularCostoAsociado, restaurarCostoAsociado,
 } from '@/app/lib/auditor-lineas';
 
+import { bloqueoDeCosteoGuardado } from '@/app/lib/costeo-control';
+
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -61,6 +63,11 @@ export async function POST(request: NextRequest, { params }: Params) {
   try {
     // Opción de la empresa «Aprobaciones del Auditor» (migration-200): sin aprobaciones, lo firmado queda aprobado al instante.
     const sinAprobaciones = (accion === 'firmar_y_enviar' || accion === 'solicitar_aprobacion') && !(await aprobacionesAuditorActivas(await clienteDeNegocio(negocio.id)));
+    // El costeo sin verificar no pasa a aprobación (app/lib/costeo-control.ts).
+    if (accion === 'firmar_y_enviar' || accion === 'solicitar_aprobacion') {
+      const bloqueo = await bloqueoDeCosteoGuardado(negocio, 'enviar a aprobar');
+      if (bloqueo) return NextResponse.json({ error: bloqueo }, { status: 409 });
+    }
     switch (accion) {
       case 'leer_documento': {
         const url = String(body.url || '');

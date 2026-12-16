@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inicioDeMes, unirConOc, delMes, leerReferenciaOc, rangoDePeriodo, porLlegada } from '../facturas-recibidas-core';
+import { inicioDeMes, unirConOc, delMes, leerReferenciaOc, rangoDePeriodo, porLlegada, efectoNotas } from '../facturas-recibidas-core';
 
 test('inicioDeMes toma el día 1 del mes de la fecha', () => {
   assert.equal(inicioDeMes('2026-12-15'), '2026-12-01');
@@ -62,4 +62,12 @@ test('porLlegada: manda la hora en que llegó, no la emisión; sin recepción us
     { id: '4', fecha: '2026-12-14', recepcion: null },
   ];
   assert.deepEqual(porLlegada(filas).map(f => f.id), ['2', '1', '4', '3']);
+});
+
+test('efectoNotas: anula si las notas cubren el total, rebaja si no, y CodRef 2 solo corrige texto', () => {
+  assert.equal(efectoNotas(1000, []), null);
+  assert.equal(efectoNotas(100000, [{ total: 100000, codigo: '1' }]), 'ANULADA');
+  assert.equal(efectoNotas(100000, [{ total: 60000, codigo: '3' }, { total: 40000, codigo: '3' }]), 'ANULADA');
+  assert.equal(efectoNotas(100000, [{ total: 30000, codigo: '3' }]), 'REBAJADA');
+  assert.equal(efectoNotas(100000, [{ total: 100000, codigo: '2' }]), 'TEXTO');
 });

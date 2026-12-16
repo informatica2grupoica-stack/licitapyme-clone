@@ -9,6 +9,7 @@ import { margenDeFila, MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/a
 import { IVA } from '@/app/lib/costeo-comparativo';
 import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
 import { cargarNegocio } from '../../route';
+import { bloqueoDeCosteo } from '@/app/lib/costeo-control';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,6 +33,8 @@ export async function POST(request: NextRequest, { params }: Params) {
     const body = await request.json().catch(() => null);
     const estado = body?.estado as EstadoCosteoEditor | null;
     if (!estado || !Array.isArray(estado.grupos)) return NextResponse.json({ error: 'Falta el costeo que está en pantalla.' }, { status: 400 });
+    const bloqueo = await bloqueoDeCosteo(negocio, estado, 'exportar');
+    if (bloqueo) return NextResponse.json({ error: bloqueo }, { status: 409 });
     const presupuestos: unknown[] = Array.isArray(body?.presupuestos) ? body.presupuestos : [];
     const general = Number.isFinite(estado.margenVenta) ? estado.margenVenta : MARGEN_VENTA_DEFECTO;
 

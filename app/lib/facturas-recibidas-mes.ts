@@ -7,9 +7,10 @@
 //  · verificar = 1 llamada para comparar el total que dice Obuma con lo que tenemos.
 // La cuenta de Obuma del .env es de Grupo ICA (cliente 1): otra empresa necesitará la suya.
 import pool from '@/app/lib/db';
+import { notasDeCredito, type NotaRecibida } from '@/app/lib/facturas-recibidas-notas';
 import { listarComprasDte, listarComprasOcItems } from '@/app/lib/obuma';
 import { sincronizarEntidadObuma } from '@/app/lib/obuma-espejo';
-import { leerReferenciaOc, porLlegada, rangoDePeriodo, TIPOS_QUE_AVISAN, unirConOc, type UnionOc } from '@/app/lib/facturas-recibidas-core';
+import { efectoNotas, leerReferenciaOc, porLlegada, rangoDePeriodo, TIPOS_QUE_AVISAN, unirConOc, type UnionOc } from '@/app/lib/facturas-recibidas-core';
 
 export interface FacturaDelMes {
   id: string; tipo: string; folio: string; proveedor: string; proveedorId: string; rut: string; fecha: string; recepcion: string | null;
@@ -21,6 +22,11 @@ export interface FacturaDelMes {
   union: UnionOc;
   /** Detalle de las OC de `union` (la asignada, o las que calzan por proveedor y monto). */
   ocs: OcResumen[];
+  /** En una factura: las notas de crédito que la nombran y qué le hacen. */
+  notas: Array<{ folio: string; total: number; fecha: string }>;
+  efecto: ReturnType<typeof efectoNotas>;
+  /** En una nota de crédito: el folio de la factura que afecta (lo dice su XML; null = sin XML o no lo dice). */
+  afecta: { folio: string; codigo: string | null } | null;
 }
 /** Una OC de Obuma con lo que importa para conciliar: licitación, proyecto y montos neto / con IVA. */
 export interface OcResumen {
@@ -101,11 +107,20 @@ export async function facturasDePeriodo(clienteId: number, periodo?: string): Pr
   }
 
   const [asignadas, enlazadas, porDocumento] = await Promise.all([asignaciones(clienteId), enlazadasPorObuma(r.desde), enlazadasPorDocumento(clienteId)]);
+  // Notas de crédito del período en adelante: {proveedor|tipo|folio de la factura → notas}.
+  const notas = await notasDeCredito(clienteId, r.desde);
+  const porFactura = new Map<string, NotaRecibida[]>();
+  for (const n of notas) if (n.afectaFolio) { const k = `${n.proveedorId}|${n.afectaTipo}|${n.afectaFolio}`; porFactura.set(k, [...(porFactura.get(k) ?? []), n]); }
+  const porNota = new Map(notas.map(n => [n.id, n]));
   const base = rows.map(d => {
     const total = Number(d.total) || 0;
     const iva = d.iva == null ? null : num(d.iva);
     const automaticas = (porProveedor.get(String(d.contraparte_id)) ?? []).filter(o => Math.abs(o.total - total) <= 100).slice(0, 5).map(o => o.folio);
+    const suyas = porFactura.get(`${d.contraparte_id}|${d.tipo_dcto}|${d.folio}`) ?? [];
+    const nota = porNota.get(String(d.obuma_id));
     return {
+      notas: suyas.map(n => ({ folio: n.folio, total: n.total, fecha: n.fecha })), efecto: efectoNotas(total, suyas),
+      afecta: nota?.afectaFolio ? { folio: nota.afectaFolio, codigo: nota.codigo } : null,
       id: String(d.obuma_id), tipo: String(d.tipo_dcto), folio: String(d.folio ?? ''), proveedor: String(d.contraparte_nombre ?? ''), proveedorId: String(d.contraparte_id ?? ''),
       rut: String(d.contraparte_rut ?? ''), fecha: d.fecha, recepcion: horaValida(d.rec_xml) ?? horaValida(d.rec_sii),
       neto: iva != null ? total - iva : null, iva, total, xmlUrl: d.s3 && d.s3 !== 'null' ? String(d.s3) : null, registrada: Number(d.rel_documento_id) > 0,

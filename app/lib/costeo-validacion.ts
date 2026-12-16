@@ -4,7 +4,7 @@
 // («sin validar»): nunca da por bueno lo que no pudo comprobar. Puro, se prueba aparte.
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
 
-export interface ItemDocumento { linea: number | null; nombre: string; cantidad: number }
+export interface ItemDocumento { linea: number | null; nombre: string; cantidad: number; unidad?: string | null }
 export interface FuenteDocumento { documento: string; items: ItemDocumento[] }
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -43,9 +43,15 @@ export interface ResultadoValidacion {
   faltan: ItemDocumento[];
   cantidadDistinta: { nombre: string; linea: number | null; documento: number; costeo: number; fuente: string }[];
   noAparecen: string[];
+  unidadDistinta: { nombre: string; linea: number | null; documento: string; costeo: string; fuente: string }[];
+  contradicciones: string[];
 }
 
-interface Fila { detalle: string; cantidad: number; linea: number | null }
+interface Fila { detalle: string; cantidad: number; unidad: string; linea: number | null }
+
+// Unidad comparable. «UN» es el relleno por defecto del costeo: solo se reclama cuando el documento pide otra cosa.
+const UNIDADES: Record<string, string> = { un: 'un', u: 'un', und: 'un', unid: 'un', unidad: 'un', unidades: 'un', c: 'un', cu: 'un', caja: 'caja', cajas: 'caja', kit: 'kit', kits: 'kit', set: 'set', sets: 'set', juego: 'juego', juegos: 'juego', par: 'par', pares: 'par', global: 'global', gl: 'global', m: 'metro', mt: 'metro', mts: 'metro', metro: 'metro', metros: 'metro', kg: 'kilo', kl: 'kilo', kilo: 'kilo', kilos: 'kilo', l: 'litro', lt: 'litro', lts: 'litro', litro: 'litro', litros: 'litro' };
+export const unidadNormal = (s: string | null | undefined) => { const n = norm(s ?? '').replace(/ /g, ''); return UNIDADES[n] ?? n; };
 
 function cruzar(filas: Fila[], fuente: FuenteDocumento) {
   // La línea solo exige coincidir si las dos partes separan líneas.
@@ -65,8 +71,8 @@ function cruzar(filas: Fila[], fuente: FuenteDocumento) {
 export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumento[] | null | undefined): ResultadoValidacion {
   const filas: Fila[] = (estado.grupos || []).flatMap(g => (g.filas || []).map(f => ({ f, linea: f.lineaReal ?? g.linea ?? null })))
     .filter(x => x.f.detalle?.trim() && !x.f.esCostoAdicional && !x.f.agregadoPorCompras)
-    .map(x => ({ detalle: x.f.detalle, cantidad: Number(x.f.cantidad) || 0, linea: x.linea }));
-  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [] };
+    .map(x => ({ detalle: x.f.detalle, cantidad: Number(x.f.cantidad) || 0, unidad: String((x.f as { unidad?: string }).unidad ?? ''), linea: x.linea }));
+  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [] };
   if (!filas.length) return vacio;
 
   // Sirve como referencia la lectura que de verdad es la lista de este costeo: contiene el 60 % de las filas. Del
@@ -82,11 +88,25 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
   const porDoc = [principal, ...buenas.slice(1).filter(c => c.fuente.documento !== principal.fuente.documento && fiable(c))
     .filter((c, k, l) => l.findIndex(o => o.fuente.documento === c.fuente.documento) === k)];
   const faltan = principal.fuente.items.filter((_, i) => !principal.usados.has(i));
+  for (const c of porDoc.slice(1)) {
+    if (c.usados.size < c.fuente.items.length * 0.8) continue; // no es la misma lista
+    c.fuente.items.forEach((it, i) => { if (!c.usados.has(i) && !faltan.some(f => norm(f.nombre) === norm(it.nombre))) faltan.push(it); });
+  }
+  const unidadDistinta: ResultadoValidacion['unidadDistinta'] = [];
+  const contradicciones: string[] = [];
   const cantidadDistinta: ResultadoValidacion['cantidadDistinta'] = [];
   const noAparecen: string[] = [];
   let comprobados = 0;
   filas.forEach((f, j) => {
     let vista = false, mal = false;
+    const pedidos = porDoc.flatMap(c => { const i = c.itemDe.get(j); return i == null ? [] : [{ it: c.fuente.items[i], doc: c.fuente.documento }]; });
+    if (new Set(pedidos.map(p => p.it.cantidad)).size > 1)
+      contradicciones.push(`${f.detalle.split(' - ')[0]}: ${pedidos.map(p => `${p.doc} pide ${p.it.cantidad}`).join(' y ')}`);
+    const conUnidad = pedidos.find(p => p.it.unidad && unidadNormal(p.it.unidad) !== unidadNormal(f.unidad || 'UN'));
+    if (conUnidad) {
+      mal = true;
+      unidadDistinta.push({ nombre: f.detalle.split(' - ')[0], linea: f.linea, documento: String(conUnidad.it.unidad), costeo: f.unidad || 'UN', fuente: conUnidad.doc });
+    }
     for (const c of porDoc) {
       const i = c.itemDe.get(j);
       if (i == null) continue;
@@ -101,8 +121,8 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     else if (!mal) comprobados++;
   });
   return {
-    estado: faltan.length || cantidadDistinta.length || noAparecen.length ? 'diferencias' : 'cuadra',
-    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen,
+    estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length ? 'diferencias' : 'cuadra',
+    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones,
   };
 }
 
@@ -121,7 +141,35 @@ export function resumenValidacion(v: ResultadoValidacion): { nivel: 'ok' | 'erro
     lineas: [
       ...v.faltan.map(f => `FALTA: ${L(f.linea)}${f.nombre} (${f.cantidad})`),
       ...v.cantidadDistinta.map(c => `CANTIDAD: ${L(c.linea)}${c.nombre}: el documento pide ${c.documento} y el costeo tiene ${c.costeo} (${c.fuente})`),
+      ...v.contradicciones.map(t => `LOS DOCUMENTOS NO COINCIDEN (pregunta en el foro): ${t}`),
+      ...v.unidadDistinta.map(c => `UNIDAD: ${L(c.linea)}${c.nombre}: el documento pide «${c.documento}» y el costeo tiene «${c.costeo}» (${c.fuente})`),
       ...v.noAparecen.map(n => `NO ESTÁ EN EL DOCUMENTO: ${n}`),
     ],
   };
+}
+
+// ── Estados del costeo ───────────────────────────────────────────────────────────────────────────────────
+// verificado (cuadra con los documentos) · confirmado (una persona lo comparó y firmó) · diferencias ·
+// por_confirmar. Solo los dos primeros dejan exportar y enviar a aprobar.
+
+/** Marca de lo que se firmó: productos, cantidades, unidades y líneas, más los documentos que había. Si cambia
+ *  cualquiera de ellos (o llega una aclaración), la firma deja de valer. */
+export function huellaCosteo(estado: EstadoCosteoEditor, documentos: string[]): string {
+  const filas = (estado.grupos || []).filter(g => g.ofertamos !== false)
+    .flatMap(g => (g.filas || []).filter(f => f.detalle?.trim() && !f.esCostoAdicional && !f.agregadoPorCompras)
+      .map(f => `${f.lineaReal ?? g.linea ?? ''}|${norm(f.detalle)}|${Number(f.cantidad) || 0}|${unidadNormal((f as { unidad?: string }).unidad || 'UN')}`))
+    .sort();
+  const s = `${filas.join('\n')}\n#${[...documentos].sort().join('|')}`;
+  let a = 5381, b = 52711;
+  for (let i = 0; i < s.length; i++) { a = (Math.imul(a, 33) ^ s.charCodeAt(i)) >>> 0; b = (Math.imul(b, 31) ^ s.charCodeAt(i)) >>> 0; }
+  return `${a.toString(36)}-${b.toString(36)}-${filas.length}`;
+}
+
+export interface Confirmacion { huella: string; por: string | null; en: string | null; nota: string | null }
+export type EstadoControl = 'verificado' | 'confirmado' | 'diferencias' | 'por_confirmar';
+
+export function controlDeCosteo(p: { validacion: ResultadoValidacion; incompleto: boolean; huella: string; confirmacion: Confirmacion | null }): { estado: EstadoControl; permitido: boolean } {
+  if (p.confirmacion?.huella === p.huella) return { estado: 'confirmado', permitido: true };
+  if (p.incompleto || p.validacion.estado === 'diferencias') return { estado: 'diferencias', permitido: false };
+  return p.validacion.estado === 'cuadra' ? { estado: 'verificado', permitido: true } : { estado: 'por_confirmar', permitido: false };
 }

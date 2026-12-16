@@ -27,7 +27,7 @@ function leerCeldas(texto: string): ItemDocumento[] {
     const conUnidad = !directa && /^(un|u|unid\.?|unidad(es)?|kit|set|juego|par|caja|global)$/i.test(L[i + 1] ?? '') && RE_ENTERO.test(L[i + 2] ?? '');
     if (!directa && !conUnidad) continue;
     const cantidad = entero(L[i + (directa ? 1 : 2)]);
-    if (cantidad > 0) out.push({ linea, nombre: L[i], cantidad });
+    if (cantidad > 0) out.push({ linea, nombre: L[i], cantidad, ...(conUnidad ? { unidad: L[i + 1] } : {}) });
     i += directa ? 1 : 2;
   }
   return out;

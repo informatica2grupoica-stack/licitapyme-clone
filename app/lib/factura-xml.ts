@@ -9,7 +9,7 @@ export interface FacturaLeida {
   receptor: { rut: string; razonSocial: string; giro: string | null; direccion: string | null };
   lineas: FacturaLinea[];
   totales: { neto: number | null; exento: number | null; tasaIva: number | null; iva: number | null; total: number | null };
-  referencias: Array<{ tipoDoc: string; folio: string; fecha: string | null }>;
+  referencias: Array<{ tipoDoc: string; folio: string; fecha: string | null; codigo: string | null }>;
 }
 
 const TIPOS: Record<string, string> = { '33': 'Factura electrónica', '34': 'Factura exenta electrónica', '39': 'Boleta electrónica', '46': 'Factura de compra electrónica', '52': 'Guía de despacho electrónica', '56': 'Nota de débito electrónica', '61': 'Nota de crédito electrónica' };
@@ -48,6 +48,6 @@ export function parsearFacturaXml(xml: string): FacturaLeida | null {
     receptor: { rut: tag(rec, 'RUTRecep') ?? '', razonSocial: tag(rec, 'RznSocRecep') ?? '', giro: tag(rec, 'GiroRecep'), direccion: unir(tag(rec, 'DirRecep'), tag(rec, 'CmnaRecep'), tag(rec, 'CiudadRecep')) },
     lineas,
     totales: { neto: num(tag(tot, 'MntNeto')), exento: num(tag(tot, 'MntExe')), tasaIva: num(tag(tot, 'TasaIVA')), iva: num(tag(tot, 'IVA')), total: num(tag(tot, 'MntTotal')) },
-    referencias: bloques(xml.split('<TED')[0], 'Referencia').map(r => ({ tipoDoc: tag(r, 'TpoDocRef') ?? '', folio: tag(r, 'FolioRef') ?? '', fecha: tag(r, 'FchRef') })),
+    referencias: bloques(xml.split('<TED')[0], 'Referencia').map(r => ({ tipoDoc: tag(r, 'TpoDocRef') ?? '', folio: tag(r, 'FolioRef') ?? '', fecha: tag(r, 'FchRef'), codigo: tag(r, 'CodRef') })),
   };
 }
