@@ -35,6 +35,7 @@ import { fusionarEdicionCompras, cambiosDeCompras, mensajeCambiosCompras } from 
 import { auditarFilasCambiadasEnSegundoPlano } from '@/app/lib/auditor-compras';
 import { registrarEvento } from '@/app/lib/historial';
 import { publicarCambio } from '@/app/lib/sse-bus';
+import { mezclarCosteos } from '@/app/lib/costeo-editor-mezcla';
 import { cambiosDeCantidad } from '@/app/lib/costeo-cantidad';
 import { avisarCambioDeCantidad, ultimaAlertaCantidad } from '@/app/lib/costeo-aviso-cantidad';
 
@@ -125,7 +126,10 @@ async function marcaGuardado(negocioId: number): Promise<{ at: string | null; po
   return { at: row?.at ?? null, por: row?.por ?? null };
 }
 
+// Si la pantalla manda además su `base` (lo que tenía al cargar), en vez de rechazar se JUNTAN los dos
+// trabajos (costeo-editor-mezcla.ts). Solo las pantallas viejas, sin `base`, siguen recibiendo el 409.
 async function conflictoDeVersion(negocioId: number, body: any): Promise<NextResponse | null> {
+  if (body && 'base' in body) return null;
   if (!body || !('baseActualizadoAt' in body)) return null;
   const actual = await marcaGuardado(negocioId);
   if ((body.baseActualizadoAt ?? null) === actual.at) return null;
@@ -134,6 +138,25 @@ async function conflictoDeVersion(negocioId: number, body: any): Promise<NextRes
     error: `${actual.por || 'Otra persona'} guardó este costeo${hora ? ` a las ${hora}` : ''}, después de que abriste esta pantalla. Recarga para ver su versión antes de guardar: si guardas ahora, borrarías sus cambios.`,
     conflicto: true,
   }, { status: 409 });
+}
+
+/** Junta lo de esta pantalla con lo que otra persona guardó entremedio. null = nadie guardó: se escribe tal cual. */
+async function juntarConLoGuardado(negocioId: number, body: any) {
+  if (!body?.base && body?.base !== null) return null;
+  const actual = await marcaGuardado(negocioId);
+  if ((body.baseActualizadoAt ?? null) === actual.at) return null;
+  const guardado = await estadoGuardado(negocioId);
+  if (!guardado) return null;
+  const mio = { modalidad: body.modalidad, margenVenta: body.margenVenta, grupos: Array.isArray(body.grupos) ? body.grupos : [] };
+  return { ...mezclarCosteos<any>(body.base, mio, guardado), por: actual.por || 'Otra persona' };
+}
+
+// Un guardado a la vez por negocio: dos simultáneos leerían lo mismo y el segundo borraría al primero.
+const colas = new Map<string, Promise<unknown>>();
+function enCola<T>(clave: string, tarea: () => Promise<T>): Promise<T> {
+  const r = (colas.get(clave) ?? Promise.resolve()).then(tarea, tarea);
+  colas.set(clave, r.catch(() => {}));
+  return r;
 }
 
 // REGISTRO DE CAMBIOS del costeo (apartado propio en el editor, fuera de las tablas): cada guardado
@@ -313,7 +336,12 @@ export async function GET(request: NextRequest, { params }: Params) {
 // Compras no modifica el costeo de los asistentes: solo carga costo real y links de las filas
 // existentes y agrega/edita/borra filas propias (regla en fusionarEdicionCompras, que ignora todo
 // lo demás que mande el cliente). NO ingresa versión al Motor Comercial: no cambia lo cotizado.
-export async function PATCH(request: NextRequest, { params }: Params) {
+export async function PATCH(request: NextRequest, ctx: Params) {
+  const { id } = await ctx.params;
+  return enCola(id, () => guardarCompras(request, ctx));
+}
+
+async function guardarCompras(request: NextRequest, { params }: Params) {
   const { id: userId, rol } = getUser(request);
   if (!userId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   if (rol === 'admin') return NextResponse.json({ error: 'El administrador guarda con el botón normal del costeo.' }, { status: 400 });
@@ -328,7 +356,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const conflicto = await conflictoDeVersion(negocio.id, body);
     if (conflicto) return conflicto;
     const pc = await permisosCrudosDeUsuario(userId);
-    const r = fusionarEdicionCompras(guardado, body, { fila: !!pc.costeo_agregar_fila, gasto: !!pc.costeo_agregar_gasto, adicional: !!pc.costeo_agregar_adicional });
+    const junto = await juntarConLoGuardado(negocio.id, body);
+    const r = fusionarEdicionCompras(guardado, junto?.estado ?? body, { fila: !!pc.costeo_agregar_fila, gasto: !!pc.costeo_agregar_gasto, adicional: !!pc.costeo_agregar_adicional });
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: 400 });
 
     const nombreActor = request.headers.get('x-user-nombre') || (await nombreDe(userId)) || 'Usuario';
@@ -354,7 +383,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       return sincronizarProductosConCosteo(negocio.id);
     }).catch(e => console.error('[comercial/costeo-editor][PATCH] no se pudo sincronizar Productos y cobertura (no crítico):', String(e).slice(0, 150)));
     publicarCambio('compras'); // el costo real consolidado y el dashboard de Compras se actualizan solos
-    return NextResponse.json({ success: true, estado: r.estado, actualizadoAt: ahora });
+    return NextResponse.json({ success: true, estado: r.estado, actualizadoAt: ahora, junto: junto && { por: junto.por, choques: junto.choques } });
   } catch (error) {
     console.error('[comercial/costeo-editor][PATCH]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo completar la operación.') }, { status: 500 });
@@ -362,7 +391,12 @@ export async function PATCH(request: NextRequest, { params }: Params) {
 }
 
 // ═══ PUT — guarda lo editado y lo ingresa como nueva versión del Motor Comercial ═══════════════
-export async function PUT(request: NextRequest, { params }: Params) {
+export async function PUT(request: NextRequest, ctx: Params) {
+  const { id } = await ctx.params;
+  return enCola(id, () => guardarCosteo(request, ctx));
+}
+
+async function guardarCosteo(request: NextRequest, { params }: Params) {
   const { id: userId, rol } = getUser(request);
   if (!userId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   if (rol !== 'admin' && !(await tienePermisoCosteoEditor(userId))) return sinAccesoCosteo();
@@ -379,6 +413,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     const body = await request.json().catch(() => ({}));
     const conflicto = await conflictoDeVersion(negocio.id, body);
     if (conflicto) return conflicto;
+    const junto = await juntarConLoGuardado(negocio.id, body);
+    if (junto) Object.assign(body, junto.estado);
     const margenVenta = Number(body.margenVenta);
     const estado: EstadoCosteoEditor = {
       modalidad: body.modalidad === 'por_linea' || body.modalidad === 'por_categoria' ? body.modalidad : 'suma_alzada',
@@ -446,7 +482,8 @@ export async function PUT(request: NextRequest, { params }: Params) {
     }).catch(e => console.error('[comercial/costeo-editor] no se pudo sincronizar Productos y cobertura (no crítico):', String(e).slice(0, 150)));
 
     publicarCambio('compras'); // idem: el admin también carga costo real desde acá
-    return NextResponse.json({ success: true, version, alertas, totales, actualizadoAt: ahora });
+    return NextResponse.json({ success: true, version, alertas, totales, actualizadoAt: ahora,
+      ...(junto ? { estado, junto: { por: junto.por, choques: junto.choques } } : {}) });
   } catch (error) {
     console.error('[comercial/costeo-editor][PUT]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo completar la operación.') }, { status: 500 });

@@ -3,6 +3,14 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 — Arreglado: rubro delante del nombre (sin commit ni desplegar)
+
+El costeo de 1844 nombraba «MOBILIARIO: …» y el control no cruzaba nada (0/30, sin validar). `validarCosteo` prueba además el nombre sin el rubro, si lo comparten 3 filas o más. De 36 costeos con cierre desde 01-11 solo cambia 1844: diferencias 28/30, mesa de centro 2 contra 1, y «comedor mesa Eames» sin las «4 sillas blancas» en el nombre.
+
+## 2026-12-17 — Revisión tras desplegar (d5d967fc): 10 costeos abiertos
+
+Verificados: 1927, 1945, 1775, 1986. Por confirmar, comparados a mano: 1961, 1962, 1932, 1926 bien; **1844** tiene «mesa de centro» en 2 y las bases/anexo piden 1. Diferencias: **1912** (bases contra Anexo 7: diferencial monofásico 25A×15 + 32A×10 contra «trifásico»×15; discos de banco 3+3+3 contra 10; «aceite de cadena 10 L» extra en el anexo). Nada se corrigió en producción.
+
 ## 2026-12-17 — Arreglado: planillas y unidades (hallazgos de la medición; sin commit ni desplegar)
 
 Lector (`planilla-costeo-parser.ts`): «producto ofertado» ya no es la columna de descripción; «FORMATO»/«U.M.» es la unidad; hojas «LÍNEA N» que parten en 1 son líneas aunque la segunda sea corta; `conUnidadDelModelo` (los dos motores) conserva la unidad de la IA si el lector no la trae. Control (`costeo-validacion-fuentes.ts`): la columna ÍTEM solo es nombre si no hay otra, lee «Implemento», celdas CSV de varias líneas. Comprobado en Docker: 1754 re-analizado = 26/26 cantidades y unidades bien (Post-it 80), 2 líneas; 3477 58/58 con unidades; 2929 cuadra 3/3. En 21 costeos abiertos el control da lo mismo que antes; banco 16/16. Queda: 1754 sale en rojo por 4 lecturas malas de la IA (hay que confirmarlo a mano); 3477 marca 2 faltantes falsos (gravilla/clavo «3/4»); la prensa de 2743 sigue en 1 sin aviso cuando las bases la dejan en blanco. Motor de empresas-cliente (cv) sin probar.

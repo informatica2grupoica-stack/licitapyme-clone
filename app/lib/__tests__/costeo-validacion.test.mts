@@ -117,3 +117,13 @@ test('fuentes: la columna ÍTEM no es el nombre, se lee «Implemento» y las cel
   assert.deepEqual(a.items.map(i => [i.cantidad, i.unidad]), [[80, 'UNIDAD'], [3, 'CAJA'], [300, 'UNIDAD']]);
   assert.deepEqual(b.items.map(i => i.cantidad), [1, 2]);
 });
+
+// 1548962-3-LE26 (17-dic-2026): el rubro delante del nombre («MOBILIARIO: …») dejaba el costeo entero «sin validar»
+// y la mesa de centro en 2 (el anexo pide 1) pasaba sin aviso.
+test('el rubro repetido delante del nombre no impide cruzar con el documento', () => {
+  const anexo = fuentesDeDocumentos([{ nombre: 'Anexo 7.xlsx', texto: ['Especie,Cantidad Requierida,Monto maximo,Monto oferta,Total',
+    'LOCKER 1 PUERTA,8,1,,', 'MESA PING PONG,3,1,,', 'MESA DE CENTRO RECTANGULAR,1,1,,', 'KARDEX METALICO,2,1,,'].join('\n') }]);
+  const v = validarCosteo(estado([1, 'MOBILIARIO: LOCKER 1 PUERTA', 8], [1, 'MOBILIARIO: MESA PING PONG', 3], [1, 'MOBILIARIO: MESA DE CENTRO RECTANGULAR', 2], [1, 'MOBILIARIO: KARDEX METALICO', 2]), anexo);
+  assert.equal(v.comprobados, 3);
+  assert.deepEqual(v.cantidadDistinta.map(c => [c.nombre, c.documento, c.costeo]), [['MOBILIARIO: MESA DE CENTRO RECTANGULAR', 1, 2]]);
+});

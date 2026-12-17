@@ -38,6 +38,7 @@ import { useCosteoFlotante, type CosteoEstadoHeredado } from '@/app/components/C
 import { calcularComparativo, entradaComparativoDeFilas, costoRealDeFila, alertasDeDesvio, recargoParaMargen, margenDeRecargo, parsearMargenVenta, valorConIvaParaPrecio, truncarPrecio, esLinkDeProducto, tieneRespaldoLink, IVA, type Comparativo } from '@/app/lib/costeo-comparativo';
 import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, IconCalculator as Calculator,IconLoader2 as Loader2, IconPlus as Plus, IconTrash as Trash2, IconRefresh as RefreshCw, IconDeviceFloppy as Save, IconAlertTriangle as AlertTriangle, IconShieldCheck as ShieldCheck, IconWand as Sparkles, IconMaximize as Maximize2, IconX as X, IconExternalLink as ExternalLink, IconArrowLeft as ArrowLeft, IconLayoutBoardSplit as SplitSquareHorizontal, IconArrowMerge as Combine, IconFileSearch as FileSearch, IconLink as LinkIcon, IconPictureInPicture as PictureInPicture2, IconMinimize as Minimize2, IconEye as Eye, IconPhotoPlus as PhotoPlus, IconFileSpreadsheet as FileSpreadsheet, IconDownload as Download, IconHistory as History } from '@tabler/icons-react';
 
+import { mezclarCosteos } from '@/app/lib/costeo-editor-mezcla';
 import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, separarPorSecciones, seccionesDelCosteo, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
 import { alertasIntegridad, type ReferenciaIntegridad } from '@/app/lib/costeo-integridad';
 import { CitasCantidad } from './CitasCantidad';
@@ -1114,7 +1115,7 @@ export function CosteoEditorCard({
   const [notaConfirmacion, setNotaConfirmacion] = useState('');
   const [confirmando, setConfirmando] = useState(false);
 
-  const cargar = useCallback(async () => {
+  const cargar = useCallback(async (soloSiLimpio = false) => {
     try {
       const r = await fetch(`/api/negocios/${negocioId}/comercial/costeo-editor`);
       const d = await r.json();
@@ -1140,7 +1141,7 @@ export function CosteoEditorCard({
       // fetch: puede ir MÁS ADELANTE que lo guardado en el backend (cambios sin guardar todavía).
       // El resto de la respuesta (viabilidad, congelado, presupuestos) sí se toma siempre — eso
       // no lo trae el traspaso.
-      if (d.estado && !estadoHeredado) {
+      if (d.estado && !estadoHeredado && !(soloSiLimpio && latidoRef.current.dirty)) {
         setEstado(d.estado);
         setGuardado(d.sinGuardar ? null : d.estado);
         setBaseActualizadoAt(d.actualizadoAt ?? null);
@@ -1172,6 +1173,29 @@ export function CosteoEditorCard({
   }, [pantallaCompleta, standalone]);
 
   const dirty = useMemo(() => JSON.stringify(estado) !== JSON.stringify(guardado), [estado, guardado]);
+
+  // Quién más está en este costeo: latido cada 15 s. Si otra persona guardó y acá no hay nada sin guardar, se trae lo suyo.
+  const [presencia, setPresencia] = useState<{ yo: number; personas: { id: number; nombre: string; sinGuardar: boolean }[]; actualizadoAt: string | null; por: string | null } | null>(null);
+  const latidoRef = useRef({ dirty, base: baseActualizadoAt });
+  latidoRef.current = { dirty, base: baseActualizadoAt };
+  useEffect(() => {
+    let vivo = true;
+    const latir = async () => {
+      try {
+        const r = await fetch(`/api/negocios/${negocioId}/comercial/costeo-editor/presencia`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sinGuardar: latidoRef.current.dirty }),
+        });
+        if (!r.ok || !vivo) return;
+        const d = await r.json();
+        setPresencia(d);
+        const { dirty: sucio, base } = latidoRef.current;
+        if (!sucio && !estadoHeredado && base !== undefined && d.actualizadoAt !== base) void cargar(true);
+      } catch { /* la presencia no es crítica */ }
+    };
+    void latir();
+    const t = setInterval(latir, 15_000);
+    return () => { vivo = false; clearInterval(t); };
+  }, [negocioId, cargar, estadoHeredado]);
 
   // Cerrar o recargar la pestaña con cambios sin guardar los pierde sin que nadie avise — antes
   // solo se avisaba en pestaña propia (standalone); ahora también en la burbuja flotante y en
@@ -1486,7 +1510,8 @@ export function CosteoEditorCard({
     try {
       const r = await fetch(`/api/negocios/${negocioId}/comercial/costeo-editor`, {
         method: modoCompras ? 'PATCH' : 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(baseActualizadoAt === undefined ? estado : { ...estado, baseActualizadoAt }),
+        // `base` = lo que se tenía al cargar: con eso el servidor junta este trabajo con el de otra persona.
+        body: JSON.stringify(baseActualizadoAt === undefined ? estado : { ...estado, baseActualizadoAt, base: guardado }),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
@@ -1495,17 +1520,24 @@ export function CosteoEditorCard({
         return false;
       }
       if (d.actualizadoAt !== undefined) setBaseActualizadoAt(d.actualizadoAt);
+      if (d.junto) {
+        // Se juntó con lo de otra persona: en pantalla queda la mezcla, más lo tecleado mientras se guardaba.
+        setEstado(prev => prev ? mezclarCosteos(estado, prev, d.estado as EstadoEditor).estado : d.estado);
+        setGuardado(d.estado);
+        if (d.junto.choques.length) toast.warning(`Guardado junto con lo de ${d.junto.por}. Revisa: cambiaron las mismas casillas y quedó tu valor`, d.junto.choques.slice(0, 6).join(' · '));
+        else toast.success(`Guardado junto con lo de ${d.junto.por}`, 'No se perdió nada de ninguno de los dos.');
+      }
       if (modoCompras) {
         // El servidor devuelve el estado ya fusionado (lo ajeno intacto): es la fuente de verdad.
         window.dispatchEvent(new CustomEvent('costeo-guardado', { detail: { negocioId } }));
-        setEstado(d.estado); setGuardado(d.estado);
+        if (!d.junto) { setEstado(d.estado); setGuardado(d.estado); }
         setUltimoGuardado(new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }));
         toast.success('Costeo de Compras guardado');
         void refrescarRegistro();
         return true;
       }
       window.dispatchEvent(new CustomEvent('costeo-guardado', { detail: { negocioId } }));
-      setGuardado(estado);
+      if (!d.junto) setGuardado(estado);
       setAlertas(d.alertas || []);
       setUltimoGuardado(new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }));
       if ((d.alertas || []).length > 0) toast.warning(`Costeo guardado — ${d.alertas.length} alerta(s) del Motor Comercial`, d.alertas.map((a: Alerta) => a.descripcion).join(' · '));
@@ -1713,9 +1745,23 @@ export function CosteoEditorCard({
       : { ...prev, grupos: prev.grupos.map((g, i) => i !== gi ? g : { ...g, margenVenta: r, filas: limpiar(g) }) }));
   };
 
+  // Aviso de quién está en el costeo: solo aparece cuando hay alguien además de uno.
+  const otrosEnCosteo = (presencia?.personas ?? []).filter(p => p.id !== presencia?.yo);
+  const guardoOtro = dirty && presencia != null && baseActualizadoAt !== undefined && presencia.actualizadoAt !== baseActualizadoAt;
+
   // ── Cabecera + resumen (siempre visible, dentro o fuera de pantalla completa) ──────────────
   const Cabecera = (
     <div className="bg-white p-4" style={pantallaCompleta ? { borderBottom: `1px solid ${GRID_BORDE}` } : undefined}>
+      {(otrosEnCosteo.length > 0 || guardoOtro) && (
+        <div role="status" className="mb-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-[12px] leading-snug text-sky-900">
+          {otrosEnCosteo.length > 0 && (
+            <p className="font-bold">
+              {otrosEnCosteo.length + 1} personas en este costeo: tú y {otrosEnCosteo.map(p => `${p.nombre}${p.sinGuardar ? ' (con cambios sin guardar)' : ''}`).join(', ')}.
+            </p>
+          )}
+          <p>{guardoOtro ? `${presencia?.por || 'Otra persona'} guardó cambios. ` : ''}Al guardar se juntan los trabajos; si dos cambian la misma casilla, queda el último guardado y se avisa.</p>
+        </div>
+      )}
       <div role={control.permitido ? 'status' : 'alert'} className={`mb-2 rounded-lg border px-3 py-2 text-[12px] leading-snug ${control.permitido ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : control.estado === 'diferencias' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
         <p className="font-bold">
           {control.estado === 'confirmado'

@@ -131,3 +131,4 @@ Las columnas se movían fila a fila (la zona de estados tenía ancho variable) y
 ## Revisión de sincronización (2026-12-17, solo lectura)
 - Al día: fichas MP, adjudicaciones, aperturas/ofertas, preguntas, Obuma (07:55), WhatsApp. Cruce etapa vs acta: 0 diferencias. Postuladas sin resultado: MP aún las tiene «Cerrada».
 - Pegado: viabilidades con error en vigentes; puente_cola con ~123 PENDIENTE que ya no se reintentan (fuera de la ventana de reintento); documentos_descarga_cola (1.716 de junio) es resto sin uso.
+- 2026-12-17: relanzadas las 4 con OK del dueño; 3 terminaron bien. 3842-45-LE26 volvió a superar el tope de 20 min en «analizando_ia» (queda el informe del 15-dic); faltan los logs del VPS.

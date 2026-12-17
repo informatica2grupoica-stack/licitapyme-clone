@@ -81,7 +81,17 @@ function objecionesIA(filas: Fila[], items: ItemDocumento[]): string[] {
   return out;
 }
 
-interface Fila { detalle: string; cantidad: number; unidad: string; linea: number | null }
+interface Fila { detalle: string; cantidad: number; unidad: string; linea: number | null; sinRubro?: string }
+
+// Rubro antepuesto al nombre («MOBILIARIO: LOCKER 1 PUERTA») que el documento no repite. Solo si lo comparten 3 filas
+// o más, y como segunda forma de cruzar: «Silla: azul» suelto sigue siendo su propio nombre.
+const RE_RUBRO = /^([^:]{3,40}):\s+(?=\S)/;
+function conSinRubro(filas: Fila[]): Fila[] {
+  const veces = new Map<string, number>();
+  const rubro = (f: Fila) => norm(f.detalle.match(RE_RUBRO)?.[1] ?? '');
+  for (const f of filas) if (rubro(f)) veces.set(rubro(f), (veces.get(rubro(f)) ?? 0) + 1);
+  return filas.map(f => (veces.get(rubro(f)) ?? 0) >= 3 ? { ...f, sinRubro: f.detalle.replace(RE_RUBRO, '') } : f);
+}
 
 // Unidad comparable. «UN» es el relleno por defecto del costeo: solo se reclama cuando el documento pide otra cosa.
 const UNIDADES: Record<string, string> = { un: 'un', u: 'un', und: 'un', unid: 'un', unidad: 'un', unidades: 'un', c: 'un', cu: 'un', caja: 'caja', cajas: 'caja', kit: 'kit', kits: 'kit', set: 'set', sets: 'set', juego: 'juego', juegos: 'juego', par: 'par', pares: 'par', global: 'global', gl: 'global', m: 'metro', mt: 'metro', mts: 'metro', metro: 'metro', metros: 'metro', kg: 'kilo', kl: 'kilo', kilo: 'kilo', kilos: 'kilo', l: 'litro', lt: 'litro', lts: 'litro', litro: 'litro', litros: 'litro' };
@@ -93,7 +103,7 @@ function cruzar(filas: Fila[], fuente: FuenteDocumento) {
   const pares: { i: number; j: number; p: number }[] = [];
   fuente.items.forEach((it, i) => filas.forEach((f, j) => {
     if (conLineas && it.linea != null && f.linea != null && it.linea !== f.linea) return;
-    const p = puntaje(f.detalle, it.nombre);
+    const p = Math.max(puntaje(f.detalle, it.nombre), f.sinRubro ? puntaje(f.sinRubro, it.nombre) : 0);
     if (p) pares.push({ i, j, p: p * 2 + (f.cantidad === it.cantidad ? 1 : 0) });
   }));
   pares.sort((a, b) => b.p - a.p);
@@ -103,9 +113,10 @@ function cruzar(filas: Fila[], fuente: FuenteDocumento) {
 }
 
 export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumento[] | null | undefined, lecturaIA: ItemDocumento[] = []): ResultadoValidacion {
-  const filas: Fila[] = (estado.grupos || []).flatMap(g => (g.filas || []).map(f => ({ f, linea: f.lineaReal ?? g.linea ?? null })))
+  const crudas: Fila[] = (estado.grupos || []).flatMap(g => (g.filas || []).map(f => ({ f, linea: f.lineaReal ?? g.linea ?? null })))
     .filter(x => x.f.detalle?.trim() && !x.f.esCostoAdicional && !x.f.agregadoPorCompras)
     .map(x => ({ detalle: x.f.detalle, cantidad: Number(x.f.cantidad) || 0, unidad: String((x.f as { unidad?: string }).unidad ?? ''), linea: x.linea }));
+  const filas = conSinRubro(crudas);
   const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [], ia: [], citas: [] };
   if (!filas.length) return vacio;
   const ia = objecionesIA(filas, lecturaIA);
