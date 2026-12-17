@@ -66,3 +66,5 @@ scripts/scratch/
 /scripts/banco-cotizaciones/ultimo-reporte.json
 /scripts/banco-cotizaciones/cache-pareo/
 /scripts/banco-cotizaciones/ultimo-pareo-*.json
+# textos de bases del banco de costeos: se bajan con scripts/banco-costeos/correr.mts --bajar
+/scripts/banco-costeos/datos/

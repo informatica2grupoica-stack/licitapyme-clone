@@ -2087,6 +2087,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   if (nombresDescartados.size) huboDescartes = true;
   prod.items = construirListaUnica(manifiesto, itemsFuente.filter((it: any) => !nombresDescartados.has(_str(it.nombre))));
   p3.manifiesto_productos = manifiesto;
+  p3.lectura_modelo = manifiestoDelModelo; // segunda lectura para el control del costeo
   if (huboDescartes) {
     // El conteo que el modelo declaró incluía los ítems descartados: se alinea con la lista final.
     prod.total_items = (prod.items as any[]).length;

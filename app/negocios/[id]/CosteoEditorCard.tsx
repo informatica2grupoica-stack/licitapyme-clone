@@ -40,7 +40,7 @@ import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, Ico
 
 import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, separarPorSecciones, seccionesDelCosteo, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
 import { alertasIntegridad, type ReferenciaIntegridad } from '@/app/lib/costeo-integridad';
-import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo, type FuenteDocumento, type Confirmacion } from '@/app/lib/costeo-validacion';
+import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo, type FuenteDocumento, type ItemDocumento, type Confirmacion } from '@/app/lib/costeo-validacion';
 
 const MARGEN_VENTA_DEFECTO = 27;
 
@@ -1109,7 +1109,7 @@ export function CosteoEditorCard({
   const [alertaCantidad, setAlertaCantidad] = useState<{ quien: string; fecha: string; cambios: string[] } | null>(null);
   const [itemsEsperados, setItemsEsperados] = useState<ItemsEsperados | null>(null);
   const [integridad, setIntegridad] = useState<ReferenciaIntegridad | null>(null);
-  const [controlDoc, setControlDoc] = useState<{ documentos: string[]; fuentes: FuenteDocumento[]; confirmacion: Confirmacion | null }>({ documentos: [], fuentes: [], confirmacion: null });
+  const [controlDoc, setControlDoc] = useState<{ documentos: string[]; fuentes: FuenteDocumento[]; confirmacion: Confirmacion | null; lecturaIA?: ItemDocumento[] }>({ documentos: [], fuentes: [], confirmacion: null });
   const [notaConfirmacion, setNotaConfirmacion] = useState('');
   const [confirmando, setConfirmando] = useState(false);
 
@@ -1563,7 +1563,7 @@ export function CosteoEditorCard({
   const margen = estado.margenVenta ?? MARGEN_VENTA_DEFECTO;
   // Regla del dueño (11-dic-2026): el costeo nunca queda con menos ítems que la lista de la viabilidad sin avisarlo.
   const faltanItems = itemsFaltantes(estado, itemsEsperados);
-  const cruce = validarCosteo(estado, controlDoc.fuentes);
+  const cruce = validarCosteo(estado, controlDoc.fuentes, controlDoc.lecturaIA);
   const validacion = resumenValidacion(cruce);
   // Si los documentos cuadran uno a uno, el «conteo declarado» por la IA ya no dice nada.
   const avisosIntegridad = alertasIntegridad(estado, integridad).filter(a => !(validacion.nivel === 'ok' && a.corto.startsWith('Revisar conteo')));

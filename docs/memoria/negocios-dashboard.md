@@ -7,7 +7,7 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 - Pedido del dueño: el jefe de los de gestión debe poder filtrar por perfil en la carga de trabajo, sin ver a Asesor ni a Carolina González.
 - Hecho: en Administrar usuarios → Permisos, bajo «Ver licitaciones de otros perfiles», lista «Ver solo estos perfiles» (`permisos.perfiles_visibles`, sin migración; vacío = todos; no aplica a rol admin). Filtra Negocios, carga, detalle, dashboard, Postuladas y Puente. La tarjeta de carga y el filtro «Perfiles» ya no son solo de admin.
 - No filtra: Descartadas, Analizadas, Historial, chat general, panorama de «Dashboard de administrador» (no darle esos permisos). «Mi equipo» (empresas-cliente) borraría la lista al guardar.
-- Pendiente: desplegar y marcar en producción los perfiles de Felipe Moreno. Probado en la BD local; pantalla sin ver.
+- Desplegado; el 2026-12-17 Felipe Moreno (id 40) quedó en producción con Nicolás Gómez, Eduardo Soriano y Fernanda Alarcon (área Gestion). Al entrar una persona nueva a Gestión hay que marcarla a mano. Tiene además «Ver Descartadas», que muestra las de todos (consultado al dueño).
 
 ## 2026-12-10 (4) — Las observadas SÍ pasan por el prefiltro (tsc ok; sin desplegar ni ver en pantalla)
 **Pedido del dueño:** «Observadas» debe tener el prefiltro igual que «Licitaciones». Reemplaza lo anterior de que no pasaban.

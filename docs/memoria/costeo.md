@@ -3,6 +3,10 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 — Etapas 1 y 3 del plan de cantidades exactas (sin commit ni desplegar)
+
+Etapa 1: el control del costeo lee «1000 mt.» en tablas y cruza además con la lectura original de la IA (`lectura_modelo` en el informe; informes viejos usan `manifiesto_productos`, que a veces es copia del lector de código, así que ahí no es independiente). La IA solo objeta, nunca verifica. En 10 negocios abiertos con costeo: 0 objeciones. Etapa 3: `scripts/banco-costeos/correr.mts` (16 casos, 416 ítems; solo 633-90-LP26 revisado a mano). Correrlo antes y después de tocar el lector. Falta: revisar a mano los otros 15, ver la tarjeta en pantalla, etapas 2 y 4.
+
 ## 2026-12-17 — Plan propuesto para cantidades e ítems exactos (sin aprobar)
 
 Regla del dueño: costeos sin errores de cantidad ni de ítems. Hallazgo (leyendo el código): la validación (`costeo-validacion-fuentes.ts`) usa el mismo `parsearPlanillaCosteo` que puede haber errado, y `leerColumnas` salta las celdas «1000 mt.». Etapas propuestas: 1) reforzar el control (lecturas independientes, discrepancia bloquea, incluir la viabilidad); 2) cita literal por línea; 3) banco de licitaciones revisadas a mano; 4) barrido diario de negocios abiertos.

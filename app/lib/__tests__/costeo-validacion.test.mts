@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo } from '../costeo-validacion';
+import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo, lecturaDeInforme } from '../costeo-validacion';
 import { fuentesDeDocumentos } from '../costeo-validacion-fuentes';
 
 const anexo = ['LÍNEA N° 01 – Mobiliario', 'Código', 'Producto tipo', 'Cantidad (a)', 'EQP-L01-P01', 'Silla escolar normada N°5', '590', '$31.585',
@@ -79,4 +79,23 @@ test('tablas: cantidad antes del nombre, HTML por columnas y lista de firmantes 
     + '<table><tr><td colspan="4">COMISIÓN EVALUADORA</td></tr><tr><td>1</td><td>Ricardo Jopia</td><td>15</td><td>Referente</td></tr></table>';
   const items = fuentesDeDocumentos([{ nombre: 'b.pdf', texto: html }])[0].items;
   assert.deepEqual(items.map(i => [i.nombre, i.cantidad, i.unidad]), [['Aluminio compuesto 4 mm', 100, 'Set'], ['Perno coche inoxidable', 30, 'Set']]);
+});
+
+// 633-90-LP26 (17-dic-2026): el lector de código y el costeo decían 100; la IA, 1000.
+test('la lectura de la IA objeta una cantidad que el documento leído por código da por buena', () => {
+  const items = [{ linea: null, nombre: 'Cable solar bipolar', cantidad: 100 }, { linea: null, nombre: 'Conector MC4', cantidad: 200 }];
+  const ia = lecturaDeInforme({ manifiesto_productos: [{ descripcion: 'Cable solar bipolar', cantidad: 1000, unidad_medida: 'Metro' }, { descripcion: 'Conector MC4', cantidad: 200 }] });
+  const e = estado([1, 'Cable solar bipolar', 100], [1, 'Conector MC4', 200]);
+  const v = validarCosteo(e, [{ documento: 'd', items }], ia);
+  assert.equal(v.estado, 'diferencias');
+  assert.match(v.ia[0], /la IA leyó 1000 y el costeo tiene 100/);
+  assert.equal(validarCosteo(e, [], ia).estado, 'diferencias');
+  // La IA de acuerdo no basta para dar por verificado.
+  assert.equal(validarCosteo(estado([1, 'Cable solar bipolar', 1000], [1, 'Conector MC4', 200]), [], ia.map(i => ({ ...i, unidad: null }))).estado, 'sin_validar');
+});
+
+test('tablas: la cantidad con la unidad pegada («1000 mt.») no se salta', () => {
+  const html = '<table><tr><td>N</td><td>Descripción</td><td>Cantidad</td></tr><tr><td>1</td><td>Cable solar bipolar</td><td>1000 mt.</td></tr><tr><td>2</td><td>Conector MC4</td><td>200</td></tr></table>';
+  const items = fuentesDeDocumentos([{ nombre: 'b.docx', texto: html }])[0].items;
+  assert.deepEqual(items.map(i => [i.cantidad, i.unidad]), [[1000, 'mt'], [200, undefined]]);
 });

@@ -10,6 +10,12 @@ const RE_LINEA = /^(?:#+\s*)?(?:\*\*)?\s*L[IÍ]NEA\s*(?:N\s*[°ºo.]*\s*)?0*(\d{
 const RE_COL_UNIDAD = /^(unidad|u\.?\s?m(edida)?\.?$|u\/m|medida)/i;
 const RE_ENTERO = /^\d{1,3}(?:\.\d{3})+$|^\d{1,6}$/;
 const entero = (s: string) => Number(s.replace(/\./g, ''));
+// La celda de cantidad a veces trae la unidad pegada («1000 mt.», «200 UN»): sin esto la fila se saltaba (633-90-LP26).
+const RE_CANT_UNIDAD = /^(\d{1,3}(?:\.\d{3})+|\d{1,6})(?:[,.]0+)?\s*(mts?|metros?|un|und|unid|unidad(?:es)?|c\/u|kg|kilos?|lts?|litros?|rollos?|cajas?|kits?|sets?|pares|par|global)?\.?$/i;
+function celdaCantidad(s: string | undefined): { cantidad: number; unidad?: string } | null {
+  const m = (s ?? '').trim().match(RE_CANT_UNIDAD);
+  return m ? { cantidad: entero(m[1]), ...(m[2] ? { unidad: m[2] } : {}) } : null;
+}
 const esNombre = (s: string) => s.length >= 4 && s.length <= 200 && /\p{L}{3}/u.test(s) && !/^\$|^(total|presupuesto|neto|iva|c[oó]digo|cantidad|precio|valor|producto tipo|unidad(es)?)\b/i.test(s);
 
 /** Tablas de Word extraídas «una celda por renglón»: nombre y, justo debajo, la cantidad (con o sin la celda de
@@ -34,11 +40,11 @@ function leerCeldas(texto: string): ItemDocumento[] {
     }
     if (/^anexo\s+n/i.test(L[i])) { enTabla = false; continue; }
     if (!enTabla || !esNombre(L[i])) continue;
-    const directa = RE_ENTERO.test(L[i + 1] ?? '');
+    const directa = celdaCantidad(L[i + 1]) != null;
     const conUnidad = !directa && /^(un|u|unid\.?|unidad(es)?|kit|set|juego|par|caja|global)$/i.test(L[i + 1] ?? '') && RE_ENTERO.test(L[i + 2] ?? '');
     if (!directa && !conUnidad) continue;
-    const cantidad = entero(L[i + (directa ? 1 : 2)]);
-    if (cantidad > 0) out.push({ linea, nombre: L[i], cantidad, ...(conUnidad ? { unidad: L[i + 1] } : {}) });
+    const celda = directa ? celdaCantidad(L[i + 1])! : { cantidad: entero(L[i + 2]), unidad: L[i + 1] };
+    if (celda.cantidad > 0) out.push({ linea, nombre: L[i], ...celda });
     i += directa ? 1 : 2;
   }
   return out;
@@ -88,10 +94,10 @@ function leerColumnas(texto: string): ItemDocumento[] {
     }
     if (!col || !c.length) continue;
     if (c.length !== col.n) { col = null; continue; } // empezó otra tabla
-    const nombre = c[col.nombre], q = c[col.cant].replace(/[,.]0+$/, '').trim();
-    if (!esNombre(nombre) || !RE_ENTERO.test(q) || !(entero(q) > 0)) continue;
-    const unidad = col.unidad >= 0 ? c[col.unidad] : '';
-    out.push({ linea, nombre, cantidad: entero(q), ...(unidad && unidad.length <= 12 ? { unidad } : {}) });
+    const nombre = c[col.nombre], q = celdaCantidad(c[col.cant]);
+    if (!esNombre(nombre) || !q || !(q.cantidad > 0)) continue;
+    const unidad = (col.unidad >= 0 ? c[col.unidad] : '') || q.unidad || '';
+    out.push({ linea, nombre, cantidad: q.cantidad, ...(unidad && unidad.length <= 12 ? { unidad } : {}) });
   }
   return out;
 }

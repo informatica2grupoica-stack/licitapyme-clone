@@ -22,6 +22,7 @@ import {
 import { itemsEsperadosDelInforme } from '@/app/lib/costeo-editor-fusion';
 import { referenciaIntegridad } from '@/app/lib/costeo-integridad';
 import { documentosDelNegocio, ultimaConfirmacion } from '@/app/lib/costeo-control';
+import { lecturaDeInforme } from '@/app/lib/costeo-validacion';
 import { IVA } from '@/app/lib/costeo-comparativo';
 import { lineasDelInforme, lineasOfertablesDelInforme } from '@/app/lib/checklist-comercial';
 import { leerDecisionLineas, guardarLineasOfertadas } from '@/app/lib/lineas-oferta';
@@ -289,8 +290,8 @@ export async function GET(request: NextRequest, { params }: Params) {
       // Producto y cantidad leídos de los propios documentos (sin IA): el editor cruza el costeo contra ellos.
       // Si falla la lectura queda «por confirmar» (nunca «verificado»). `confirmacion`: quién lo comparó a mano.
       control: await Promise.all([documentosDelNegocio(negocio), ultimaConfirmacion(negocio)])
-        .then(([d, confirmacion]) => ({ ...d, confirmacion }))
-        .catch(e => { console.error('[costeo-control]', String(e).slice(0, 160)); return { documentos: [], fuentes: [], confirmacion: null }; }),
+        .then(([d, confirmacion]) => ({ ...d, confirmacion, lecturaIA: lecturaDeInforme(informe) }))
+        .catch(e => { console.error('[costeo-control]', String(e).slice(0, 160)); return { documentos: [], fuentes: [], confirmacion: null, lecturaIA: lecturaDeInforme(informe) }; }),
       // congelado = el editor deshabilita todos los campos: así el perfil de Compras lo ve sin poder tocarlo.
       congelado: soloLectura || await costeoCongelado(negocio.id, userId, rol),
       // El editor habilita SOLO costo real, links y filas nuevas cuando esto es true (ver PATCH).

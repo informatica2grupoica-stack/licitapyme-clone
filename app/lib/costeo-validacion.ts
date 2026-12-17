@@ -45,6 +45,37 @@ export interface ResultadoValidacion {
   noAparecen: string[];
   unidadDistinta: { nombre: string; linea: number | null; documento: string; costeo: string; fuente: string }[];
   contradicciones: string[];
+  /** Donde la lectura de la IA (viabilidad) no coincide con el costeo. Solo puede objetar, nunca dar por bueno. */
+  ia: string[];
+}
+
+/** La lista que leyó la IA en la viabilidad (la original, si el informe la guardó), como segunda lectura frente a la del código. */
+export function lecturaDeInforme(informe: any): ItemDocumento[] {
+  const m = [informe?.lectura_modelo, informe?.manifiesto_productos].find(l => Array.isArray(l) && l.length) ?? [];
+  return m.filter((p: any) => p?.descripcion && Number(p.cantidad) > 0).map((p: any) => ({
+    linea: Number(p.linea) || null, nombre: String(p.descripcion), cantidad: Number(p.cantidad),
+    unidad: p.unidad_inferida ? null : p.unidad_medida || null,
+  }));
+}
+
+const CUENTAN_IGUAL = new Set(['un', 'set', 'par', 'juego', 'kit', 'global']);
+
+function objecionesIA(filas: Fila[], items: ItemDocumento[]): string[] {
+  if (!items.length) return [];
+  const c = cruzar(filas, { documento: 'IA', items });
+  if (c.usados.size < filas.length * 0.6) return []; // no es la misma lista
+  const out: string[] = [];
+  filas.forEach((f, j) => {
+    const i = c.itemDe.get(j);
+    if (i == null) return;
+    const it = items[i], nombre = f.detalle.split(' - ')[0], L = f.linea == null ? '' : `Línea ${f.linea} · `;
+    if (it.cantidad !== f.cantidad) out.push(`IA: ${L}${nombre}: la IA leyó ${it.cantidad} y el costeo tiene ${f.cantidad}`);
+    // «set», «par» o «global» contra «unidad» es lo mismo para contar; metros, kilos o cajas no.
+    const u = unidadNormal(it.unidad), uf = unidadNormal(f.unidad || 'UN');
+    if (u && u !== uf && !(CUENTAN_IGUAL.has(u) && CUENTAN_IGUAL.has(uf))) out.push(`IA: ${L}${nombre}: la IA leyó la unidad «${it.unidad}» y el costeo tiene «${f.unidad || 'UN'}»`);
+  });
+  items.forEach((it, i) => { if (!c.usados.has(i)) out.push(`IA: ${it.linea == null ? '' : `Línea ${it.linea} · `}${it.nombre} (${it.cantidad}) está en la lectura de la IA y no en el costeo`); });
+  return out;
 }
 
 interface Fila { detalle: string; cantidad: number; unidad: string; linea: number | null }
@@ -68,19 +99,20 @@ function cruzar(filas: Fila[], fuente: FuenteDocumento) {
   return { fuente, itemDe, usados };
 }
 
-export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumento[] | null | undefined): ResultadoValidacion {
+export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumento[] | null | undefined, lecturaIA: ItemDocumento[] = []): ResultadoValidacion {
   const filas: Fila[] = (estado.grupos || []).flatMap(g => (g.filas || []).map(f => ({ f, linea: f.lineaReal ?? g.linea ?? null })))
     .filter(x => x.f.detalle?.trim() && !x.f.esCostoAdicional && !x.f.agregadoPorCompras)
     .map(x => ({ detalle: x.f.detalle, cantidad: Number(x.f.cantidad) || 0, unidad: String((x.f as { unidad?: string }).unidad ?? ''), linea: x.linea }));
-  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [] };
+  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [], ia: [] };
   if (!filas.length) return vacio;
+  const ia = objecionesIA(filas, lecturaIA);
 
   // Sirve como referencia la lectura que de verdad es la lista de este costeo: contiene el 60 % de las filas. Del
   // documento basta que calce el 30 %: un costeo MUY incompleto (78 de 208) tiene que salir «faltan», no «sin validar».
   const buenas = (fuentes ?? []).map(f => cruzar(filas, f))
     .filter(c => c.usados.size >= c.fuente.items.length * 0.3 && c.usados.size >= filas.length * 0.6)
     .sort((a, b) => b.usados.size - a.usados.size || b.fuente.items.length - a.fuente.items.length);
-  if (!buenas.length) return vacio;
+  if (!buenas.length) return ia.length ? { ...vacio, estado: 'diferencias', ia } : vacio;
 
   const principal = buenas[0];
   // Un segundo documento solo puede contradecir si se leyó bien: coincide con el costeo en 8 de cada 10 cantidades.
@@ -128,8 +160,8 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     else if (!mal) comprobados++;
   });
   return {
-    estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length ? 'diferencias' : 'cuadra',
-    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones,
+    estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length || ia.length ? 'diferencias' : 'cuadra',
+    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones, ia,
   };
 }
 
@@ -144,13 +176,16 @@ export function resumenValidacion(v: ResultadoValidacion): { nivel: 'ok' | 'erro
   const L = (n: number | null) => (n == null ? '' : `Línea ${n} · `);
   return {
     nivel: 'error',
-    titulo: `El costeo NO cuadra con ${doc}: corrige antes de cotizar`,
+    titulo: v.faltan.length || v.cantidadDistinta.length || v.noAparecen.length || v.unidadDistinta.length
+      ? `El costeo NO cuadra con ${doc}: corrige antes de cotizar`
+      : 'La lectura de la IA y el costeo no coinciden: revisa contra las bases antes de cotizar',
     lineas: [
       ...v.faltan.map(f => `FALTA: ${L(f.linea)}${f.nombre} (${f.cantidad})`),
       ...v.cantidadDistinta.map(c => `CANTIDAD: ${L(c.linea)}${c.nombre}: el documento pide ${c.documento} y el costeo tiene ${c.costeo} (${c.fuente})`),
       ...v.contradicciones.map(t => `LOS DOCUMENTOS NO COINCIDEN (pregunta en el foro): ${t}`),
       ...v.unidadDistinta.map(c => `UNIDAD: ${L(c.linea)}${c.nombre}: el documento pide «${c.documento}» y el costeo tiene «${c.costeo}» (${c.fuente})`),
       ...v.noAparecen.map(n => `NO ESTÁ EN EL DOCUMENTO: ${n}`),
+      ...v.ia,
     ],
   };
 }

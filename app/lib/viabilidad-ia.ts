@@ -2108,6 +2108,8 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     if (it) it.caracteristicas = [...new Set([...it.caracteristicas, ...(ficha?.caracteristicas?.length ? ficha.caracteristicas : [m.descripcion])])];
   }
   p3.manifiesto_productos = manifiesto;
+  // Lo que leyó la IA antes de que el código reemplazara o completara la lista: el control del costeo lo usa como segunda lectura.
+  p3.lectura_modelo = manifiestoDelModelo;
   if (huboDescartes) {
     // El conteo que el modelo declaró incluía los ítems descartados: se alinea con la lista final.
     prod.total_items = (prod.items as any[]).length;

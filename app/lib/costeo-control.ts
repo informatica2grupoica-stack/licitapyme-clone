@@ -4,7 +4,7 @@ import pool from '@/app/lib/db';
 import { leerInformeViabilidad } from '@/app/lib/informe-viabilidad';
 import { alertasIntegridad, referenciaIntegridad } from '@/app/lib/costeo-integridad';
 import { fuentesDeDocumentos } from '@/app/lib/costeo-validacion-fuentes';
-import { validarCosteo, huellaCosteo, controlDeCosteo, type Confirmacion } from '@/app/lib/costeo-validacion';
+import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, type Confirmacion } from '@/app/lib/costeo-validacion';
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
 
 export const EVENTO_CONFIRMACION = 'COSTEO_CONFIRMADO';
@@ -42,7 +42,7 @@ export async function controlDelNegocio(n: NegocioControl, estado: EstadoCosteoE
   const [{ documentos, fuentes }, confirmacion, informe] = await Promise.all([
     documentosDelNegocio(n), ultimaConfirmacion(n), leerInformeViabilidad(n.licitacion_codigo, Number(n.cliente_id ?? 1)),
   ]);
-  const validacion = validarCosteo(estado, fuentes);
+  const validacion = validarCosteo(estado, fuentes, lecturaDeInforme(informe));
   const incompleto = alertasIntegridad(estado, referenciaIntegridad(informe)).some(a => a.nivel === 'incompleto');
   const huella = huellaCosteo(estado, documentos);
   return { validacion, huella, ...controlDeCosteo({ validacion, incompleto, huella, confirmacion }) };
