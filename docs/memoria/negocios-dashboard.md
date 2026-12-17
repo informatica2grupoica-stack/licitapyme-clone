@@ -2,6 +2,13 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 · Reasignar a cualquier perfil
+
+- Regla del dueño: quien tiene «Reasignar negocios» (Felipe) reasigna a CUALQUIER perfil, aunque no lo vea en la carga.
+- Antes el botón de la ficha y /api/usuarios eran solo de admin pese a la casilla. Corregido (sin commit ni desplegar; sin ver en pantalla).
+- El Puente sigue mostrando solo los perfiles visibles (consultado al dueño).
+
+
 ## 2026-12-17 · Jefe de área: ver solo algunos perfiles
 
 - Pedido del dueño: el jefe de los de gestión debe poder filtrar por perfil en la carga de trabajo, sin ver a Asesor ni a Carolina González.

@@ -310,6 +310,8 @@ export function GestionAside({
   const [montoPostular, setMontoPostular] = useState('');
   const [empresaPostular, setEmpresaPostular] = useState('');
   const [empresas, setEmpresas] = useState<{ id: number; razon_social: string }[]>([]);
+  // Reasignar: admin o la casilla «Reasignar negocios y encargados»; el destino puede ser cualquier perfil activo.
+  const puedeReasignar = isAdmin || !!pc?.reasignar_negocios;
   const [usuariosLista, setUsuariosLista] = useState<{ id: number; nombre: string | null; email: string }[]>([]);
   const [mostrarReasignar, setMostrarReasignar] = useState(false);
   const [historial, setHistorial] = useState<EventoLic[]>([]);
@@ -323,9 +325,9 @@ export function GestionAside({
   }, [descarteOpen, postularOpen, historialOpen]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!puedeReasignar) return;
     fetch('/api/usuarios').then(r => r.json()).then(d => { if (d.success) setUsuariosLista(d.usuarios || []); }).catch(() => {});
-  }, [isAdmin]);
+  }, [puedeReasignar]);
 
   useEffect(() => {
     fetch('/api/empresas').then(r => r.json()).then(d => { if (d.success) setEmpresas(d.empresas || []); }).catch(() => {});
@@ -487,9 +489,9 @@ export function GestionAside({
       <span aria-hidden className="hidden sm:block self-stretch w-px bg-linea dark:bg-slate-800" />
 
       <Desplegable ancho="w-72" boton={(_, alternar) => (
-        <button onClick={isAdmin && usuariosLista.length > 0 ? alternar : undefined}
-          title={isAdmin ? 'Reasignar responsable' : undefined}
-          className={`flex items-center gap-2 text-left rounded-lg ${isAdmin && usuariosLista.length > 0 ? 'hover:bg-slate-50 dark:hover:bg-slate-800 -mx-1.5 px-1.5 py-0.5 cursor-pointer' : 'cursor-default'}`}>
+        <button onClick={puedeReasignar && usuariosLista.length > 0 ? alternar : undefined}
+          title={puedeReasignar ? 'Reasignar responsable' : undefined}
+          className={`flex items-center gap-2 text-left rounded-lg ${puedeReasignar && usuariosLista.length > 0 ? 'hover:bg-slate-50 dark:hover:bg-slate-800 -mx-1.5 px-1.5 py-0.5 cursor-pointer' : 'cursor-default'}`}>
           <span className="w-7 h-7 rounded-full flex items-center justify-center text-white text-[10px] font-semibold flex-shrink-0" style={{ background: colorResp }}>
             {iniciales(negocio.usuario_nombre, negocio.usuario_email)}
           </span>
@@ -497,7 +499,7 @@ export function GestionAside({
             <span className={rotulo}>Responsable</span>
             <span className="block text-[13px] font-medium text-tinta dark:text-slate-100 truncate max-w-[10rem]">{nombreResp}</span>
           </span>
-          {isAdmin && usuariosLista.length > 0 && <ChevronDown size={13} className="text-slate-400" />}
+          {puedeReasignar && usuariosLista.length > 0 && <ChevronDown size={13} className="text-slate-400" />}
         </button>
       )}>
         {(cerrar) => (
@@ -665,7 +667,7 @@ export function GestionAside({
               <p className="text-[11px] text-zinc-400 truncate">{negocio.usuario_email}</p>
             </div>
           </div>
-          {isAdmin && usuariosLista.length > 0 && (
+          {puedeReasignar && usuariosLista.length > 0 && (
             <div className="mt-2">
               {!mostrarReasignar ? (
                 <button onClick={() => setMostrarReasignar(true)}
