@@ -3,6 +3,14 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 — Dos personas en el mismo costeo: se ve quién está y ya no se rechaza el guardado
+
+**Reporte:** asistente llenó valores y links un buen rato y no pudo guardar («copia vieja»): otra persona había guardado entremedio.
+
+**Hecho (en los commits d91dc550 y 8c11d631 del dueño; despliegue sin confirmar):** (1) aviso «N personas en este costeo» (latido cada 15 s, `costeo-presencia.ts`, en memoria; ruta `costeo-editor/presencia`); sin cambios propios, la pantalla trae sola lo que guardó otro. (2) Al guardar se juntan los dos trabajos casilla por casilla (`costeo-editor-mezcla.ts`: base / mío / otro); si ambos cambiaron la misma casilla queda el último en guardar y se le avisa con el valor del otro. Guardados en cola por negocio. Probado en pantalla contra Docker local con dos usuarios; 132 tests de costeo.
+
+**Límite:** una pantalla abierta antes del despliegue sigue recibiendo «copia vieja» (no manda `base`): abrir el costeo en otra pestaña y traspasar lo escrito antes de recargar.
+
 ## 2026-12-17 — Arreglado: rubro delante del nombre (sin commit ni desplegar)
 
 El costeo de 1844 nombraba «MOBILIARIO: …» y el control no cruzaba nada (0/30, sin validar). `validarCosteo` prueba además el nombre sin el rubro, si lo comparten 3 filas o más. De 36 costeos con cierre desde 01-11 solo cambia 1844: diferencias 28/30, mesa de centro 2 contra 1, y «comedor mesa Eames» sin las «4 sillas blancas» en el nombre.

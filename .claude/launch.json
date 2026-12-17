@@ -1,1 +1,11 @@
-{"version":"0.0.1","configurations":[{"name":"dev-docker-tmp","runtimeExecutable":"node","runtimeArgs":["C:/Users/droku/AppData/Local/Temp/claude/s/851186234864/scratchpad/dev-local.cjs"],"port":3111}]}
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "dev"],
+      "autoPort": true
+    }
+  ]
+}
