@@ -3,7 +3,16 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-17 — Compra y margen se envían y se aprueban de una vez (sin commit ni desplegar; pantalla sin ver)
+## 2026-12-17 — OC internacional de 2378-117-LP26 (negocio 1385): el proveedor con RUT genérico SIGUE sin solución (solo lectura, sin código)
+- La API de Obuma sigue eligiendo por RUT: según la copia, la OC 4154 (16-dic, RanSun) quedó a nombre de OMAR MARTIN. Tras emitir hay que cambiar el proveedor a mano en Obuma.
+- `OBUMA_WEB_RUT` / `OBUMA_WEB_CLAVE` faltaban en producción; el dueño las agregó el 17-dic y el contenedor las tomó (app sana). Falta probar «crear proveedor extranjero» desde Licitank (primera prueba: Dihua).
+- Pendiente: Hangzhou Dihua (USD 1.119,50) no está en Obuma ni se emitió su OC. El transporte de USD 1.800 que nombra la aprobación no está en el costo aprobado (margen 32,7 % → 27,6 % si se suma).
+
+## 2026-12-17 (tarde) — Precio a un lado, margen al otro, dos clics (sin commit ni desplegar; pantalla sin ver)
+- **Regla del dueño:** nada de «Paso A / Paso B». `PrecioYMargen.tsx` (reemplaza a `PasosConjuntos.tsx`) muestra precio y margen lado a lado; un clic envía ambos y otro los aprueba.
+- Se quitó la casilla «Revisé el detalle» (el detalle queda en «Ver detalle»). El motivo sigue obligatorio solo cuando la regla lo pide (margen < 20 %, sobre presupuesto o validaciones sin hacer).
+
+## 2026-12-17 — Compra y margen se envían y se aprueban de una vez (commit 3dd38f5e, desplegado según el dueño; pantalla y avisos sin probar)
 - **Regla del dueño:** no se envía ni se aprueba una por una. `PasosConjuntos.tsx` (vista «por proveedor») tiene un solo envío y una sola decisión para
   las dos; «Aprobar la compra completa» de la tabla también aprueba el margen pendiente. En la base siguen siendo dos compuertas (deshacer es por tarjeta).
 - Si una ya está aprobada o el margen reabre solo, el botón va solo por la que falta. Sin escenario elegido no se envía la compra.

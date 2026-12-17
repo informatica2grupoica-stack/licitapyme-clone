@@ -6,7 +6,7 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
 
-import { permisosDeUsuario } from '@/app/lib/api-auth';
+import { permisosDeUsuario, perfilesVisibles } from '@/app/lib/api-auth';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { clienteDeHeader, usaViabilidadDeICA } from '@/app/lib/tenant';
 import { versionCambios } from '@/app/lib/sse-bus';
@@ -182,8 +182,11 @@ export async function GET(request: NextRequest) {
     // (también se calcula para admins, por si quieren ver "lo mío")
     // Las DESCARTADA no cuentan como "en trabajo": fuera de conteos, montos y cierres.
     const sinDescartadas = `AND COALESCE(n.estado_pipeline,'ASIGNADO') <> 'DESCARTADA'`;
-    const filtroNeg = verOtros ? 'AND n.cliente_id = ?' : 'AND n.cliente_id = ? AND n.asignado_a = ?';
-    const pNeg = verOtros ? [clienteId] : [clienteId, sesion.id];
+    const limite = verOtros ? await perfilesVisibles(sesion.id, sesion.rol) : null;
+    const filtroNeg = !verOtros ? 'AND n.cliente_id = ? AND n.asignado_a = ?'
+      : `AND n.cliente_id = ?${limite ? ' AND n.asignado_a IN (?)' : ''}`;
+    const pNeg: any[] = verOtros ? [clienteId] : [clienteId, sesion.id];
+    if (limite) pNeg.push(limite);
     const [misCount] = await q(`SELECT COUNT(*) AS n, COALESCE(SUM(licitacion_monto),0) AS monto FROM negocios n WHERE n.activo = TRUE ${sinDescartadas} ${filtroNeg}`, pNeg);
     const miPipeline = await q(`SELECT COALESCE(estado_pipeline,'ASIGNADO') AS etapa, COUNT(*) AS n FROM negocios n WHERE n.activo = TRUE ${sinDescartadas} ${filtroNeg} GROUP BY etapa`, pNeg);
     // "Próximos" = cierre (hora de pared de Chile) aún no ha pasado. Se compara contra la

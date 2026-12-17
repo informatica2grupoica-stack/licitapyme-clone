@@ -20,7 +20,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { permisosDeUsuario } from '@/app/lib/api-auth';
+import { permisosDeUsuario, perfilesVisibles } from '@/app/lib/api-auth';
 import { estadoEfectivoNombre } from '@/app/lib/estado-mp';
 import { normalizarEstado, ESTADOS_PIPELINE } from '@/app/lib/pipeline';
 import { rutsNuestros, normRut, aplicarReadjudicacion } from '@/app/lib/adjudicacion';
@@ -62,6 +62,11 @@ export async function GET(request: NextRequest) {
   const clienteId = clienteDeHeader(request);
   if (!clienteId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
 
+  // Con perfiles limitados el tablero es solo de esas personas.
+  const limite = await perfilesVisibles(sesion.id, sesion.rol);
+  const filtroPerfiles = limite ? 'AND n.asignado_a IN (?)' : '';
+  const pNeg = limite ? [clienteId, limite] : [clienteId];
+
   try {
     // ── 1) Negocios activos + joins tolerantes (empresa, apertura, adjudicación) ──────────
     // (26-ago-2026: el COLLATE forzado que vivía acá ya no hace falta — migración-78 unificó
@@ -84,8 +89,8 @@ export async function GET(request: NextRequest) {
        LEFT JOIN empresas e            ON e.id = n.empresa_id
        LEFT JOIN licitacion_apertura ap ON ap.licitacion_codigo = n.licitacion_codigo
        LEFT JOIN adjudicacion_cache ac  ON ac.licitacion_codigo = n.licitacion_codigo
-       WHERE n.activo = TRUE AND n.cliente_id = ?`,
-      [clienteId],
+       WHERE n.activo = TRUE AND n.cliente_id = ? ${filtroPerfiles}`,
+      pNeg,
     );
 
     // Fallback si algún JOIN raro rompiera la query (tabla ausente): traer lo mínimo.
@@ -96,8 +101,8 @@ export async function GET(request: NextRequest) {
               n.descarte_motivo, n.descarte_at, n.monto_ofertado, n.empresa_id, n.created_at,
               n.asignado_a, u.nombre AS analista_nombre, u.email AS analista_email
        FROM negocios n LEFT JOIN usuarios u ON u.id = n.asignado_a
-       WHERE n.activo = TRUE AND n.cliente_id = ?`,
-      [clienteId],
+       WHERE n.activo = TRUE AND n.cliente_id = ? ${filtroPerfiles}`,
+      pNeg,
     );
 
     const ids = negocios.map(n => n.id);

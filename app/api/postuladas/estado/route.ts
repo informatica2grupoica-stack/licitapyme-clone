@@ -11,7 +11,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { tienePermiso } from '@/app/lib/api-auth';
+import { tienePermiso, perfilesVisibles } from '@/app/lib/api-auth';
 import { respuestaDesdeCache, enriquecer } from '@/app/lib/adjudicacion';
 import { clienteDeHeader } from '@/app/lib/tenant';
 
@@ -37,12 +37,11 @@ export async function GET(request: NextRequest) {
     // Universo = TODO lo que pasó por postulación (no solo las que siguen en POSTULADA): así
     // Postuladas y /adjudicadas comparten la MISMA fuente instantánea y sus conteos cuadran.
     const ESTADOS = `n.estado_pipeline IN ('POSTULADA','POSIBLE_ADJ','ADJUDICADA','PERDIDA')`;
-    const where = verOtros
-      ? `n.cliente_id = ? AND n.activo = TRUE AND ${ESTADOS}`
-      : `n.cliente_id = ? AND n.activo = TRUE AND ${ESTADOS} AND n.asignado_a = ?`;
+    const limite = verOtros ? await perfilesVisibles(userId, request.headers.get('x-user-rol')) : [userId];
+    const where = `n.cliente_id = ? AND n.activo = TRUE AND ${ESTADOS}${limite ? ' AND n.asignado_a IN (?)' : ''}`;
     const [rows] = await pool.query(
       `SELECT DISTINCT n.licitacion_codigo AS codigo FROM negocios n WHERE ${where}`,
-      verOtros ? [clienteId] : [clienteId, userId],
+      limite ? [clienteId, limite] : [clienteId],
     ) as any[];
     const codigos = (rows as any[]).map(r => r.codigo).filter(Boolean) as string[];
     if (codigos.length === 0) return NextResponse.json({ estados: {} });

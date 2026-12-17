@@ -10,6 +10,8 @@ Licitación 1548962-3-LE26 (30 productos en 3 líneas), negocio 1844, en la base
 
 **Arreglado el error 1 (17-12-2026):** solo se separa la cantidad cuando el documento escribe el número mal agrupado («17374.000»); un «118.000» se deja tal cual. Un caso pegado que quede bien agrupado («2» + «90.000» = «290.000») ya no se separa: se muestra el precio alto. Las líneas aprobadas con el precio malo hay que revisarlas. No se revisaron cotizaciones reales de producción. **Arreglado el error 2:** aprobar o enviar a aprobar (una o varias) avisa si el costo difiere más de 30 % del costeo, hacia arriba o abajo (`DESVIO_AVISO_PCT` en `AuditorOpcionesPanel.tsx`); no bloquea. El error 3 sigue pendiente.
 
+**Fichas en lote (17-12-2026):** por defecto «cada ficha donde corresponda»: se eligen varias, se asignan por marca y modelo (o por su línea si no hay duda) y después se comparan. Lo dudoso queda «Sin asignar» con el porqué (`destinoDeFicha` en `auditor-opciones-core.ts`, acción `repartir_ficha`). Si las cotizaciones no traen marca/modelo y la línea tiene varias opciones, hay que elegir a mano.
+
 ## Lo que más cuesta, de mayor a menor
 
 | # | Qué pasa | Cuánto | Cómo simplificarlo |

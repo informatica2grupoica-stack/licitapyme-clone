@@ -3,7 +3,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { tienePermiso } from '@/app/lib/api-auth';
+import { tienePermiso, perfilesVisibles } from '@/app/lib/api-auth';
 import { asignarLicitacion } from '@/app/lib/asignar-licitacion';
 import { resumirCarga, type FilaCarga } from '@/app/lib/carga-perfiles';
 import { respuestaDesdeCache, enriquecer } from '@/app/lib/adjudicacion';
@@ -55,11 +55,14 @@ export async function GET(request: NextRequest) {
       whereClause += ' AND n.asignado_a = ?';
       params.push(userId);
     }
+    // Jefe de área: ve «otros», pero solo los perfiles que se le marcaron.
+    const limite = verOtros ? await perfilesVisibles(userId, getUser(request).rol) : null;
+    if (limite) { whereClause += ' AND n.asignado_a IN (?)'; params.push(limite); }
 
     // Carga de trabajo (independiente del filtro) y lista de usuarios (si ve otros):
     // se lanzan EN PARALELO con el query principal — no dependen de su resultado.
-    const filtroCarga = verOtros ? '' : 'AND n.asignado_a = ?';
-    const pCarga = verOtros ? [clienteId] : [clienteId, userId];
+    const filtroCarga = !verOtros ? 'AND n.asignado_a = ?' : limite ? 'AND n.asignado_a IN (?)' : '';
+    const pCarga = !verOtros ? [clienteId, userId] : limite ? [clienteId, limite] : [clienteId];
 
     const [rowsRes, cargaRes, usuariosRes] = await Promise.all([
       pool.query(
@@ -91,7 +94,7 @@ export async function GET(request: NextRequest) {
          FROM negocios n JOIN usuarios u ON u.id = n.asignado_a
          WHERE n.cliente_id = ? AND n.activo = TRUE AND u.activo = TRUE ${filtroCarga}`, pCarga),
       verOtros
-        ? pool.query(`SELECT id, nombre, email FROM usuarios WHERE activo = TRUE AND cliente_id = ? ORDER BY nombre ASC`, [clienteId])
+        ? pool.query(`SELECT id, nombre, email FROM usuarios WHERE activo = TRUE AND cliente_id = ? ${limite ? 'AND id IN (?)' : ''} ORDER BY nombre ASC`, limite ? [clienteId, limite] : [clienteId])
         : Promise.resolve([[]] as any),
     ]);
     const rows = (rowsRes as any)[0];

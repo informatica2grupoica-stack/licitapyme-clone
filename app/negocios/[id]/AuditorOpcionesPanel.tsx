@@ -298,6 +298,35 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       finally { marcarFicha(ref, false); await cargar(true); }
     }
   };
+  // Varias fichas sin elegir destino: se suben y el servidor busca la opción de cada una. Primero se asignan todas y después se comparan.
+  const [reparto, setReparto] = useState<{ actual: number; total: number } | null>(null);
+  const [pistaFicha, setPistaFicha] = useState<Record<string, string>>({});   // por url: por qué quedó sin asignar y de qué línea parece
+  const repartirFichas = async (archivos: File[]) => {
+    const validos = archivos.filter(f => EXT_FICHA.test(f.name) && !/\.txt$/i.test(f.name));
+    if (validos.length < archivos.length) toast.error('Algunos archivos no se subieron', 'Sirven PDF, foto, Word o Excel. La ficha en texto se pega con su captura, en la opción.');
+    if (!validos.length) return;
+    const porComparar = new Set<number>(); let asignadas = 0, sueltas = 0;
+    for (const [i, f] of validos.entries()) {
+      setReparto({ actual: i + 1, total: validos.length });
+      try {
+        const url = await subirADocumentos(f, 'fichas_tecnicas');
+        const r = await post(negocioId, { accion: 'repartir_ficha', url });
+        if (r.estado === 'asignada') { asignadas++; r.opcionIds.forEach((id: number) => porComparar.add(id)); }
+        else {
+          sueltas++;
+          const item = r.filaId ? etiquetaItem.get(r.filaId) : null;
+          setPistaFicha(prev => ({ ...prev, [url]: `${r.motivo || r.error}${item ? ` Parece del ítem ${item}.` : ''}` }));
+        }
+      } catch (e: any) { toast.error(`No se pudo subir "${f.name}"`, e.message); }
+      await cargar(true);
+    }
+    setReparto(null);
+    toast.success(`${asignadas} ficha${asignadas === 1 ? '' : 's'} asignada${asignadas === 1 ? '' : 's'}`, sueltas ? `${sueltas} quedaron sin asignar: elige su línea abajo.` : 'Comparándolas con las bases…');
+    for (const id of porComparar) {
+      const opc = (panelRef.current?.lineas || []).flatMap(l => l.opciones).find(o => o.id === id);
+      if (opc && opc.via === 'completa' && opc.tecnico.requisitosTotal > 0) await verificarTecnico(id, true);
+    }
+  };
   // Pestaña «Fichas técnicas»: cambiar una ficha de opción (o crear una opción nueva en otra línea con ella), o dejar de usarla.
   // respaldoId null = ficha sin asignar: solo se agrega al destino.
   const moverFicha = async (respaldoId: number | null, url: string, nombre: string, destino: { opcionId?: number; filaId?: string }) => {
@@ -766,15 +795,9 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       )}
     </>
   );
-  // Destino de una ficha nueva (pestaña Fichas técnicas): si no se eligió, la línea abierta en «3 · Líneas» — su única opción abierta,
-  // o «nueva opción» si no tiene. Con varias opciones no se adivina: hay que elegir.
-  const destinoFichaEfectivo = destinoFicha || (() => {
-    const l = panel.lineas.find(x => x.filaId === lineaSel);
-    if (!l || l.noOfertada) return '';
-    const abiertas = l.opciones.filter(o => !['descartada', 'en_aprobacion', 'aprobada'].includes(o.estado));
-    if (abiertas.length === 1) return `o${abiertas[0].id}`;
-    return abiertas.length === 0 && !l.opciones.some(o => ['en_aprobacion', 'aprobada'].includes(o.estado)) ? `l${l.filaId}` : '';
-  })();
+  // Destino de una ficha nueva (pestaña Fichas técnicas): si no se elige, el sistema busca la opción de cada una.
+  const destinoFichaEfectivo = destinoFicha || 'auto';
+  const subirFichasAlDestino = (fs: File[]) => { const ref = refDestinoFicha(destinoFichaEfectivo); if (ref) subirFichas(fs, ref); else repartirFichas(fs); };
   const cotAbierta = cotizacionesAbierto || imprimir;
   const msgAbierto = mensajesAbierto || imprimir;
   const msgAbiertos = imprimir ? new Set(panel.mensajes.map(m => m.opcionIds.join('-'))) : mensajesAbiertos;
@@ -885,7 +908,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         onDrop={e => {
           e.preventDefault(); setArrastrando(false);
           if (subiendo || !e.dataTransfer.files.length) return;
-          if (pestanaDocs === 'fichas') { const ref = refDestinoFicha(destinoFichaEfectivo); if (ref) subirFichas(Array.from(e.dataTransfer.files), ref); else toast.error('Elige primero para qué línea u opción es la ficha'); }
+          if (pestanaDocs === 'fichas') { subirFichasAlDestino(Array.from(e.dataTransfer.files)); }
           else subirCotizaciones(Array.from(e.dataTransfer.files));
         }}
         className={`bg-white rounded-2xl border overflow-hidden transition-colors ${arrastrando ? 'border-teal-400 ring-2 ring-teal-200 bg-teal-50/40' : 'border-zinc-200'}`}>
@@ -916,15 +939,15 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               {/* Solo para subir una ficha NUEVA: las de abajo ya tienen su línea. Parte con la línea que está abierta en «3 · Líneas». */}
               <label className="text-[13px] text-slate-600">Subir una ficha nueva a</label>
               <select value={destinoFichaEfectivo} onChange={e => setDestinoFicha(e.target.value)} className="max-w-[300px] rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-[13px] text-slate-700">
-                <option value="">elige la línea u opción…</option>
+                <option value="auto">cada ficha donde corresponda</option>
                 <OpcionesDestinoFicha panel={panel} etiquetaItem={etiquetaItem} />
               </select>
               <input ref={inputFichaRef} type="file" multiple accept={ACCEPT_FICHA} className="hidden"
-                onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; const ref = refDestinoFicha(destinoFichaEfectivo); if (fs.length && ref) subirFichas(fs, ref); }} />
-              <button data-no-pdf onClick={() => inputFichaRef.current?.click()} disabled={!destinoFichaEfectivo || subiendoFicha.size > 0}
-                title={destinoFichaEfectivo ? 'Subir la ficha (PDF o imagen) a esa línea u opción' : 'Elige primero para qué línea u opción es'}
+                onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirFichasAlDestino(fs); }} />
+              <button data-no-pdf onClick={() => inputFichaRef.current?.click()} disabled={!!reparto || subiendoFicha.size > 0}
+                title="Puedes elegir varios archivos a la vez"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 text-white text-[13px] font-medium hover:bg-teal-800 disabled:opacity-50">
-                {subiendoFicha.size > 0 ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} {subiendoFicha.size > 0 ? 'Leyendo ficha…' : 'Subir fichas técnicas'}
+                {reparto || subiendoFicha.size > 0 ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} {reparto ? `Leyendo ${reparto.actual} de ${reparto.total}…` : subiendoFicha.size > 0 ? 'Leyendo ficha…' : 'Subir fichas técnicas'}
               </button>
             </div>
           ) : (
@@ -977,7 +1000,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           </div>
         )}
         {cotAbierta && pestanaDocs === 'fichas' && (fichasCargadas.length + fichasSinAsignar.length === 0 ? (
-          <p className="px-5 pb-5 text-[13.5px] text-slate-500">Todavía no hay fichas técnicas. Elige arriba para qué línea u opción es y súbela (PDF o imagen), o arrástrala aquí. Solo sirve para lo técnico: el precio sale de la cotización.</p>
+          <p className="px-5 pb-5 text-[13.5px] text-slate-500">Todavía no hay fichas técnicas. Súbelas todas juntas (PDF o imagen), o arrástralas aquí: cada una se asigna sola. Solo sirve para lo técnico: el precio sale de la cotización.</p>
         ) : (
           <div className="px-5 pb-4 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
             {/* Sin asignar primero: es lo que hay que resolver */}
@@ -998,6 +1021,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                     <div>
                       <dt className="text-xs text-slate-600">Va en</dt>
                       <dd className="mt-0.5 inline-flex items-center gap-1.5 text-[13px] font-medium text-amber-800"><span aria-hidden className="w-1.5 h-1.5 rounded-full bg-amber-500" />Sin asignar: no se usa en ninguna opción</dd>
+                      {pistaFicha[fsa.url] && <dd className="mt-0.5 text-xs text-slate-600">{pistaFicha[fsa.url]}</dd>}
                       {fsa.error && <dd className="mt-0.5 text-xs text-red-600">No se pudo leer: {fsa.error}</dd>}
                     </div>
                     <div data-no-pdf>

@@ -968,3 +968,12 @@ test('el lector informa las filas que quitó por copia (regla: nunca juntar íte
   assert.equal(r?.items.length, 8);
   assert.equal(r?.filasQuitadas?.length, 8);
 });
+
+// 633-90-LP26 (17-dic-2026): la cantidad de 4 dígitos sin punto de miles se cortaba en 3 («1000 mt.» → 100 «0 mt.»).
+test('parsearPlanillaCosteo: cantidad sin punto de miles no se trunca («1000 mt.», «1500»)', () => {
+  const filas = [['N°', 'DESCRIPCION', 'CANTIDAD'], ['1', 'Cable solar Bipolar 2x6mm', '1000 mt.'], ['2', 'Terminal para batería', '1500'],
+    ...['Fuente de poder', 'Pararrayos tipo Franklin', 'Batería de litio', 'Conector MC4', 'Tablero estanco', 'Riel DIN ranurado'].map((d, i) => [String(i + 3), d, '50'])];
+  const texto = filas.map(f => `<tr>${f.map(c => `<td>${c}</td>`).join('')}</tr>`).join('');
+  const items = parsearPlanillaCosteo([{ nombre: 'Bases_de_Licitacion.pdf', texto }])!.items;
+  assert.deepEqual([items[0].cantidad, items[0].unidad, items[1].cantidad], [1000, 'mt.', 1500]);
+});

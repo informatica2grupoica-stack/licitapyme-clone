@@ -1353,8 +1353,9 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     // OCR ("25 MTS", "01 ROLLO", "04 Tineta"). El número puede traer separador de miles chileno
     // ("5.500"): capturar solo \d{1,5} lo truncaba en el punto → 5 en vez de 5500 (caso real
     // 3220-18-LE26, tabla HTML de GLM-OCR). aNumero() ya sabe leer "5.500" → 5500.
+    // Sin punto de miles va entero: «1000 mt.» se leía 100 con unidad «0 mt.» (633-90-LP26).
     const cantRaw = col.cant >= 0 ? limpiarCelda(celdas[col.cant] || '') : '';
-    const mCant = cantRaw.match(/^(\d{1,3}(?:\.\d{3})*(?:,\d+)?)\s*(.*)$/);
+    const mCant = cantRaw.match(/^((?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s*(.*)$/);
     const cantidad = mCant ? aNumero(mCant[1]) : null;
     let unidad = col.unidad >= 0 ? limpiarCelda(celdas[col.unidad] || '') : '';
     if (!unidad && mCant && mCant[2]) unidad = mCant[2].trim();

@@ -695,6 +695,28 @@ export function fichaCitaElModeloEnElNombre(nombreArchivo: string, opcion: { mod
   return [opcion.modelo, opcion.sku].map(idNorm).some(x => x.length >= 4 && n.includes(x));
 }
 
+/** A dónde va una ficha subida sin elegir destino (17-dic-2026). Primero por marca/modelo contra las opciones; si no calza ninguna, por la línea que corresponde
+ *  al producto (`filaSugerida`: undefined = todavía no se preguntó, null = no se supo). Ante la duda no se asigna: la persona elige. */
+export type DestinoFicha = { opcionIds: number[] } | { filaId: string } | { buscarLinea: true } | { motivo: string; filaId?: string };
+export function destinoDeFicha(
+  productos: Array<{ marca?: string | null; modelo?: string | null; sku?: string | null }>,
+  opciones: Array<{ id: number; filaId: string; marca?: string | null; modelo?: string | null; sku?: string | null }>,
+  filaSugerida?: string | null,
+): DestinoFicha {
+  const calzan = opciones.filter(o => productos.some(p => coincidenciaIdentidad(o, p) === 'coincide'));
+  if (calzan.length) {
+    return new Set(calzan.map(o => o.filaId)).size === 1 ? { opcionIds: calzan.map(o => o.id) }
+      : { motivo: 'El modelo calza con opciones de varias líneas.' };
+  }
+  if (productos.length !== 1) return { motivo: 'El documento trae varios modelos.' };
+  if (filaSugerida === undefined) return { buscarLinea: true };
+  if (filaSugerida === null) return { motivo: 'No se supo a qué línea corresponde.' };
+  const deLaLinea = opciones.filter(o => o.filaId === filaSugerida);
+  if (!deLaLinea.length) return { filaId: filaSugerida };
+  if (deLaLinea.length === 1 && coincidenciaIdentidad(deLaLinea[0], productos[0]) !== 'distinto') return { opcionIds: [deLaLinea[0].id] };
+  return { motivo: deLaLinea.length === 1 ? 'La opción de su línea es de otra marca o modelo.' : 'Su línea tiene varias opciones y ninguna dice esa marca y modelo.', filaId: filaSugerida };
+}
+
 /** Lo que la bases piden que HAGAMOS (despacho, instalación, puesta en marcha, capacitación): ninguna ficha de producto lo demuestra. */
 export function esCompromisoDelOferente(texto: string): boolean {
   return /^\s*(?:incluye|incluyen|incluir|con|debe incluir)\b[^.]{0,60}\b(despacho|flete|transporte|instalaci[oó]n|puesta en marcha|capacitaci[oó]n|entrega)/i.test(texto);

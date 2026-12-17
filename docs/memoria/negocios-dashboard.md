@@ -2,6 +2,13 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 · Jefe de área: ver solo algunos perfiles
+
+- Pedido del dueño: el jefe de los de gestión debe poder filtrar por perfil en la carga de trabajo, sin ver a Asesor ni a Carolina González.
+- Hecho: en Administrar usuarios → Permisos, bajo «Ver licitaciones de otros perfiles», lista «Ver solo estos perfiles» (`permisos.perfiles_visibles`, sin migración; vacío = todos; no aplica a rol admin). Filtra Negocios, carga, detalle, dashboard, Postuladas y Puente. La tarjeta de carga y el filtro «Perfiles» ya no son solo de admin.
+- No filtra: Descartadas, Analizadas, Historial, chat general, panorama de «Dashboard de administrador» (no darle esos permisos). «Mi equipo» (empresas-cliente) borraría la lista al guardar.
+- Pendiente: desplegar y marcar en producción los perfiles de Felipe Moreno. Probado en la BD local; pantalla sin ver.
+
 ## 2026-12-10 (4) — Las observadas SÍ pasan por el prefiltro (tsc ok; sin desplegar ni ver en pantalla)
 **Pedido del dueño:** «Observadas» debe tener el prefiltro igual que «Licitaciones». Reemplaza lo anterior de que no pasaban.
 **Cómo:** se quitó `sqlNoSoloObservada` del cron de prefiltro, de «Actualizar» y de admin; la pestaña muestra sus KPIs y filtros. Las 50 pendientes se pasaron a mano contra producción: 3 PASA, 47 EXCLUIDO. Hasta desplegar, las observadas nuevas no se prefiltran solas.

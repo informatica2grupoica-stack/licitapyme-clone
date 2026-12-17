@@ -2,7 +2,7 @@
 // Herramientas que ve Claude a través del conector. Todo se filtra por la persona dueña de la clave.
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
-import { permisosDeUsuario, permisosCrudosDeUsuario, usuarioPuedeVerLicitacion } from '@/app/lib/api-auth';
+import { permisosDeUsuario, permisosCrudosDeUsuario, usuarioPuedeVerLicitacion, perfilesVisibles } from '@/app/lib/api-auth';
 import { yaCongelado } from '@/app/lib/congelamiento';
 import { registrarActividad } from '@/app/lib/actividad';
 import { AvisoMcp, type Herramienta } from '@/app/lib/mcp-protocolo';
@@ -80,7 +80,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
       inputSchema: { type: 'object', properties: { buscar: texto('Opcional') } },
       annotations: { readOnlyHint: true },
       ejecutar: async ({ buscar }) => {
-        const todas = u.rol === 'admin' || !!(await permisosDeUsuario(u.id, u.rol)).ver_otros_negocios;
+        const todas = u.rol === 'admin' || (!!(await permisosDeUsuario(u.id, u.rol)).ver_otros_negocios && !(await perfilesVisibles(u.id, u.rol)));
         const q = `%${String(buscar ?? '').trim()}%`;
         const [rows] = await pool.query<RowDataPacket[]>(
           `SELECT licitacion_codigo AS codigo, licitacion_nombre AS nombre, licitacion_organismo AS organismo,
@@ -175,7 +175,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
       annotations: { readOnlyHint: true },
       ejecutar: async ({ codigo, organismo, limite }) => {
         const cod = String(codigo ?? '').trim();
-        const todas = u.rol === 'admin' || !!(await permisosDeUsuario(u.id, u.rol)).ver_otros_negocios;
+        const todas = u.rol === 'admin' || (!!(await permisosDeUsuario(u.id, u.rol)).ver_otros_negocios && !(await perfilesVisibles(u.id, u.rol)));
         if (cod) await negocioDe(u, cod); // mismo acceso que el resto: solo licitaciones que la persona puede ver
         const [rows] = await pool.query<RowDataPacket[]>(
           `SELECT n.id, n.licitacion_codigo, n.licitacion_nombre, n.licitacion_organismo, COALESCE(n.estado_pipeline,'ASIGNADO') AS estado_pipeline,

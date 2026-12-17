@@ -20,6 +20,7 @@ const ICONO = 'flex h-8 w-8 items-center justify-center rounded-lg transition-co
 
 interface Permisos {
   ver_otros_negocios?: boolean;
+  perfiles_visibles?: number[]; // límite de «ver otros»: vacío = todos
   acceso_radar?: boolean;
   comentar_viabilidad?: boolean;
   exportar?: boolean;
@@ -180,8 +181,8 @@ function parsePermisos(p: Permisos | string | null | undefined): Permisos {
 }
 
 // ─── Modal para editar permisos de un usuario ──────────────────────────────
-function ModalPermisos({ usuario, onGuardado, onCerrar }: {
-  usuario: UsuarioAdmin; onGuardado: () => void; onCerrar: () => void;
+function ModalPermisos({ usuario, equipo, onGuardado, onCerrar }: {
+  usuario: UsuarioAdmin; equipo: UsuarioAdmin[]; onGuardado: () => void; onCerrar: () => void;
 }) {
   const [permisos, setPermisos] = useState<Permisos>(parsePermisos(usuario.permisos));
   const [modoPrincipiante, setModoPrincipiante] = useState(!!usuario.modo_principiante);
@@ -323,6 +324,25 @@ function ModalPermisos({ usuario, onGuardado, onCerrar }: {
                           </div>
                         ))}
                       </div>
+                      {cat.key === 'acceso' && valor('ver_otros_negocios') && (
+                        <fieldset className="border-t border-linea dark:border-white/[0.06] pt-3">
+                          <legend className="sr-only">Perfiles que puede ver</legend>
+                          <span className="block text-sm font-semibold text-tinta dark:text-slate-100">Ver solo estos perfiles</span>
+                          <span className="block text-[12.5px] text-tinta-2 dark:text-slate-400 mt-0.5">Sin ninguno marcado ve a todos. Con marcas, ve lo suyo y lo de ellos.</span>
+                          <div className="grid gap-x-4 gap-y-1.5 grid-cols-2 mt-2">
+                            {equipo.filter(u => u.id !== usuario.id && (u.activo || permisos.perfiles_visibles?.includes(u.id))).map(u => (
+                              <label key={u.id} className="flex items-center gap-2 text-[13px] text-tinta dark:text-slate-100 cursor-pointer">
+                                <input type="checkbox" className="h-4 w-4 accent-teal-600"
+                                  checked={!!permisos.perfiles_visibles?.includes(u.id)}
+                                  onChange={e => setPermisos(p => ({ ...p, perfiles_visibles: e.target.checked
+                                    ? [...(p.perfiles_visibles || []), u.id]
+                                    : (p.perfiles_visibles || []).filter(x => x !== u.id) }))} />
+                                <span className="truncate">{u.nombre || u.email}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      )}
                     </div>
                   );
                 })}
@@ -859,6 +879,7 @@ export default function AdminUsuariosPage() {
       {permisosUser && (
         <ModalPermisos
           usuario={permisosUser}
+          equipo={usuarios}
           onGuardado={() => { setPermisosUser(null); cargarUsuarios(); }}
           onCerrar={() => setPermisosUser(null)}
         />

@@ -12,7 +12,7 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
 import { completarUbicacion, traerDetallesEnSegundoPlano } from '@/app/lib/licitacion-ubicacion';
-import { getAuthedUser, tienePermiso } from '@/app/lib/api-auth';
+import { getAuthedUser, tienePermiso, perfilesVisibles } from '@/app/lib/api-auth';
 import { cargaDeEquipo } from '@/app/lib/carga-perfiles';
 import { registrarActividad } from '@/app/lib/actividad';
 import { usaViabilidadDeICA } from '@/app/lib/tenant';
@@ -82,7 +82,8 @@ export async function GET(request: NextRequest) {
     const carga = cargaRes.status === 'fulfilled' ? cargaRes.value : [];
     const mapCarga = new Map(carga.map(c => [c.usuario_id, c]));
 
-    const perfiles = usuarios.map(u => ({
+    const limite = await perfilesVisibles(g.usuario!.id, g.usuario!.rol);
+    const perfiles = usuarios.filter(u => !limite || limite.includes(u.id)).map(u => ({
       id: u.id, nombre: u.nombre, email: u.email, rol: u.rol,
       cargaActual: mapCarga.get(u.id)?.total ?? 0,
       vencidas: mapCarga.get(u.id)?.vencidas ?? 0,

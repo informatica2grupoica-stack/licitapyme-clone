@@ -9,7 +9,7 @@ import { useToast } from '@/app/components/ui/toast';
 import { Banner } from '@/app/components/ui/Banner';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';
 import { TablaAprobacionCompra } from './TablaAprobacionCompra';
-import { PasosConjuntos } from './PasosConjuntos';
+import { PrecioYMargen } from './PrecioYMargen';
 import { DetalleCompuerta } from './DetalleCompuerta';
 import { CargarCompraAlCosteo } from './ArmarCompra';
 import { Boton } from '@/app/components/ui/kit/Boton';
@@ -58,13 +58,11 @@ function AvisoCampoSku({ valor, leido, cotizacionLeida, leyendo }: { valor: stri
   return <span className="block text-[11px] font-semibold text-amber-700 mt-0.5">⚠ {cotizacionLeida ? 'No aparece en la cotización' : 'No se leyó ninguna cotización'}: complétalo a mano.</span>;
 }
 
-function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar, onProponer, onRetirar, onResolver, resumen, detalleAprobar, requiereMotivo, motivoLabel, desactualizada, puedeDeshacer, onDeshacer, elegido, conjunto }: {
+function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar, onProponer, onRetirar, onResolver, resumen, detalleAprobar, requiereMotivo, motivoLabel, desactualizada, puedeDeshacer, onDeshacer, elegido }: {
   tipo: Tipo; titulo: string; aprobacion: Aprobacion | null; esJefeDeVentas: boolean; puedeOperar: boolean;
   onProponer: (motivo: string | null) => void; onRetirar?: () => void; onResolver: (decision: Decision, comentario: string | null) => void; resumen: React.ReactNode; detalleAprobar?: React.ReactNode;
   requiereMotivo?: boolean; motivoLabel?: string; desactualizada?: boolean;
   puedeDeshacer?: boolean; onDeshacer?: (comentario: string | null) => void; elegido?: { por: string | null; at: string | null } | null;
-  /** El envío y la decisión van juntos en `PasosConjuntos`: la tarjeta solo muestra estado y detalle. */
-  conjunto?: boolean;
 }) {
   const [comentario, setComentario] = useState('');
   const [decidiendo, setDecidiendo] = useState(false);
@@ -149,7 +147,7 @@ function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar
           quedaba atascado (no podía aprobar por el bloqueo de arriba, ni corregirlo). Ahora también
           se puede volver a proponer estando PENDIENTE — útil siempre, imprescindible si está
           desactualizada. */}
-      {(!aprobacion || aprobacion.estado === 'RECHAZADA' || aprobacion.estado === 'PENDIENTE') && puedeOperar && !conjunto && (
+      {(!aprobacion || aprobacion.estado === 'RECHAZADA' || aprobacion.estado === 'PENDIENTE') && puedeOperar && (
         aprobacion?.estado === 'PENDIENTE' && !desactualizada && !reenviando ? (
         <p className="mt-3 text-[12px] text-zinc-500 flex items-center gap-2 flex-wrap" data-testid="paso-a-enviada">
           <span className="font-semibold text-emerald-700">✔ Paso A hecho: ya fue enviada al jefe de ventas.</span>
@@ -202,14 +200,7 @@ function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar
         </div>
       )}
 
-      {aprobacion?.estado === 'PENDIENTE' && esJefeDeVentas && conjunto && detalleAprobar && (
-        <div className="mt-3 rounded-lg border border-zinc-200 px-3 py-2.5">
-          <p className="text-[11px] font-semibold text-zinc-500 mb-1.5">Lo que estás aprobando</p>
-          {detalleAprobar}
-        </div>
-      )}
-
-      {aprobacion?.estado === 'PENDIENTE' && esJefeDeVentas && !conjunto && (
+      {aprobacion?.estado === 'PENDIENTE' && esJefeDeVentas && (
         <div className="mt-3 space-y-1.5 rounded-lg border border-teal-200 bg-teal-50/30 px-3 py-2.5">
           <p className="text-[11px] font-semibold text-teal-700">Paso B · El jefe de ventas decide</p>
           {detalleAprobar && (
@@ -729,49 +720,19 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
         onAprobarCompra={() => enAmbas(margen?.estado === 'PENDIENTE' ? ['COMPRA', 'MARGEN'] : ['COMPRA'], 'PATCH', { decision: 'APROBAR', comentario: null }, 'Decisión registrada')}
         onRapidaCambio={cargar} />
       </>)}
-      {agrupar === 'proveedor' && (() => {
-        const ok = (a: typeof compra) => !!a && ['APROBADA', 'APROBADA_CON_MODIFICACION'].includes(a.estado);
-        const n = Number(ok(compra)) + Number(ok(margen));
-        return (
-          <div className={`rounded-xl border px-4 py-2.5 flex items-center gap-3 flex-wrap ${n === 2 ? 'border-emerald-200 bg-emerald-50' : 'border-zinc-200 bg-zinc-50'}`} data-testid="aprobacion-avance">
-            <span className={`text-[20px] font-semibold tabular-nums ${n === 2 ? 'text-emerald-700' : 'text-zinc-800'}`}>{n} de 2</span>
-            <p className="text-[12.5px] text-zinc-600 flex-1 min-w-[220px]"><b className="text-zinc-800 flex items-center gap-1"><ShieldCheck size={13} /> aprobaciones listas</b>El jefe de ventas debe aprobar las dos antes de crear los SKU y emitir órdenes de compra.</p>
-          </div>
-        );
-      })()}
-      <div className={`grid grid-cols-1 gap-2.5 ${agrupar === 'proveedor' ? 'sm:grid-cols-2' : ''}`}>
-        {agrupar === 'proveedor' && <BloqueCompuerta
-          conjunto tipo="COMPRA" titulo="1 · Aprobar la compra (a quién y cuánto se compra)" elegido={{ por: escenarioElegidoActual?.elegidoPorNombre ?? null, at: escenarioElegidoActual?.elegidoAt ?? null }} aprobacion={compra} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
-          onProponer={(motivo) => proponer('COMPRA', motivo)} onResolver={(d, c) => resolver('COMPRA', d, c)} puedeDeshacer={puedeDeshacer} onDeshacer={(c) => resolver('COMPRA', 'DESHACER', c)}
-          desactualizada={compraDesactualizada}
-          detalleAprobar={<DetalleCompuerta negocioId={negocioId} tipo="COMPRA" refresco={`${compra?.estado}|${compra?.propuestoAt}`} />}
-          resumen={<>
-            {compra?.detalle ? (
-              <span className={compraDesactualizada ? 'line-through text-zinc-400' : ''}>Escenario: <b>{compra.detalle.escenarioTipo}</b> · {fmtCLP(compra.detalle.costoTotal)}</span>
-            ) : <span>Elige un escenario en el Auditor de Compras y proponlo acá.</span>}
-            {compraDesactualizada && escenarioElegidoActual && (
-              <span className="block mt-0.5 font-semibold text-zinc-700">Vigente ahora: <b>{escenarioElegidoActual.tipo}</b> · {fmtCLP(escenarioElegidoActual.costoTotal)}</span>
-            )}
-            {presupuestoActual?.presupuestoOriginal != null && presupuestoActual?.costoEscenario != null && (
-              <div className={`mt-1.5 rounded-lg px-2 py-1 text-[10.5px] font-medium ${presupuestoActual.excede ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
-                {presupuestoActual.excede && <AlertTriangle size={11} className="inline mr-1 -mt-0.5" />}
-                {presupuestoActual.excede
-                  ? <>Al ofertar se costeó en <b>{fmtCLP(presupuestoActual.presupuestoOriginal)}</b> y esta compra cuesta <b>{fmtCLP(presupuestoActual.costoEscenario)}</b>: <b>{fmtCLP(presupuestoActual.costoEscenario - presupuestoActual.presupuestoOriginal)} más ({presupuestoActual.excedePct} %)</b>. {compra?.motivo ? 'El motivo ya está escrito (ver abajo).' : 'Hay que explicar el motivo.'}</>
-                  : <>Costeado al ofertar: <b>{fmtCLP(presupuestoActual.presupuestoOriginal)}</b> · esta compra: <b>{fmtCLP(presupuestoActual.costoEscenario)}</b> — dentro de lo previsto.</>}
-                <span className="block font-normal opacity-80">(solo mercadería, sin flete)</span>
-                {/* Flete aparte, informativo — nunca cuenta como "exceso de presupuesto" (el costeo
-                    original no cotiza logística). Pedido explícito del usuario,
-                    14-sep-2026: comparar mercadería contra mercadería+flete disparaba el aviso
-                    aunque los productos en sí se hubieran cotizado dentro de lo previsto. */}
-                {presupuestoActual.costoFlete != null && presupuestoActual.costoFlete > 0 && (
-                  <span className="block mt-0.5 font-normal opacity-80">+ {fmtCLP(presupuestoActual.costoFlete)} de flete (aparte, no cuenta para este control).</span>
-                )}
-              </div>
-            )}
-          </>}
-        />}
-        <BloqueCompuerta
-          conjunto={agrupar === 'proveedor'} tipo="MARGEN" titulo={agrupar === 'proveedor' ? '2 · Aprobar el margen (la ganancia del proyecto)' : 'Aprobar el margen aparte (solo si el proyectado no llega al mínimo)'} aprobacion={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
+      {agrupar === 'proveedor' && <PrecioYMargen
+        negocioId={negocioId} compra={compra} margen={margen} escenario={escenarioElegidoActual} margenActual={margenActual} presupuesto={presupuestoActual}
+        esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar} puedeDeshacer={puedeDeshacer} compraDesactualizada={compraDesactualizada}
+        motivosCompra={validacionesPendientes.length ? `Faltan validaciones (${validacionesPendientes.join(', ')}): ¿por qué se envía igual? (mínimo 10 letras)`
+          : presupuestoActual?.excede ? '¿Por qué se compra sobre el presupuesto costeado?' : null}
+        motivoMargen={margenActual?.margenPct != null && margenActual.margenPct < 20 ? '¿Por qué se aprueba con margen bajo el 20%?' : null}
+        onProponer={(tipos, motivo) => enAmbas(tipos, 'POST', { motivo: motivo || undefined }, 'Enviado a aprobación')}
+        onRetirar={tipos => enAmbas(tipos, 'PATCH', { decision: 'RETIRAR' }, 'Propuesta retirada')}
+        onResolver={(tipos, decision, comentario) => enAmbas(tipos, 'PATCH', { decision, comentario }, 'Decisión registrada')}
+        onDeshacer={tipo => resolver(tipo, 'DESHACER', null)}
+      />}
+      {agrupar === 'cotizacion' && <BloqueCompuerta
+          tipo="MARGEN" titulo="Aprobar el margen aparte (solo si el proyectado no llega al mínimo)" aprobacion={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
           onProponer={(motivo) => proponer('MARGEN', motivo)} onRetirar={() => resolver('MARGEN', 'RETIRAR', null, 'Propuesta retirada')} onResolver={(d, c) => resolver('MARGEN', d, c)} puedeDeshacer={puedeDeshacer} onDeshacer={(c) => resolver('MARGEN', 'DESHACER', c)}
           requiereMotivo={margenActual?.margenPct != null && margenActual.margenPct < 20} motivoLabel="¿Por qué se aprueba con margen bajo el 20%?"
           detalleAprobar={<DetalleCompuerta negocioId={negocioId} tipo="MARGEN" refresco={`${margen?.estado}|${margen?.propuestoAt}`} />}
@@ -787,18 +748,7 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
               )}
             </span>
           ) : <span>Sin datos suficientes para calcular margen todavía.</span>}
-        />
-      </div>
-      {agrupar === 'proveedor' && <PasosConjuntos
-        compra={compra} margen={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
-        hayEscenario={!!escenarioElegidoActual} compraDesactualizada={compraDesactualizada}
-        motivosCompra={validacionesPendientes.length ? `Faltan validaciones (${validacionesPendientes.join(', ')}): ¿por qué se envía igual? (mínimo 10 letras)`
-          : presupuestoActual?.excede ? '¿Por qué se compra sobre el presupuesto costeado?' : null}
-        motivoMargen={margenActual?.margenPct != null && margenActual.margenPct < 20 ? '¿Por qué se aprueba con margen bajo el 20%?' : null}
-        onProponer={(tipos, motivo) => enAmbas(tipos, 'POST', { motivo: motivo || undefined }, 'Propuesta enviada al jefe de ventas')}
-        onRetirar={tipos => enAmbas(tipos, 'PATCH', { decision: 'RETIRAR' }, 'Propuesta retirada')}
-        onResolver={(tipos, decision, comentario) => enAmbas(tipos, 'PATCH', { decision, comentario }, 'Decisión registrada')}
-      />}
+        />}
       {agrupar === 'proveedor' && compra && <CargarCompraAlCosteo negocioId={negocioId} costoTotal={escenarioElegidoActual?.costoTotal ?? null} refresco={`${compra.estado}|${compra.propuestoAt}`} puedeOperar={puedeOperar} onCargado={cargar} />}
       {agrupar === 'proveedor' && !compra && !margen && (
         <p className="text-[10.5px] text-zinc-400 px-0.5">

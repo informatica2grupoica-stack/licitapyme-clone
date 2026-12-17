@@ -18,7 +18,7 @@ import { invalidarEnVuelo } from '@/app/lib/en-vuelo';
 import { contextoAuditor } from '@/app/lib/auditor-acceso';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
-  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, corregirCostoOpcion, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
+  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto,
 } from '@/app/lib/auditor-opciones';
@@ -189,6 +189,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         }, actor);
         return NextResponse.json({ success: true, opcionId: id });
       }
+      case 'repartir_ficha':
       case 'agregar_ficha': {
         // Ficha técnica (PDF/imagen) subida a la caja «Fichas técnicas» de Documentos Propios de ESTA licitación.
         const url = String(body.url || '');
@@ -200,6 +201,10 @@ export async function POST(request: NextRequest, { params }: Params) {
         if (esFichaDeTexto(String((rows as any[])[0].documento_nombre || '')) && !(Number(body.moverDe) > 0) && !(await origenesFichaTexto(negocio.id)).has(url)) {
           if (!body.origenImagen) return NextResponse.json({ error: 'Una ficha en texto necesita la captura (imagen) de dónde copiaste el texto. Usa «Pegar el texto de la ficha» y adjunta la captura.' }, { status: 400 });
           await registrarOrigenFichaTexto(negocio.id, negocio.licitacion_codigo, url, String(body.origenImagen), actor);
+        }
+        if (body.accion === 'repartir_ficha') {
+          const rep = await repartirFicha({ negocioId: negocio.id, url, nombre: (rows as any[])[0].documento_nombre, actor });
+          return NextResponse.json({ ...rep, success: rep.estado !== 'error' });
         }
         const r = await agregarFichaAOpcion({
           negocioId: negocio.id, opcionId: Number.isFinite(opcionId) ? opcionId : null, filaId: body.filaId ? String(body.filaId) : null,

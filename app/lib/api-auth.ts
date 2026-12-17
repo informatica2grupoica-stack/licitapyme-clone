@@ -13,6 +13,7 @@ import { estadoVigente } from '@/app/lib/rol-vigente';
 import { sesionRevocada } from '@/app/lib/sesiones-revocadas';
 import { fichaCliente } from '@/app/lib/tenant';
 import { permisosPermitidos } from '@/app/lib/modulos';
+import { limiteDePerfiles } from '@/app/lib/perfiles-visibles-core';
 
 /** Usuario autenticado verificando el JWT de la cookie (fuente de verdad). */
 export async function getAuthedUser(req: NextRequest): Promise<UsuarioSession | null> {
@@ -66,6 +67,17 @@ export async function esExterno(req: NextRequest): Promise<boolean> {
   return u?.rol === 'externo';
 }
 
+/** Perfiles a los que está limitado este usuario (null = sin límite). Lee lo guardado. Ante error, solo lo suyo. */
+export async function perfilesVisibles(userId: number, rol?: string | null): Promise<number[] | null> {
+  if (rol === 'admin') return null;
+  try {
+    const [rows] = await pool.query('SELECT permisos FROM usuarios WHERE id = ? LIMIT 1', [userId]);
+    return limiteDePerfiles((rows as any[])[0]?.permisos, userId, rol);
+  } catch {
+    return [userId];
+  }
+}
+
 /**
  * GUARD CENTRAL: ¿este usuario puede ver/operar ESTA licitación?
  *  · admin o quien tenga ver_otros_negocios → sí (acceso amplio).
@@ -87,7 +99,9 @@ export async function puedeVerLicitacion(req: NextRequest, codigo: string): Prom
 export async function usuarioPuedeVerLicitacion(u: Pick<UsuarioSession, 'id' | 'rol' | 'clienteId'>, codigo: string): Promise<boolean> {
   if (u.rol === 'admin') return true;
   const p = await permisosDeUsuario(u.id, u.rol);
-  if (p.ver_otros_negocios) return true;
+  // Con perfiles limitados no hay acceso amplio: se revisa de quién es la licitación.
+  const limite = p.ver_otros_negocios ? await perfilesVisibles(u.id, u.rol) : null;
+  if (p.ver_otros_negocios && !limite) return true;
 
   if (u.rol === 'externo') {
     try {
@@ -109,7 +123,7 @@ export async function usuarioPuedeVerLicitacion(u: Pick<UsuarioSession, 'id' | '
     );
     const fila = (rows as any[])[0];
     if (!fila) return true; // sin asignar: pública para cualquier perfil normal
-    if (fila.asignado_a === u.id) return true;
+    if (fila.asignado_a === u.id || limite?.includes(fila.asignado_a)) return true;
 
     // Encargado de Compras de este negocio (Módulo de Compras, spec §3.5: "toda la documentación
     // del proyecto" viaja con él) — puede ser una persona DISTINTA del dueño comercial original,
@@ -290,7 +304,9 @@ export async function puedeVerNegocioAsignado(
   if (rol === 'admin') return true;
   if (asignadoA != null && Number(asignadoA) === Number(userId)) return true;
   const p = await permisosDeUsuario(userId, rol);
-  return !!p.ver_otros_negocios;
+  if (!p.ver_otros_negocios) return false;
+  const limite = await perfilesVisibles(userId, rol);
+  return !limite || limite.includes(Number(asignadoA));
 }
 
 /** ¿El request tiene el permiso dado? (admin siempre sí). Verificado contra el JWT. */

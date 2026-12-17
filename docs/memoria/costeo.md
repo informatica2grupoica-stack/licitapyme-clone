@@ -3,6 +3,14 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 — Plan propuesto para cantidades e ítems exactos (sin aprobar)
+
+Regla del dueño: costeos sin errores de cantidad ni de ítems. Hallazgo (leyendo el código): la validación (`costeo-validacion-fuentes.ts`) usa el mismo `parsearPlanillaCosteo` que puede haber errado, y `leerColumnas` salta las celdas «1000 mt.». Etapas propuestas: 1) reforzar el control (lecturas independientes, discrepancia bloquea, incluir la viabilidad); 2) cita literal por línea; 3) banco de licitaciones revisadas a mano; 4) barrido diario de negocios abiertos.
+
+## 2026-12-17 — Arreglado: cantidad «1000 mt.» leída como 100 (633-90-LP26, negocio 1927)
+
+En `planilla-costeo-parser.ts` (~línea 1357) la expresión de la celda CANT toma solo 3 dígitos si el número viene sin punto de miles: «1000 mt.» → 100 + «0 mt.», «1500» → 150. Reproducido con el lector real sobre las bases. La viabilidad IA tenía 1000. ARREGLADO el mismo día con prueba (sin commit ni desplegar). Comparado antiguo vs nuevo en 78 negocios abiertos: cambian 1927 (cable 100 → 1000; el costeo ya decía 1000) y 1979 (2422-194-LE26, descartada: 125 → 1250 y 138 → 1380). No se revisaron licitaciones cerradas.
+
 ## 2026-12-16 — REGLA: un costeo nunca puede tener errores sin que se vea
 **Dueño:** ni productos de menos ni de más; un costeo malo hace que el trabajador cotice mal.
 **Hecho (código, sin commit ni desplegar):** (1) `viabilidad-v4/tandas.ts`: con 10+ líneas de MP la lista de productos se pide en tandas (máx. 6) para que no se corte; (2) `costeo-integridad.ts` + aviso arriba del costeo («COSTEO INCOMPLETO» en rojo / «Revisa» en ámbar): líneas de MP sin productos, lista cortada o menos filas que lo declarado, sin cantidad, repetidas. No bloquea guardar ni exportar. Pantalla sin ver (pide login). La copia `app/lib/cv/viabilidad-ia.ts` (empresas-cliente) no tiene las tandas.

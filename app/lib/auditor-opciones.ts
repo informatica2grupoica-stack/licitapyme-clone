@@ -31,7 +31,7 @@ import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
 import {
-  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre,
+  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
   type ProductoNormalizado, type ResultadoVerificacion, type Emparejamiento,
 } from '@/app/lib/auditor-opciones-core';
 
@@ -956,6 +956,59 @@ export type ResultadoFicha =
   | { estado: 'producto_distinto'; extraccionId: number; opcionId: number; productoIdx: number; marca: string; modelo: string; modeloOpcion: string; parecido: boolean }
   | { estado: 'error'; error: string };
 
+/** El Lector lee UNA sola vez cada documento. */
+async function leerFicha(negocioId: number, url: string, nombre: string): Promise<{ error: string } | { extraccionId: number; productos: ProductoNormalizado[] }> {
+  const [previas] = await pool.query(`SELECT id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL AND modo = 'completo' ORDER BY id DESC LIMIT 1`, [negocioId, url]) as any;
+  let extraccionId: number;
+  if ((previas as any[]).length) extraccionId = (previas as any[])[0].id;
+  else {
+    const lectura = await leerYGuardarDocumento({ negocioId, url, nombre, modo: 'completo' });
+    if (lectura.error) return { error: `No se pudo leer la ficha: ${lectura.error}` };
+    extraccionId = lectura.id;
+  }
+  const ex = await extraccionPorId(extraccionId);
+  if (!ex?.data) return { error: 'La ficha se leyó, pero la extracción quedó vacía.' };
+  const productos = normalizarExtraccion(ex.data).filter(p => !p.esCargo);
+  if (productos.length === 0) return { error: 'No se encontró ningún producto en la ficha (¿es un documento legible?).' };
+  return { extraccionId, productos };
+}
+
+export type ResultadoReparto =
+  | { estado: 'asignada'; opcionIds: number[]; filaId: string; creada: boolean }
+  | { estado: 'sin_asignar'; motivo: string; filaId: string | null }
+  | { estado: 'error'; error: string };
+
+/** Ficha subida sin elegir destino: el sistema busca su opción (o su línea). Lo que no queda claro se deja sin asignar, con el porqué. */
+export async function repartirFicha(params: { negocioId: number; url: string; nombre: string; actor: Actor }): Promise<ResultadoReparto> {
+  const { negocioId, url, nombre, actor } = params;
+  const leida = await leerFicha(negocioId, url, nombre);
+  if ('error' in leida) return { estado: 'error', error: leida.error };
+  const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
+  const [rows] = await pool.query(`SELECT id, fila_id, marca, modelo, sku_proveedor FROM auditor_opcion WHERE negocio_id = ? AND estado NOT IN ('descartada','en_aprobacion','aprobada')`, [negocioId]) as any;
+  const opciones = (rows as any[]).filter(o => lineas.some(l => l.id === o.fila_id))
+    .map(o => ({ id: o.id as number, filaId: o.fila_id as string, marca: o.marca, modelo: o.modelo, sku: o.sku_proveedor }));
+
+  let destino = destinoDeFicha(leida.productos, opciones);
+  if ('buscarLinea' in destino) {
+    const p = leida.productos[0];
+    const [s] = await sugerirLineas(
+      [{ idx: p.idx, nombre: p.nombre, precioNeto: null, cantidad: null, proveedor: '' }],
+      lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto }))).catch(() => []);
+    destino = destinoDeFicha(leida.productos, opciones, s?.confianza === 'alta' ? s.filaId : null);
+  }
+  if ('motivo' in destino) return { estado: 'sin_asignar', motivo: destino.motivo, filaId: destino.filaId ?? null };
+
+  const destinos = 'opcionIds' in destino ? destino.opcionIds.map(opcionId => ({ opcionId })) : 'filaId' in destino ? [{ filaId: destino.filaId, forzar: true }] : [];
+  const opcionIds: number[] = []; let creada = false, motivo = '';
+  for (const d of destinos) {
+    const r = await agregarFichaAOpcion({ negocioId, url, nombre, actor, ...d });
+    if (r.estado === 'agregada') { opcionIds.push(r.opcionId); creada = creada || r.opcionCreada; }
+    else motivo = r.estado === 'error' ? r.error : 'Hay que confirmar a qué producto corresponde.';
+  }
+  if (!opcionIds.length) return { estado: 'sin_asignar', motivo, filaId: null };
+  return { estado: 'asignada', opcionIds, filaId: (await opcionDe(negocioId, opcionIds[0])).fila_id, creada };
+}
+
 /** Sube una FICHA TÉCNICA (PDF o imagen) a una opción — o a una línea, y entonces la opción nace de la ficha —. El Lector la lee en modo
  *  COMPLETO (todas las características) y queda como respaldo `ficha_tecnica` (origen FICHA para el verificador técnico). Una ficha no
  *  trae precio, así que nunca sostiene el costo. Antes de aceptarla se confirma que corresponde al producto de la opción (Prompt 4 v2.0
@@ -974,19 +1027,9 @@ export async function agregarFichaAOpcion(params: {
   const lineaElegida = lineasAud.find(l => l.id === filaId);
   if (!lineaElegida) return { estado: 'error', error: 'Esa línea no existe en el Costeo de este negocio.' };
 
-  // El Lector lee UNA sola vez cada documento.
-  const [previas] = await pool.query(`SELECT id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL AND modo = 'completo' ORDER BY id DESC LIMIT 1`, [negocioId, url]) as any;
-  let extraccionId: number;
-  if ((previas as any[]).length) extraccionId = (previas as any[])[0].id;
-  else {
-    const lectura = await leerYGuardarDocumento({ negocioId, url, nombre, modo: 'completo' });
-    if (lectura.error) return { estado: 'error', error: `No se pudo leer la ficha: ${lectura.error}` };
-    extraccionId = lectura.id;
-  }
-  const ex = await extraccionPorId(extraccionId);
-  if (!ex?.data) return { estado: 'error', error: 'La ficha se leyó, pero la extracción quedó vacía.' };
-  const productos = normalizarExtraccion(ex.data).filter(p => !p.esCargo);
-  if (productos.length === 0) return { estado: 'error', error: 'No se encontró ningún producto en la ficha (¿es un documento legible?).' };
+  const leida = await leerFicha(negocioId, url, nombre);
+  if ('error' in leida) return { estado: 'error', error: leida.error };
+  const { extraccionId, productos } = leida;
 
   const idOpcion = { marca: opcion?.marca, modelo: opcion?.modelo, sku: opcion?.sku_proveedor };
   let elegido = params.productoIdx != null ? productos.find(p => p.idx === params.productoIdx) : undefined;

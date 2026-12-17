@@ -1256,6 +1256,8 @@ function NegociosContent() {
   // Filtro por perfil/usuario: SELECCIÓN MÚLTIPLE por email (cliente). El admin carga todos
   // los negocios y filtra aquí, así compone con el resto de filtros y con el exportador.
   const [filtroUsuarios, setFiltroUsuarios] = useState<string[]>([]);
+  // La API solo manda la lista de personas a quien puede ver negocios ajenos (admin o permiso).
+  const veEquipo = usuarios.length > 0;
   const [filtroEtiqueta, setFiltroEtiqueta] = useState<string[]>([]);
   const [filtroTipo, setFiltroTipo]         = useState<string[]>([]);
   const [filtroEstado, setFiltroEstado]     = useState<string[]>([]);
@@ -1682,9 +1684,9 @@ function NegociosContent() {
           <div className="mb-5">
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs text-gray-400 font-semibold">
-                {isAdmin ? 'Carga de trabajo por perfil' : 'Tu carga de trabajo'}
+                {veEquipo ? 'Carga de trabajo por perfil' : 'Tu carga de trabajo'}
               </span>
-              {isAdmin && filtroUsuarios.length > 0 && (
+              {veEquipo && filtroUsuarios.length > 0 && (
                 <button onClick={() => setFiltroUsuarios([])} className="text-xs text-teal-700 hover:underline font-semibold">Ver todos</button>
               )}
             </div>
@@ -1696,7 +1698,7 @@ function NegociosContent() {
                 return (
                   <CargaCard
                     key={c.usuario_id} c={c} nombre={nombre} email={email}
-                    activo={activo} isAdmin={isAdmin}
+                    activo={activo} isAdmin={veEquipo}
                     onClick={() => { if (!email) return; setFiltroUsuarios(prev => prev.includes(email) ? prev.filter(x => x !== email) : [...prev, email]); }}
                   />
                 );
@@ -1762,7 +1764,7 @@ function NegociosContent() {
                   aria-label="Buscar" className="h-9 pl-9 pr-3 border border-linea rounded-lg text-sm text-tinta placeholder:text-tinta-3 outline-none focus-visible:ring-2 focus-visible:ring-marca/60 w-48 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                 />
               </div>
-              {isAdmin && usuarios.length > 0 && (
+              {veEquipo && (
                 <MultiSelect
                   label={filtroUsuarios.length ? 'Perfiles' : 'Todos los perfiles'}
                   options={usuarios.map(u => ({ value: u.email, label: u.nombre || u.email }))}
