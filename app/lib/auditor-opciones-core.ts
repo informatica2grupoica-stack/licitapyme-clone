@@ -382,7 +382,8 @@ export interface EntradaVerificacion {
   producto: ProductoNormalizado | null;            // null = la opción no tiene respaldo con precio
   documento: SalidaLector['documento'] | null;
   proveedor: SalidaLector['proveedor'] | null;
-  opcion: { marca: string | null; modelo: string | null };
+  /** `declarada`: una persona escribió la marca o el modelo con su motivo («corregir_producto»). */
+  opcion: { marca: string | null; modelo: string | null; declarada?: boolean };
   hoyISO: string;
   /** Solo si el respaldo que sostiene el costo es un link: cómo lo encontró la última captura del sistema. */
   estadoLink?: 'activo' | 'caido' | 'redirige' | 'login' | 'precio_variable_region' | null;
@@ -486,8 +487,10 @@ export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
 
   // ── V1 identidad ──
   const marcaOpc = (e.opcion.marca || '').trim().toLowerCase(), modeloOpc = (e.opcion.modelo || '').trim().toLowerCase();
-  if (!p.marca && !p.modelo && !p.sku) {
-    bloqueos.push({ codigo: 'V1', mensaje: 'El respaldo no identifica marca, modelo ni SKU: no se puede verificar que sea el producto que se evalúa.', salida: 'Pide al proveedor la cotización con marca y modelo (o el SKU del fabricante).', accion: 'pedir_proveedor' });
+  if (!p.marca && !p.modelo && !p.sku && e.opcion.declarada && (marcaOpc || modeloOpc)) {
+    alertas.push({ codigo: 'V1', nivel: 'amarillo', mensaje: `El respaldo no dice marca ni modelo: se usan los escritos a mano (${[e.opcion.marca, e.opcion.modelo].filter(Boolean).join(' ')}). Revisa que sea ese producto.`, accion: 'revisar' });
+  } else if (!p.marca && !p.modelo && !p.sku) {
+    bloqueos.push({ codigo: 'V1', mensaje: 'El respaldo no identifica marca, modelo ni SKU: no se puede verificar que sea el producto que se evalúa.', salida: 'Escribe la marca y el modelo en la opción (con de dónde lo sabes) o pide al proveedor la cotización que los traiga.', accion: 'pedir_proveedor' });
   } else if ((marcaOpc && p.marca && marcaOpc !== p.marca.trim().toLowerCase()) || (modeloOpc && p.modelo && modeloOpc !== p.modelo.trim().toLowerCase())) {
     // 12-nov-2026 (2981-334-LE26): «TK905 4G LTE» vs «TK905 4G» es el mismo producto con una palabra de más. Si la marca calza y las
     // palabras de un modelo están todas en el otro, solo se avisa (amarillo); bloquea solo cuando de verdad es otro modelo o marca.

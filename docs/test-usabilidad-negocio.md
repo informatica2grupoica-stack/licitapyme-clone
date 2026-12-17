@@ -12,6 +12,8 @@ Licitación 1548962-3-LE26 (30 productos en 3 líneas), negocio 1844, en la base
 
 **Fichas en lote (17-12-2026):** por defecto «cada ficha donde corresponda»: se eligen varias, se asignan por marca y modelo (o por su línea si no hay duda) y después se comparan. Lo dudoso queda «Sin asignar» con el porqué (`destinoDeFicha` en `auditor-opciones-core.ts`, acción `repartir_ficha`). Si las cotizaciones no traen marca/modelo y la línea tiene varias opciones, hay que elegir a mano.
 
+**Bloqueos claros (18-12-2026):** si el respaldo no dice marca ni modelo, se pueden escribir en la tarjeta («Escribir marca y modelo…», con de dónde se sabe): levanta el bloqueo V1 y deja un aviso amarillo. Los botones bloqueados dicen la causa real, y si el costeo no está confirmado sale arriba del Auditor con «Ir al Costeo».
+
 ## Lo que más cuesta, de mayor a menor
 
 | # | Qué pasa | Cuánto | Cómo simplificarlo |

@@ -44,7 +44,9 @@ export async function GET(request: NextRequest, { params }: Params) {
   try {
     const [panel, posicion, estadoCosteo] = await Promise.all([armarPanelAuditorCompartido(c.negocio.id, c.negocio.licitacion_codigo), ultimaPosicion(c.negocio.id).catch(() => null), cargarEstadoCosteo(c.negocio.id)]);
     const pres = estadoCosteo ? await presupuestoNeto(c.negocio.id, estadoCosteo).catch(() => null) : null;
-    return NextResponse.json({ success: true, ...panel, posicion, presupuesto: pres ? { neto: pres.neto, fuente: pres.fuente } : null });
+    // Sin el costeo confirmado nada se puede enviar a aprobar: se avisa arriba, no recién al apretar el botón.
+    const bloqueoCosteo = estadoCosteo ? await bloqueoDeCosteoGuardado(c.negocio, 'enviar a aprobar').catch(() => null) : null;
+    return NextResponse.json({ success: true, ...panel, posicion, presupuesto: pres ? { neto: pres.neto, fuente: pres.fuente } : null, bloqueoCosteo });
   } catch (e) {
     console.error('[auditor][GET]', String(e));
     return NextResponse.json({ error: mensajeSeguro(e, 'No se pudo completar la operación.') }, { status: 500 });

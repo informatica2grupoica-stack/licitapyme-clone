@@ -3,7 +3,7 @@
 Cómo se usa: ver `.claude/skills/memoria-proyecto/SKILL.md`. Una línea por módulo, lo más
 reciente arriba. El 2026-10-27 se traspasó aquí lo vigente de la memoria personal del PC del dueño.
 
-- [Prueba de uso del módulo Negocio](../test-usabilidad-negocio.md) — 2026-12-17: recorrido completo en Docker; arreglado el Auditor que cambiaba precios ($118.000 → $8.000: la cantidad solo se separa si el número viene mal agrupado, «17374.000»; sin commit ni desplegar); aviso (no bloqueo) al aprobar si el costo difiere más de 30 % del costeo; fichas en lote que se asignan solas (sin commit ni desplegar); pendientes: revisar aprobaciones reales con precio malo, resumen contra presupuesto total y las fricciones
+- [Prueba de uso del módulo Negocio](../test-usabilidad-negocio.md) — 2026-12-17: recorrido completo en Docker; arreglado el Auditor que cambiaba precios ($118.000 → $8.000: la cantidad solo se separa si el número viene mal agrupado, «17374.000»; sin commit ni desplegar); aviso (no bloqueo) al aprobar si el costo difiere más de 30 % del costeo; fichas en lote que se asignan solas; marca/modelo escritos a mano levantan el V1 (con aviso) y los bloqueos dicen la causa (18-12, sin commit ni desplegar); pendientes: revisar aprobaciones reales con precio malo, resumen contra presupuesto total y las fricciones
 
 - [Bancos — saldos y movimientos](bancos.md) — 2026-12-14: «Buscar pagos» con Security FUNCIONA en producción; BancoEstado BLOQUEA robots sin ventana (403), no rodear; robot sacado del código, sin cartolas a mano; opciones abiertas (pagar desde Security, correos, Emisso/Fintoc, permiso del banco); falta clave cifrada por cliente
 

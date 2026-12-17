@@ -133,6 +133,8 @@ export interface PanelAuditorDTO {
   posicion?: import('@/app/lib/auditor-posicion').PosicionGuardadaDTO | null;
   /** Presupuesto neto del organismo (lo agrega el GET; lo usa el resumen de la licitación). */
   presupuesto?: { neto: number | null; fuente: string } | null;
+  /** Mensaje si el costeo aún no permite enviar a aprobar (lo agrega el GET). */
+  bloqueoCosteo?: string | null;
   /** Fichas técnicas subidas (caja «Fichas técnicas») que hoy no respaldan ninguna opción: la pestaña Fichas técnicas las muestra para asignarlas. */
   fichasSinAsignar: FichaSinAsignarDTO[];
 }
@@ -204,7 +206,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   // Todas las lecturas son independientes: van EN PARALELO (la base es remota, ~155 ms por consulta: una a una el panel tardaba segundos).
   const estadoP = cargarEstadoCosteo(negocioId);
   const [estado, estadosLinea, verifTec, habTec, reqPorLinea, exigenCompleta, costosAsociados, mercados, justificadas, costosIA, opRes, reRes, caRes,
-    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto] = await Promise.all([
+    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas] = await Promise.all([
     estadoP, estadosDeLineas(negocioId), ultimasCorridasV3(negocioId), confirmacionesTecnicas(negocioId),
     estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle) })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
     ultimosMercados(negocioId), opcionesConJustificacion(negocioId), ultimasCostoIA(negocioId),
@@ -221,6 +223,8 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     decisionesSinLinea(negocioId),
     estadoP.then(e => linksPendientesDelCosteo(negocioId, lineasAuditables(e))),
     complementosPorOpcion(negocioId), empresasPropias(negocioId), fotosFichaDeOpciones(negocioId), origenesFichaTexto(negocioId),
+    // Opciones cuya marca o modelo escribió una persona: levantan el bloqueo de identidad (V1).
+    (pool.query(`SELECT DISTINCT opcion_id FROM auditor_evento WHERE negocio_id = ? AND tipo = 'producto_corregido'`, [negocioId]) as Promise<any>).then(([r]) => new Set((r as any[]).map(x => x.opcion_id as number))),
   ]);
   const [opRows] = opRes, [reRows] = reRes, [caRows] = caRes;
   const lineas = lineasAuditables(estado);
@@ -290,7 +294,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
         linea, lineasProyecto: lineasVivas, producto, costosAsociadosNeto: totalAsociados,
         documento: manualSinDocumento ? { tipo: 'precio_manual', formalidad: 'informal' } as any : sostiene?.tipo === 'link_web' ? { ...(docBase || {}), tipo: 'link_web' } : docBase,
         proveedor: data?.salida.proveedor ?? null,
-        opcion: { marca: o.marca, modelo: o.modelo }, hoyISO,
+        opcion: { marca: o.marca, modelo: o.modelo, declarada: declaradas.has(o.id) }, hoyISO,
         estadoLink: (capSostiene?.estado as any) ?? null, capturadoAt: capSostiene?.capturadoAt ?? null,
       })
       : null;

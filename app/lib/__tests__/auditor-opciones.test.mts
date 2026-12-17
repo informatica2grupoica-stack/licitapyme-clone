@@ -606,3 +606,11 @@ test('coincidenciaIdentidad: una foto que lee «FPS 50+» como modelo pero deja 
   assert.equal(coincidenciaIdentidad({ marca: 'DermaShield', modelo: 'DS-F50-1L', sku: null }, { marca: 'DermaShield', modelo: 'FPS 50+', sku: 'DS-F50-1L' }), 'coincide');
   assert.equal(coincidenciaIdentidad({ marca: 'Grip-Tek', modelo: 'GT-AV60', sku: null }, { marca: 'Grip-Tek', modelo: 'GT-C5 HPPE', sku: '' }), 'distinto');
 });
+
+test('V1: marca y modelo escritos a mano levantan el bloqueo cuando el respaldo no los dice, y queda aviso', () => {
+  const l: any = { id: 'f', item: 1, lineaReal: 1, detalle: 'SILLA', cantidad: 1, costoEstimadoNeto: 100_000, margen: 20 };
+  const p: any = normalizarProductos({ productos: [{ producto: { tipo: 'silla' }, comercial: { precios: [{ valor: '$100.000' }], iva: 'neto', iva_texto_literal: '+ IVA' } }] } as any)[0];
+  const v1 = (opcion: any) => { const v = verificarOpcion({ linea: l, lineasProyecto: [l], producto: p, documento: null, proveedor: null, opcion, hoyISO: '2026-12-17' }); return { bloquea: v.bloqueos.some(b => b.codigo === 'V1'), avisa: v.alertas.some(a => a.codigo === 'V1') }; };
+  assert.deepEqual(v1({ marca: 'ProSalon', modelo: 'SP-21' }), { bloquea: true, avisa: false });
+  assert.deepEqual(v1({ marca: 'ProSalon', modelo: 'SP-21', declarada: true }), { bloquea: false, avisa: true });
+});

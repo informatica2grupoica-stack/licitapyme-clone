@@ -895,6 +895,14 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       </div>
       </div>
 
+      {panel.bloqueoCosteo && !imprimir && (
+        <div data-no-pdf className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13.5px] text-amber-900">
+          <Alerta size={16} className="shrink-0 text-amber-700" />
+          <span className="min-w-0 flex-1">{panel.bloqueoCosteo}</span>
+          <a href={`/negocios/${negocioId}/costeo`} className="rounded-lg bg-amber-600 px-3 py-1.5 text-[13px] font-semibold text-white hover:bg-amber-700">Ir al Costeo</a>
+        </div>
+      )}
+
       {/* ── Solo el EM: lo que espera su decisión en ESTE negocio, con los botones ahí mismo (también está en Aprobaciones, junto a los demás negocios) ── */}
       {puedeAprobar && !imprimir && (
         <EsperanAlEM panel={panel} etiquetaItem={etiquetaItem} ocupado={resolviendoEM} onIrALinea={irALinea}
@@ -2057,18 +2065,20 @@ function CorregirProducto({ o, editable, ocupado, onAccion }: { o: OpcionDTO; ed
   const [marca, setMarca] = useState('');
   const [modelo, setModelo] = useState('');
   const [motivo, setMotivo] = useState('');
-  // Solo cuando el nombre de la opción no calza con el del respaldo (bloqueo V1 «otro producto»).
-  if (!editable || !o.verificacion?.bloqueos.some(b => b.codigo === 'V1' && b.accion === 'corregir_costeo')) return null;
+  // Solo con bloqueo de identidad (V1): el respaldo nombra otro producto, o no dice marca ni modelo.
+  const v1 = o.verificacion?.bloqueos.find(b => b.codigo === 'V1');
+  if (!editable || !v1) return null;
+  const sinDato = v1.accion === 'pedir_proveedor';
   const campo = 'text-[12.5px] border border-zinc-200 rounded-md px-2 py-1 outline-none focus:border-amber-400';
   const abrir = () => { setMarca(o.producto?.marca || o.marca || ''); setModelo(o.producto?.modelo || o.modelo || ''); setAbierto(true); };
-  if (!abierto) return <button data-no-pdf onClick={abrir} className="mt-1.5 text-xs font-semibold text-teal-700 hover:underline">Corregir marca o modelo…</button>;
+  if (!abierto) return <button data-no-pdf onClick={abrir} className="mt-1.5 text-xs font-semibold text-teal-700 hover:underline">{sinDato ? 'Escribir marca y modelo…' : 'Corregir marca o modelo…'}</button>;
   const guardar = () => { onAccion(o.id, 'corregir_producto', { marca: marca.trim(), modelo: modelo.trim(), motivo: motivo.trim() }, 'Producto corregido'); setAbierto(false); };
   return (
     <div data-no-pdf className="mt-1.5 space-y-1.5 rounded-md border border-amber-200 bg-amber-50/50 p-2 basis-full">
-      <p className="text-xs text-slate-600">Solo si es el mismo producto con otro nombre. Si es otro producto, crea una opción nueva.</p>
+      <p className="text-xs text-slate-600">{sinDato ? 'El respaldo no los dice. Escríbelos solo si sabes qué producto es.' : 'Solo si es el mismo producto con otro nombre. Si es otro producto, crea una opción nueva.'}</p>
       <input value={marca} onChange={e => setMarca(e.target.value)} placeholder="Marca" className={`${campo} block w-full`} />
       <input value={modelo} onChange={e => setModelo(e.target.value)} placeholder="Modelo" className={`${campo} block w-full`} />
-      <textarea value={motivo} onChange={e => setMotivo(e.target.value)} rows={2} placeholder="Motivo (obligatorio): ej. «mismo SKU, el LTE sobraba en el nombre»" className={`${campo} block w-full`} />
+      <textarea value={motivo} onChange={e => setMotivo(e.target.value)} rows={2} placeholder={sinDato ? 'De dónde lo sabes (obligatorio): ej. «confirmado por teléfono con el vendedor»' : 'Motivo (obligatorio): ej. «mismo SKU, el LTE sobraba en el nombre»'} className={`${campo} block w-full`} />
       <div className="flex gap-2">
         <button onClick={guardar} disabled={ocupado || motivo.trim().length < 8 || (!marca.trim() && !modelo.trim())} className="px-2 py-0.5 rounded bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-40">Guardar</button>
         <button onClick={() => setAbierto(false)} className="text-xs text-slate-500 hover:text-zinc-700">Cancelar</button>
@@ -3230,7 +3240,7 @@ function precioPendiente(o: OpcionDTO): boolean {
 function motivoNoFirmable(o: OpcionDTO): string | null {
   const v = o.verificacion, t = o.tecnico;
   if (v?.bloqueos.some(b => b.codigo === 'LECTURA')) return 'falta confirmar el precio: el número del documento se leyó dudoso (mira la fila «Costo unit. neto»)';
-  if ((v?.bloqueos.length ?? 0) > 0) return `el costo tiene ${v!.bloqueos.length === 1 ? '1 problema' : `${v!.bloqueos.length} problemas`} por resolver (mira la fila «Costo»)`;
+  if (v?.bloqueos.length) return `${v.bloqueos[0].mensaje}${v.bloqueos[0].salida ? ` ${v.bloqueos[0].salida}` : ''}${v.bloqueos.length > 1 ? ` (y ${v.bloqueos.length - 1} más)` : ''}`;
   if (t.estado === 'NO_CORRIDO') return 'Falta comparar la línea';
   if (t.resultado?.bloqueos.some(b => b.codigo === 'T_NO_CUMPLE')) return 'No cumple un requisito';
   if (o.estado !== 'verificada' && v?.veredicto !== 'REQUIERE_HABILITACION') return 'Todavía no está verificada';
