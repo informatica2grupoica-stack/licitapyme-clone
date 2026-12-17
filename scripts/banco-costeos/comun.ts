@@ -22,6 +22,6 @@ export async function conectar() {
 export async function documentos(c: mysql.Connection, codigo: string): Promise<Doc[]> {
   const [rows] = await c.query(
     `SELECT documento_nombre nombre, categoria, texto_extraido texto, metodo_extraccion metodo FROM documentos_cache
-      WHERE licitacion_codigo = ? AND texto_extraido IS NOT NULL AND categoria <> 'DOCUMENTOS_PROPIOS' ORDER BY id`, [codigo]);
+      WHERE licitacion_codigo = ? AND texto_extraido IS NOT NULL AND COALESCE(categoria, '') <> 'DOCUMENTOS_PROPIOS' ORDER BY id`, [codigo]);
   return (rows as Doc[]).filter(d => !/costeo/i.test(`${d.nombre} ${d.categoria ?? ''}`));
 }

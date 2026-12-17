@@ -106,3 +106,14 @@ test('cada cantidad trae la fila de las bases donde está escrita; si no dice es
   assert.equal(validarCosteo(estado([1, 'Cable solar bipolar', 1000], [1, 'Conector MC4', 200]), f).citas[0].cita, '6 · Cable solar bipolar · 1000 mt.');
   assert.equal(validarCosteo(estado([1, 'Cable solar bipolar', 100], [1, 'Conector MC4', 200]), f).citas[0].cita, null);
 });
+
+// Planillas con «DETALLE DEL PRODUCTO» (1754-65-LE26) y tablas «Implemento | Cantidad» (2929-27-LE26) quedaban sin leer.
+test('fuentes: la columna ÍTEM no es el nombre, se lee «Implemento» y las celdas de varias líneas no cortan la tabla', () => {
+  const csv = ['ITEM,FORMATO,CANTIDAD,INFORMACIÓN DEL PRODUCTO OFERTADO,DETALLE DEL PRODUCTO SOLICITADO,VALOR', '1,UNIDAD,80,,POST IT TACO,',
+    '2,CAJA,3,,"LAPIZ DE COLOR,\nCAJA DE MADERA",', '3,UNIDAD,300,,PENDRIVE 64 GB,'].join('\n');
+  const tabla = '<table><tr><td>Implemento</td><td>Cantidad</td></tr><tr><td>Segadora de discos</td><td>1</td></tr><tr><td>Enfardadora</td><td>2</td></tr></table>';
+  const [a] = fuentesDeDocumentos([{ nombre: 'Anexo.xlsx', texto: csv }]);
+  const [b] = fuentesDeDocumentos([{ nombre: 'Bases.pdf', texto: tabla }]);
+  assert.deepEqual(a.items.map(i => [i.cantidad, i.unidad]), [[80, 'UNIDAD'], [3, 'CAJA'], [300, 'UNIDAD']]);
+  assert.deepEqual(b.items.map(i => i.cantidad), [1, 2]);
+});

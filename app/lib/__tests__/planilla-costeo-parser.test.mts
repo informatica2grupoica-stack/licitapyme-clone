@@ -10,6 +10,7 @@ import {
   detectarOfertaSubconjuntoItems, extraerPresupuestoPorLineaTabla,
   parsearPlanillaCosteo, extraerTablaProductoCantidad, detectarOfertaTotalUnico,
   extraerListaNumeradaCantidadTotal, extraerListadoCanonicoBases, decidirReemplazoPorCanonica,
+  conUnidadDelModelo,
 } from '../planilla-costeo-parser';
 
 const doc = (texto: string) => [{ nombre: 'bases.pdf', categoria: 'BASES_ADMINISTRATIVAS', texto, metodo: 'pdf-text' }];
@@ -976,4 +977,35 @@ test('parsearPlanillaCosteo: cantidad sin punto de miles no se trunca («1000 mt
   const texto = filas.map(f => `<tr>${f.map(c => `<td>${c}</td>`).join('')}</tr>`).join('');
   const items = parsearPlanillaCosteo([{ nombre: 'Bases_de_Licitacion.pdf', texto }])!.items;
   assert.deepEqual([items[0].cantidad, items[0].unidad, items[1].cantidad], [1000, 'mt.', 1500]);
+});
+
+// 1754-65-LE26 (17-dic-2026): la columna que llena el oferente («…del producto ofertado») se tomaba como descripción,
+// la planilla no se leía y quedaba la lista de la IA con el Post-it en 1 (son 80).
+const planillaOfertante = (() => {
+  const h = 'ITEM,FORMATO,CANTIDAD,MARCA OFERTADA (si corresponde),INFORMACIÓN COMPLEMENTARIA DEL PRODUCTO OFERTADO (opcional),DETALLE DEL PRODUCTO SOLICITADO, VALOR $ NETO UNITARIO';
+  const filas = [['UNIDAD', 50, 'BLOCK DE DIBUJO'], ['UNIDAD', 20, 'BLOCK DE PAPEL ENTRETENIDO'], ['ESTUCHE', 17, 'DESTACADOR COLOR FLUOR'],
+    ['CAJA', 3, 'LAPIZ DE COLOR MADERA'], ['UNIDAD', 80, 'POST IT TACO 50 X 50 MM'], ['PAQUETE', 1, 'SOBRE DE PAPEL FOTOGRAFICO'],
+    ['UNIDAD', 80, 'TIJERA ESCRITORIO 19 CMS'], ['UNIDAD', 10, '"ACRILICO SOPORTE PUBLICITARIO,\nCOMPARTIMENTO HOJA CARTA"'], ['UNIDAD', 5, 'PUNTERO LASER']];
+  return ['--- Hoja: ARTICULOS DE OFICINA ---', h, ...filas.map(([u, c, d], i) => `${i + 1},${u},${c},,,${d},`)].join('\n');
+})();
+
+test('parsearPlanillaCosteo: la columna del oferente no es la descripción y FORMATO es la unidad', () => {
+  const r = parsearPlanillaCosteo([{ nombre: 'ANEXO_1.1_DETALLE_PRODUCTOS.xlsx', texto: planillaOfertante, metodo: 'excel' }]);
+  const postIt = r?.items.find(i => i.descripcion.startsWith('POST IT'));
+  assert.deepEqual([r?.items.length, postIt?.cantidad, postIt?.unidad], [9, 80, 'UNIDAD']);
+});
+
+test('conUnidadDelModelo: la lista del lector no pierde la unidad que la IA sí leyó', () => {
+  const r = conUnidadDelModelo(
+    [{ descripcion: 'CEMENTO 25KG', unidad_medida: '', unidad_inferida: true }, { descripcion: 'Cable', unidad_medida: '', unidad_inferida: true }, { descripcion: 'Clavo', unidad_medida: 'KG', unidad_inferida: false }],
+    [{ descripcion: 'Cemento  25kg', unidad_medida: 'BOLSA', unidad_inferida: false }, { descripcion: 'Cable', unidad_medida: 'ML', unidad_inferida: false },
+      { descripcion: 'Cable', unidad_medida: 'ROLLO', unidad_inferida: false }, { descripcion: 'Clavo', unidad_medida: 'UN', unidad_inferida: true }]);
+  assert.deepEqual(r.map(x => [x.unidad_medida, x.unidad_inferida]), [['BOLSA', false], ['', true], ['KG', false]]);
+});
+
+test('parsearPlanillaCosteo: hojas «LÍNEA N» que parten en 1 son líneas aunque la segunda sea corta (1754-65-LE26)', () => {
+  const hoja = (n: number, k: number) => [`--- Hoja: LINEA ${n} PRODUCTOS ---`, 'ITEM,FORMATO,CANTIDAD,DETALLE DEL PRODUCTO SOLICITADO',
+    ...Array.from({ length: k }, (_, i) => `${i + 1},UNIDAD,${10 * (i + 2)},PRODUCTO ${'ABCDEFGHIJKL'[i]} DE LA LINEA ${n}`)];
+  const r = parsearPlanillaCosteo([{ nombre: 'Anexo_detalle.xlsx', texto: [...hoja(1, 12), ...hoja(2, 3)].join('\n'), metodo: 'excel' }]);
+  assert.deepEqual([r?.lineas, r?.items.filter(i => i.linea === 2).length], [[1, 2], 3]);
 });

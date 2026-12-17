@@ -145,10 +145,16 @@ function detectarHeader(celdas: string[]): ColMap | null {
   const buscar = (claves: string[]) => n.findIndex((h, i) => i !== num && h && h.length <= 60 && claves.some(k => h.includes(k)));
   // 'bienes': formularios municipales de suministro ("Bienes o Servicios Requeridos" es la
   // columna del NOMBRE del ítem; la de "Descripción..." suele venir vacía — caso 2731-21-LE26).
-  const desc = buscar(['detalle', 'descrip', 'producto', 'material', 'articulo', 'glosa', 'insumo', 'item a', 'nombre', 'elemento', 'bienes', 'requerimiento']);
+  const CLAVES_DESC = ['detalle', 'descrip', 'producto', 'material', 'articulo', 'glosa', 'insumo', 'item a', 'nombre', 'elemento', 'bienes', 'requerimiento'];
+  // Las columnas que llena el OFERENTE («Información del producto ofertado») vienen en blanco: no son la descripción
+  // si hay otra que lo sea (1754-65-LE26: la planilla entera quedaba sin leer).
+  const solicitada = n.findIndex((h, i) => i !== num && h && h.length <= 60 && !h.includes('ofertad') && CLAVES_DESC.some(k => h.includes(k)));
+  const desc = solicitada >= 0 ? solicitada : buscar(CLAVES_DESC);
   const cant = buscar(['cantidad', 'cant', 'cdad']);
   if (desc < 0 || cant < 0 || desc === cant) return null;
-  const unidad = buscar(['unidad', 'medida']);
+  const conNombre = buscar(['unidad', 'medida']);
+  // «FORMATO» es la unidad en varios municipios (3477-112-LE26, 1754-65-LE26).
+  const unidad = conNombre >= 0 ? conNombre : n.findIndex(h => /^(formato|u\.?\s?m\.?|u\/m)$/.test(h));
   return { num, desc, unidad, cant };
 }
 
@@ -1691,7 +1697,7 @@ function reunirFilasPartidas(lineas: string[]): string[] {
 // cantidad y la planilla entera se perdía. Caso real 2711-19-LP26 (Formulario N°3, 11 hojas, 70
 // productos): el parser no leyó ninguno y el costeo quedó con un genérico por línea.
 // Una fila con comillas impares abre una celda; se le pegan las siguientes hasta cerrarla.
-function reunirCeldasMultilinea(lineas: string[]): string[] {
+export function reunirCeldasMultilinea(lineas: string[]): string[] {
   const impar = (s: string) => ((s.match(/"/g) || []).length % 2) === 1;
   const out: string[] = [];
   for (let i = 0; i < lineas.length; i++) {
@@ -1872,6 +1878,11 @@ function parsearDocLineas(doc: DocTexto, crudas: string[]): PlanillaParseResult 
   let numeracion = analizarNumeracion(items);
   let lineasFinal = lineasOrden;
   let estructura: PlanillaParseResult['estructura'];
+
+  // Una hoja por línea donde la segunda es corta («1..23» y «1..3») pasaba por numeración corrida (1754-65-LE26).
+  // Con líneas rotuladas y cada una partiendo en 1, el correlativo sí reinicia.
+  if (numeracion === 'continua' && vioLineaExplicita && new Set(items.map(it => it.linea)).size >= 2
+    && items.every((it, i) => (i > 0 && items[i - 1].linea === it.linea) || it.numero === 1)) numeracion = 'reinicia';
 
   if (vioCompuesta) {
     // Numeración compuesta "L.i" (1.1, 1.2 … 2.1, 2.2): la parte entera ES la línea/lote.
@@ -2283,4 +2294,20 @@ export function parsearPlanillaCosteo(docs: DocTexto[]): PlanillaParseResult | n
     if (!mejor || r.items.length > mejor.items.length) mejor = r;
   }
   return mejor;
+}
+
+/** Cuando la lista leída por código reemplaza a la de la IA, la unidad que la IA sí leyó no se pierde. Solo mismo
+ *  producto (nombre igual) y una sola unidad posible; lo demás queda como venía. */
+export function conUnidadDelModelo<T extends { descripcion: string; unidad_medida: string; unidad_inferida: boolean }>(manifiesto: T[], modelo: T[]): T[] {
+  const clave = (s: string) => normalizar(s).replace(/[^a-z0-9]+/g, '');
+  const unidades = new Map<string, Set<string>>();
+  for (const m of modelo) {
+    if (!m.unidad_medida || m.unidad_inferida) continue;
+    const k = clave(m.descripcion);
+    unidades.set(k, (unidades.get(k) ?? new Set()).add(m.unidad_medida));
+  }
+  return manifiesto.map(m => {
+    const u = m.unidad_medida ? undefined : unidades.get(clave(m.descripcion));
+    return u?.size === 1 ? { ...m, unidad_medida: [...u][0], unidad_inferida: false } : m;
+  });
 }

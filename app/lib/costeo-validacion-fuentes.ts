@@ -1,6 +1,6 @@
 // Lee «producto + cantidad» de los documentos de una licitación (anexo económico, bases técnicas) para validar el
 // costeo. Reglas fijas, sin IA: es una comprobación independiente de la viabilidad. Solo servidor.
-import { extraerTablaProductoCantidad, extraerListaNumeradaCantidadTotal, parsearPlanillaCosteo } from '@/app/lib/planilla-costeo-parser';
+import { extraerTablaProductoCantidad, extraerListaNumeradaCantidadTotal, parsearPlanillaCosteo, reunirCeldasMultilinea } from '@/app/lib/planilla-costeo-parser';
 import type { ItemDocumento, FuenteDocumento } from '@/app/lib/costeo-validacion';
 
 export interface DocumentoTexto { nombre: string; categoria?: string | null; texto: string }
@@ -68,10 +68,11 @@ function leerFichas(texto: string): ItemDocumento[] {
 function filasDeTabla(texto: string): string[][] {
   const limpiar = (s: string) => s.replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
   if (/<tr[\s>]/i.test(texto)) return [...texto.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(r => [...r[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c => limpiar(c[1])));
-  return texto.split('\n').map(l => {
+  return reunirCeldasMultilinea(texto.split('\n')).map(l => {
     const s = l.trim();
     if (s.startsWith('|')) return s.replace(/^\||\|$/g, '').split('|').map(limpiar);
     const celdas = [...s.matchAll(/("(?:[^"]|"")*"|[^,]*)(?:,|$)/g)].map(m => limpiar(m[1].replace(/^"|"$/g, '').replace(/""/g, '"')));
+    if (!s.endsWith(',')) celdas.pop(); // la expresión deja una celda vacía de más al final
     return celdas.length >= 4 ? celdas : [];
   });
 }
@@ -87,9 +88,10 @@ function leerColumnas(texto: string): ItemDocumento[] {
     const cant = c.findIndex(x => /^cant(idad|\.|$)/i.test(x));
     if (cant >= 0) {
       const busca = (re: RegExp) => c.findIndex((x, i) => i !== cant && re.test(x));
-      let nombre = busca(/^(nombre|producto|especie|art[ií]culo)/i);
-      if (nombre < 0) nombre = busca(/descripci|detalle|material|insumo|\bbien|glosa|equipo|[ií]tem$/i);
-      col = nombre >= 0 ? { n: c.length, nombre, cant, unidad: busca(/^(unidad|u\.?\s?m\.?$|u\/m|medida)/i) } : null;
+      let nombre = busca(/^(nombre|producto|especie|art[ií]culo|implemento)/i);
+      if (nombre < 0) nombre = busca(/descripci|detalle|material|insumo|\bbien|glosa|equipo/i);
+      if (nombre < 0) nombre = busca(/[ií]tem$/i); // «ÍTEM» suele ser el correlativo: solo si no hay otra
+      col = nombre >= 0 ? { n: c.length, nombre, cant, unidad: busca(/^(unidad|u\.?\s?m\.?$|u\/m|medida|formato$)/i) } : null;
       continue;
     }
     if (!col || !c.length) continue;

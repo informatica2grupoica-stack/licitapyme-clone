@@ -3,6 +3,14 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 — Arreglado: planillas y unidades (hallazgos de la medición; sin commit ni desplegar)
+
+Lector (`planilla-costeo-parser.ts`): «producto ofertado» ya no es la columna de descripción; «FORMATO»/«U.M.» es la unidad; hojas «LÍNEA N» que parten en 1 son líneas aunque la segunda sea corta; `conUnidadDelModelo` (los dos motores) conserva la unidad de la IA si el lector no la trae. Control (`costeo-validacion-fuentes.ts`): la columna ÍTEM solo es nombre si no hay otra, lee «Implemento», celdas CSV de varias líneas. Comprobado en Docker: 1754 re-analizado = 26/26 cantidades y unidades bien (Post-it 80), 2 líneas; 3477 58/58 con unidades; 2929 cuadra 3/3. En 21 costeos abiertos el control da lo mismo que antes; banco 16/16. Queda: 1754 sale en rojo por 4 lecturas malas de la IA (hay que confirmarlo a mano); 3477 marca 2 faltantes falsos (gravilla/clavo «3/4»); la prensa de 2743 sigue en 1 sin aviso cuando las bases la dejan en blanco. Motor de empresas-cliente (cv) sin probar.
+
+## 2026-12-17 — Medición con 5 licitaciones nuevas, en Docker (VPS solo lectura)
+
+Lista sacada a mano de las bases antes de analizar (2929-27-LE26, 3477-112-LE26, 1754-65-LE26, 2743-55-LE26, 3986-60-LP26). 103 líneas reales = 103 del costeo (0 faltan, 0 sobran). Cantidad mala: 1 (1754 Post-it 80 → 1: la IA corrió formato/cantidad una fila; el Excel del anexo tenía 80). Cantidad supuesta: prensa de 2743 (las bases la dejan en blanco, el costeo puso 1 sin avisar). Unidad mala: 35 (32 en 3477: el lector de tablas reemplaza la lista de la IA y pierde la unidad, queda «UN»; 3 en 1754). Control: 0 verificados, 4 sin validar, 1 diferencias (falsa en las 2 «faltan»: gravilla/clavo terrano, el texto del decreto pierde el «3/4»). Ninguno saldría exportado sin que alguien lo confirme. Causas vistas en el código: `leerColumnas` toma la columna «ITEM» como nombre en planillas con «DETALLE DEL PRODUCTO» y no reconoce el encabezado «Implemento». Gasto IA ≈ US$0,15. SIN arreglar. 5 es una muestra chica.
+
 ## 2026-12-17 — Etapa 2: cita de las bases por línea (sin commit ni desplegar)
 
 Panel «De dónde sale cada cantidad» en el costeo (`CitasCantidad.tsx`, reutiliza el visor de la viabilidad). La cita solo vale si dice la misma cantidad que el costeo; «sin cita» avisa pero no bloquea por sí solo. Probado con datos reales (1945: 88/88, 1775: 208/208, 1912: 88/104); pantalla y visor SIN ver (piden sesión). Falta etapa 4 (barrido diario).

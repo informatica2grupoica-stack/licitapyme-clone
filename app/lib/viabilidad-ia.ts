@@ -31,7 +31,7 @@ import { crearChatIA as crearChatIABase, IA_TEXT_PROVIDER, MODELO_TEXTO, conAcum
 import { conModuloIA, conUsuarioIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('viabilidad', crearChatIABase);
 import { leerClausulaAdjudicacion } from '@/app/lib/clausulas-adjudicacion';
-import { parsearPlanillaCosteo, detectarOfertaTotalUnico, detectarLenguajePorLinea, detectarParticipacionParcialPorLinea, detectarPresupuestoPorLinea, detectarOfertaSubconjuntoItems, detectarCuadroEconomicoPorLinea, extraerSeccionesLineaProducto, seccionesSonFichasDeCaracteristicas, detectarFormulariosEconomicosPorArchivo, detectarTipoAdjudicacionMultiple, detectarLicitacionTipoMultiple, extraerPresupuestoPorLineaTabla, extraerListadoCanonicoBases, decidirReemplazoPorCanonica, esFilaNoProducto } from '@/app/lib/planilla-costeo-parser';
+import { parsearPlanillaCosteo, detectarOfertaTotalUnico, detectarLenguajePorLinea, detectarParticipacionParcialPorLinea, detectarPresupuestoPorLinea, detectarOfertaSubconjuntoItems, detectarCuadroEconomicoPorLinea, extraerSeccionesLineaProducto, seccionesSonFichasDeCaracteristicas, detectarFormulariosEconomicosPorArchivo, detectarTipoAdjudicacionMultiple, detectarLicitacionTipoMultiple, extraerPresupuestoPorLineaTabla, extraerListadoCanonicoBases, decidirReemplazoPorCanonica, esFilaNoProducto, conUnidadDelModelo } from '@/app/lib/planilla-costeo-parser';
 
 // Re-export para no romper a quien lo importaba desde acá (el filtro vive ahora en
 // planilla-costeo-parser.ts, módulo PURO sin dependencias, para que generar-costeo.ts también
@@ -2100,6 +2100,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     aRevision(`Productos: se sacaron de la lista por ser exigencias y no productos: ${exigencias.map(m => `«${m.descripcion}» (línea ${m.linea})`).join('; ')}. Si alguna se cobra aparte, agregarla como gasto en el costeo.`);
   }
   if (nombresDescartados.size) huboDescartes = true;
+  manifiesto = conUnidadDelModelo(manifiesto, manifiestoDelModelo);
   prod.items = construirListaUnica(manifiesto, itemsFuente.filter((it: any) => !nombresDescartados.has(_str(it.nombre))));
   // La exigencia queda anotada como característica del producto de su línea.
   for (const m of exigencias) {

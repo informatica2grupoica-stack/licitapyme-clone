@@ -5,7 +5,7 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 ## 2026-12-17 · Reporte 45: «Asignado» incluye licitaciones cerradas (diagnóstico, sin código)
 
 - Producción: 66 de los negocios en Asignado/En proceso/Pre-postulación ya cerraron (62 de cuentas desactivadas). El pipeline no avanza solo; el cron solo marca el estado de MP.
-- Propuesto: etapa calculada «Cerró sin postular» (sin escribir datos). Además: mediana de triage sin redondear, «Perdida» 240 incluye 21 desiertas/revocadas/cerradas, la cuenta free demo entra en las métricas. El dueño aprobó: HECHO en código (etapa «Cerró sin postular», desiertas/revocadas fuera de Perdida, casilla «No contar en las métricas», desactivados plegados, triage redondeado). Sin commit ni desplegar; pantallas sin ver. Tras desplegar falta marcar la casilla en free demo.
+- Propuesto: etapa calculada «Cerró sin postular» (sin escribir datos). Además: mediana de triage sin redondear, «Perdida» 240 incluye 21 desiertas/revocadas/cerradas, la cuenta free demo entra en las métricas. El dueño aprobó: HECHO en código (etapa «Cerró sin postular», desiertas/revocadas fuera de Perdida, casilla «No contar en las métricas», desactivados plegados, triage redondeado). DESPLEGADO y revisado en producción el 2026-12-17: casilla marcada en free demo (id 36), reporte 45 cerrado. Pendiente: el negocio 732 (4895-21-LE25) sale «Cerró sin postular» pero MP dice que la ganamos; RESUELTO: el 2026-12-17 se pasó a Ganada a pedido del dueño «sin alertas» (UPDATE directo en la BD; no abrió Entrega ni Compras, porque cambiar la etapa desde la pantalla avisa por correo y campana).
 
 ## 2026-12-17 · Reasignar a cualquier perfil
 
@@ -127,3 +127,7 @@ Causa: el menú `Desplegable` se cerraba con el mousedown sobre una opción del 
 
 ## 2026-11-25 — Fila de lista del Radar ordenada (visto en navegador a 1568 px, modo claro; sin ver oscuro ni 800 px)
 Las columnas se movían fila a fila (la zona de estados tenía ancho variable) y salía un «0» suelto (`tiene_documentos && …` con 0). Ahora: código | título + «Organismo · Comuna/Región» | monto (w-32) | estados en columna fija de 250 px (viabilidad/prefiltro arriba; Docs/Asignada/Puente abajo) | botones. Sin desplegar.
+
+## Revisión de sincronización (2026-12-17, solo lectura)
+- Al día: fichas MP, adjudicaciones, aperturas/ofertas, preguntas, Obuma (07:55), WhatsApp. Cruce etapa vs acta: 0 diferencias. Postuladas sin resultado: MP aún las tiene «Cerrada».
+- Pegado: viabilidades con error en vigentes; puente_cola con ~123 PENDIENTE que ya no se reintentan (fuera de la ventana de reintento); documentos_descarga_cola (1.716 de junio) es resto sin uso.
