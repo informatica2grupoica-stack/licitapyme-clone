@@ -20,6 +20,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
+import { SIN_EXCLUIDOS } from '@/app/lib/metricas-excluidos';
 import { permisosDeUsuario, perfilesVisibles } from '@/app/lib/api-auth';
 import { estadoEfectivoNombre } from '@/app/lib/estado-mp';
 import { normalizarEstado, ESTADOS_PIPELINE } from '@/app/lib/pipeline';
@@ -89,7 +90,7 @@ export async function GET(request: NextRequest) {
        LEFT JOIN empresas e            ON e.id = n.empresa_id
        LEFT JOIN licitacion_apertura ap ON ap.licitacion_codigo = n.licitacion_codigo
        LEFT JOIN adjudicacion_cache ac  ON ac.licitacion_codigo = n.licitacion_codigo
-       WHERE n.activo = TRUE AND n.cliente_id = ? ${filtroPerfiles}`,
+       WHERE n.activo = TRUE AND n.cliente_id = ? ${filtroPerfiles} ${SIN_EXCLUIDOS}`,
       pNeg,
     );
 
@@ -101,7 +102,7 @@ export async function GET(request: NextRequest) {
               n.descarte_motivo, n.descarte_at, n.monto_ofertado, n.empresa_id, n.created_at,
               n.asignado_a, u.nombre AS analista_nombre, u.email AS analista_email
        FROM negocios n LEFT JOIN usuarios u ON u.id = n.asignado_a
-       WHERE n.activo = TRUE AND n.cliente_id = ? ${filtroPerfiles}`,
+       WHERE n.activo = TRUE AND n.cliente_id = ? ${filtroPerfiles} ${SIN_EXCLUIDOS}`,
       pNeg,
     );
 

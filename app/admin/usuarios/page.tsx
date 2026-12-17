@@ -20,6 +20,7 @@ const ICONO = 'flex h-8 w-8 items-center justify-center rounded-lg transition-co
 
 interface Permisos {
   ver_otros_negocios?: boolean;
+  fuera_de_metricas?: boolean; // cuenta demo o de prueba: no cuenta en el Dashboard
   perfiles_visibles?: number[]; // límite de «ver otros»: vacío = todos
   acceso_radar?: boolean;
   comentar_viabilidad?: boolean;
@@ -164,13 +165,14 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
   { key: 'memoria_experiencia', label: 'Casos de experiencia', desc: 'Memoria de experiencia (OC ↔ factura): cargar, actualizar y borrar casos.', categoria: 'sistema' },
   { key: 'anexos_feedback', label: 'Enseñar al motor de anexos', desc: 'Corregir una casilla que el motor de anexos llenó mal: la corrección se convierte en regla para los análisis futuros de todo el equipo.', categoria: 'sistema' },
   { key: 'soporte_tecnico', label: 'Soporte técnico', desc: 'Gasto de IA por perfil, bandeja de reportes de error de todos, prueba de correo (SMTP) y la conexión de WhatsApp (QR y cola de avisos).', categoria: 'sistema' },
+  { key: 'fuera_de_metricas', label: 'No contar en las métricas', desc: 'Para cuentas de demostración o de prueba: sus negocios y descartes no entran en las cifras del Dashboard.', categoria: 'sistema' },
   { key: 'avisos_admin', label: 'Recibir avisos de administrador', desc: 'Recibe los avisos y resúmenes dirigidos al grupo «administrador» (por ejemplo el resumen global de la empresa).', categoria: 'sistema' },
   { key: 'solo_compras',        label: 'Encerrar en Compras (restricción)', desc: 'Su menú queda limitado a los módulos de Compras. Úsalo junto con los permisos de arriba.', categoria: 'compras' },
 ];
 
 /** Permisos que "Activar todo" del grupo enciende/apaga (deja fuera las restricciones). */
 const clavesDeGrupo = (cat: CategoriaPermiso) =>
-  CATALOGO_PERMISOS.filter(p => p.categoria === cat && p.key !== 'solo_compras' && p.key !== 'compras_auditor').map(p => p.key);
+  CATALOGO_PERMISOS.filter(p => p.categoria === cat && p.key !== 'solo_compras' && p.key !== 'compras_auditor' && p.key !== 'fuera_de_metricas').map(p => p.key);
 
 const CLAVE_COMPRAS_TODO: keyof Permisos = 'compras_todo';
 

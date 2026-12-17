@@ -119,12 +119,27 @@ export function esGanado(id: string | null | undefined): boolean {
 // del estado (pedido explícito del usuario, 29-sep-2026: "que nunca esté bloqueado por los
 // estados" — la apertura se puede revisar antes de que se adjudique). Se mantiene la función y su
 // nombre por los llamadores existentes, por si vuelve a hacer falta condicionarlas.
+// ─── Etapa que se MUESTRA (reporte 45, 17-dic-2026) ───────────────────────────
+// No se guarda en la BD ni se puede elegir: se calcula al mirar. La misma regla está en SQL en app/api/dashboard/route.ts.
+export const ETAPA_SIN_POSTULAR: EstadoPipeline = { id: 'SIN_POSTULAR', label: 'CERRÓ SIN POSTULAR', color: '#B91C1C' };
+export const ETAPAS_EN_PREPARACION = ['ASIGNADO', 'EN_PROCESO', 'ANEXOS', 'ANEXO_LISTO', 'VISADO'];
+
+/** Lo que cerró sin haberse postulado ya no es «Asignado»; una «Perdida» que MP declaró desierta o revocada no es pérdida. */
+export function etapaVisible(estado: string | null | undefined, cierre: string | Date | null | undefined,
+  estadoActa?: string | null, ahora: number = Date.now()): string {
+  const e = estado || 'ASIGNADO';
+  if (ETAPAS_EN_PREPARACION.includes(e) && cierre && new Date(cierre).getTime() < ahora) return ETAPA_SIN_POSTULAR.id;
+  if (e === 'PERDIDA' && (estadoActa === 'Desierta' || estadoActa === 'Revocada')) return estadoActa.toUpperCase();
+  return e;
+}
+
 export function tieneResultado(_id: string | null | undefined): boolean {
   return true;
 }
 
 export function getEstadoPipeline(id: string | null | undefined): EstadoPipeline | null {
   if (!id) return null;
+  if (id === ETAPA_SIN_POSTULAR.id) return ETAPA_SIN_POSTULAR;
   if (esClaveEtapa(id)) {
     const p = ETAPAS_PROPIAS.find(e => e.id === idDeClave(id));
     // Etapa borrada o aún sin cargar: se muestra la etapa del sistema a la que equivalía, si se conoce

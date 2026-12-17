@@ -217,7 +217,7 @@ function PaginaImg({ url, pagina, q, esCitada = true, ancla, y }: { url: string;
   );
 }
 
-function VisorPagina({ estado, onClose }: { estado: VisorOpts; onClose: () => void }) {
+export function VisorPagina({ estado, onClose }: { estado: VisorOpts; onClose: () => void }) {
   useEffect(() => {
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', h);

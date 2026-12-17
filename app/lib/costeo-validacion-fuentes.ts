@@ -121,6 +121,29 @@ function sinTablaRepetida(items: ItemDocumento[]): ItemDocumento[] {
   return items.filter((i, k) => items.findIndex(o => clave(o) === clave(i)) === k);
 }
 
+const plano = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+
+/** La frase del documento donde están juntos el producto y su cantidad: la fila de la tabla o, si la tabla viene
+ *  «una celda por renglón», el nombre y la cantidad de abajo. null = no se encontró. */
+function buscadorDeCitas(texto: string): (nombre: string, cantidad: number) => string | null {
+  const filas = filasDeTabla(texto).filter(c => c.length > 1);
+  const lineas = texto.split('\n').map(s => s.replace(/<[^>]+>/g, ' ').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return (nombre, cantidad) => {
+    const n = plano(nombre).slice(0, 60);
+    if (!n) return null;
+    const fila = filas.find(c => c.some(x => plano(x).includes(n)) && c.some(x => !plano(x).includes(n) && celdaCantidad(x)?.cantidad === cantidad));
+    if (fila) return fila.filter(Boolean).join(' · ');
+    for (let i = 0; i < lineas.length; i++) {
+      if (lineas[i].length > 250 || !plano(lineas[i]).includes(n)) continue;
+      const q = [lineas[i + 1], lineas[i + 2]].find(x => celdaCantidad(x)?.cantidad === cantidad);
+      if (q) return `${lineas[i]} · ${q}`;
+      // «Chaleco balístico 155»: la cantidad va en el mismo renglón.
+      if (plano(lineas[i]).split(n)[1]?.split(' ').some(t => celdaCantidad(t)?.cantidad === cantidad)) return lineas[i];
+    }
+    return null;
+  };
+}
+
 export function fuentesDeDocumentos(docs: DocumentoTexto[]): FuenteDocumento[] {
   const out: FuenteDocumento[] = [];
   for (const d of docs) {
@@ -132,8 +155,9 @@ export function fuentesDeDocumentos(docs: DocumentoTexto[]): FuenteDocumento[] {
       ...[planilla, extraerTablaProductoCantidad([doc]), extraerListaNumeradaCantidadTotal([doc])]
         .map(l => l.filter(i => i.cantidad && i.cantidad > 0).map(i => ({ linea: i.linea || null, nombre: i.descripcion, cantidad: i.cantidad as number }))),
     ];
+    const cita = buscadorDeCitas(d.texto);
     // Filas de criterios, plazos o totales que alguna lectura toma por productos.
-    for (const items of lecturas.map(l => sinTablaRepetida(l.filter(i => !RE_NO_PRODUCTO.test(i.nombre.trim()))))) if (items.length >= 2 && !esNumeracion(items)) out.push({ documento: d.nombre, items });
+    for (const items of lecturas.map(l => sinTablaRepetida(l.filter(i => !RE_NO_PRODUCTO.test(i.nombre.trim()))))) if (items.length >= 2 && !esNumeracion(items)) out.push({ documento: d.nombre, items: items.map(i => ({ ...i, cita: cita(i.nombre, i.cantidad) })) });
   }
   return out;
 }

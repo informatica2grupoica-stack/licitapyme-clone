@@ -47,7 +47,7 @@ const mediana = (arr: number[]) => {
   if (!arr.length) return null;
   const s = [...arr].sort((a, b) => a - b);
   const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  return Math.round((s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) * 10) / 10; // un decimal: antes salía 2.6500000000000004
 };
 const motivoBase = (m: string | null) => (m || '').split(' — ')[0].trim() || '(sin motivo)';
 
@@ -488,7 +488,7 @@ export function AnaliticaGestion() {
 
       {/* ── KPIs vivos ────────────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
-        <Kpi label="Licitaciones" value={pipeSel.length} sub={`de ${vigentes.length} vigentes`} icon={<Layers3 size={18} />} color="#0d9488" delay={0}
+        <Kpi label={selEstados.length ? 'Vigentes en las etapas marcadas' : 'Licitaciones vigentes'} value={pipeSel.length} sub={selEstados.length ? `de ${vigentes.length} vigentes en total` : 'todas las etapas'} icon={<Layers3 size={18} />} color="#0d9488" delay={0}
           spec={{
             mide: 'Cuántos negocios activos caen en la etapa (o etapas) de Estado que tienes marcada arriba, sobre el total de licitaciones vigentes.',
             calculo: '"Vigente" = Mercado Público todavía dice Publicada Y el negocio no está en Descartada. Respeta también los filtros de Analista/Empresa/Línea de negocio.',
@@ -514,7 +514,7 @@ export function AnaliticaGestion() {
             mide: 'Qué porción de todo lo vigente está en la etapa (o etapas) que tienes marcada en el filtro de Estado.',
             calculo: 'Licitaciones en la selección de Estado ÷ total de vigentes × 100.',
           }} />
-        <Kpi label="Mediana triage" value={triageMed != null ? `${triageMed}d` : '—'}
+        <Kpi label="Mediana triage" value={triageMed != null ? `${triageMed.toLocaleString('es-CL')} días` : '—'}
           sub={`${triageEnVentana.length} caso${triageEnVentana.length === 1 ? '' : 's'} · ${VENTANA_LABEL[ventanaTriage]}${triageEnVentana.length > 0 && triageEnVentana.length < 5 ? ' (poca base)' : ''}`}
           icon={<Clock size={18} />} color={triageEnVentana.length > 0 && triageEnVentana.length < 5 ? '#d97706' : '#ea580c'} delay={0.2}
           spec={{
@@ -606,7 +606,7 @@ export function AnaliticaGestion() {
               <Clock size={20} />
             </div>
             <div className="min-w-0">
-              <p className="text-[26px] font-semibold text-orange-700 leading-none tabular-nums">{triageMed != null ? `${triageMed}d` : '—'}</p>
+              <p className="text-[26px] font-semibold text-orange-700 leading-none tabular-nums">{triageMed != null ? `${triageMed.toLocaleString('es-CL')} días` : '—'}</p>
               <p className="text-[12px] text-orange-600/80 mt-1">
                 {triageEnVentana.length} caso{triageEnVentana.length === 1 ? '' : 's'} resuelto{triageEnVentana.length === 1 ? '' : 's'} · {VENTANA_LABEL[ventanaTriage]}
               </p>

@@ -99,3 +99,10 @@ test('tablas: la cantidad con la unidad pegada («1000 mt.») no se salta', () =
   const items = fuentesDeDocumentos([{ nombre: 'b.docx', texto: html }])[0].items;
   assert.deepEqual(items.map(i => [i.cantidad, i.unidad]), [[1000, 'mt'], [200, undefined]]);
 });
+
+test('cada cantidad trae la fila de las bases donde está escrita; si no dice esa cantidad, queda sin cita', () => {
+  const html = '<table><tr><td>N</td><td>Descripción</td><td>Cantidad</td></tr><tr><td>6</td><td>Cable solar bipolar</td><td>1000 mt.</td></tr><tr><td>7</td><td>Conector MC4</td><td>200</td></tr></table>';
+  const f = fuentesDeDocumentos([{ nombre: 'b.docx', texto: html }]);
+  assert.equal(validarCosteo(estado([1, 'Cable solar bipolar', 1000], [1, 'Conector MC4', 200]), f).citas[0].cita, '6 · Cable solar bipolar · 1000 mt.');
+  assert.equal(validarCosteo(estado([1, 'Cable solar bipolar', 100], [1, 'Conector MC4', 200]), f).citas[0].cita, null);
+});

@@ -8,7 +8,7 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - `OBUMA_WEB_RUT` / `OBUMA_WEB_CLAVE` faltaban en producción; el dueño las agregó el 17-dic y el contenedor las tomó (app sana). Falta probar «crear proveedor extranjero» desde Licitank (primera prueba: Dihua).
 - Pendiente: Hangzhou Dihua (USD 1.119,50) no está en Obuma ni se emitió su OC. El transporte de USD 1.800 que nombra la aprobación no está en el costo aprobado (margen 32,7 % → 27,6 % si se suma).
 
-## 2026-12-17 (tarde) — Precio a un lado, margen al otro, dos clics (sin commit ni desplegar; pantalla sin ver)
+## 2026-12-17 (tarde) — Precio a un lado, margen al otro, dos clics (commit 38e4ff80, desplegado; vista en producción sin apretar botones)
 - **Regla del dueño:** nada de «Paso A / Paso B». `PrecioYMargen.tsx` (reemplaza a `PasosConjuntos.tsx`) muestra precio y margen lado a lado; un clic envía ambos y otro los aprueba.
 - Se quitó la casilla «Revisé el detalle» (el detalle queda en «Ver detalle»). El motivo sigue obligatorio solo cuando la regla lo pide (margen < 20 %, sobre presupuesto o validaciones sin hacer).
 

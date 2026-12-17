@@ -13,14 +13,15 @@ interface NegocioControl { id: number; licitacion_codigo: string; cliente_id?: n
 /** Documentos compartidos (cliente 0) y de la empresa. Los Excel de costeo propios no cuentan. */
 export async function documentosDelNegocio(n: NegocioControl) {
   const [rows] = await pool.query(
-    `SELECT documento_nombre AS nombre, categoria, texto_extraido AS texto FROM documentos_cache
+    `SELECT documento_nombre AS nombre, categoria, texto_extraido AS texto, documento_url_local AS url FROM documentos_cache
       WHERE licitacion_codigo = ? AND cliente_id IN (0, ?) AND COALESCE(subcategoria, '') <> 'cotizaciones'`,
     [n.licitacion_codigo, Number(n.cliente_id ?? 1)],
   ) as any;
-  const docs = (rows as { nombre: string; categoria: string | null; texto: string | null }[])
+  const docs = (rows as { nombre: string; categoria: string | null; texto: string | null; url: string | null }[])
     .filter(d => !/costeo/i.test(`${d.nombre} ${d.categoria ?? ''}`));
   return {
     documentos: [...new Set(docs.map(d => d.nombre))],
+    urls: Object.fromEntries(docs.filter(d => d.url).map(d => [d.nombre, d.url as string])),
     fuentes: fuentesDeDocumentos(docs.filter(d => d.texto) as { nombre: string; categoria: string | null; texto: string }[]),
   };
 }

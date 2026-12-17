@@ -89,7 +89,10 @@ const PREFILTRO: Record<string, { label: string; color: string; orden: number }>
 // Nombre visible de una etapa del pipeline — resuelto desde la fuente de verdad
 // (app/lib/pipeline.ts), tolerante a ids legados vía getEstadoPipeline.
 const etapaLabel = (id: string) => getEstadoPipeline(id)?.label || id;
-const ordenEtapa = (id: string) => { const i = ESTADOS_PIPELINE.findIndex(e => e.id === id); return i < 0 ? 99 : i; };
+const ordenEtapa = (id: string) => {
+  if (id === 'SIN_POSTULAR') return ESTADOS_PIPELINE.findIndex(e => e.id === 'VISADO') + 0.5;
+  const i = ESTADOS_PIPELINE.findIndex(e => e.id === id); return i < 0 ? 99 : i;
+};
 
 /** Tarjeta de un bloque del tablero: título, qué mide (siempre visible) y la ficha «cómo se calcula». */
 function Panel({ titulo, descripcion, derecha, spec, children }: {
@@ -212,10 +215,14 @@ function VistaAdmin({ data }: { data: DashData }) {
   const router = useRouter();
   const [etapa, setEtapa] = useState('');
   const [perfilAbierto, setPerfilAbierto] = useState<number | null>(null);
-  const filasPerfil = a.porPerfil
+  const [verDesactivados, setVerDesactivados] = useState(false);
+  const todasLasFilas = a.porPerfil
     .map(p => ({ p, cuenta: etapa ? Number(p.pipeline.find(x => x.etapa === etapa)?.n || 0) : p.total }))
     .filter(x => !etapa || x.cuenta > 0)
     .sort((x, y) => y.cuenta - x.cuenta);
+  // Primero el equipo actual; las cuentas desactivadas quedan plegadas (sus números siguen en los totales).
+  const desactivados = todasLasFilas.filter(x => x.p.activo === false);
+  const filasPerfil = [...todasLasFilas.filter(x => x.p.activo !== false), ...(verDesactivados ? desactivados : [])];
 
   // Viabilidad: una fila por nivel v4 o, si la licitación solo tiene semáforo antiguo, por semáforo.
   const porNivel = new Map<string, TajadaDona & { orden: number }>();
@@ -340,7 +347,7 @@ function VistaAdmin({ data }: { data: DashData }) {
           derecha={<Link href={etapa ? `/negocios?estado=${encodeURIComponent(etapa)}` : '/negocios'} className={verTodo}>{etapa ? `Ver ${etapaLabel(etapa).toLowerCase()} en Negocios` : 'Ver negocios'}</Link>}
           spec={{
             mide: 'En qué etapa del pipeline está cada negocio activo de la empresa (todos los perfiles), incluidos los que ya terminaron.',
-            calculo: 'Cuenta de negocios activos agrupada por estado_pipeline, sin contar las Descartada (esas ya no se "trabajan"). Ganadas, perdidas, desiertas y revocadas SÍ entran: son parte del historial, no carga de trabajo.',
+            calculo: 'Cuenta de negocios activos agrupada por etapa, sin contar las Descartada. «Cerró sin postular» son las que seguían en preparación cuando venció el plazo (se calcula al mirar, no cambia el negocio). Una «Perdida» que Mercado Público declaró desierta o revocada se cuenta como tal.',
             fuente: 'negocios.estado_pipeline',
           }}>
           {totalPipe > 0 ? (
@@ -399,7 +406,7 @@ function VistaAdmin({ data }: { data: DashData }) {
       {(a.porPerfil?.length ?? 0) > 0 && (
         <Panel titulo="Seguimiento por perfil"
           descripcion={etapa
-            ? `Quién tiene negocios en «${etapaLabel(etapa)}»: ${fmtN(filasPerfil.reduce((s, x) => s + x.cuenta, 0))} en total`
+            ? `Quién tiene negocios en «${etapaLabel(etapa)}»: ${fmtN(todasLasFilas.reduce((s, x) => s + x.cuenta, 0))} en total`
             : 'Negocios activos de cada analista y cómo se reparten por etapa · toca una persona para ver el detalle'}
           derecha={etapa ? (
             <button type="button" onClick={() => setEtapa('')}
@@ -412,7 +419,7 @@ function VistaAdmin({ data }: { data: DashData }) {
             calculo: 'Negocios activos agrupados por asignado_a. El número grande es el total sin descartadas (incluye los ya ganados o perdidos); la barra muestra la proporción por etapa; «descartadas» se cuentan aparte y no suman al total. Si eliges una etapa en «Negocios por etapa», el número pasa a ser solo los de esa etapa y el monto se oculta (el monto se calcula por persona, no por etapa). El monto es el presupuesto que publica Mercado Público, no lo que ofertamos.',
             fuente: 'negocios.asignado_a + estado_pipeline + licitacion_monto',
           }}>
-          {filasPerfil.length > 0 ? (
+          {todasLasFilas.length > 0 ? (
             <ul className="-mx-2 divide-y divide-linea dark:divide-slate-800">
               {filasPerfil.map(({ p, cuenta }) => {
                 const abierto = perfilAbierto === p.id;
@@ -461,6 +468,13 @@ function VistaAdmin({ data }: { data: DashData }) {
                   </li>
                 );
               })}
+            {desactivados.length > 0 && (
+              <li className="px-2 pt-2.5">
+                <button type="button" aria-expanded={verDesactivados} onClick={() => setVerDesactivados(v => !v)} className={verTodo}>
+                  {verDesactivados ? 'Ocultar' : 'Ver'} {fmtN(desactivados.length)} desactivado{desactivados.length === 1 ? '' : 's'}
+                </button>
+              </li>
+            )}
             </ul>
           ) : <Vacio titulo={`Nadie tiene negocios en «${etapaLabel(etapa)}»`} texto="Quita el filtro para ver a todo el equipo."
               accion={<button type="button" onClick={() => setEtapa('')} className="inline-flex h-8 items-center rounded-lg border border-linea bg-white px-3 text-[13px] font-medium text-tinta shadow-tarjeta hover:bg-slate-50">Ver a todo el equipo</button>} />}

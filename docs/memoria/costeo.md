@@ -3,6 +3,10 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 — Etapa 2: cita de las bases por línea (sin commit ni desplegar)
+
+Panel «De dónde sale cada cantidad» en el costeo (`CitasCantidad.tsx`, reutiliza el visor de la viabilidad). La cita solo vale si dice la misma cantidad que el costeo; «sin cita» avisa pero no bloquea por sí solo. Probado con datos reales (1945: 88/88, 1775: 208/208, 1912: 88/104); pantalla y visor SIN ver (piden sesión). Falta etapa 4 (barrido diario).
+
 ## 2026-12-17 — Etapas 1 y 3 del plan de cantidades exactas (sin commit ni desplegar)
 
 Etapa 1: el control del costeo lee «1000 mt.» en tablas y cruza además con la lectura original de la IA (`lectura_modelo` en el informe; informes viejos usan `manifiesto_productos`, que a veces es copia del lector de código, así que ahí no es independiente). La IA solo objeta, nunca verifica. En 10 negocios abiertos con costeo: 0 objeciones. Etapa 3: `scripts/banco-costeos/correr.mts` (16 casos, 416 ítems; solo 633-90-LP26 revisado a mano). Correrlo antes y después de tocar el lector. Falta: revisar a mano los otros 15, ver la tarjeta en pantalla, etapas 2 y 4.

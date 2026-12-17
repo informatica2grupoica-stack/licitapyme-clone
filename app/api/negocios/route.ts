@@ -174,6 +174,7 @@ export async function GET(request: NextRequest) {
           if (!row) { n.adj_es_adjudicada = 0; n.adj_ganamos = 0; continue; }
           const adj = await enriquecer(respuestaDesdeCache(n.licitacion_codigo, row), clienteId);
           n.adj_es_adjudicada = adj.esAdjudicada ? 1 : 0;
+          n.adj_estado        = row.estado ?? null;
           n.adj_ganamos       = adj.ganamos ? 1 : 0;
           n.adj_monto_nuestro = adj.montoNuestro ?? null;
           // Solo con acta real: en Desierta/Revocada esta fecha del cache es basura (ver Adjudicadas).

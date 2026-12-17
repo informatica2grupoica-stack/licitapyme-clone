@@ -2,6 +2,11 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 · Reporte 45: «Asignado» incluye licitaciones cerradas (diagnóstico, sin código)
+
+- Producción: 66 de los negocios en Asignado/En proceso/Pre-postulación ya cerraron (62 de cuentas desactivadas). El pipeline no avanza solo; el cron solo marca el estado de MP.
+- Propuesto: etapa calculada «Cerró sin postular» (sin escribir datos). Además: mediana de triage sin redondear, «Perdida» 240 incluye 21 desiertas/revocadas/cerradas, la cuenta free demo entra en las métricas. El dueño aprobó: HECHO en código (etapa «Cerró sin postular», desiertas/revocadas fuera de Perdida, casilla «No contar en las métricas», desactivados plegados, triage redondeado). Sin commit ni desplegar; pantallas sin ver. Tras desplegar falta marcar la casilla en free demo.
+
 ## 2026-12-17 · Reasignar a cualquier perfil
 
 - Regla del dueño: quien tiene «Reasignar negocios» (Felipe) reasigna a CUALQUIER perfil, aunque no lo vea en la carga.

@@ -11,7 +11,7 @@ import { useToast } from '@/app/components/ui/toast';
 import { Select } from '@/app/components/ui/Select';
 import { IconBriefcase as Briefcase, IconPlus as Plus, IconSearch as Search, IconTrash as Trash2, IconCalendar as Calendar, IconCurrencyDollar as DollarSign, IconAlertCircle as AlertCircle, IconLoader2 as Loader2, IconChevronDown as ChevronDown, IconX as X, IconRefresh as RefreshCw, IconUsers as Users, IconList as List, IconLayoutGrid as LayoutGrid, IconCalendarWeek as CalendarDays, IconChevronLeft as ChevronLeft, IconChevronRight as ChevronRight, IconArrowRight as ArrowRight, IconFileText as FileText, IconAdjustmentsHorizontal as SlidersHorizontal, IconClock as Clock, IconCheck as Check, IconDownload as Download, IconSortAscending2 as ArrowUpNarrowWide, IconSortDescending2 as ArrowDownWideNarrow, IconTrophy as Trophy } from '@tabler/icons-react';
 import dayjs from 'dayjs';
-import { getEstadoPipeline, ESTADOS_PIPELINE, normalizarEstado, claveVisibleDeNegocio } from '@/app/lib/pipeline';
+import { getEstadoPipeline, ESTADOS_PIPELINE, normalizarEstado, claveVisibleDeNegocio, etapaVisible, ETAPA_SIN_POSTULAR } from '@/app/lib/pipeline';
 import { useEtapasPropias } from '@/app/lib/use-etapas-propias';
 import { estadoEfectivoNombre } from '@/app/lib/estado-mp';
 import { extractTipoFromCodigo, getTipoLicitacion, TIPOS_LICITACION } from '@/app/lib/tipos-licitacion';
@@ -37,6 +37,7 @@ interface Negocio {
   licitacion_tipo: string | null;
   licitacion_region: string | null;
   estado_pipeline: string | null;
+  adj_estado?: string | null;
   etapa_clave?: string | null;   // etapa PROPIA de la empresa que se muestra (E<id>)
   monto_ofertado: number;
   usuario_nombre: string;
@@ -104,6 +105,10 @@ function viabilidadDe(n: Negocio): { label: string; color: string; puntaje: numb
   const puntaje = n.viabilidad_score ?? null;
   return { label: s.label, color: s.color, puntaje, tramos: puntaje != null ? Math.max(1, Math.ceil(puntaje / 100 * 7)) : 0 };
 }
+
+// Etapa calculada (cerró sin postular / desierta / revocada) y clave que se pinta en tarjetas y Excel.
+const etapaDe = (n: Negocio) => etapaVisible(n.estado_pipeline, n.licitacion_cierre, n.adj_estado);
+const claveMostrada = (n: Negocio) => etapaDe(n) !== (n.estado_pipeline || 'ASIGNADO') ? etapaDe(n) : claveVisibleDeNegocio(n);
 
 // Todos los tipos ordenados por uso típico (públicos primero)
 const TIPOS_FILTRO = TIPOS_LICITACION.map(t => t.codigo);
@@ -401,7 +406,7 @@ function NegocioCard({ neg, isAdmin, onEliminar }: {
         {neg.licitacion_nombre || 'Sin nombre'}
       </p>
       <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-        <PipelineBadge estadoId={claveVisibleDeNegocio(neg)} />
+        <PipelineBadge estadoId={claveMostrada(neg)} />
         <EstadoMpBadge estado={neg.licitacion_estado} cierre={neg.licitacion_cierre} />
         {viab && (
           <span
@@ -490,7 +495,7 @@ function NegocioListItem({ neg, isAdmin, onEliminar }: {
           {neg.licitacion_nombre || neg.licitacion_codigo}
         </p>
         <div className="flex items-center gap-x-3 gap-y-0.5 mt-1 flex-wrap">
-          <PipelineBadge estadoId={claveVisibleDeNegocio(neg)} />
+          <PipelineBadge estadoId={claveMostrada(neg)} />
           <EstadoMpBadge estado={neg.licitacion_estado} cierre={neg.licitacion_cierre} adjEsAdjudicada={neg.adj_es_adjudicada} adjGanamos={neg.adj_ganamos} />
           {neg.licitacion_organismo && (
             <span className="text-xs text-tinta-2 dark:text-slate-400 truncate max-w-[240px]" title={neg.licitacion_organismo}>{neg.licitacion_organismo}</span>
@@ -891,7 +896,7 @@ function NegocioMiniCard({ neg, onClick }: { neg: Negocio; onClick: () => void }
       : horas < 1 ? 'Cambio de etapa hace menos de 1 h' : `${horas} h sin cambios de etapa`;
   }
   // Tinte de la tarjeta = color de la etapa del pipeline (suave, para que el texto se lea igual).
-  const colorEtapa = getEstadoPipeline(claveVisibleDeNegocio(neg))?.color || '#94a3b8';
+  const colorEtapa = getEstadoPipeline(claveMostrada(neg))?.color || '#94a3b8';
 
   return (
     <button
@@ -934,7 +939,7 @@ function NegocioMiniCard({ neg, onClick }: { neg: Negocio; onClick: () => void }
       <dl className="mt-3 pt-3 border-t border-[color-mix(in_srgb,var(--etapa)_22%,white)] grid grid-cols-2 gap-x-3 gap-y-2">
         <div>
           <dt className="text-[11px] text-slate-500">Etapa</dt>
-          <dd className="mt-0.5"><PipelineBadge estadoId={claveVisibleDeNegocio(neg)} /></dd>
+          <dd className="mt-0.5"><PipelineBadge estadoId={claveMostrada(neg)} /></dd>
         </div>
         {viab && (
           <div>
@@ -1008,7 +1013,7 @@ function NegocioDetalleModal({ negocio: neg, isAdmin, onClose }: { negocio: Nego
   const col    = colorUsuario(neg.usuario_email || neg.usuario_nombre);
   const cierre = neg.licitacion_cierre ? dayjs(neg.licitacion_cierre) : null;
   const dias   = cierre ? diasCalendarioChile(neg.licitacion_cierre) : null;
-  const e = getEstadoPipeline(claveVisibleDeNegocio(neg));
+  const e = getEstadoPipeline(claveMostrada(neg));
   const viab = viabilidadDe(neg);
   const inf  = extra?.viabilidad_informe;
 
@@ -1307,7 +1312,7 @@ function NegociosContent() {
     try {
       const p = new URLSearchParams(window.location.search);
       const lista = (k: string) => (p.get(k) || '').split(',').map(s => s.trim()).filter(Boolean);
-      const estados = lista('estado').map(e => normalizarEstado(e)).filter(e => ESTADOS_PIPELINE.some(x => x.id === e));
+      const estados = lista('estado').map(e => e === ETAPA_SIN_POSTULAR.id ? e : normalizarEstado(e)).filter(e => [...ESTADOS_PIPELINE, ETAPA_SIN_POSTULAR].some(x => x.id === e));
       const analistas = lista('analista');
       const vistaUrl = p.get('vista');
       if (estados.length || analistas.length) {
@@ -1421,7 +1426,7 @@ function NegociosContent() {
       // explícitamente por ese estado.
       const matchEstado = filtroEstado.length === 0
         ? !(n.estado_pipeline === 'REVOCADA' || n.estado_pipeline === 'DESIERTA')
-        : filtroEstado.includes(n.estado_pipeline || 'ASIGNADO');
+        : filtroEstado.includes(etapaDe(n));
       const matchUsuario = filtroUsuarios.length === 0 || (!!n.usuario_email && filtroUsuarios.includes(n.usuario_email));
       const matchRegion = filtroRegion.length === 0 || (!!n.licitacion_region && filtroRegion.includes(n.licitacion_region));
       // Rango por fecha de cierre (inclusive). Sin cierre → se excluye si hay filtro de fecha.
@@ -1558,7 +1563,7 @@ function NegociosContent() {
         'Aperturada':        n.aperturada ? 'Sí' : 'No',
         'Apertura detectada (fecha)': apertura.fecha,
         'Apertura detectada (hora)':  apertura.hora,
-        'Estado gestión':    getEstadoPipeline(claveVisibleDeNegocio(n))?.label || n.estado_pipeline || '',
+        'Estado gestión':    getEstadoPipeline(claveMostrada(n))?.label || n.estado_pipeline || '',
         'Viabilidad':        viabilidadDe(n)?.label ?? (n.viabilidad_semaforo || ''),
         'Score viabilidad':  n.viabilidad_score ?? '',
         'Tiene documentos':  n.tiene_documentos ? 'Sí' : 'No',
@@ -1788,7 +1793,7 @@ function NegociosContent() {
               />
               <MultiSelect
                 label={filtroEstado.length ? 'Estados' : 'Todos los estados'}
-                options={ESTADOS_PIPELINE.map(e => ({ value: e.id, label: e.label }))}
+                options={[...ESTADOS_PIPELINE, ETAPA_SIN_POSTULAR].map(e => ({ value: e.id, label: e.label }))}
                 selected={filtroEstado}
                 onChange={setFiltroEstado}
               />
@@ -1882,7 +1887,7 @@ function NegociosContent() {
                         <div className="flex items-center gap-1.5 mb-1.5">
                           <span className="text-xs font-mono text-tinta-2 dark:text-slate-400">{neg.licitacion_codigo}</span>
                           {tipo && <span className="text-xs font-semibold text-tinta dark:text-slate-200">{tipo}</span>}
-                          <PipelineBadge estadoId={claveVisibleDeNegocio(neg)} />
+                          <PipelineBadge estadoId={claveMostrada(neg)} />
                           <EstadoMpBadge estado={neg.licitacion_estado} cierre={neg.licitacion_cierre} />
                         </div>
                         <p className="text-sm font-medium text-tinta dark:text-slate-100 line-clamp-2">{neg.licitacion_nombre || 'Sin nombre'}</p>

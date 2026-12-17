@@ -4,7 +4,9 @@
 // («sin validar»): nunca da por bueno lo que no pudo comprobar. Puro, se prueba aparte.
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
 
-export interface ItemDocumento { linea: number | null; nombre: string; cantidad: number; unidad?: string | null }
+export interface ItemDocumento { linea: number | null; nombre: string; cantidad: number; unidad?: string | null; cita?: string | null }
+/** De dónde sale la cantidad de una fila del costeo. `cita` null = no se encontró la frase: sin verificar. */
+export interface CitaFila { nombre: string; linea: number | null; cantidad: number; documento: string | null; cita: string | null }
 export interface FuenteDocumento { documento: string; items: ItemDocumento[] }
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -47,6 +49,7 @@ export interface ResultadoValidacion {
   contradicciones: string[];
   /** Donde la lectura de la IA (viabilidad) no coincide con el costeo. Solo puede objetar, nunca dar por bueno. */
   ia: string[];
+  citas: CitaFila[];
 }
 
 /** La lista que leyó la IA en la viabilidad (la original, si el informe la guardó), como segunda lectura frente a la del código. */
@@ -103,7 +106,7 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
   const filas: Fila[] = (estado.grupos || []).flatMap(g => (g.filas || []).map(f => ({ f, linea: f.lineaReal ?? g.linea ?? null })))
     .filter(x => x.f.detalle?.trim() && !x.f.esCostoAdicional && !x.f.agregadoPorCompras)
     .map(x => ({ detalle: x.f.detalle, cantidad: Number(x.f.cantidad) || 0, unidad: String((x.f as { unidad?: string }).unidad ?? ''), linea: x.linea }));
-  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [], ia: [] };
+  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [], ia: [], citas: [] };
   if (!filas.length) return vacio;
   const ia = objecionesIA(filas, lecturaIA);
 
@@ -159,9 +162,14 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     if (!vista) noAparecen.push(f.detalle.split(' - ')[0]);
     else if (!mal) comprobados++;
   });
+  // La cita solo vale si dice la MISMA cantidad que tiene el costeo.
+  const citas: CitaFila[] = filas.map((f, j) => {
+    const hallada = porDoc.flatMap(c => { const i = c.itemDe.get(j); const it = i == null ? null : c.fuente.items[i]; return it?.cita && it.cantidad === f.cantidad ? [{ documento: c.fuente.documento, cita: it.cita }] : []; })[0];
+    return { nombre: f.detalle.split(' - ')[0], linea: f.linea, cantidad: f.cantidad, documento: hallada?.documento ?? null, cita: hallada?.cita ?? null };
+  });
   return {
     estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length || ia.length ? 'diferencias' : 'cuadra',
-    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones, ia,
+    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones, ia, citas,
   };
 }
 

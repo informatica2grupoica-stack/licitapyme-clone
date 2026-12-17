@@ -3,6 +3,8 @@
 //  • admin  → panorama de la empresa (radar, viabilidad, pipeline, usuarios, tendencia)
 //  • usuario→ sus licitaciones asignadas (etapas del pipeline, montos, próximos cierres)
 import { mensajeSeguro } from '@/app/lib/errores-api';
+import { ETAPAS_EN_PREPARACION } from '@/app/lib/pipeline';
+import { SIN_EXCLUIDOS } from '@/app/lib/metricas-excluidos';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
 
@@ -16,6 +18,13 @@ import { versionCambios } from '@/app/lib/sse-bus';
 // (SSE `publicarCambio`), y las peticiones simultáneas comparten UN solo cálculo. Va por empresa (cliente_id).
 const PANORAMA_TTL_MS = 30_000;
 const panoramaCache = new Map<number, { hasta: number; version: number; valor?: Promise<any> }>();
+// Etapa que se muestra: misma regla que etapaVisible() de app/lib/pipeline.ts. El «?» es la hora de Chile.
+const ETAPA_SQL = `CASE
+  WHEN COALESCE(n.estado_pipeline,'ASIGNADO') IN (${ETAPAS_EN_PREPARACION.map(e => `'${e}'`).join(',')}) AND n.licitacion_cierre < ? THEN 'SIN_POSTULAR'
+  WHEN n.estado_pipeline = 'PERDIDA' AND ac.es_adjudicada = 0 AND ac.estado IN ('Desierta','Revocada') THEN UPPER(ac.estado)
+  ELSE COALESCE(n.estado_pipeline,'ASIGNADO') END`;
+const JOIN_ACTA = 'LEFT JOIN adjudicacion_cache ac ON ac.licitacion_codigo = n.licitacion_codigo';
+
 function panoramaAdmin(clienteId: number, calcular: () => Promise<any>): Promise<any> {
   const v = versionCambios();
   const c = panoramaCache.get(clienteId);
@@ -137,11 +146,12 @@ export async function GET(request: NextRequest) {
          WHERE ${UNIVERSO_RADAR} AND p.decision IS NOT NULL
          GROUP BY p.decision`, pRadar);
       // Pipeline = negocios EN TRABAJO (excluye las DESCARTADA: ya no se trabajan).
-      const pipeline   = await q(`SELECT COALESCE(estado_pipeline,'ASIGNADO') AS etapa, COUNT(*) AS n
-         FROM negocios WHERE activo = TRUE AND cliente_id = ? AND COALESCE(estado_pipeline,'ASIGNADO') <> 'DESCARTADA'
-         GROUP BY etapa`, [clienteId]);
+      const pipeline   = await q(`SELECT ${ETAPA_SQL} AS etapa, COUNT(*) AS n
+         FROM negocios n ${JOIN_ACTA}
+         WHERE n.activo = TRUE AND n.cliente_id = ? AND COALESCE(n.estado_pipeline,'ASIGNADO') <> 'DESCARTADA' ${SIN_EXCLUIDOS}
+         GROUP BY etapa`, [ahoraChileSQL(), clienteId]);
       const [mPipe] = await q(`SELECT COALESCE(SUM(licitacion_monto),0) AS total
-         FROM negocios WHERE activo = TRUE AND cliente_id = ? AND COALESCE(estado_pipeline,'ASIGNADO') <> 'DESCARTADA'`, [clienteId]);
+         FROM negocios n WHERE n.activo = TRUE AND n.cliente_id = ? AND COALESCE(n.estado_pipeline,'ASIGNADO') <> 'DESCARTADA' ${SIN_EXCLUIDOS}`, [clienteId]);
       // Detectadas por día (últimos 14 días) para la tendencia.
       const porDia = await q(
         `SELECT DATE(created_at) AS dia, COUNT(DISTINCT licitacion_codigo) AS n
@@ -155,11 +165,11 @@ export async function GET(request: NextRequest) {
       // Las cuentas desactivadas SE QUEDAN (su historial es parte de los números reales); solo se marcan.
       const perfilRows = await q<{ uid: number; nombre: string | null; email: string; activo: number; etapa: string; n: number; monto: number }>(
         `SELECT n.asignado_a AS uid, u.nombre, u.email, u.activo,
-                COALESCE(n.estado_pipeline,'ASIGNADO') AS etapa,
+                ${ETAPA_SQL} AS etapa,
                 COUNT(*) AS n, COALESCE(SUM(n.licitacion_monto),0) AS monto
-         FROM negocios n JOIN usuarios u ON u.id = n.asignado_a
-         WHERE n.activo = TRUE AND n.cliente_id = ?
-         GROUP BY n.asignado_a, u.nombre, u.email, u.activo, etapa`, [clienteId]);
+         FROM negocios n JOIN usuarios u ON u.id = n.asignado_a ${JOIN_ACTA}
+         WHERE n.activo = TRUE AND n.cliente_id = ? ${SIN_EXCLUIDOS}
+         GROUP BY n.asignado_a, u.nombre, u.email, u.activo, etapa`, [ahoraChileSQL(), clienteId]);
       const perfilMap = new Map<number, { id: number; nombre: string | null; email: string; activo: boolean; total: number; monto: number; descartadas: number; pipeline: { etapa: string; n: number }[] }>();
       for (const r of perfilRows) {
         if (!perfilMap.has(r.uid)) perfilMap.set(r.uid, { id: r.uid, nombre: r.nombre, email: r.email, activo: !!r.activo, total: 0, monto: 0, descartadas: 0, pipeline: [] });
@@ -188,7 +198,7 @@ export async function GET(request: NextRequest) {
     const pNeg: any[] = verOtros ? [clienteId] : [clienteId, sesion.id];
     if (limite) pNeg.push(limite);
     const [misCount] = await q(`SELECT COUNT(*) AS n, COALESCE(SUM(licitacion_monto),0) AS monto FROM negocios n WHERE n.activo = TRUE ${sinDescartadas} ${filtroNeg}`, pNeg);
-    const miPipeline = await q(`SELECT COALESCE(estado_pipeline,'ASIGNADO') AS etapa, COUNT(*) AS n FROM negocios n WHERE n.activo = TRUE ${sinDescartadas} ${filtroNeg} GROUP BY etapa`, pNeg);
+    const miPipeline = await q(`SELECT ${ETAPA_SQL} AS etapa, COUNT(*) AS n FROM negocios n ${JOIN_ACTA} WHERE n.activo = TRUE ${sinDescartadas} ${filtroNeg} GROUP BY etapa`, [ahoraChileSQL(), ...pNeg]);
     // "Próximos" = cierre (hora de pared de Chile) aún no ha pasado. Se compara contra la
     // hora de Chile, NO contra NOW() (el servidor MySQL corre en otra zona, UTC-6).
     const proximosCierres = await q(
