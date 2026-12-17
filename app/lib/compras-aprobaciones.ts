@@ -151,7 +151,7 @@ export async function validacionesPendientesCompra(negocioId: number): Promise<s
 }
 
 export async function proponerAprobacionCompra(
-  negocioId: number, actorId: number, actorNombre: string | null, motivoSiExcedePresupuesto: string | null = null,
+  negocioId: number, actorId: number, actorNombre: string | null, motivoSiExcedePresupuesto: string | null = null, avisar = true,
 ): Promise<void> {
   const escenario = await obtenerEscenarioElegido(negocioId);
   if (!escenario) throw new Error('Primero hay que elegir un escenario de compra (spec §8.10.4).');
@@ -203,7 +203,7 @@ export async function proponerAprobacionCompra(
     })
     .catch(e => console.error('[compras-aprobaciones] no se pudo cargar la compra al costeo (no crítico):', String(e).slice(0, 150)));
   // Alerta al jefe de ventas (campana + /aprobaciones): lo lleva directo al paso donde decide.
-  await notificarJefesVentas(negocioId, 'COMPRAS_COMPRA_POR_APROBAR',
+  if (avisar) await notificarJefesVentas(negocioId, 'COMPRAS_COMPRA_POR_APROBAR',
     `${actorNombre || 'El encargado'} mandó a aprobar la compra (cuadro comparativo, ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(Number(escenario.costo_total))}). Revísala y apruébala.`,
     { id: actorId, nombre: actorNombre }, null, `/compras/${negocioId}?fase=aprobacion`);
 }
@@ -278,7 +278,7 @@ export const MARGEN_MINIMO_PCT = 20; // §10.3
 /** §10.3 — bajo 20% el sistema avisa, desbloquea, exige motivo y pide autorización expresa. No
  *  bloquea de plano: el motivo es obligatorio SOLO si el margen calculado queda bajo el mínimo. */
 export async function proponerAprobacionMargen(
-  negocioId: number, motivoSiBajo: string | null, actorId: number, actorNombre: string | null,
+  negocioId: number, motivoSiBajo: string | null, actorId: number, actorNombre: string | null, avisar = true,
 ): Promise<MargenCalculado> {
   const margen = await calcularMargenPrevisto(negocioId);
   if (margen.margenPct != null && margen.margenPct < MARGEN_MINIMO_PCT && !motivoSiBajo?.trim()) {
@@ -298,7 +298,7 @@ export async function proponerAprobacionMargen(
     mensaje: `Se propuso la Compuerta 2 (Aprobación de margen) — margen previsto ${margen.margenPct ?? '—'}%${motivoSiBajo ? `: ${motivoSiBajo}` : ''}.`,
     metadata: { negocio_id: negocioId, margen_pct: margen.margenPct },
   });
-  await notificarJefesVentas(negocioId, 'COMPRAS_MARGEN_POR_APROBAR',
+  if (avisar) await notificarJefesVentas(negocioId, 'COMPRAS_MARGEN_POR_APROBAR',
     `${actorNombre || 'El encargado'} mandó a aprobar el margen (${margen.margenPct ?? '—'}%${motivoSiBajo ? `, bajo el mínimo: ${motivoSiBajo}` : ''}).`,
     { id: actorId, nombre: actorNombre }, null, `/compras/${negocioId}?fase=aprobacion`);
   return margen;
@@ -349,7 +349,7 @@ const ESTADO_POR_DECISION: Record<DecisionAprobacion, EstadoAprobacion> = {
  *  en la capa de API, no acá: acá solo se persiste la decisión). */
 export async function resolverAprobacion(
   negocioId: number, tipo: TipoAprobacion, decision: DecisionAprobacion, comentario: string | null,
-  actorId: number, actorNombre: string | null,
+  actorId: number, actorNombre: string | null, avisar = true,
 ): Promise<void> {
   // QA 13-nov: una decisión mal escrita («APROBADA») dejaba la compuerta con estado vacío y trabada.
   if (!['APROBAR', 'APROBAR_CON_MODIFICACION', 'RECHAZAR'].includes(decision)) throw new Error('Decisión inválida.');
@@ -400,15 +400,23 @@ export async function resolverAprobacion(
     mensaje: `Compuerta ${tipo === 'COMPRA' ? '1 (Compra)' : '2 (Margen)'}: ${decision.replace(/_/g, ' ').toLowerCase()}${comentario ? ` — ${comentario}` : ''}.`,
     metadata: { negocio_id: negocioId, tipo, decision },
   });
-  // Aviso al encargado (campana): si se rechaza o se aprueba con cambios, tiene que enterarse de qué hacer.
-  const que = tipo === 'COMPRA' ? 'la compra' : 'el margen';
   await sincronizarTareaAprobacion(negocioId, { id: actorId, nombre: actorNombre });
+  if (avisar) await avisarDecision(negocioId, [tipo], decision, comentario, { id: actorId, nombre: actorNombre });
+}
+
+/** Un solo aviso al encargado por lo que se decidió, sea una compuerta o las dos juntas. */
+async function avisarDecision(
+  negocioId: number, tipos: TipoAprobacion[], decision: DecisionAprobacion, comentario: string | null,
+  actor: { id: number; nombre: string | null },
+): Promise<void> {
+  const tipo = tipos[0];
+  const que = tipos.length > 1 ? 'la compra y el margen' : tipo === 'COMPRA' ? 'la compra' : 'el margen';
+  const actorNombre = actor.nombre;
   // Campana + aviso central + correo (con el enlace a donde corregir). Aprobar a secas también avisa: el encargado necesita saber que puede seguir.
-  const actor = { id: actorId, nombre: actorNombre };
   if (decision === 'RECHAZAR') {
-    if (tipo === 'COMPRA') {
+    if (tipos.includes('COMPRA')) {
       // La propuesta había pisado los costos reales manuales con los cotizados: al rechazarla vuelven a lo anotado antes. No crítico.
-      await leerAprobacion(negocioId, tipo).then(a => {
+      await leerAprobacion(negocioId, 'COMPRA').then(a => {
         const previos = (a?.detalle as any)?.costosRealesPrevios;
         return Array.isArray(previos) && previos.length
           ? import('@/app/lib/compras-compra-a-costeo').then(m => m.restaurarCostosRealesPrevios(negocioId, previos, actor))
@@ -433,6 +441,54 @@ export async function resolverAprobacion(
         'Falta vincular el proyecto de Obuma de esta licitación: sin él no se pueden emitir las órdenes de compra. Si todavía no existe, créalo en Obuma y vincúlalo en «Compra y logística».',
         actor, undefined, `/compras/${negocioId}?fase=compra`);
   }
+}
+
+const NOMBRE_COMPUERTA: Record<TipoAprobacion, string> = { COMPRA: 'la compra', MARGEN: 'el margen' };
+
+/** Corre la acción compuerta por compuerta y avisa UNA vez por las que quedaron hechas, aunque la segunda falle. */
+async function enVarias(
+  tipos: TipoAprobacion[], accion: (t: TipoAprobacion) => Promise<unknown>, avisar: (hechas: TipoAprobacion[]) => Promise<void>,
+): Promise<void> {
+  const hechas: TipoAprobacion[] = [];
+  try {
+    for (const t of tipos) { await accion(t); hechas.push(t); }
+  } catch (e: any) {
+    if (hechas.length) throw new Error(`Solo quedó hecho: ${NOMBRE_COMPUERTA[hechas[0]]}. ${e?.message ?? ''}`);
+    throw e;
+  } finally {
+    if (hechas.length) await avisar(hechas);
+  }
+}
+
+export async function proponerAprobaciones(
+  negocioId: number, tipos: TipoAprobacion[], motivo: string | null, actorId: number, actorNombre: string | null,
+): Promise<void> {
+  const juntas = tipos.length > 1;
+  let margen: MargenCalculado | null = null;
+  await enVarias(tipos, async t => {
+    if (t === 'COMPRA') await proponerAprobacionCompra(negocioId, actorId, actorNombre, motivo, !juntas);
+    else margen = await proponerAprobacionMargen(negocioId, motivo, actorId, actorNombre, !juntas);
+  }, async hechas => {
+    if (!juntas) return;
+    const pct = (margen as MargenCalculado | null)?.margenPct;
+    const compra = hechas.includes('COMPRA') ? await obtenerEscenarioElegido(negocioId) : null;
+    const partes = [
+      compra ? `la compra (${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(Number(compra.costo_total))})` : null,
+      hechas.includes('MARGEN') ? `el margen (${pct ?? '—'}%)` : null,
+    ].filter(Boolean).join(' y ');
+    await notificarJefesVentas(negocioId, hechas.includes('COMPRA') ? 'COMPRAS_COMPRA_POR_APROBAR' : 'COMPRAS_MARGEN_POR_APROBAR',
+      `${actorNombre || 'El encargado'} mandó a aprobar ${partes}.${motivo ? ` Motivo: ${motivo}` : ''}`,
+      { id: actorId, nombre: actorNombre }, null, `/compras/${negocioId}?fase=aprobacion`);
+  });
+}
+
+export async function resolverAprobaciones(
+  negocioId: number, tipos: TipoAprobacion[], decision: DecisionAprobacion, comentario: string | null,
+  actorId: number, actorNombre: string | null,
+): Promise<void> {
+  await enVarias(tipos,
+    t => resolverAprobacion(negocioId, t, decision, comentario, actorId, actorNombre, false),
+    hechas => avisarDecision(negocioId, hechas, decision, comentario, { id: actorId, nombre: actorNombre }));
 }
 
 /** Deshace una compuerta ya resuelta (aprobada, con modificación o rechazada): vuelve a PENDIENTE y deja constancia. El permiso se verifica en la API. */

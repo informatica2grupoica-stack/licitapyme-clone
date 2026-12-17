@@ -12,6 +12,7 @@ import { categoriaDeAvance } from '@/app/lib/compras-avance-aviso-core';
 type Cuerpo = Record<string, any> | null;
 
 const TIPO_APROB: Record<string, string> = { COMPRA: 'de compra', MARGEN: 'de margen' };
+const nombreAprob = (c: any): string => (Array.isArray(c.tipos) && c.tipos.length > 1 ? 'de compra y margen' : TIPO_APROB[c.tipos?.[0] ?? c.tipo] || '');
 const DECISION: Record<string, string> = { APROBAR: 'Aprobó', APROBAR_CON_MODIFICACION: 'Aprobó con modificación', RECHAZAR: 'Rechazó' };
 const FICHA: Record<string, string> = {
   procesar_url: 'Procesó un documento de fichas técnicas', texto: 'Pegó el texto de una ficha técnica', asignar: 'Asignó una ficha técnica a un producto',
@@ -32,8 +33,8 @@ export function describirAccionCompras(metodo: string, ruta: string, cuerpo: Cue
   switch (raiz) {
     case 'asignar': return Array.isArray(c.coencargadoIds) ? 'Cambió los otros encargados del negocio' : 'Asignó o cambió al encargado principal';
     case 'aprobaciones': return m === 'PATCH'
-      ? `${DECISION[c.decision] || 'Resolvió'} la aprobación ${TIPO_APROB[c.tipo] || ''}`.trim()
-      : `Propuso la aprobación ${TIPO_APROB[c.tipo] || ''} para el jefe de ventas`.trim();
+      ? `${DECISION[c.decision] || 'Resolvió'} la aprobación ${nombreAprob(c)}`.trim()
+      : `Propuso la aprobación ${nombreAprob(c)} para el jefe de ventas`.trim();
     case 'cotizaciones':
       if (partes[1] === 'extraer') return 'Leyó cotizaciones con IA';
       if (partes[1] === 'restaurar') return 'Restauró una cotización eliminada';

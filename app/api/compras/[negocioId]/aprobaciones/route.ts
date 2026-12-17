@@ -8,8 +8,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { validacionesPendientesCompra,
   obtenerAprobaciones, calcularMargenPrevisto, calcularPresupuestoCompra, obtenerEscenarioElegido,
-  proponerAprobacionCompra, proponerAprobacionMargen,
-  resolverAprobacion, deshacerAprobacion, retirarAprobacion, type TipoAprobacion, type DecisionAprobacion,
+  proponerAprobaciones,
+  resolverAprobaciones, deshacerAprobacion, retirarAprobacion, type TipoAprobacion, type DecisionAprobacion,
 } from '@/app/lib/compras-aprobaciones';
 import { puedeOperarCompras, puedeVerCompras } from '@/app/api/compras/[negocioId]/route';
 import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
@@ -71,6 +71,12 @@ export async function GET(request: NextRequest, { params }: Params) {
   }
 }
 
+/** `tipos` (compra y margen juntos) o `tipo` (una sola). Vacío = inválido. */
+function leerTipos(body: any): TipoAprobacion[] {
+  const t: unknown[] = Array.isArray(body.tipos) ? body.tipos : [body.tipo];
+  return t.every(x => x === 'COMPRA' || x === 'MARGEN') ? [...new Set(t as TipoAprobacion[])] : [];
+}
+
 async function __POST(request: NextRequest, { params }: Params) {
   const { id: userId, rol, nombre } = getUser(request);
   if (!userId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
@@ -85,10 +91,9 @@ async function __POST(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: 'Sin acceso.' }, { status: 403 });
 
     const body = await request.json();
-    const tipo = body.tipo as TipoAprobacion;
-    if (tipo === 'COMPRA') await proponerAprobacionCompra(id, userId, nombre, body.motivo || null);
-    else if (tipo === 'MARGEN') await proponerAprobacionMargen(id, body.motivo || null, userId, nombre);
-    else return NextResponse.json({ error: 'Tipo de compuerta inválido.' }, { status: 400 });
+    const tipos = leerTipos(body);
+    if (!tipos.length) return NextResponse.json({ error: 'Tipo de compuerta inválido.' }, { status: 400 });
+    await proponerAprobaciones(id, tipos, body.motivo || null, userId, nombre);
 
     const aprobaciones = await obtenerAprobaciones(id);
     return NextResponse.json({ success: true, ...aprobaciones });
@@ -113,7 +118,7 @@ async function __PATCH(request: NextRequest, { params }: Params) {
       if (!asignacion) return NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 });
       if (!(await puedeOperarCompras(userId, rol, asignacion.asignadoA, asignacion.coencargados)))
         return NextResponse.json({ error: 'Sin acceso.' }, { status: 403 });
-      await retirarAprobacion(id, body.tipo as TipoAprobacion, userId, nombre);
+      for (const t of leerTipos(body)) await retirarAprobacion(id, t, userId, nombre);
       const aprobaciones = await obtenerAprobaciones(id);
       return NextResponse.json({ success: true, ...aprobaciones });
     }
@@ -128,7 +133,9 @@ async function __PATCH(request: NextRequest, { params }: Params) {
     if (!(await esJefeDeVentas(userId, rol)))
       return NextResponse.json({ error: 'Solo el jefe de ventas resuelve las compuertas de aprobación (spec §10.2/§10.3).' }, { status: 403 });
 
-    await resolverAprobacion(id, body.tipo as TipoAprobacion, body.decision as DecisionAprobacion, body.comentario || null, userId, nombre);
+    const tipos = leerTipos(body);
+    if (!tipos.length) return NextResponse.json({ error: 'Tipo de compuerta inválido.' }, { status: 400 });
+    await resolverAprobaciones(id, tipos, body.decision as DecisionAprobacion, body.comentario || null, userId, nombre);
 
     const aprobaciones = await obtenerAprobaciones(id);
     return NextResponse.json({ success: true, ...aprobaciones });

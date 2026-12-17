@@ -45,8 +45,8 @@ const TECNICO: Record<string, { texto: string; clase: string }> = {
 interface DecisionLinea { estado: 'APROBADA' | 'RECHAZADA' | 'CORREGIDA'; comentario: string | null; porNombre: string | null; corregidoPorNombre?: string | null; notaCorreccion?: string | null }
 const aDecision = (l: any): [number, DecisionLinea] => [l.productoId, { estado: l.estado, comentario: l.comentario, porNombre: l.porNombre, corregidoPorNombre: l.corregidoPorNombre, notaCorreccion: l.notaCorreccion }];
 
-export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, puedeOperar, compraEstado, onAprobarCompra, onRapidaCambio }: {
-  negocioId: number; refresco: string; esJefeDeVentas: boolean; puedeOperar: boolean; compraEstado: string | null; onAprobarCompra: () => Promise<unknown> | void;
+export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, puedeOperar, compraEstado, margenPendiente, onAprobarCompra, onRapidaCambio }: {
+  negocioId: number; refresco: string; esJefeDeVentas: boolean; puedeOperar: boolean; compraEstado: string | null; margenPendiente: boolean; onAprobarCompra: () => Promise<unknown> | void;
   /** Se llama tras aprobar/rechazar un producto o una compra rápida (para que la pantalla habilite su SKU y su OC). */
   onRapidaCambio?: () => Promise<unknown> | void;
 }) {
@@ -428,7 +428,7 @@ export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, pue
               : corregidos > 0 && esJefeDeVentas ? `${corregidos} producto(s) corregido(s) esperan tu revisión: apruébalos o recházalos de nuevo.`
               : rechazados > 0 ? `Hay ${rechazados} producto(s) rechazado(s): corrígelos (o deshaz el rechazo) antes de aprobar la compra completa.`
               : sinDecidir > 0 ? `Faltan ${sinDecidir} por aprobar. Apruébalos uno a uno arriba, o todos de una vez con «Aprobar la compra completa».`
-              : compraEstado !== 'PENDIENTE' ? 'Todos aprobados. Falta que el encargado envíe la propuesta (Paso A, más abajo).'
+              : compraEstado !== 'PENDIENTE' ? 'Todos aprobados. Falta que el encargado envíe compra y margen (Paso A, más abajo).'
               : 'Todos los productos están aprobados: ya puedes aprobar la compra completa.'}
           </p>
         </div>
@@ -436,7 +436,7 @@ export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, pue
           <button type="button" disabled={!tablaLineasOk || tabla.lineas.length === 0 || rechazados > 0 || compraEstado !== 'PENDIENTE' || aprobandoCompra} data-testid="apr-aprobar-compra-completa"
             onClick={aprobarTodoYCompra}
             className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2.5 rounded-lg">
-            {aprobandoCompra && <Loader2 size={14} className="animate-spin" />} Aprobar la compra completa
+            {aprobandoCompra && <Loader2 size={14} className="animate-spin" />} {margenPendiente ? 'Aprobar la compra completa y el margen' : 'Aprobar la compra completa'}
           </button>
         )}
       </div>

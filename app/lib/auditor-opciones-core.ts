@@ -187,7 +187,10 @@ function elegirPrecio(p: ProductoLector, cantidad: number | null): { precio: num
 export function separarPrecioPegadoACantidad(texto: string, precio: number): { cantidad: number; precioUnitario: number; total: number } | null {
   if (!Number.isInteger(precio) || precio < 10_000) return null;
   const digitos = String(precio);
-  if (!texto.replace(/[.,\s]/g, '').includes(digitos)) return null;           // el número tiene que estar tal cual en el documento
+  // La huella de lo pegado: el documento lo escribe con un primer grupo de 4 o más cifras («17374.000»). Un «118.000» bien escrito es el precio tal cual,
+  // aunque 11 × $8.000 cuadre con el total de otra fila (cotización de sillas de 1548962-3-LE26, 17-dic-2026).
+  const malEscritos = texto.match(/(?<![\d.,])\d{4,}(?:\.\d{3})+(?!\d)/g) || [];
+  if (!malEscritos.some(n => n.replace(/\./g, '') === digitos)) return null;
   const numeros = new Set(numerosDelTexto(texto));
   for (let k = 1; k <= 3 && k < digitos.length - 3; k++) {
     const cantidad = Number(digitos.slice(0, k)), resto = digitos.slice(k);

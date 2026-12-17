@@ -9,6 +9,7 @@ import { useToast } from '@/app/components/ui/toast';
 import { Banner } from '@/app/components/ui/Banner';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';
 import { TablaAprobacionCompra } from './TablaAprobacionCompra';
+import { PasosConjuntos } from './PasosConjuntos';
 import { DetalleCompuerta } from './DetalleCompuerta';
 import { CargarCompraAlCosteo } from './ArmarCompra';
 import { Boton } from '@/app/components/ui/kit/Boton';
@@ -57,11 +58,13 @@ function AvisoCampoSku({ valor, leido, cotizacionLeida, leyendo }: { valor: stri
   return <span className="block text-[11px] font-semibold text-amber-700 mt-0.5">⚠ {cotizacionLeida ? 'No aparece en la cotización' : 'No se leyó ninguna cotización'}: complétalo a mano.</span>;
 }
 
-function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar, onProponer, onRetirar, onResolver, resumen, detalleAprobar, requiereMotivo, motivoLabel, desactualizada, puedeDeshacer, onDeshacer, elegido }: {
+function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar, onProponer, onRetirar, onResolver, resumen, detalleAprobar, requiereMotivo, motivoLabel, desactualizada, puedeDeshacer, onDeshacer, elegido, conjunto }: {
   tipo: Tipo; titulo: string; aprobacion: Aprobacion | null; esJefeDeVentas: boolean; puedeOperar: boolean;
   onProponer: (motivo: string | null) => void; onRetirar?: () => void; onResolver: (decision: Decision, comentario: string | null) => void; resumen: React.ReactNode; detalleAprobar?: React.ReactNode;
   requiereMotivo?: boolean; motivoLabel?: string; desactualizada?: boolean;
   puedeDeshacer?: boolean; onDeshacer?: (comentario: string | null) => void; elegido?: { por: string | null; at: string | null } | null;
+  /** El envío y la decisión van juntos en `PasosConjuntos`: la tarjeta solo muestra estado y detalle. */
+  conjunto?: boolean;
 }) {
   const [comentario, setComentario] = useState('');
   const [decidiendo, setDecidiendo] = useState(false);
@@ -146,7 +149,7 @@ function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar
           quedaba atascado (no podía aprobar por el bloqueo de arriba, ni corregirlo). Ahora también
           se puede volver a proponer estando PENDIENTE — útil siempre, imprescindible si está
           desactualizada. */}
-      {(!aprobacion || aprobacion.estado === 'RECHAZADA' || aprobacion.estado === 'PENDIENTE') && puedeOperar && (
+      {(!aprobacion || aprobacion.estado === 'RECHAZADA' || aprobacion.estado === 'PENDIENTE') && puedeOperar && !conjunto && (
         aprobacion?.estado === 'PENDIENTE' && !desactualizada && !reenviando ? (
         <p className="mt-3 text-[12px] text-zinc-500 flex items-center gap-2 flex-wrap" data-testid="paso-a-enviada">
           <span className="font-semibold text-emerald-700">✔ Paso A hecho: ya fue enviada al jefe de ventas.</span>
@@ -199,7 +202,14 @@ function BloqueCompuerta({ tipo, titulo, aprobacion, esJefeDeVentas, puedeOperar
         </div>
       )}
 
-      {aprobacion?.estado === 'PENDIENTE' && esJefeDeVentas && (
+      {aprobacion?.estado === 'PENDIENTE' && esJefeDeVentas && conjunto && detalleAprobar && (
+        <div className="mt-3 rounded-lg border border-zinc-200 px-3 py-2.5">
+          <p className="text-[11px] font-semibold text-zinc-500 mb-1.5">Lo que estás aprobando</p>
+          {detalleAprobar}
+        </div>
+      )}
+
+      {aprobacion?.estado === 'PENDIENTE' && esJefeDeVentas && !conjunto && (
         <div className="mt-3 space-y-1.5 rounded-lg border border-teal-200 bg-teal-50/30 px-3 py-2.5">
           <p className="text-[11px] font-semibold text-teal-700">Paso B · El jefe de ventas decide</p>
           {detalleAprobar && (
@@ -551,6 +561,22 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
     }
   };
 
+  // Compra y margen juntos, en UNA llamada: así el servidor manda un solo aviso.
+  const enAmbas = async (tipos: Tipo[], method: 'POST' | 'PATCH', cuerpo: Record<string, unknown>, mensajeOk: string) => {
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/aprobaciones`, {
+        method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tipos, ...cuerpo }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo guardar');
+      toast.success(mensajeOk);
+    } catch (e: any) {
+      toast.error('No se pudo guardar', e.message);
+    }
+    await cargar();
+    recargarCompartido();
+  };
+
   // Reutilizar un producto que YA existe en Obuma (pedido explícito: "si pongo martillo y esa es
   // lo que estoy buscando... marcarlo para ocupar ese mismo y asi no se crea y lo reutilizamos") —
   // en vez de crear uno nuevo, se homologa este SKU con el que ya está allá: se apaga "Crear en
@@ -699,7 +725,8 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
           onCrearSku={(id) => { setColaSku(null); setFormSkuProducto(id); setFormSku(formSkuVacio); cargarSubcategorias(); }} />
       ) : (<>
       <TablaAprobacionCompra negocioId={negocioId} refresco={`${compra?.estado}|${compra?.propuestoAt}|${margen?.estado}|${margen?.propuestoAt}`}
-        esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar} compraEstado={compra?.estado ?? null} onAprobarCompra={() => resolver('COMPRA', 'APROBAR', null)}
+        esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar} compraEstado={compra?.estado ?? null} margenPendiente={margen?.estado === 'PENDIENTE'}
+        onAprobarCompra={() => enAmbas(margen?.estado === 'PENDIENTE' ? ['COMPRA', 'MARGEN'] : ['COMPRA'], 'PATCH', { decision: 'APROBAR', comentario: null }, 'Decisión registrada')}
         onRapidaCambio={cargar} />
       </>)}
       {agrupar === 'proveedor' && (() => {
@@ -714,12 +741,8 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       })()}
       <div className={`grid grid-cols-1 gap-2.5 ${agrupar === 'proveedor' ? 'sm:grid-cols-2' : ''}`}>
         {agrupar === 'proveedor' && <BloqueCompuerta
-          tipo="COMPRA" titulo="1 · Aprobar la compra (a quién y cuánto se compra)" elegido={{ por: escenarioElegidoActual?.elegidoPorNombre ?? null, at: escenarioElegidoActual?.elegidoAt ?? null }} aprobacion={compra} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
-          onProponer={(motivo) => proponer('COMPRA', motivo)} onRetirar={() => resolver('COMPRA', 'RETIRAR', null, 'Propuesta retirada')} onResolver={(d, c) => resolver('COMPRA', d, c)} puedeDeshacer={puedeDeshacer} onDeshacer={(c) => resolver('COMPRA', 'DESHACER', c)}
-          requiereMotivo={!!presupuestoActual?.excede || validacionesPendientes.length > 0}
-          motivoLabel={validacionesPendientes.length
-            ? `Faltan validaciones (${validacionesPendientes.join(', ')}): ¿por qué se envía igual? (mínimo 10 letras)`
-            : '¿Por qué se compra sobre el presupuesto costeado?'}
+          conjunto tipo="COMPRA" titulo="1 · Aprobar la compra (a quién y cuánto se compra)" elegido={{ por: escenarioElegidoActual?.elegidoPorNombre ?? null, at: escenarioElegidoActual?.elegidoAt ?? null }} aprobacion={compra} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
+          onProponer={(motivo) => proponer('COMPRA', motivo)} onResolver={(d, c) => resolver('COMPRA', d, c)} puedeDeshacer={puedeDeshacer} onDeshacer={(c) => resolver('COMPRA', 'DESHACER', c)}
           desactualizada={compraDesactualizada}
           detalleAprobar={<DetalleCompuerta negocioId={negocioId} tipo="COMPRA" refresco={`${compra?.estado}|${compra?.propuestoAt}`} />}
           resumen={<>
@@ -748,7 +771,7 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
           </>}
         />}
         <BloqueCompuerta
-          tipo="MARGEN" titulo={agrupar === 'proveedor' ? '2 · Aprobar el margen (la ganancia del proyecto)' : 'Aprobar el margen aparte (solo si el proyectado no llega al mínimo)'} aprobacion={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
+          conjunto={agrupar === 'proveedor'} tipo="MARGEN" titulo={agrupar === 'proveedor' ? '2 · Aprobar el margen (la ganancia del proyecto)' : 'Aprobar el margen aparte (solo si el proyectado no llega al mínimo)'} aprobacion={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
           onProponer={(motivo) => proponer('MARGEN', motivo)} onRetirar={() => resolver('MARGEN', 'RETIRAR', null, 'Propuesta retirada')} onResolver={(d, c) => resolver('MARGEN', d, c)} puedeDeshacer={puedeDeshacer} onDeshacer={(c) => resolver('MARGEN', 'DESHACER', c)}
           requiereMotivo={margenActual?.margenPct != null && margenActual.margenPct < 20} motivoLabel="¿Por qué se aprueba con margen bajo el 20%?"
           detalleAprobar={<DetalleCompuerta negocioId={negocioId} tipo="MARGEN" refresco={`${margen?.estado}|${margen?.propuestoAt}`} />}
@@ -766,6 +789,16 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
           ) : <span>Sin datos suficientes para calcular margen todavía.</span>}
         />
       </div>
+      {agrupar === 'proveedor' && <PasosConjuntos
+        compra={compra} margen={margen} esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar}
+        hayEscenario={!!escenarioElegidoActual} compraDesactualizada={compraDesactualizada}
+        motivosCompra={validacionesPendientes.length ? `Faltan validaciones (${validacionesPendientes.join(', ')}): ¿por qué se envía igual? (mínimo 10 letras)`
+          : presupuestoActual?.excede ? '¿Por qué se compra sobre el presupuesto costeado?' : null}
+        motivoMargen={margenActual?.margenPct != null && margenActual.margenPct < 20 ? '¿Por qué se aprueba con margen bajo el 20%?' : null}
+        onProponer={(tipos, motivo) => enAmbas(tipos, 'POST', { motivo: motivo || undefined }, 'Propuesta enviada al jefe de ventas')}
+        onRetirar={tipos => enAmbas(tipos, 'PATCH', { decision: 'RETIRAR' }, 'Propuesta retirada')}
+        onResolver={(tipos, decision, comentario) => enAmbas(tipos, 'PATCH', { decision, comentario }, 'Decisión registrada')}
+      />}
       {agrupar === 'proveedor' && compra && <CargarCompraAlCosteo negocioId={negocioId} costoTotal={escenarioElegidoActual?.costoTotal ?? null} refresco={`${compra.estado}|${compra.propuestoAt}`} puedeOperar={puedeOperar} onCargado={cargar} />}
       {agrupar === 'proveedor' && !compra && !margen && (
         <p className="text-[10.5px] text-zinc-400 px-0.5">

@@ -25,6 +25,8 @@ import RankingOpcionesAuditor from './RankingOpcionesAuditor';
 const EXT_FICHA = /\.(pdf|png|jpe?g|webp|docx?|xlsx?|txt|csv)$/i;
 const ACCEPT_FICHA = '.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv';
 
+// Diferencia contra el costeo (%) desde la que se avisa antes de aprobar.
+const DESVIO_AVISO_PCT = 30;
 const fmtCLP = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
 
@@ -513,7 +515,17 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     await autoVerificar(await cargar(true));
   };
 
+  // Antes de aprobar o enviar a aprobar: opciones cuyo costo verificado se aleja mucho del costeo, hacia arriba o abajo (1548962-3-LE26: se aprobó a $8.000 lo costeado en $118.000).
+  const costosLejosDelCosteo = (ids: number[]) => (panelRef.current?.lineas || []).flatMap(l => l.opciones
+    .filter(o => ids.includes(o.id) && Math.abs(o.verificacion?.diffPct ?? 0) > DESVIO_AVISO_PCT)
+    .map(o => `${l.detalle.slice(0, 48)}: cotizado ${fmtCLP(o.verificacion!.costoNetoUnitario)} · costeo ${fmtCLP(o.verificacion!.costeadoNeto)} (${o.verificacion!.diffPct! > 0 ? '+' : ''}${o.verificacion!.diffPct}%)`));
+  const avisoCosto = { titulo: 'El costo no cuadra con el costeo', mensaje: `Hay más de ${DESVIO_AVISO_PCT} % de diferencia. Revisa el precio en la cotización antes de seguir.`, peligro: true };
+
   const accion = async (opcionId: number, a: string, extra: Record<string, unknown> = {}, ok?: string) => {
+    if (['aprobar', 'firmar_y_enviar', 'solicitar_aprobacion'].includes(a)) {
+      const lista = costosLejosDelCosteo([opcionId]);
+      if (lista.length && !await confirmar({ ...avisoCosto, lista, confirmarLabel: 'Seguir igual' })) return;
+    }
     setOcupado(opcionId); setAccionEnCurso(a);
     try {
       const r = await post(negocioId, { accion: a, opcionId, ...extra });
@@ -554,7 +566,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     await cargar(true);
   };
   const aprobarOpcionesEM = async (ids: number[]) => {
-    const si = await confirmar({
+    const lista = costosLejosDelCosteo(ids);
+    const si = await confirmar(lista.length ? { ...avisoCosto, lista, confirmarLabel: `Aprobar ${ids.length} igual` } : {
       titulo: ids.length === 1 ? '¿Aprobar esta opción?' : `¿Aprobar ${ids.length} opciones?`,
       mensaje: 'Quedan aprobadas como la oferta de su línea y al asistente le llega el aviso en la campana.',
       confirmarLabel: ids.length === 1 ? 'Aprobar' : `Aprobar ${ids.length}`,
@@ -645,7 +658,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   });
   const enviarListasAAprobar = async () => {
     const total = listasParaEnviar.length;
-    const si = await confirmar({
+    const lista = costosLejosDelCosteo(listasParaEnviar.map(p => p.opcionId));
+    const si = await confirmar(lista.length ? { ...avisoCosto, lista, confirmarLabel: `${puedeAprobar ? 'Aprobar' : 'Enviar'} ${total} igual` } : {
       titulo: puedeAprobar ? `¿Aprobar ${total} línea${total === 1 ? '' : 's'}?` : `¿Enviar a aprobar ${total} línea${total === 1 ? '' : 's'}?`,
       mensaje: 'Solo van las líneas cuya opción se comparó contra las bases, cumple todo y tiene el precio confirmado. Las que no cumplen, no tienen requisitos que comparar o tienen más de una opción quedan para revisarlas a mano.',
       confirmarLabel: puedeAprobar ? `Aprobar ${total}` : `Enviar ${total}`,

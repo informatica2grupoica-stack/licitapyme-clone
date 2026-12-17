@@ -391,6 +391,13 @@ test('precio pegado: sin un total que lo confirme, o con un precio que no está 
   assert.equal(separarPrecioPegadoACantidad(TEXTO_MAVE, 900), null);
 });
 
+test('precio bien escrito NO se parte, aunque otra fila del documento haga cuadrar la cuenta (1548962-3-LE26)', () => {
+  // 11 × 8.000 = 88.000 y 9 × 6.000 = 54.000 son precios de otras filas: antes la silla de $118.000 quedaba en $8.000.
+  const texto = 'Silla de corte 1 $118.000 $118.000\nPiso 1 $88.000 $88.000\nMueble 1 $96.000 $96.000\nBanqueta 1 $54.000 $54.000';
+  assert.equal(separarPrecioPegadoACantidad(texto, 118_000), null);
+  assert.equal(separarPrecioPegadoACantidad(texto, 96_000), null);
+});
+
 test('normalizarProductos con el texto del documento corrige el precio pegado y lo avisa; sin texto queda como lo leyó el Lector', () => {
   const salida: SalidaLector = { productos: [{ producto: { marca: 'Epson', modelo: 'PowerLite E24' }, comercial: { precios: [{ valor: '17.374.000', condicion: 'actual' }], iva: 'neto', iva_texto_literal: '+ IVA' } }] } as any;
   const con = normalizarProductos(salida, TEXTO_MAVE)[0];

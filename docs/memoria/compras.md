@@ -3,6 +3,13 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-17 — Compra y margen se envían y se aprueban de una vez (sin commit ni desplegar; pantalla sin ver)
+- **Regla del dueño:** no se envía ni se aprueba una por una. `PasosConjuntos.tsx` (vista «por proveedor») tiene un solo envío y una sola decisión para
+  las dos; «Aprobar la compra completa» de la tabla también aprueba el margen pendiente. En la base siguen siendo dos compuertas (deshacer es por tarjeta).
+- Si una ya está aprobada o el margen reabre solo, el botón va solo por la que falta. Sin escenario elegido no se envía la compra.
+- **Un solo aviso** (pedido del dueño, mismo día): la pantalla manda `tipos: [...]` en una llamada y el servidor avisa una vez al jefe (al enviar) y al
+  encargado (al decidir: campana + un correo). Si la segunda compuerta falla, el aviso va solo por la que quedó hecha.
+
 ## 2026-12-16 — Revisión de la cotización Garoen en 5300-65-LP26 (negocio 1240, cot. #635): pendiente
 - El documento es neto **$47.600.000** (lista 54.628.200 − 7.028.200; con IVA 56.644.000). Al subirla quedó en $47.597.551; después se editó a mano
   poniendo 56.644.000 (con IVA) y sin descuento, y el producto quedó en $54.628.200. Solo se revisó (lectura en producción); dato sin corregir.
