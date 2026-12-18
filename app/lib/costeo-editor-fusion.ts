@@ -509,3 +509,45 @@ export function quitarFilasQueViabilidadYaNoTrae(
   });
   return { estado: { ...actual, grupos }, quitadas: quitables, hojasVaciadas };
 }
+
+/** Reparte TODAS las filas del costeo (sin importar en qué hoja estén hoy) en una hoja por línea
+ *  REAL — usa `lineaReal` de cada fila, no el nombre de su hoja de origen. Las filas sin línea
+ *  conocida (agregadas a mano, sin match con el manifiesto) quedan juntas en "Sin línea".
+ *
+ *  Para cuando el análisis clasificó la licitación como global pero las bases en realidad arman
+ *  canastas/líneas independientes con total propio (caso real 03-sep-2026, 1271359-92-LE26: 2
+ *  "CANASTA N°" con su propio total en el Formulario de Oferta Económica, aunque el informe decía
+ *  modalidad "suma_alzada"). Es una corrección MANUAL, acotada a este costeo — no toca la
+ *  modalidad guardada en el informe de viabilidad ni el checklist del Auditor Técnico. */
+/** Baja el recargo propio de una hoja a cada una de sus filas que no tenga uno. Se usa al
+ *  separar/unir hojas: si no, mover una fila de hoja le cambia el precio en silencio (la hoja de
+ *  destino vende con otro recargo). Con el margen por fila esa decisión ya se puede conservar. */
+function fijarMargenEnFilas(g: GrupoEditorCosteo): FilaEditorCosteo[] {
+  if (!Number.isFinite(g.margenVenta as number)) return g.filas;
+  return g.filas.map(f => Number.isFinite(f.margenVenta as number) ? f : { ...f, margenVenta: g.margenVenta as number });
+}
+
+export function separarPorLinea(estado: EstadoCosteoEditor): EstadoCosteoEditor {
+  const porLinea = new Map<number, GrupoEditorCosteo>();
+  const sinLinea: FilaEditorCosteo[] = [];
+  for (const g of estado.grupos) {
+    for (const f of fijarMargenEnFilas(g)) {
+      if (f.lineaReal == null) { sinLinea.push(f); continue; }
+      if (!porLinea.has(f.lineaReal)) porLinea.set(f.lineaReal, { nombre: `Línea ${f.lineaReal}`, linea: f.lineaReal, ofertamos: true, filas: [] });
+      porLinea.get(f.lineaReal)!.filas.push(f);
+    }
+  }
+  const grupos = [...porLinea.entries()]
+    .sort(([a], [b]) => a - b)
+    .map(([, g]) => ({ ...g, filas: g.filas.map((f, i) => ({ ...f, item: i + 1 })) }));
+  if (sinLinea.length) grupos.push({ nombre: 'Sin línea', linea: null, ofertamos: true, filas: sinLinea.map((f, i) => ({ ...f, item: i + 1 })) });
+  return { ...estado, modalidad: 'por_linea', grupos: grupos.length ? grupos : estado.grupos };
+}
+
+/** Reverso de separarPorLinea: junta todas las hojas en una sola. Las filas de hojas marcadas
+ *  "no ofertamos" NO se traen de vuelta — es la misma decisión que dejarlas fuera, no un accidente
+ *  al unir. */
+export function unirEnUnaHoja(estado: EstadoCosteoEditor): EstadoCosteoEditor {
+  const filas = estado.grupos.filter(g => g.ofertamos).flatMap(fijarMargenEnFilas).map((f, i) => ({ ...f, item: i + 1 }));
+  return { ...estado, modalidad: 'suma_alzada', grupos: [{ nombre: 'Costeo', linea: null, ofertamos: true, filas }] };
+}

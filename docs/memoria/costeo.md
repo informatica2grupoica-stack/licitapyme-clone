@@ -3,6 +3,17 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-18 — Revisión en producción (solo lectura) de cantidades en 86 costeos abiertos
+No apareció el patrón de «1.000 → 1». El dueño confirmó que estos tres ya los conocían: están bien y no hay nada pendiente. 2446-240 (línea 2: costeo 1, bases y adjudicación 2), 2736-44 (zinc acanalado 3,66: costeo 50, bases 200) y 1278-28 (costeo 94 = bases; adjudicación y OC por 106).
+
+## 2026-12-18 — Prueba de principio a fin del llenado del costeo y arreglos (sin commit ni desplegar)
+
+Pedido del dueño: que las filas no fallen al llenar. Arreglado: (1) cantidad «1.000» se guardaba como **1**; (2) la rueda del ratón cambiaba la cantidad; (3) al insertar dígitos en medio de un monto el cursor saltaba al final; (4) Tab abría el aviso de fórmula (ahora salta «Costo total» y «Precio venta»); (5) Separar/Unir de la pantalla perdía el margen de la hoja (ahora hay una sola copia en `costeo-editor-fusion.ts`); (6) Unir borraba las hojas no ofertadas sin preguntar; (7) «Agregar fila» no hacía nada tras unir; (8) vaciar el margen de arriba lo dejaba en 0 %; (9) filas manuales en rojo desde la 2.ª letra; (10) link sin «https://» abría una página de la app; (11) costo adicional pedía link y su casilla desaparecía al corregirla; (12) borrar/foto por posición → por `id`. Números en `app/lib/costeo-numeros.ts`; las casillas numéricas son de texto a propósito: no volver a `type="number"`.
+
+Probado contra Docker local: 420 operaciones con teclado real y 3 guardados sin diferencias, dos usuarios a la vez, Compras, filtros, exportar/importar; 50.000 mezclas al azar. 2.609 de 2.611 pruebas (las 2 que fallan son las de radar y factura-xml, ya conocidas). Para probar sin tocar el VPS con el dev del dueño arriba: copiar el proyecto a una carpeta temporal y levantar otro `next dev --webpack` con `DB_PORT=3308` por variables de entorno (entrar por 127.0.0.1 con `allowedDevOrigins`).
+
+**Pendiente:** costeos ya guardados pueden tener cantidades mal por (1) o (2) (sin revisar en producción); reimportar un Excel exportado sin abrirlo antes en Excel trae links pero no precios (fórmulas sin resultado); foto de ítem y ficha desde link sin probar (R2 apagado).
+
 ## 2026-12-18 — Segunda lectura del costeo sobre la imagen del PDF (pedida y aprobada; sin commit ni desplegar)
 
 Botón «Revisar contra la imagen del PDF» en el aviso del costeo (`costeo-lectura-imagen.ts`, Kimi): mira solo páginas escaneadas cuyo texto trae productos del costeo (máx. 8), guarda la lectura en `historial_eventos` (COSTEO_LECTURA_IMAGEN) y solo AVISA; nunca cambia filas. Manual, no automática. 3477-112: 4 páginas, ~US$0,02, ~35 s. Falsas alarmas vistas y corregidas: inventó «POLIETILENO» en una fila cortada (ahora se le pide [ilegible]) y el OCR de ttr lee «¾» como «3%» (ya cruza). Probado con datos reales y pruebas; **la pantalla no se ha visto**. Multiempresa: documentos filtrados por cliente; la cuenta de IA es la de `.env`. Probado con un solo documento.
