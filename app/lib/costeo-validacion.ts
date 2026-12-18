@@ -57,6 +57,8 @@ export interface ResultadoValidacion {
   contradicciones: string[];
   /** Donde la lectura de la IA (viabilidad) no coincide con el costeo. Solo puede objetar, nunca dar por bueno. */
   ia: string[];
+  /** Mismo producto, pero el nombre no está escrito como en el documento (regla del dueño, 18-dic-2026). */
+  nombreDistinto: { nombre: string; linea: number | null; documento: string; fuente: string }[];
   /** Nombres con señales de mala lectura: se revisan en el PDF aunque cuadren con el texto leído. */
   malLeidos: string[];
   /** Diferencias contra la lectura de la imagen del PDF. */
@@ -74,9 +76,11 @@ export function lecturaDeInforme(informe: any): ItemDocumento[] {
 }
 
 const CUENTAN_IGUAL = new Set(['un', 'set', 'par', 'juego', 'kit', 'global']);
+// «GL» puede ser global o galón: nunca se da por igual a «unidad» sin que alguien lo mire.
+const cuentaComoUno = (texto: string) => CUENTAN_IGUAL.has(unidadNormal(texto)) && !/^\s*gl\.?\s*$/i.test(texto);
 const otraUnidad = (doc: string | null | undefined, costeo: string) => {
   const u = unidadNormal(doc), uf = unidadNormal(costeo || 'UN');
-  return !!u && u !== uf && !(CUENTAN_IGUAL.has(u) && CUENTAN_IGUAL.has(uf));
+  return !!u && u !== uf && !(cuentaComoUno(doc!) && cuentaComoUno(costeo || 'UN'));
 };
 
 /** Filas «NOMBRE | UNIDAD | CANTIDAD» de la lectura por imagen. */
@@ -93,6 +97,16 @@ export function filasDeImagen(texto: string): ItemDocumento[] {
 const FRACCIONES: Record<string, string> = { '½': '1/2', '¼': '1/4', '¾': '3/4', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8' };
 const conFracciones = (s: string) => norm(s.replace(/[½¼¾⅛⅜⅝⅞]/g, x => ` ${FRACCIONES[x]} `));
 const soloLetras = (s: string) => conFracciones(s).replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim();
+
+// El nombre del costeo (entero, o antes del « - especificación») tiene que ser el del documento. Solo se perdonan
+// mayúsculas, tildes, puntuación, el rubro antepuesto y la fracción que el PDF trae mal leída.
+function mismoNombre(f: Fila, doc: string): boolean {
+  return [f.detalle, f.sinRubro].some(d => {
+    if (!d) return false;
+    if (doc.search(PCT_EN_DOC) >= 0 && d.search(FRACCION) >= 0 && norm(d.replace(FRACCION, ' ')) === norm(doc.replace(PCT_EN_DOC, ' '))) return true;
+    return [d, d.split(' - ')[0]].some(x => conFracciones(x) === conFracciones(doc));
+  });
+}
 
 /** Diferencias entre la lectura por imagen y el costeo. Una fila que la imagen no trae no se reclama (puede estar en
  *  una página que no se miró) y un nombre ilegible no prueba nada. */
@@ -132,8 +146,7 @@ function objecionesIA(filas: Fila[], items: ItemDocumento[]): string[] {
     const it = items[i], nombre = f.detalle.split(' - ')[0], L = f.linea == null ? '' : `Línea ${f.linea} · `;
     if (it.cantidad !== f.cantidad) out.push(`IA: ${L}${nombre}: la IA leyó ${it.cantidad} y el costeo tiene ${f.cantidad}`);
     // «set», «par» o «global» contra «unidad» es lo mismo para contar; metros, kilos o cajas no.
-    const u = unidadNormal(it.unidad), uf = unidadNormal(f.unidad || 'UN');
-    if (u && u !== uf && !(CUENTAN_IGUAL.has(u) && CUENTAN_IGUAL.has(uf))) out.push(`IA: ${L}${nombre}: la IA leyó la unidad «${it.unidad}» y el costeo tiene «${f.unidad || 'UN'}»`);
+    if (otraUnidad(it.unidad, f.unidad)) out.push(`IA: ${L}${nombre}: la IA leyó la unidad «${it.unidad}» y el costeo tiene «${f.unidad || 'UN'}»`);
   });
   items.forEach((it, i) => { if (!c.usados.has(i)) out.push(`IA: ${it.linea == null ? '' : `Línea ${it.linea} · `}${it.nombre} (${it.cantidad}) está en la lectura de la IA y no en el costeo`); });
   return out;
@@ -152,7 +165,7 @@ function conSinRubro(filas: Fila[]): Fila[] {
 }
 
 // Unidad comparable. «UN» es el relleno por defecto del costeo: solo se reclama cuando el documento pide otra cosa.
-const UNIDADES: Record<string, string> = { un: 'un', u: 'un', und: 'un', unid: 'un', unidad: 'un', unidades: 'un', c: 'un', cu: 'un', caja: 'caja', cajas: 'caja', kit: 'kit', kits: 'kit', set: 'set', sets: 'set', juego: 'juego', juegos: 'juego', par: 'par', pares: 'par', global: 'global', gl: 'global', m: 'metro', mt: 'metro', mts: 'metro', metro: 'metro', metros: 'metro', kg: 'kilo', kl: 'kilo', kilo: 'kilo', kilos: 'kilo', l: 'litro', lt: 'litro', lts: 'litro', litro: 'litro', litros: 'litro' };
+const UNIDADES: Record<string, string> = { un: 'un', u: 'un', und: 'un', unid: 'un', unidad: 'un', unidades: 'un', c: 'un', cu: 'un', caja: 'caja', cajas: 'caja', kit: 'kit', kits: 'kit', set: 'set', sets: 'set', juego: 'juego', juegos: 'juego', par: 'par', pares: 'par', global: 'global', gl: 'global', m: 'metro', mt: 'metro', mts: 'metro', metro: 'metro', metros: 'metro', kg: 'kilo', kl: 'kilo', kilo: 'kilo', kilos: 'kilo', l: 'litro', lt: 'litro', lts: 'litro', litro: 'litro', litros: 'litro', uni: 'un', gal: 'galon', gln: 'galon', galon: 'galon', galones: 'galon', tinetas: 'tineta', baldes: 'balde', sacos: 'saco', bidones: 'bidon', bolsas: 'bolsa', rollos: 'rollo', paquetes: 'paquete' };
 export const unidadNormal = (s: string | null | undefined) => { const n = norm(s ?? '').replace(/ /g, ''); return UNIDADES[n] ?? n; };
 
 function cruzar(filas: Fila[], fuente: FuenteDocumento) {
@@ -175,7 +188,7 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     .filter(x => x.f.detalle?.trim() && !x.f.esCostoAdicional && !x.f.agregadoPorCompras)
     .map(x => ({ detalle: x.f.detalle, cantidad: Number(x.f.cantidad) || 0, unidad: String((x.f as { unidad?: string }).unidad ?? ''), linea: x.linea }));
   const filas = conSinRubro(crudas);
-  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [], ia: [], malLeidos: [], imagen: [], citas: [] };
+  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], nombreDistinto: [], unidadDistinta: [], contradicciones: [], ia: [], malLeidos: [], imagen: [], citas: [] };
   if (!filas.length) return vacio;
   const ia = objecionesIA(filas, lecturaIA);
   const malLeidos = filas.filter(f => f.detalle.search(PCT_SUELTO) >= 0).map(f => f.detalle.split(' - ')[0]);
@@ -209,6 +222,7 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
   const contradicciones: string[] = [];
   const cantidadDistinta: ResultadoValidacion['cantidadDistinta'] = [];
   const noAparecen: string[] = [];
+  const nombreDistinto: ResultadoValidacion['nombreDistinto'] = [];
   let comprobados = 0;
   filas.forEach((f, j) => {
     let vista = false, mal = false;
@@ -219,6 +233,11 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     if (conUnidad) {
       mal = true;
       unidadDistinta.push({ nombre: f.detalle.split(' - ')[0], linea: f.linea, documento: String(conUnidad.it.unidad), costeo: f.unidad || 'UN', fuente: conUnidad.doc });
+    }
+    // Basta que UN documento lo escriba igual: otro puede traerlo mal leído.
+    if (pedidos.length && !pedidos.some(p => mismoNombre(f, p.it.nombre))) {
+      mal = true;
+      nombreDistinto.push({ nombre: f.detalle.split(' - ')[0], linea: f.linea, documento: pedidos[0].it.nombre, fuente: pedidos[0].doc });
     }
     for (const c of porDoc) {
       const i = c.itemDe.get(j);
@@ -239,8 +258,8 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     return { nombre: f.detalle.split(' - ')[0], linea: f.linea, cantidad: f.cantidad, documento: hallada?.documento ?? null, cita: hallada?.cita ?? null };
   });
   return {
-    estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length || ia.length || malLeidos.length || imagen.length ? 'diferencias' : 'cuadra',
-    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones, ia, malLeidos, imagen, citas,
+    estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length || nombreDistinto.length || ia.length || malLeidos.length || imagen.length ? 'diferencias' : 'cuadra',
+    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, nombreDistinto, unidadDistinta, contradicciones, ia, malLeidos, imagen, citas,
   };
 }
 
@@ -255,7 +274,7 @@ export function resumenValidacion(v: ResultadoValidacion): { nivel: 'ok' | 'erro
   const L = (n: number | null) => (n == null ? '' : `Línea ${n} · `);
   return {
     nivel: 'error',
-    titulo: v.faltan.length || v.cantidadDistinta.length || v.noAparecen.length || v.unidadDistinta.length
+    titulo: v.faltan.length || v.cantidadDistinta.length || v.noAparecen.length || v.nombreDistinto.length || v.unidadDistinta.length
       ? `El costeo NO cuadra con ${doc}: corrige antes de cotizar`
       : v.ia.length ? 'La lectura de la IA y el costeo no coinciden: revisa contra las bases antes de cotizar'
       : v.imagen.length ? 'La imagen del PDF no coincide con el costeo: revísalo antes de cotizar'
@@ -266,6 +285,7 @@ export function resumenValidacion(v: ResultadoValidacion): { nivel: 'ok' | 'erro
       ...v.cantidadDistinta.map(c => `CANTIDAD: ${L(c.linea)}${c.nombre}: el documento pide ${c.documento} y el costeo tiene ${c.costeo} (${c.fuente})`),
       ...v.contradicciones.map(t => `LOS DOCUMENTOS NO COINCIDEN (pregunta en el foro): ${t}`),
       ...v.unidadDistinta.map(c => `UNIDAD: ${L(c.linea)}${c.nombre}: el documento pide «${c.documento}» y el costeo tiene «${c.costeo}» (${c.fuente})`),
+      ...v.nombreDistinto.map(c => `NOMBRE: ${L(c.linea)}«${c.nombre}»: el documento dice «${c.documento}» (${c.fuente})`),
       ...v.noAparecen.map(n => `NO ESTÁ EN EL DOCUMENTO: ${n}`),
       ...v.ia,
       ...v.imagen,

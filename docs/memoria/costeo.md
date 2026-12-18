@@ -3,6 +3,9 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-18 — Regla del dueño: nombre, unidad y cantidad del costeo siempre correctos (sin commit ni desplegar)
+Hecho: galón y sus escrituras (gal, gln, galones), «uni» y plurales cuentan como la misma unidad; «GL» ya no pasa por «unidad» en la lectura por IA ni por imagen; la tabla de las bases lee «20 galones». El dueño pidió endurecer el nombre: ahora cualquier diferencia con el documento se marca «NOMBRE:» y bloquea exportar/aprobar hasta corregir o confirmar (se perdonan mayúsculas, tildes, puntuación, rubro antepuesto y lo que va tras « - »). En 86 costeos: 22 nombres marcados de 1768 filas y 3 pasan de cuadra a diferencias. Pendiente: 48 de 86 costeos no se pueden verificar contra documentos (quedan bloqueados para exportar y aprobar hasta que alguien confirme); Compras no se bloquea.
+
 ## 2026-12-18 — Revisión en producción (solo lectura) de cantidades en 86 costeos abiertos
 No apareció el patrón de «1.000 → 1». El dueño confirmó que estos tres ya los conocían: están bien y no hay nada pendiente. 2446-240 (línea 2: costeo 1, bases y adjudicación 2), 2736-44 (zinc acanalado 3,66: costeo 50, bases 200) y 1278-28 (costeo 94 = bases; adjudicación y OC por 106).
 

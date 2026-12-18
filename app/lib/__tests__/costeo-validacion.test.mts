@@ -149,3 +149,22 @@ test('lectura por imagen: avisa fracción, unidad y producto de más; ½ y 1/2 s
   assert.ok(v.imagen.some(t => /Perno.*no en el costeo/.test(t)));
   assert.ok(!v.imagen.some(t => /TECHO»: en el PDF se lee «|ilegible|SOLERILLA.*cantidad/i.test(t)), v.imagen.join('\n'));
 });
+
+test('galón: sus escrituras son la misma unidad, y nunca pasa por «unidad» (ni escrito «GL»)', () => {
+  const con = (unidad: string) => ({ modalidad: 'suma_alzada', margenVenta: 25, grupos: [{ nombre: 'x', linea: null, filas: [{ detalle: 'Esmalte sintético blanco', cantidad: 4, unidad }] }] }) as any;
+  const lee = (unidad: string) => [{ linea: null, nombre: 'Esmalte sintético blanco', cantidad: 4, unidad }];
+  assert.equal(validarCosteo(con('Galones'), [], lee('gal')).ia.length, 0);
+  assert.equal(validarCosteo(con('UN'), [], lee('galón')).ia.length, 1);
+  assert.equal(validarCosteo(con('UN'), [], lee('GL')).ia.length, 1);
+  assert.equal(validarCosteo(con('uni'), [], lee('unidad')).ia.length, 0);
+});
+
+test('nombre: cualquier diferencia se marca; mayúsculas, tildes y la especificación tras « - » no', () => {
+  const items = ['Martillo reflejo', 'Riñón de acero', 'Camilla de examen', 'Balón de vóleibol'].map(nombre => ({ linea: null, nombre, cantidad: 2 }));
+  const de = (...n: string[]) => validarCosteo(estado(...n.map(x => [1, x, 2] as [number, string, number])), [{ documento: 'd', items }]);
+  assert.equal(de('MARTILLO REFLEJO', 'Riñon de Acero', 'Camilla de examen - tapiz azul', 'Balón de vóleibol').estado, 'cuadra');
+  const v = de('Martillo reflejos', 'Riñón acero', 'Camilla de examen ginecológico', 'Balón de vóleibol');
+  assert.equal(v.nombreDistinto.length, 3);
+  assert.equal(v.estado, 'diferencias');
+  assert.equal(v.comprobados, 1);
+});

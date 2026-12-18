@@ -11,7 +11,7 @@ const RE_COL_UNIDAD = /^(unidad|u\.?\s?m(edida)?\.?$|u\/m|medida)/i;
 const RE_ENTERO = /^\d{1,3}(?:\.\d{3})+$|^\d{1,6}$/;
 const entero = (s: string) => Number(s.replace(/\./g, ''));
 // La celda de cantidad a veces trae la unidad pegada («1000 mt.», «200 UN»): sin esto la fila se saltaba (633-90-LP26).
-const RE_CANT_UNIDAD = /^(\d{1,3}(?:\.\d{3})+|\d{1,6})(?:[,.]0+)?\s*(mts?|metros?|un|und|unid|unidad(?:es)?|c\/u|kg|kilos?|lts?|litros?|rollos?|cajas?|kits?|sets?|pares|par|global)?\.?$/i;
+const RE_CANT_UNIDAD = /^(\d{1,3}(?:\.\d{3})+|\d{1,6})(?:[,.]0+)?\s*(mts?|metros?|un|und|unid|unidad(?:es)?|c\/u|kg|kilos?|lts?|litros?|rollos?|cajas?|kits?|sets?|pares|par|global|gal(?:[oó]n(?:es)?)?|gl|tinetas?|baldes?|sacos?|bidon(?:es)?|bid[oó]n)?\.?$/i;
 function celdaCantidad(s: string | undefined): { cantidad: number; unidad?: string } | null {
   const m = (s ?? '').trim().match(RE_CANT_UNIDAD);
   return m ? { cantidad: entero(m[1]), ...(m[2] ? { unidad: m[2] } : {}) } : null;
