@@ -47,6 +47,8 @@ export interface ResultadoResolver {
   finales: FinalAsignado[];
   resueltos: Array<{ it: any; producto: ProductoResolver; precioClp: number | null; conv: ReturnType<typeof precioPorUnidadDeProducto> }>;
   cruzados: string[]; porMedida: string[]; desajustes: string[];
+  /** Productos que quedaron sin precio porque la línea se usó en otro distinto y no alcanza. */
+  compartidas: number[];
   incluidos: Set<number>; hayConPrecio: boolean;
   /** Para medir: cuántas tandas y cuántos productos vio la IA en cada una. */
   tandas: number; productosPorTanda: number[];
@@ -157,6 +159,23 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
       it.precioUnitarioAsignado = lm.precioUnitario;
       it.detalle = [it.detalle, `el precio es el de la línea «${lm.descripcion.slice(0, 60)}», que trae el mismo modelo que el producto`].filter(Boolean).join(' · ');
     }
+  }
+  // CAPACIDAD: si la línea elegida trae MENOS litros que los pedidos y otra oferta de lo mismo alcanza, va la que alcanza (la más chica que sirve).
+  // 4494-69: se pedía un hervidor de 20 L, cotizaban 17 y 23, y quedaba el de 17.
+  const litros = (x: string) => Number((/(\d+(?:[.,]\d+)?)\s*(?:l|lt|lts|litros?)\b/i.exec(x)?.[1] ?? '').replace(',', '.')) || 0;
+  const cabeza = (x: string) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z]{4,}/g) ?? ([] as string[]);
+  for (const it of items) {
+    const prod = productos[codigo(it?.producto) - 1];
+    const pide = prod && it.incluidoEn == null && !it.conversionUnidad ? litros(prod.descripcion) : 0;
+    if (!pide) continue;
+    const mismas = conPrecio.filter(l => litros(l.descripcion) > 0 && l.precioUnitario != null && cabeza(l.descripcion).some(w => cabeza(prod.descripcion).includes(w)));
+    const alcanza = mismas.filter(l => litros(l.descripcion) >= pide).sort((a, b) => litros(a.descripcion) - litros(b.descripcion))[0];
+    const pa = Number(it.precioUnitarioAsignado);
+    const elegida = mismas.find(l => Number.isFinite(pa) && pa > 0 && Math.abs(pa - l.precioUnitario!) <= 1.5);
+    if (!alcanza || (elegida ? litros(elegida.descripcion) >= pide : pa > 0)) continue;
+    it.precioUnitarioAsignado = alcanza.precioUnitario;
+    if (it.cumple === 'INFERIOR_INSALVABLE' || it.cumple === 'NO_ES_EL_PRODUCTO') it.cumple = 'INFERIOR_NEGOCIABLE';
+    it.detalle = [it.detalle, `se usó «${alcanza.descripcion.slice(0, 60)}», que sí alcanza los ${pide} L pedidos`].filter(Boolean).join(' · ');
   }
   let resueltos = items.map((it: any) => {
     const producto = productos[codigo(it?.producto) - 1];
@@ -294,6 +313,10 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
       precioClp = previo;
       it.detalle = [it.detalle, 'precio en neto (sin IVA), como ya lo había dejado el equipo'].filter(Boolean).join(' · ');
     }
+    // Un equipo no puede quedar en $0 y toda su plata como «adicional»: si el documento trae un solo precio, ese es el del equipo (2446-253: generador en $0).
+    if (!esIncluido && !(Number(precioClp) > 0) && adic.length === 1 && conPrecio.filter(l => Number(l.precioUnitario) > 0).length === 1) {
+      precioClp = adic[0].precioUnitario; adic = [];
+    }
     finales.push({ it, producto, esIncluido, precioClp, adic: adic as any, conv });
   }
 
@@ -365,5 +388,42 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     }
   }
 
-  return { lineasDelDoc, respuestaIA, items, faltantes, puntosCriticos, finales, resueltos, cruzados, porMedida, desajustes, incluidos, hayConPrecio, tandas: tandas.length, productosPorTanda };
+  // NOMBRE IDÉNTICO: la línea que se llama igual que el producto es SU precio, diga lo que diga la IA (18-dic-2026: dos toldos casi iguales
+  // quedaban los dos con el precio de uno y se perdía el del otro). Solo si es una única línea y no hay conversión de unidad.
+  const nombreLlano = (x: string) => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const f of finales) {
+    if (f.esIncluido || f.conv || f.precioClp == null) continue;
+    const iguales = conPrecio.filter(l => nombreLlano(l.descripcion) === nombreLlano(f.producto.descripcion));
+    if (iguales.length !== 1 || !(Number(iguales[0].precioUnitario) > 0)) continue;
+    const propio = precioClpDeItemIA({ precioUnitarioAsignado: aNeto(iguales[0].precioUnitario!), tipoCambio, precioClpCotizacion: null, totalItemsAsignados: 2 });
+    if (propio != null) f.precioClp = propio;
+  }
+
+  // UNA LÍNEA NO VALE PARA DOS PRODUCTOS DISTINTOS (18-dic-2026: la única línea «Toldo vela de 9 x 7 metros» también le puso precio al toldo HDPE).
+  // Si la línea se llama igual que uno y no alcanza en cantidad, es de ese y los otros quedan SIN precio, con la pregunta a la vista.
+  const compartidas: number[] = [];
+  const porLinea = new Map<LineaCotizacion, FinalAsignado[]>();
+  for (const f of finales) {
+    if (f.esIncluido || f.conv || f.precioClp == null || (f.it as any).variante) continue;
+    const exacta = conPrecio.filter(l => nombreLlano(l.descripcion) === nombreLlano(f.producto.descripcion));
+    const linea = exacta.length === 1 ? exacta[0] : lineaDeLaAsignacion(f.producto.descripcion, lineasDelDoc, Number(f.it.precioUnitarioAsignado) > 0 ? Number(f.it.precioUnitarioAsignado) : null);
+    if (linea) porLinea.set(linea, [...(porLinea.get(linea) ?? []), f]);
+  }
+  const pide = (f: FinalAsignado) => Number(f.producto.cantidad) > 0 ? Number(f.producto.cantidad) : 1;
+  for (const [linea, grupo] of porLinea) {
+    if (linea.cantidad == null || new Set(grupo.map(f => nombreLlano(f.producto.descripcion))).size < 2) continue;   // la misma cosa en dos renglones comparte precio
+    if (grupo.reduce((s, f) => s + pide(f), 0) <= linea.cantidad) continue;
+    const parecido = (f: FinalAsignado) => nombreLlano(f.producto.descripcion) === nombreLlano(linea.descripcion) ? 2
+      : puntajeLineaProducto(linea, { id: f.producto.id, descripcion: f.producto.descripcion, cantidad: pide(f) }).puntaje;
+    const [mejor, ...resto] = [...grupo].sort((a, b) => parecido(b) - parecido(a));
+    if (parecido(mejor) < 2) continue;   // solo si la línea se llama exactamente como uno (medido: con parecido aproximado se perdían 4 precios buenos del banco)
+    for (const f of resto) {
+      if (nombreLlano(f.producto.descripcion) === nombreLlano(mejor.producto.descripcion)) continue;
+      finales.splice(finales.indexOf(f), 1);
+      compartidas.push(f.producto.id);
+      desajustes.push(`«${f.producto.descripcion.slice(0, 45)}» quedó sin precio de esta cotización: la línea «${linea.descripcion.slice(0, 45)}» (cotiza ${linea.cantidad}) se usó en «${mejor.producto.descripcion.slice(0, 45)}». Si es el mismo producto, confírmalo en «Por decidir»`);
+    }
+  }
+
+  return { compartidas, lineasDelDoc, respuestaIA, items, faltantes, puntosCriticos, finales, resueltos, cruzados, porMedida, desajustes, incluidos, hayConPrecio, tandas: tandas.length, productosPorTanda };
 }

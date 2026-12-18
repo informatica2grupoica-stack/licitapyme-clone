@@ -917,6 +917,11 @@ export async function homologarCotizacionIA(cotizacionId: number): Promise<{ ite
   const { lineasDelDoc, items, resueltos, cruzados, porMedida, desajustes, incluidos, hayConPrecio } = R;
   const parsed: any = { items, faltantes: R.faltantes, puntosCriticos: R.puntosCriticos };
   const codigo = (v: unknown) => Number(String(v ?? '').replace(/\D/g, ''));   // "P2" → 2
+  // Productos que perdieron una línea compartida: si tenían ese precio puesto por el agente en una lectura anterior, se quita.
+  if (R.compartidas.length) {
+    await pool.query(`DELETE FROM compras_cotizacion_item WHERE cotizacion_id = ? AND producto_id IN (?)
+      AND NOT EXISTS (SELECT 1 FROM historial_eventos h WHERE h.tipo = 'COMPRAS_COTIZACION_ITEMS_ASIGNADOS' AND JSON_EXTRACT(h.metadata, '$.cotizacion_id') = ?)`, [cotizacionId, R.compartidas, cotizacionId]);
+  }
   if (cruzados.length) console.warn('[homologar] asignaciones descartadas por precio de otra línea', cotizacionId, cruzados.join(' | ').slice(0, 300));
 
   let escritos = 0;

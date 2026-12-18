@@ -75,7 +75,7 @@ export function vigenciaDelTexto(texto: string): string | null {
     const f = /^\d{1,2}(?:[-/.]\d{1,2}[-/.]\d{2,4}|\s+(?:de\s+)?[a-z]{4,10}\s+(?:de\s+|del\s+)?\d{4})/i.test(resto) ? primeraFecha(resto) : null;
     if (f) return aISO(f.fecha);
   }
-  const dias = /(?:validez|vigencia|v[aá]lid[ao]\s+por|duraci[oó]n)\s+(?:de\s+(?:la\s+)?)?(?:oferta|cotizaci[oó]n|presupuesto)?[^.\d]{0,25}?(\d{1,3})\s*d[ií]as?/i.exec(t)
+  const dias = /(?:validez|vigencia|v[aá]lid[ao]\s+por|duraci[oó]n)[\s:|]+(?:de\s+(?:la\s+)?)?(?:oferta|cotizaci[oó]n|presupuesto)?[^.\d]{0,25}?(\d{1,3})\s*d[ií]as?/i.exec(t)
     ?? /offer\s+valid\s+for\s+(\d{1,3})\s*days/i.exec(t);
   if (!dias) return null;
   const emision = primeraFecha(t);

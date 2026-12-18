@@ -4,7 +4,7 @@ import pool from '@/app/lib/db';
 import { leerInformeViabilidad } from '@/app/lib/informe-viabilidad';
 import { alertasIntegridad, referenciaIntegridad } from '@/app/lib/costeo-integridad';
 import { fuentesDeDocumentos } from '@/app/lib/costeo-validacion-fuentes';
-import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, type Confirmacion } from '@/app/lib/costeo-validacion';
+import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, type Confirmacion, type ItemDocumento } from '@/app/lib/costeo-validacion';
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
 
 export const EVENTO_CONFIRMACION = 'COSTEO_CONFIRMADO';
@@ -39,11 +39,26 @@ export async function ultimaConfirmacion(n: NegocioControl): Promise<Confirmacio
   return null;
 }
 
+export const EVENTO_LECTURA_IMAGEN = 'COSTEO_LECTURA_IMAGEN';
+
+/** La última lectura por imagen guardada de este negocio, o null si nunca se hizo. */
+export async function ultimaLecturaImagen(n: NegocioControl): Promise<ItemDocumento[] | null> {
+  const [rows] = await pool.query(
+    `SELECT metadata FROM historial_eventos WHERE licitacion_codigo = ? AND tipo = ? ORDER BY id DESC LIMIT 20`,
+    [n.licitacion_codigo, EVENTO_LECTURA_IMAGEN],
+  ) as any;
+  for (const r of rows as { metadata: unknown }[]) {
+    const m = typeof r.metadata === 'string' ? JSON.parse(r.metadata) : (r.metadata as any);
+    if (Number(m?.negocioId) === Number(n.id)) return Array.isArray(m.items) ? m.items : null;
+  }
+  return null;
+}
+
 export async function controlDelNegocio(n: NegocioControl, estado: EstadoCosteoEditor) {
-  const [{ documentos, fuentes }, confirmacion, informe] = await Promise.all([
-    documentosDelNegocio(n), ultimaConfirmacion(n), leerInformeViabilidad(n.licitacion_codigo, Number(n.cliente_id ?? 1)),
+  const [{ documentos, fuentes }, confirmacion, informe, imagen] = await Promise.all([
+    documentosDelNegocio(n), ultimaConfirmacion(n), leerInformeViabilidad(n.licitacion_codigo, Number(n.cliente_id ?? 1)), ultimaLecturaImagen(n),
   ]);
-  const validacion = validarCosteo(estado, fuentes, lecturaDeInforme(informe));
+  const validacion = validarCosteo(estado, fuentes, lecturaDeInforme(informe), imagen ?? []);
   const incompleto = alertasIntegridad(estado, referenciaIntegridad(informe)).some(a => a.nivel === 'incompleto');
   const huella = huellaCosteo(estado, documentos);
   return { validacion, huella, ...controlDeCosteo({ validacion, incompleto, huella, confirmacion }) };

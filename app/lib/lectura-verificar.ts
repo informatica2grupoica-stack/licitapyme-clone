@@ -1,0 +1,39 @@
+// app/lib/lectura-verificar.ts
+// VERIFICACIÓN DE LO LEÍDO, compartida por Compras y Negocio (funciones puras). Lo que la IA devuelve se comprueba contra el
+// documento; si algo no está, se le pregunta UNA vez más diciéndole exactamente qué falló.
+import { juntarMilesConEspacio, numeroApareceEnTexto, numeroDeTexto } from '@/app/lib/compras-cotizacion-lineas';
+
+/** Cuánto texto se le pasa a la IA. Antes Compras cortaba en 12.000 y perdía las últimas líneas sin avisar. */
+export const MAX_TEXTO_IA = 40_000;
+
+/** Precios «leídos» que no están escritos en el documento (la IA los calculó, los inventó o los leyó mal). */
+export function preciosAusentes(valores: Array<string | number | null | undefined>, texto: string): string[] {
+  const t = juntarMilesConEspacio(texto);
+  return [...new Set(valores.filter(v => {
+    const n = numeroDeTexto(v);
+    return n != null && n > 0 && !numeroApareceEnTexto(n, t);
+  }).map(String))];
+}
+
+/** El segundo turno de la conversación: su respuesta anterior + lo que no cuadró. */
+export function turnoDeRevision(respuestaAnterior: string, problemas: string[]): Array<{ role: 'assistant' | 'user'; content: string }> {
+  return [
+    { role: 'assistant', content: respuestaAnterior },
+    { role: 'user', content: `Revisé tu respuesta contra el documento y esto no cuadra:\n- ${problemas.join('\n- ')}\nVuelve a leer el documento (fila por fila en las tablas) y responde el JSON COMPLETO corregido, con el mismo formato. Copia los números tal como están impresos; si un dato no está en el documento, déjalo vacío: no lo calcules.` },
+  ];
+}
+
+/** Captura de tienda con oferta («$97.999 tachado · $91.139 7% OFF»): si lo leído es el precio tachado, devuelve el vigente.
+ *  Solo cuando el documento dice «N% OFF» y el precio rebajado está escrito; si no, el mismo valor. */
+export function precioRebajado<T extends string | number | null | undefined>(valor: T, texto: string): T | number {
+  const n = numeroDeTexto(valor);
+  if (n == null || !(n > 0)) return valor;
+  const t = juntarMilesConEspacio(texto);
+  for (const m of t.matchAll(/(\d{1,2})\s*%\s*OFF\b/gi)) {
+    const objetivo = Math.round(n * (1 - Number(m[1]) / 100));
+    // El % de la tienda viene redondeado: se acepta medio punto de diferencia, y debe estar impreso.
+    const margen = Math.max(2, Math.round(n * 0.006));
+    for (let d = 0; d <= margen; d++) for (const v of [objetivo - d, objetivo + d]) if (v < n && numeroApareceEnTexto(v, t)) return v;
+  }
+  return valor;
+}

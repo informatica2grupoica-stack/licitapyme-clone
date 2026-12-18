@@ -3,6 +3,47 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-18 · Lectura de cotizaciones compartida entre Compras y Negocio
+
+**Pedido del dueño:** que las cotizaciones se lean en todos los formatos y no fallen, en Compras y en Negocio a la vez.
+**Hecho (código, sin commit ni desplegar):** `lectura-archivo.ts` (archivo → texto, una sola capa: PDF, imagen, Word con encabezado y fotos pegadas,
+Excel/ODS, CSV, texto, HTML, RTF, PowerPoint, correo .eml con adjuntos, ZIP; .msg/.rar/.heic dicen qué hacer) y `lectura-verificar.ts`
+(precios que no están en el documento + una segunda pasada de IA). Compras: tope de texto 12.000 → 40.000, el motivo del fallo se ve en pantalla y en las notas,
+y se quitaron los nombres de empresas escritos en el prompt. Sin proveedor externo nuevo ni dependencias nuevas.
+**Mismo día, segunda tanda:** fotos y escaneos se leen primero con VISIÓN (Kimi K2.6, `lectura-vision.ts`, máx. 8 páginas; GLM-OCR y Tesseract de respaldo):
+en una foto de una cotización nuestra GLM-OCR leyó «6.000,000» por «6.000.000» y las sumas seguían cuadrando. Páginas con imagen: se revisan 60 y se leen 12, con aviso si quedan.
+Herramienta de pruebas sin guardar: `npx tsx scripts/probar-lectura.mts --negocio|--compras|--carpeta=…`.
+**Pruebas en Negocio con la BD (18-dic, sin guardar):** 4/4 documentos que fallaban y conservan archivo ahora se leen (otros 4: archivo vacío o borrado; los fallos viejos eran del proveedor de IA);
+11/11 PDF digitales ya leídos dan los mismos ítems y suma; 7 escaneos/imágenes: precios idénticos, y en 2 fichas HDPE salen todas las filas de la tabla (verificado contra el original) más un ítem general.
+**5 cotizaciones ficticias de 1548962-3-LE26** (`scripts/banco-lectura/generar-pruebas.mts` + `leer-pruebas.mts`): Compras 30/30 precios; Negocio 29/30, arreglados en código el
+precio de cantidad 1 con descuento, el flete sin «$» y «Validez: 10 días». **Descuento global en Negocio (regla del dueño): lo decide quien cotiza, por ítem o para toda la cotización**; sin decidir, el costo va sin
+descontar y la tarjeta muestra «Decidir» (`descuentoGlobalDe`, evento `descuento_global` en `auditor_evento`, sin migración). No visto en pantalla.
+En la prueba en pantalla (local) el Excel volvió al precio de lista: la IA varía las etiquetas («actual» al de lista, total de línea dentro del detalle).
+Arreglado en `elegirPrecio`: con cantidad y total de línea rige el unitario que multiplicado da el total. Para subir archivos en local hay que tener las
+claves R2 (en `.env.development.local` van vacías a propósito).
+Negocio → Auditor avisa arriba del resumen **qué ítems faltan por cotizar** (clic = ir a la línea); pedido del dueño 18-dic.
+El resumen del Auditor muestra **total cotizado** (lo más barato de cada línea) además del **total comparado**; el presupuesto se compara solo cuando está completo.
+**Regla del dueño (18-dic): en el Auditor de Negocio cada renglón es un «ítem», no una «línea»** (línea = la de las bases, que agrupa ítems). Textos
+visibles cambiados en panel y mensajes; identificadores y columnas siguen diciendo linea. Costeo y Compras no se tocaron.
+**Una línea de las bases se oferta entera o no se oferta**: el resumen del Auditor muestra cada línea (cotizados, costeo, cotizado, estado) y
+`evaluarAvance` no deja pasar a Pre-postulación una línea con parte de sus ítems sacados.
+El resumen del Auditor dice cada cifra en palabras del dueño (paga hasta / tu precio de venta / tu costo según el costeo / lo que cobran
+los proveedores, comparado con el costeo de ESOS mismos ítems). Se quitó «total comparado»: no se entendía.
+Compras con 25 cotizaciones reales (18-dic, sin guardar): el precio principal coincidió con el guardado en todas las que lo tenían, salvo una
+captura de Mercado Libre que tomaba el precio tachado; arreglado (`precioRebajado`: con «N% OFF» rige el vigente).
+La carga masiva de Compras acepta los mismos formatos que el lector (antes omitía Word/Excel/texto). En la asignación, la línea con nombre
+idéntico al ítem manda su precio (dos toldos casi iguales quedaban con uno solo). Datos de prueba en el negocio 582 (8 cotizaciones ficticias,
+ids 654-661): BORRAR al terminar las pruebas.
+Regla: una línea que se llama exactamente como un ítem y no alcanza en cantidad no le pone precio a otro ítem distinto (queda la pregunta en las
+notas). NO ampliarla a parecido aproximado: medido en scripts/banco-cotizaciones se pierden precios buenos (el proveedor cotiza 1 y vale para varios).
+Banco al 18-dic: 417/446 bien (93,5 %; sin 1356 95,3 %), aprobadas 55/58, 12 precio mal, 17 faltan. Correr evaluar.mts --ia antes y después de tocar el pareo.
+Revisión de los 29 fallos: arreglados capacidad en litros (va la que alcanza) y equipo en $0 con su plata como adicional. Varias «esperadas» del
+banco (nivel PLATA) están mal: guardan el total de 4 unidades como unitario. SIN DECIDIR (dueño): rollo cotizado por metro, ¿precio por rollo =
+$/m × metros del rollo (hoy, $136.000) o total de la línea ÷ rollos pedidos ($140.000, lo que aprobó el equipo en 2736-44)?
+«Por decidir» suma dos dudas: MISMA_LINEA (un nombre contenido en el otro) y POR_METRO (rollo: total ÷ rollos o precio × largo). Así quedó resuelta la regla del rollo: decide quien cotiza.
+**Pendiente:** probar Compras con documentos reales y ambas en pantalla; falta el banco de medición de lectura (Word, Excel, fotos, escaneos con respuesta correcta)
+y correr `scripts/banco-cotizaciones` antes de desplegar. Ideas sin hacer: modelo con visión de respaldo, partir documentos de más de 40.000 caracteres, HEIC y .msg.
+
 ## 2026-12-17 — OC internacional de 2378-117-LP26 (negocio 1385): el proveedor con RUT genérico SIGUE sin solución (solo lectura, sin código)
 - La API de Obuma sigue eligiendo por RUT: según la copia, la OC 4154 (16-dic, RanSun) quedó a nombre de OMAR MARTIN. Tras emitir hay que cambiar el proveedor a mano en Obuma.
 - `OBUMA_WEB_RUT` / `OBUMA_WEB_CLAVE` faltaban en producción; el dueño las agregó el 17-dic y el contenedor las tomó (app sana). Falta probar «crear proveedor extranjero» desde Licitank (primera prueba: Dihua).

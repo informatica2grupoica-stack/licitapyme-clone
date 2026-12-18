@@ -20,7 +20,7 @@ test('la verificación usa primero las palabras (puntuar ≥ 0,5) y la IA solo s
 });
 test('la pantalla del Auditor muestra el aviso «la ficha no parece de esta línea» con «pasarla a la línea correcta» y «usarla igual»', () => {
   assert.match(panel, /r\.estado === 'linea_distinta'/);
-  assert.match(panel, /La ficha no parece de esta línea/);
+  assert.match(panel, /La ficha no parece de este ítem/);
   assert.match(panel, /resolverFicha\(\{ forzar: true, productoIdx/);
   assert.match(panel, /<RankingOpcionesAuditor/);
 });

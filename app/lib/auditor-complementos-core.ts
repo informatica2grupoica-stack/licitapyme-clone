@@ -5,6 +5,7 @@
 // principal; los montos los calcula el servidor desde la extracción (nunca los manda la pantalla), salvo un cargo manual con su motivo.
 import { parsearMonto, normalizarExtraccion, type ProductoNormalizado } from '@/app/lib/auditor-opciones-core';
 import type { SalidaLector } from '@/app/lib/auditor-lector';
+import { descuentoPctDelTexto, descuentoMontoDelTexto, pctDeMonto, numeroApareceEnTexto } from '@/app/lib/compras-cotizacion-lineas';
 
 export type TipoComplemento = 'producto' | 'instalacion' | 'envio' | 'manual';
 export interface SugerenciaComplemento {
@@ -19,6 +20,19 @@ export interface SugerenciaComplemento {
 export interface ComplementoGuardado extends SugerenciaComplemento { por: string; at: string }
 
 const r0 = (n: number) => Math.round(n);
+
+/** Descuento GLOBAL que trae la cotización y que los precios por ítem NO tienen aplicado. No se aplica solo: lo decide quien cotiza (regla del dueño, 18-dic-2026).
+ *  `confirmado` = los totales del documento lo prueban (la suma de los ítems menos el descuento está escrita). */
+export function descuentoGlobalDe(data: { salida: SalidaLector; texto: string; metodoTexto?: string }): { pct: number; confirmado: boolean } | null {
+  const texto = data.texto || '';
+  const suma = normalizarExtraccion(data as any).reduce((s, p) => s + (p.esCargo || p.precio == null ? 0 : p.precio * (p.cantidadCotizada || 1)), 0);
+  const escrito = (n: number) => suma > 0 && numeroApareceEnTexto(r0(n), texto);
+  const pct = descuentoPctDelTexto(texto);
+  if (pct != null) return { pct, confirmado: escrito(suma * pct / 100) || escrito(suma * (1 - pct / 100)) };
+  const monto = descuentoMontoDelTexto(texto);   // solo como monto: sin prueba no se ofrece (podría ser el de un ítem)
+  if (monto && monto < suma && escrito(suma - monto)) return { pct: pctDeMonto(monto, suma), confirmado: true };
+  return null;
+}
 const fmt = (n: number) => `$${r0(n).toLocaleString('es-CL')}`;
 
 /** Instalación cotizada de un producto: el Lector la deja como otro precio con «instalación» en su condición (caso Unox: $91.142). */
@@ -32,7 +46,8 @@ export function instalacionDe(salida: SalidaLector, idx: number): number | null 
 /** Envío cobrado aparte: el Lector lo deja en «observaciones» (no es un producto). Solo se toma si la frase trae el monto. */
 export function envioDe(salida: SalidaLector): number | null {
   for (const t of salida.observaciones || []) {
-    const m = String(t).match(/(env[ií]o|despacho|flete)[^$\d]{0,80}\$\s?([\d.,]+)/i);
+    // Con «$», o tras dos puntos un monto de 4+ cifras («Flete … línea general: 185000»); un plazo («despacho: 10 días») no calza.
+    const m = String(t).match(/(env[ií]o|despacho|flete)[^$\d]{0,80}(?:\$\s?|:\s*(?=\d[\d.]{3}))([\d.,]+)/i);
     const n = m ? parsearMonto(m[2]) : null;
     if (n != null && n > 0) return n;
   }

@@ -6,12 +6,12 @@
 
 import { useId, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { IconAlertTriangle as AlertTriangle, IconBan as Ban, IconCompass as Compass, IconChevronDown as ChevronDown, IconCheck as Check, IconClock as Clock, IconTrophy as Trophy, IconX as X, IconArrowRight as ArrowRight, IconBulb as Bulb, IconWallet as Wallet, IconGavel as Gavel, IconTrendingUp as TrendingUp, IconTrendingDown as TrendingDown, IconEqual as Equal, IconPackage as Package, IconClipboardCheck as ClipboardCheck, IconSearch as Search, IconShieldCheck as ShieldCheck, IconPencil as Pencil, IconQuote as Quote, IconScale as Scale, IconTarget as Target, IconListCheck as ListChecks, IconHelpCircle as HelpCircle } from '@tabler/icons-react';
+import { IconAlertTriangle as AlertTriangle, IconBan as Ban, IconCompass as Compass, IconChevronDown as ChevronDown, IconCheck as Check, IconClock as Clock, IconTrophy as Trophy, IconX as X, IconArrowRight as ArrowRight, IconBulb as Bulb, IconWallet as Wallet, IconGavel as Gavel, IconTrendingUp as TrendingUp, IconTrendingDown as TrendingDown, IconEqual as Equal, IconPackage as Package, IconClipboardCheck as ClipboardCheck, IconSearch as Search, IconPencil as Pencil, IconScale as Scale, IconTarget as Target, IconListCheck as ListChecks, IconHelpCircle as HelpCircle } from '@tabler/icons-react';
 import { useContador } from '@/app/lib/use-contador';
 import { BotonBuscarEquipo, BotonProductoReferencia } from './viabilidad-ui-comun';
 import { Cita, FraseCitada, _norm, EVIDENCIA_TEXTO, NIVEL_VISTA, PERIODO, cap, fmt, mayus, oracion, sinCA, valorMulta } from './viabilidad-v4-comun';
 
-const ACCION: Record<string, { cls: string; icono: React.ReactNode }> = {
+export const ACCION: Record<string, { cls: string; icono: React.ReactNode }> = {
   SEGUIR:         { cls: 'text-emerald-800 bg-emerald-100 border-emerald-300', icono: <Check size={15} /> },
   CONSULTAR_CA:   { cls: 'text-yellow-800 bg-yellow-100 border-yellow-300',   icono: <HelpCircle size={15} /> },
   SOLTAR:         { cls: 'text-red-800 bg-red-100 border-red-300',            icono: <Ban size={15} /> },
@@ -35,7 +35,7 @@ const JUGADA: Record<string, { label: string; icono: React.ReactNode; color: str
   EN_CONTRA:   { label: 'En contra: nos juega en contra',  icono: <TrendingDown size={16} />, color: '#dc2626' },
 };
 // Serie de colores de los criterios: teal, pizarra, ámbar, cian, verde, naranja, rosa, piedra (sin morados).
-const COLOR_CRITERIO = [
+export const COLOR_CRITERIO = [
   { hex: '#0f766e', barra: 'bg-teal-700' },
   { hex: '#475569', barra: 'bg-slate-600' },
   { hex: '#d97706', barra: 'bg-amber-600' },
@@ -81,9 +81,9 @@ function Aviso({ texto }: { texto: string }) {
 // Estilo bento (skill licitank-ui), igual que la viabilidad del Resumen del negocio: el color del
 // nivel va en el texto y en un medidor de 7 tramos, nunca en un bloque sólido.
 const ESCALA_NIVEL = ['EXCLUIDO', 'BAJO', 'MEDIO_BAJO', 'MEDIO', 'MEDIO_ALTO', 'ALTO', 'MUY_ALTO'];
-const tonoNivel = (cls: string) => cls.includes('emerald') ? '#047857' : cls.includes('yellow') ? '#b45309'
+export const tonoNivel = (cls: string) => cls.includes('emerald') ? '#047857' : cls.includes('yellow') ? '#b45309'
   : cls.includes('orange') ? '#c2410c' : cls === 'bg-red-700' ? '#b91c1c' : cls.includes('red') ? '#dc2626' : '#64748b';
-const CAJA_V4 = 'rounded-2xl border border-linea bg-white shadow-tarjeta dark:bg-slate-900 dark:border-slate-800';
+const CAJA_V4 = 'rounded-2xl border border-slate-200/75 bg-white shadow-xs dark:bg-slate-900 dark:border-slate-800';
 
 export function CabeceraV4({ s, t, enRevision, esCA }: { s: any; t: any; enRevision: boolean; esCA: boolean }) {
   const [verDesglose, setVerDesglose] = useState(false);
@@ -301,7 +301,7 @@ function TipNegrita({ tip }: { tip: string }) {
 // Cómo se puntúa / cómo se gana: el dato más importante de un criterio, siempre visible y marcado.
 function ComoPuntua({ cl }: { cl: { tip: string; ley?: boolean } }) {
   return (
-    <div className={`rounded-lg px-3.5 py-2.5 ${cl.ley ? 'bg-emerald-100/70 dark:bg-emerald-900/30' : 'bg-marca-suave dark:bg-teal-950/30'}`}>
+    <div className="border-t border-slate-100 pt-2.5 dark:border-slate-800">
       <p className={`text-[13px] font-semibold ${cl.ley ? 'text-emerald-800 dark:text-emerald-300' : 'text-teal-800 dark:text-teal-300'}`}>{cl.ley ? 'Cómo se gana' : 'Cómo puntúa'}</p>
       <p className="mt-0.5 text-[14px] leading-snug text-tinta-2 dark:text-slate-300"><TipNegrita tip={cl.tip} /></p>
     </div>
@@ -343,7 +343,7 @@ function BarraDistribucion({ items, activo, onHover, onElegir }: {
   );
 }
 
-const pondCrit = (c: any) => Number(c.ponderacion_efectiva) || Number(c.ponderacion_nominal) || Number(c.ponderacion) || Number(c.ponderacion_pct) || 0;
+export const pondCrit = (c: any) => Number(c.ponderacion_efectiva) || Number(c.ponderacion_nominal) || Number(c.ponderacion) || Number(c.ponderacion_pct) || 0;
 const claseCrit = (c: any) => CLASE[String(c?.clase || '').toUpperCase()];
 
 // Criterios de evaluación: lo usan "Cómo ganar" (informe de viabilidad) y la pestaña Criterios, con los datos que tenga cada fuente.
@@ -393,7 +393,7 @@ export function CriteriosEvaluacionV4({ criterios, crit = {}, i = 1 }: { criteri
 
         {critLey && (
           <button type="button" onClick={() => elegir(kLey)}
-            className="group w-full text-left rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 flex items-start gap-3 transition-colors duration-150 hover:bg-emerald-50 hover:border-emerald-300 dark:bg-emerald-950/30 dark:border-emerald-900">
+            className="group w-full text-left rounded-xl border border-slate-200/75 bg-white px-4 py-3 flex items-start gap-3 shadow-xs transition-colors duration-150 hover:bg-slate-50 dark:bg-slate-900 dark:border-slate-800">
             <span className="w-9 h-9 rounded-lg bg-white text-exito flex items-center justify-center flex-shrink-0 shadow-tarjeta dark:bg-slate-900"><Trophy size={18} /></span>
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-2 flex-wrap"><MarcaLey clase={claseCrit(critLey)} /><span className="text-[13px] text-emerald-800 dark:text-emerald-300">dónde se gana</span></span>
@@ -414,7 +414,7 @@ export function CriteriosEvaluacionV4({ criterios, crit = {}, i = 1 }: { criteri
             return (
               <Aparece key={k} i={k + 2} alto>
                 <div id={`${uid}-${k}`} onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)}
-                  className={`rounded-xl border bg-white transition-[box-shadow,border-color] duration-150 hover:shadow-tarjeta-hover dark:bg-slate-900 ${cl?.ley ? 'border-emerald-300 dark:border-emerald-800' : 'border-linea dark:border-slate-800'} ${activo === k ? 'ring-2 ring-marca/40 shadow-tarjeta-hover' : 'shadow-tarjeta'}`}>
+                  className={`rounded-xl border border-slate-200/75 bg-white transition-shadow duration-150 hover:shadow-tarjeta-hover dark:border-slate-800 dark:bg-slate-900 ${activo === k ? 'ring-2 ring-marca/40' : 'shadow-xs'}`}>
                   <button type="button" onClick={() => alternar(k)} aria-expanded={abierto}
                     className="w-full flex items-start gap-3 p-4 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
                     <Anillo pond={pond} hex={col.hex} />
@@ -430,7 +430,7 @@ export function CriteriosEvaluacionV4({ criterios, crit = {}, i = 1 }: { criteri
                         <div className="px-4 pb-4 space-y-2.5">
                           {cl && <ComoPuntua cl={cl} />}
                           {c.tramo_max_puntaje?.borde_comodo && (
-                            <div className="rounded-lg bg-amber-50 px-3.5 py-2.5 dark:bg-amber-950/30" title="Valor que da el máximo puntaje con menos riesgo">
+                            <div className="border-t border-slate-100 pt-2.5 dark:border-slate-800" title="Valor que da el máximo puntaje con menos riesgo">
                               <p className="text-[13px] font-semibold text-amber-800 dark:text-amber-300">Valor cómodo</p>
                               <p className="mt-0.5 text-[14px] font-medium text-tinta dark:text-slate-100 leading-snug">{c.tramo_max_puntaje.borde_comodo}</p>
                             </div>
@@ -455,19 +455,20 @@ export function CriteriosEvaluacionV4({ criterios, crit = {}, i = 1 }: { criteri
 }
 
 // Bloque destacado (se gana en / dónde se decide): suave y con el ícono en un cuadro, sin fondo sólido.
-function Destacado({ icono, etiqueta, texto }: { icono: React.ReactNode; etiqueta: string; texto: string }) {
+export function Destacado({ icono, etiqueta, texto }: { icono: React.ReactNode; etiqueta: string; texto: string }) {
   return (
-    <div className="h-full rounded-2xl border border-teal-200 bg-marca-suave/70 p-5 flex items-start gap-3.5 shadow-tarjeta dark:bg-teal-950/30 dark:border-teal-900">
-      <span className="w-10 h-10 rounded-xl bg-white text-marca flex items-center justify-center flex-shrink-0 shadow-tarjeta dark:bg-slate-900">{icono}</span>
+    <div className="h-full rounded-2xl border border-slate-200/75 bg-white p-5 flex items-start gap-3.5 shadow-xs dark:bg-slate-900 dark:border-slate-800">
+      <span className="w-10 h-10 rounded-xl bg-marca-suave text-marca flex items-center justify-center flex-shrink-0 dark:bg-slate-900">{icono}</span>
       <div className="min-w-0">
-        <p className="text-[13px] text-teal-800 dark:text-teal-300">{etiqueta}</p>
+        <p className="text-[13px] text-tinta-2 dark:text-slate-400">{etiqueta}</p>
         <p className="mt-1 text-[17px] font-semibold tracking-tight text-tinta dark:text-slate-50 leading-snug">{texto}</p>
       </div>
     </div>
   );
 }
 
-export function GanarV4({ informe }: { informe: any }) {
+// `parte`: en la vista por pasos, «conviene» es la lectura del negocio y «ganar» las jugadas; sin `parte`, todo.
+export function GanarV4({ informe, parte }: { informe: any; parte?: 'conviene' | 'ganar' }) {
   const [filtro, setFiltro] = useState<string | null>(null);
   const t = informe.tarjeta_decision || {};
   const crit = informe.criterios_evaluacion || {};
@@ -490,6 +491,7 @@ export function GanarV4({ informe }: { informe: any }) {
   };
   return (
     <div className="space-y-3">
+      {parte !== 'ganar' && (<>
       {(t.se_gana_en || dsd.orden_final) && (
         <div className={`grid grid-cols-1 gap-3 items-stretch ${dosDestacados ? '@2xl:grid-cols-2' : ''}`}>
           {t.se_gana_en && <Aparece i={0} alto><Destacado icono={<Trophy size={20} />} etiqueta="Se gana en" texto={oracion(t.se_gana_en)} /></Aparece>}
@@ -540,16 +542,18 @@ export function GanarV4({ informe }: { informe: any }) {
 
       {t.antes_de_ir && (
         <Aparece i={5}>
-          <div className="rounded-2xl bg-amber-50 px-5 py-4 flex items-start gap-3 dark:bg-amber-950/30">
+          <div className={`${CAJA_V4} px-5 py-4 flex items-start gap-3`}>
             <Bulb size={18} className="text-alerta flex-shrink-0 mt-0.5" />
-            <div><p className="text-xs text-amber-800 dark:text-amber-300">Antes de ir</p><p className="mt-0.5 text-sm text-amber-950 dark:text-amber-100 leading-snug">{oracion(t.antes_de_ir)}</p></div>
+            <div><p className="text-xs text-amber-700 dark:text-amber-300">Antes de ir</p><p className="mt-0.5 text-sm text-tinta dark:text-slate-100 leading-snug">{oracion(t.antes_de_ir)}</p></div>
           </div>
         </Aparece>
       )}
 
-      <CriteriosEvaluacionV4 criterios={criterios} crit={crit} i={6} />
+      </>)}
 
-      {jugadas.length > 0 && (
+      {!parte && <CriteriosEvaluacionV4 criterios={criterios} crit={crit} i={6} />}
+
+      {parte !== 'conviene' && jugadas.length > 0 && (
         <Bloque i={7} icon={<ListChecks size={18} />} titulo="Estrategia" subtitulo="Dónde se gana el puntaje y qué hacer en cada criterio."
           derecha={tipos.length > 1 ? (
             <div className="flex flex-wrap justify-end gap-1.5">
@@ -589,7 +593,7 @@ export function GanarV4({ informe }: { informe: any }) {
                     </div>
                     {j.lectura && <p className="text-[14px] text-tinta-2 dark:text-slate-300 leading-relaxed">{oracion(j.lectura)}</p>}
                     {j.orden && (
-                      <div className="rounded-xl bg-marca-suave border border-teal-200 px-4 py-3 flex items-start gap-3 dark:bg-teal-950/30 dark:border-teal-900">
+                      <div className="border-t border-slate-100 pt-3 flex items-start gap-3 dark:border-slate-800">
                         <span className="w-7 h-7 rounded-lg bg-white text-marca flex items-center justify-center flex-shrink-0 shadow-tarjeta dark:bg-slate-900"><ArrowRight size={16} /></span>
                         <div className="min-w-0">
                           <p className="text-[13px] font-semibold text-teal-800 dark:text-teal-300">Qué hacer</p>
@@ -641,99 +645,9 @@ function Consecuencia({ texto }: { texto: string }) {
   );
 }
 
-// Datos rotulados (rótulo arriba, valor abajo), sin cajas dentro de la tarjeta.
-function DatosAdm({ filas, columnas = 2 }: { filas: Array<[string, string]>; columnas?: 2 | 3 }) {
-  if (filas.length === 0) return null;
-  return (
-    <dl className={`grid grid-cols-1 gap-x-5 gap-y-2.5 ${columnas === 3 ? '@xl:grid-cols-3' : '@xl:grid-cols-2'}`}>
-      {filas.map(([k, v]) => (
-        <div key={k} className="min-w-0">
-          <dt className="text-[11px] text-slate-500">{k}</dt>
-          <dd className="text-[13.5px] font-medium text-tinta dark:text-slate-100 leading-snug">{mayus(v)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
-function FichaPresencial({ icono, titulo, estado, tono, datos, consecuencia, cita, delDetector }: {
-  icono: React.ReactNode; titulo: string; estado: string; tono: TonoAdm;
-  datos: Array<[string, any]>; consecuencia?: string; cita?: any; delDetector?: boolean;
-}) {
-  const color = TONO_ADM[tono];
-  const filas = datos.filter(([, v]) => v && String(v).trim()).map(([k, v]) => [k, String(v)] as [string, string]);
-  return (
-    <div className="rounded-xl border bg-white p-5 h-full flex flex-col gap-3 shadow-tarjeta dark:bg-slate-900" style={{ borderColor: tono === 'gris' || tono === 'verde' ? undefined : color + '55' }}>
-      <div className="flex items-start gap-3">
-        <span className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: color + '18', color }}>{icono}</span>
-        <div className="min-w-0">
-          <p className="text-[13px] text-tinta-2 dark:text-slate-400">{titulo}</p>
-          <p className="text-[16px] font-semibold tracking-tight leading-snug" style={{ color: tono === 'gris' ? undefined : color }}>
-            <span className={tono === 'gris' ? 'text-tinta dark:text-slate-100' : ''}>{estado}</span>
-          </p>
-        </div>
-      </div>
-      <DatosAdm filas={filas} />
-      {consecuencia && <Consecuencia texto={consecuencia} />}
-      {delDetector && <p className="text-xs text-alerta">Detectado por búsqueda en el texto: confirma en el documento.</p>}
-      {cita && <div className="mt-auto pt-0.5"><Cita cita={cita} /></div>}
-    </div>
-  );
-}
 
 /** Visita técnica, muestras y demás exigencias presenciales / condiciones comerciales de las bases. */
-function PresencialesV4({ adm }: { adm: any }) {
-  const v = adm.visita_tecnica || {};
-  const m = adm.muestras || {};
-  const otras: any[] = (Array.isArray(adm.otras_exigencias_presenciales) ? adm.otras_exigencias_presenciales : []).filter((o: any) => o && (o.que || o.tipo));
-  const conds: any[] = (Array.isArray(adm.condiciones_comerciales) ? adm.condiciones_comerciales : []).filter((c: any) => c && c.que);
-  const ev = String(v.estado || 'NO_INDICADO').toUpperCase();
-  const em = String(m.estado || 'NO_INDICADO').toUpperCase();
-  const alertas = (ev === 'OBLIGATORIA' ? 1 : 0) + (em === 'EXIGE' ? 1 : 0) + otras.filter(o => o.obligatoria !== false).length;
-  return (
-    <Bloque i={1} icon={<Compass size={18} />} titulo="Visita técnica y muestras" subtitulo="Exigencias que hay que cumplir en persona o con productos físicos, y condiciones comerciales de las bases."
-      derecha={<span className={`text-[13px] font-medium tabular-nums whitespace-nowrap ${alertas ? 'text-urgente' : 'text-exito'}`}>{alertas ? `${alertas} ${alertas === 1 ? 'exigencia' : 'exigencias'}` : 'Sin exigencias'}</span>}>
-      <div className="grid grid-cols-1 @4xl:grid-cols-2 gap-3 items-stretch">
-        <FichaPresencial icono={<Compass size={18} />} titulo="Visita técnica"
-          estado={ev === 'OBLIGATORIA' ? 'Visita obligatoria' : ev === 'VOLUNTARIA' ? 'Visita voluntaria' : ev === 'EXISTE' ? 'Hay visita (confirmar si es obligatoria)' : ev === 'NO_EXISTE' ? 'No hay visita' : 'No indicada en las bases'}
-          tono={ev === 'OBLIGATORIA' ? 'rojo' : ev === 'VOLUNTARIA' || ev === 'EXISTE' ? 'ambar' : ev === 'NO_EXISTE' ? 'verde' : 'gris'}
-          datos={[['Cuándo', v.fecha_hora], ['Dónde', v.lugar], ['Cómo se acredita', v.acreditacion], ['Inscripción previa', v.inscripcion_previa]]}
-          consecuencia={ev === 'OBLIGATORIA' ? v.consecuencia : undefined} cita={v.cita} delDetector={v.origen === 'detector'} />
-        <FichaPresencial icono={<Package size={18} />} titulo="Muestras"
-          estado={em === 'EXIGE' ? 'Piden muestras' : em === 'NO_EXISTE' ? 'No piden muestras' : 'No indicadas en las bases'}
-          tono={em === 'EXIGE' ? 'rojo' : em === 'NO_EXISTE' ? 'verde' : 'gris'}
-          datos={[['Productos', m.que_productos], ['Cuántas', m.cuantas], ['Plazo', m.cuando], ['Dónde se entregan', m.donde], ['Devolución', m.devolucion]]}
-          consecuencia={em === 'EXIGE' ? m.consecuencia : undefined} cita={m.cita} delDetector={m.origen === 'detector'} />
-      </div>
-      {otras.length > 0 && (
-        <div className="grid grid-cols-1 @4xl:grid-cols-2 gap-3 items-stretch mt-3">
-          {otras.map((o, k) => (
-            <FichaPresencial key={k} icono={<Clock size={18} />} titulo={OTRA_TITULO[String(o.tipo || '').toUpperCase()] || 'Exigencia presencial'}
-              estado={oracion(o.que || '')} tono={o.obligatoria === false ? 'ambar' : 'rojo'}
-              datos={[['Cuándo', o.cuando], ['Carácter', o.obligatoria === false ? 'Voluntaria' : 'Obligatoria']]}
-              consecuencia={o.obligatoria === false ? undefined : o.consecuencia} cita={o.cita} />
-          ))}
-        </div>
-      )}
-      {conds.length > 0 && (
-        <div className="mt-4 pt-4 border-t border-linea/80 dark:border-slate-800">
-          <p className="text-[15px] font-semibold text-tinta dark:text-slate-100 mb-2.5">Condiciones comerciales</p>
-          <ul className="space-y-2">
-            {conds.map((c, k) => (
-              <li key={k} className="rounded-xl bg-slate-50/80 px-4 py-3 flex items-start gap-3 dark:bg-slate-800/40">
-                <span className="w-7 h-7 rounded-lg bg-white text-marca flex items-center justify-center flex-shrink-0 shadow-tarjeta dark:bg-slate-900"><Wallet size={15} /></span>
-                <div className="min-w-0 space-y-1.5">
-                  <p className="text-[14px] text-tinta-2 dark:text-slate-300 leading-snug"><span className="font-semibold text-tinta dark:text-slate-100">{COND_TITULO[String(c.tipo || '').toUpperCase()] || 'Condición'}: </span>{mayus(c.que)}</p>
-                  {c.cita && <Cita cita={c.cita} />}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </Bloque>
-  );
-}
 
 // Resumen de la pestaña: cinco datos para ver de un vistazo qué exige esta licitación. Cada uno lleva a su sección.
 function ResumenAdm({ items }: { items: Array<{ rotulo: string; valor: string; tono: TonoAdm; destino: string }> }) {
@@ -756,131 +670,142 @@ function ResumenAdm({ items }: { items: Array<{ rotulo: string; valor: string; t
   );
 }
 
+// Requisitos en tarjetas (pedido del dueño, 18-dic-2026): una por dato; la de texto largo ocupa todo el ancho.
+function FilaAdm({ rotulo, estado, tono, datos = [], consecuencia, cita, ancha, children }: {
+  rotulo: string; estado?: string; tono?: TonoAdm; datos?: Array<[string, any]>; consecuencia?: string; cita?: any; ancha?: boolean; children?: React.ReactNode;
+}) {
+  const hay = datos.filter(([, v]) => v);
+  return (
+    <div className={`flex min-w-0 flex-col gap-2 break-words p-5 ${TARJETA_ADM} ${ancha ? 'col-span-full' : ''}`}>
+      <h4 className="text-[13px] font-medium text-tinta-2 dark:text-slate-400">{rotulo}</h4>
+      {estado && <p className="flex items-start gap-2 text-[17px] font-semibold leading-snug text-tinta dark:text-slate-50">{tono && <span aria-hidden className="mt-2 h-2 w-2 shrink-0 rounded-full" style={{ background: TONO_ADM[tono] }} />}{estado}</p>}
+      {hay.map(([k, v]) => <p key={k} className="text-[14px] leading-relaxed text-slate-700 dark:text-slate-300"><span className="text-slate-500">{k}: </span>{mayus(String(v))}</p>)}
+      {consecuencia && <p className="text-[14px] leading-relaxed text-rose-700 dark:text-rose-300">Si no se cumple: {mayus(consecuencia)}</p>}
+      {children}
+      {cita && <div className="mt-auto pt-1"><Cita cita={cita} /></div>}
+    </div>
+  );
+}
+
+function GrupoAdm({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3 border-t border-slate-200 pt-6 dark:border-slate-800">
+      <h3 className="px-1 text-[17px] font-semibold text-tinta dark:text-slate-50">{titulo}</h3>
+      <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2 @4xl:grid-cols-3">{children}</div>
+    </section>
+  );
+}
+
+const TARJETA_ADM = 'rounded-2xl border border-slate-200/75 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900';
+
 export function AdmisibilidadV4({ informe }: { informe: any }) {
-  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
-  const [cerrados, setCerrados] = useState<Set<number>>(new Set());
+  const [abiertos, setAbiertos] = useState<Set<number>>(new Set());
+  const [marcados, setMarcados] = useState<Set<number>>(new Set());
   const adm = informe.requisitos_admisibilidad || {};
   const pres = informe.presupuesto || {};
   const requisitos: any[] = Array.isArray(adm.requisitos) ? adm.requisitos : [];
   const causales: any[] = Array.isArray(adm.posibles_causales_sin_analizar) ? adm.posibles_causales_sin_analizar : [];
   const garantias = adm.garantias || {};
   const firma = FIRMA[String(adm.firma?.estado || '').toUpperCase()];
-  const nAdm = Number(adm.conteo ?? requisitos.length) || 0;
-  const ev = String(adm.visita_tecnica?.estado || 'NO_INDICADO').toUpperCase();
-  const em = String(adm.muestras?.estado || 'NO_INDICADO').toUpperCase();
-  const nGar = GARANTIAS.filter(([k]) => String(garantias[k]?.estado || '').toUpperCase() === 'EXISTE').length;
-  const todosAbiertos = cerrados.size === 0;
-  const alternar = (k: number) => setCerrados(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const v = adm.visita_tecnica || {};
+  const m = adm.muestras || {};
+  const ev = String(v.estado || 'NO_INDICADO').toUpperCase();
+  const em = String(m.estado || 'NO_INDICADO').toUpperCase();
+  const otras: any[] = (Array.isArray(adm.otras_exigencias_presenciales) ? adm.otras_exigencias_presenciales : []).filter((o: any) => o && (o.que || o.tipo));
+  const conds: any[] = (Array.isArray(adm.condiciones_comerciales) ? adm.condiciones_comerciales : []).filter((c: any) => c && c.que);
+  const alternar = (set: React.Dispatch<React.SetStateAction<Set<number>>>, k: number) => set(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+  const todos = requisitos.length > 0 && abiertos.size === requisitos.length;
   return (
-    <div className="space-y-3">
-      <ResumenAdm items={[
-        { rotulo: 'Requisitos que dejan fuera', valor: nAdm ? `${nAdm} ${nAdm === 1 ? 'requisito' : 'requisitos'}` : 'Ninguno', tono: nAdm ? 'rojo' : 'verde', destino: `${uid}-req` },
-        { rotulo: 'Visita técnica', valor: ev === 'OBLIGATORIA' ? 'Obligatoria' : ev === 'VOLUNTARIA' ? 'Voluntaria' : ev === 'EXISTE' ? 'Hay (confirmar)' : ev === 'NO_EXISTE' ? 'No hay' : 'No indicada', tono: ev === 'OBLIGATORIA' ? 'rojo' : ev === 'VOLUNTARIA' || ev === 'EXISTE' ? 'ambar' : ev === 'NO_EXISTE' ? 'verde' : 'gris', destino: `${uid}-pres` },
-        { rotulo: 'Muestras', valor: em === 'EXIGE' ? 'Las piden' : em === 'NO_EXISTE' ? 'No las piden' : 'No indicadas', tono: em === 'EXIGE' ? 'rojo' : em === 'NO_EXISTE' ? 'verde' : 'gris', destino: `${uid}-pres` },
-        { rotulo: 'Garantías', valor: nGar ? `${nGar} ${nGar === 1 ? 'exigida' : 'exigidas'}` : 'Ninguna exigida', tono: nGar ? 'ambar' : 'verde', destino: `${uid}-gar` },
-        { rotulo: 'Firma', valor: firma ? firma.titulo : 'No indicada', tono: firma ? firma.tono : 'gris', destino: `${uid}-gar` },
-      ]} />
-
-      <div id={`${uid}-req`} className="scroll-mt-4">
-        <Bloque i={0} icon={<ShieldCheck size={18} />} titulo="Lo que deja la oferta fuera" subtitulo="Si no se cumple alguno de estos requisitos, la oferta queda eliminada. Toca uno para abrirlo o cerrarlo."
-          derecha={(
-            <div className="flex items-center gap-4 flex-shrink-0">
-              {requisitos.length > 1 && (
-                <button type="button" onClick={() => setCerrados(todosAbiertos ? new Set(requisitos.map((_, k) => k)) : new Set())}
-                  className="text-[13px] font-medium text-marca hover:text-marca-fuerte whitespace-nowrap">{todosAbiertos ? 'Contraer todos' : 'Expandir todos'}</button>
-              )}
-              <span className={`text-[13px] font-medium tabular-nums whitespace-nowrap ${nAdm ? 'text-urgente' : 'text-exito'}`}>{nAdm ? `${nAdm} ${nAdm === 1 ? 'requisito' : 'requisitos'}` : 'Sin requisitos detectados'}</span>
-            </div>
-          )}>
-          {requisitos.length === 0 ? (
-            <div className="rounded-xl bg-emerald-50 px-4 py-3 flex items-center gap-2.5 text-[14px] text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"><Check size={18} className="flex-shrink-0 text-exito" />El análisis no encontró requisitos que dejen la oferta fuera.</div>
-          ) : (
-            <div className="grid grid-cols-1 @4xl:grid-cols-2 gap-3 items-start">
-              {requisitos.map((r: any, k: number) => {
-                const datos: Array<[string, string]> = ([['Cuánto', r.cuanto], ['Cuándo', r.cuando], ['Cómo', r.como]] as Array<[string, any]>).filter(([, v]) => v).map(([kk, v]) => [kk, String(v)]);
-                const abierto = !cerrados.has(k);
-                return (
-                  <Aparece key={k} i={k + 1} alto>
-                    <div className="rounded-xl border border-red-200 bg-white shadow-tarjeta transition-shadow duration-150 hover:shadow-tarjeta-hover dark:bg-slate-900 dark:border-red-900/60">
-                      <button type="button" onClick={() => alternar(k)} aria-expanded={abierto}
-                        className="w-full flex items-start gap-3 p-4 text-left rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60">
-                        <span className="w-9 h-9 rounded-xl bg-red-50 text-urgente flex items-center justify-center flex-shrink-0 dark:bg-red-950/40"><Ban size={18} /></span>
-                        <span className="min-w-0 flex-1 pt-0.5">
-                          <span className="block text-[12px] tabular-nums text-slate-500">Requisito {k + 1}</span>
-                          <span className="block text-[15px] font-semibold text-tinta dark:text-slate-50 leading-snug">{oracion(r.que)}</span>
-                        </span>
-                        <ChevronDown size={18} className={`flex-shrink-0 mt-1 text-slate-400 transition-transform duration-200 ${abierto ? 'rotate-180' : ''}`} />
-                      </button>
-                      <AnimatePresence initial={false}>
-                        {abierto && (
-                          <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }} className="overflow-hidden">
-                            <div className="px-4 pb-4 space-y-3">
-                              <DatosAdm filas={datos} columnas={3} />
-                              {r.consecuencia && <Consecuencia texto={r.consecuencia} />}
-                              {r.cita && <div><Cita cita={r.cita} /></div>}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  </Aparece>
-                );
-              })}
+    <div className="@container space-y-7">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-1">
+          <h3 className="text-[17px] font-semibold text-tinta dark:text-slate-50">{requisitos.length ? `${requisitos.length} ${requisitos.length === 1 ? 'requisito puede' : 'requisitos pueden'} dejarte fuera` : 'Sin requisitos que dejen fuera'}</h3>
+          {requisitos.length > 0 && (
+            <div className="flex items-center gap-4 text-[13px]">
+              <span className="tabular-nums text-slate-500" title="Las marcas son de apoyo: no se guardan">{marcados.size} de {requisitos.length} revisados</span>
+              <button type="button" onClick={() => setAbiertos(todos ? new Set() : new Set(requisitos.map((_, k) => k)))} className="font-medium text-marca hover:text-marca-fuerte">{todos ? 'Cerrar todos' : 'Abrir todos'}</button>
             </div>
           )}
-        </Bloque>
-      </div>
+        </div>
+        <ul className="grid grid-cols-1 items-start gap-3 @3xl:grid-cols-2">
+          {requisitos.map((r: any, k: number) => {
+            const abierto = abiertos.has(k);
+            const ok = marcados.has(k);
+            const datos = ([['Cuánto', r.cuanto], ['Cuándo', r.cuando], ['Cómo', r.como]] as Array<[string, any]>).filter(([, x]) => x);
+            return (
+              <li key={k} className={`flex items-start gap-3 p-4 ${TARJETA_ADM}`}>
+                <button type="button" role="checkbox" aria-checked={ok} aria-label={`Marcar requisito ${k + 1} como revisado`} onClick={() => alternar(setMarcados, k)}
+                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${ok ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 dark:border-slate-600'}`}>{ok && <Check size={14} />}</button>
+                <div className="min-w-0 flex-1 break-words">
+                  <button type="button" onClick={() => alternar(setAbiertos, k)} aria-expanded={abierto} className="flex w-full items-start gap-3 text-left">
+                    <span className={`min-w-0 flex-1 text-[15px] leading-relaxed ${abierto ? '' : 'line-clamp-3'} ${ok ? 'text-slate-400' : 'text-tinta dark:text-slate-100'}`}>{oracion(r.que)}</span>
+                    <ChevronDown size={18} className={`mt-1 shrink-0 text-slate-400 transition-transform duration-200 ${abierto ? 'rotate-180' : ''}`} />
+                  </button>
+                  {abierto && (
+                    <div className="mt-2 space-y-1.5">
+                      {datos.map(([kk, x]) => <p key={kk} className="text-[14px] leading-relaxed text-slate-700 dark:text-slate-300"><span className="text-slate-500">{kk}: </span>{mayus(String(x))}</p>)}
+                      {r.consecuencia && <p className="text-[14px] leading-relaxed text-rose-700 dark:text-rose-300">Si no se cumple: {mayus(r.consecuencia)}</p>}
+                      {r.cita && <div><Cita cita={r.cita} /></div>}
+                    </div>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <GrupoAdm titulo="Visita y muestras">
+        <FilaAdm rotulo="Visita técnica"
+          estado={ev === 'OBLIGATORIA' ? 'Visita obligatoria' : ev === 'VOLUNTARIA' ? 'Visita voluntaria' : ev === 'EXISTE' ? 'Hay visita (confirmar si es obligatoria)' : ev === 'NO_EXISTE' ? 'No hay visita' : 'No indicada en las bases'}
+          tono={ev === 'OBLIGATORIA' ? 'rojo' : ev === 'VOLUNTARIA' || ev === 'EXISTE' ? 'ambar' : ev === 'NO_EXISTE' ? 'verde' : 'gris'}
+          datos={[['Cuándo', v.fecha_hora], ['Dónde', v.lugar], ['Cómo se acredita', v.acreditacion], ['Inscripción previa', v.inscripcion_previa]]}
+          consecuencia={ev === 'OBLIGATORIA' ? v.consecuencia : undefined} cita={v.cita} />
+        <FilaAdm rotulo="Muestras"
+          estado={em === 'EXIGE' ? 'Piden muestras' : em === 'NO_EXISTE' ? 'No piden muestras' : 'No indicadas en las bases'}
+          tono={em === 'EXIGE' ? 'rojo' : em === 'NO_EXISTE' ? 'verde' : 'gris'}
+          datos={[['Productos', m.que_productos], ['Cuántas', m.cuantas], ['Plazo', m.cuando], ['Dónde se entregan', m.donde], ['Devolución', m.devolucion]]}
+          consecuencia={em === 'EXIGE' ? m.consecuencia : undefined} cita={m.cita} />
+        {otras.map((o, k) => (
+          <FilaAdm key={`o${k}`} rotulo={OTRA_TITULO[String(o.tipo || '').toUpperCase()] || 'Exigencia presencial'}
+            estado={oracion(o.que || '')} tono={o.obligatoria === false ? 'ambar' : 'rojo'}
+            datos={[['Cuándo', o.cuando], ['Carácter', o.obligatoria === false ? 'Voluntaria' : 'Obligatoria']]}
+            consecuencia={o.obligatoria === false ? undefined : o.consecuencia} cita={o.cita} />
+        ))}
+      </GrupoAdm>
+
+      <GrupoAdm titulo="Garantías">
+        {GARANTIAS.map(([k, label]) => {
+          const g = garantias[k] || {};
+          const est = String(g.estado || 'NO_INDICADO').toUpperCase();
+          return <FilaAdm key={k} rotulo={label} estado={est === 'EXISTE' ? 'Se exige' : est === 'NO_EXISTE' ? 'No se exige' : 'No indicado'}
+            tono={est === 'EXISTE' ? 'ambar' : est === 'NO_EXISTE' ? 'verde' : 'gris'} datos={[['Monto', g.monto]]} cita={g.cita} />;
+        })}
+      </GrupoAdm>
+
+      <GrupoAdm titulo="Firma, pago y entrega">
+        {firma && <FilaAdm rotulo="Firma" estado={firma.titulo} tono={firma.tono} cita={adm.firma?.cita}><p className="text-[14px] leading-relaxed text-slate-700 dark:text-slate-300">{firma.accion}</p></FilaAdm>}
+        {conds.map((c, k) => (
+          <FilaAdm key={`c${k}`} ancha={String(c.que).length > 90} rotulo={COND_TITULO[String(c.tipo || '').toUpperCase()] || 'Condición'} cita={c.cita}>
+            <p className="text-[14px] leading-relaxed text-slate-700 dark:text-slate-300">{mayus(c.que)}</p>
+          </FilaAdm>
+        ))}
+        {pres.caracter !== 'EXCLUYENTE' && pres.nota_art_32 && (Number(pres.bruto) > 0 || pres.tolerancia_pct) && (
+          <FilaAdm rotulo="Presupuesto" ancha><p className="text-[14px] leading-relaxed text-slate-700 dark:text-slate-300">{mayus(pres.nota_art_32)}</p></FilaAdm>
+        )}
+      </GrupoAdm>
 
       {causales.length > 0 && (
-        <Bloque i={1} icon={<AlertTriangle size={18} />} titulo="Posibles causales sin analizar" subtitulo="Frases de las bases que dicen que la oferta puede quedar fuera y que el análisis no cubrió. Revísalas en el documento."
-          derecha={<span className="text-[13px] font-medium tabular-nums text-alerta">{causales.length}</span>}>
-          <div className="space-y-2">
-            {causales.map((c: any, k: number) => (
-              <Aparece key={k} i={k + 2}>
-                <div className="rounded-xl bg-amber-50 px-4 py-3 flex items-start gap-3 dark:bg-amber-950/30">
-                  <Quote size={16} className="text-alerta flex-shrink-0 mt-0.5" />
-                  <div className="min-w-0 space-y-1.5"><p className="text-[13.5px] text-amber-950 dark:text-amber-100 leading-snug">{c.oracion}</p><Cita cita={c.cita} /></div>
-                </div>
-              </Aparece>
-            ))}
+        <section className={TARJETA_ADM}>
+          <div className="px-5 pt-5 pb-3">
+            <h3 className="text-[15px] font-semibold text-tinta dark:text-slate-50">Posibles causales sin analizar ({causales.length})</h3>
+            <p className="text-[13px] text-tinta-2 dark:text-slate-400">Frases de las bases que dicen que la oferta puede quedar fuera. Revísalas en el documento.</p>
           </div>
-        </Bloque>
+          <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+            {causales.map((c: any, k: number) => <li key={k} className="space-y-1.5 break-words px-5 py-4"><p className="text-[14px] leading-relaxed text-slate-700 dark:text-slate-300">{c.oracion}</p><Cita cita={c.cita} /></li>)}
+          </ul>
+        </section>
       )}
-
-      <div id={`${uid}-pres`} className="scroll-mt-4"><PresencialesV4 adm={adm} /></div>
-
-      <div id={`${uid}-gar`} className="scroll-mt-4">
-        <Bloque i={2} icon={<Gavel size={18} />} titulo="Garantías, contrato y firma" subtitulo="Qué hay que presentar o firmar para poder ofertar.">
-          <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-4 gap-3 items-stretch">
-            {GARANTIAS.map(([k, label], n) => {
-              const g = garantias[k] || {};
-              const est = String(g.estado || 'NO_INDICADO').toUpperCase();
-              const tono: TonoAdm = est === 'EXISTE' ? 'ambar' : est === 'NO_EXISTE' ? 'verde' : 'gris';
-              return (
-                <Aparece key={k} i={n + 3} alto>
-                  <div className="rounded-xl bg-slate-50/80 p-4 h-full flex flex-col gap-2 dark:bg-slate-800/40">
-                    <p className="text-[13px] text-tinta-2 dark:text-slate-400">{label}</p>
-                    <p className="flex items-center gap-2 text-[15px] font-semibold text-tinta dark:text-slate-50"><span aria-hidden className="w-2 h-2 rounded-full" style={{ background: TONO_ADM[tono] }} />{est === 'EXISTE' ? 'Se exige' : est === 'NO_EXISTE' ? 'No se exige' : 'No indicado'}</p>
-                    {g.monto && <p className="text-[20px] font-semibold tracking-tight text-tinta dark:text-slate-50 leading-tight tabular-nums">{g.monto}</p>}
-                    {g.cita && <div className="mt-auto pt-1"><Cita cita={g.cita} /></div>}
-                  </div>
-                </Aparece>
-              );
-            })}
-            {firma && (
-              <Aparece i={6} alto>
-                <div className="rounded-xl bg-slate-50/80 p-4 h-full flex flex-col gap-2 dark:bg-slate-800/40">
-                  <p className="text-[13px] text-tinta-2 dark:text-slate-400">Firma</p>
-                  <p className="flex items-center gap-2 text-[15px] font-semibold leading-snug" style={{ color: TONO_ADM[firma.tono] }}><span className="flex-shrink-0">{firma.icono}</span><span className="text-tinta dark:text-slate-50">{firma.titulo}</span></p>
-                  <p className="text-[13px] text-tinta-2 dark:text-slate-400 leading-snug">{firma.accion}</p>
-                  {adm.firma?.cita && <div className="mt-auto pt-1"><Cita cita={adm.firma.cita} /></div>}
-                </div>
-              </Aparece>
-            )}
-          </div>
-          {pres.caracter !== 'EXCLUYENTE' && pres.nota_art_32 && (Number(pres.bruto) > 0 || pres.tolerancia_pct) && <p className="text-[13px] text-tinta-2 dark:text-slate-400 mt-4 pt-4 border-t border-linea/80 dark:border-slate-800">{mayus(pres.nota_art_32)}</p>}
-        </Bloque>
-      </div>
     </div>
   );
 }
@@ -916,7 +841,10 @@ export function PlazosV4({ informe }: { informe: any }) {
   const inicio = plz.inicio_plazo_entrega?.evento ? plz.inicio_plazo_entrega : null;
   const hayMulta = !!(atraso && atraso.existe !== false);
   const multaDia = atraso?.calculo?.pesos_dia_estimado;
-  const topeBase = atraso?.tope?.valor ? `${atraso.tope.valor} ${atraso.tope.unidad || ''}`.trim() : atraso?.calculo?.tope_estimado != null ? `≈ ${fmt(atraso.calculo.tope_estimado)}` : null;
+  const topeValor = String(atraso?.tope?.valor || '').trim();
+  const topeSoloNumero = /^[\d.,]+\s*%?$/.test(topeValor);
+  const topeUnidad = String(atraso?.tope?.unidad || '').toUpperCase();
+  const topeBase = topeValor ? (['PESOS', 'PORCENTAJE'].includes(topeUnidad) ? (topeSoloNumero ? valorMulta(atraso.tope) : topeValor) : `${topeValor} ${atraso.tope.unidad || ''}`.trim()) : atraso?.calculo?.tope_estimado != null ? `≈ ${fmt(atraso.calculo.tope_estimado)}` : null;
   // El tope en % del contrato se muestra junto al otro (en días, por ejemplo), salvo que sea el mismo.
   const pctContrato = atraso?.tope_contrato?.pct;
   const repetido = !!pctContrato && new RegExp('(^|\\D)' + pctContrato + '\\s*(%|PORCENTAJE)', 'i').test(topeBase || '');
@@ -928,6 +856,15 @@ export function PlazosV4({ informe }: { informe: any }) {
     { rotulo: 'Multa por atraso', valor: !hayMulta ? 'No hay' : multaDia != null ? `≈ ${fmt(multaDia)} por día` : valorMulta(atraso), tono: hayMulta ? 'ambar' : 'verde', destino: `${uid}-multa` },
   ];
   if (hayMulta && topeTexto) resumen.push({ rotulo: 'Tope de la multa', valor: topeTexto, tono: 'gris', destino: `${uid}-multa` });
+  const tramos = String(atraso?.valor || '').split(';').map((t: string) => t.trim()).filter(Boolean).map((t: string) => {
+    const m = t.match(/^([\d.,]+)\s*(%|UTM|UF)\D*?(\d+)\s*al\s*(\d+)/i);
+    return m ? { dias: `Del día ${m[3]} al ${m[4]}`, cuanto: `${m[1]} ${m[2].toUpperCase()}`, pct: m[2] === '%' ? Number(m[1].replace(',', '.')) : null } : { dias: null, cuanto: t, pct: null };
+  });
+  const porTramos = tramos.length > 1;
+  const base = Number(atraso?.calculo?.monto_base);
+  // Solo se dice «primer tramo» si el estimado calza con la cuenta del primer tramo.
+  const esPrimerTramo = porTramos && tramos[0].pct != null && base > 0 && Math.abs((base * tramos[0].pct) / 100 - Number(multaDia)) < 2;
+  const citaDudosa = !!atraso?.cita && (atraso.cita.verificada === false || ['NO', 'PARCIAL'].includes(atraso.cita.semantica));
   return (
     <div className="space-y-3">
       <ResumenAdm items={resumen} />
@@ -1019,17 +956,25 @@ export function PlazosV4({ informe }: { informe: any }) {
           {!hayMulta ? (
             <div className="rounded-xl bg-emerald-50 px-4 py-3 flex items-center gap-2.5 text-[14px] text-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200"><Check size={18} className="flex-shrink-0 text-exito" />Las bases no establecen multa por atraso.</div>
           ) : (
-            <div className="space-y-3">
-              <div className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-3 items-stretch">
-                <Aparece i={3} alto>
-                  <Dato etiqueta="Según las bases">
-                    <p className="text-[26px] font-semibold tracking-tight text-tinta dark:text-slate-50 leading-tight tabular-nums">{valorMulta(atraso)}</p>
-                    <p className="text-[13px] text-tinta-2 dark:text-slate-400 leading-snug">Por {PERIODO[String(atraso.periodo || '').toUpperCase()] || 'día'} de atraso{atraso.base_calculo ? `, sobre ${atraso.base_calculo}` : ''}.</p>
-                  </Dato>
-                </Aparece>
+            <div className="space-y-4">
+              <div>
+                <p className="mb-2 text-[14px] font-semibold text-tinta dark:text-slate-100">Cuánto te cobran por cada {PERIODO[String(atraso.periodo || '').toUpperCase()] || 'día'} de atraso</p>
+                {porTramos ? (
+                  <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200/75 dark:divide-slate-800 dark:border-slate-800">
+                    {tramos.map((t: { dias: string | null; cuanto: string }, k: number) => (
+                      <li key={k} className="flex items-baseline justify-between gap-4 px-4 py-3">
+                        <span className="text-[14px] text-slate-700 dark:text-slate-300">{t.dias ?? `Tramo ${k + 1}`}</span>
+                        <span className="text-right text-[18px] font-semibold tabular-nums text-tinta dark:text-slate-50">{t.cuanto}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-[24px] font-semibold leading-tight tracking-tight tabular-nums text-tinta dark:text-slate-50">{valorMulta(atraso)}</p>}
+                {atraso.base_calculo && <p className="mt-2 text-[13px] text-tinta-2 dark:text-slate-400">Se calcula sobre: {atraso.base_calculo}.</p>}
+              </div>
+              <div className="grid grid-cols-1 items-stretch gap-3 @xl:grid-cols-2">
                 {multaDia != null && (
                   <Aparece i={4} alto>
-                    <Dato etiqueta="Estimado por día" alerta>
+                    <Dato etiqueta={esPrimerTramo ? 'En plata, por día (primer tramo)' : 'En plata, por día (estimado)'} alerta>
                       <p className="text-[26px] font-semibold tracking-tight text-urgente leading-tight tabular-nums">≈ <Contado valor={Number(multaDia)} /></p>
                       {atraso.calculo?.nota && <p className="text-[13px] text-tinta-2 dark:text-slate-400 leading-snug">{mayus(atraso.calculo.nota)}{atraso.calculo.valor_uf_utm ? ` · valor ${fmt(atraso.calculo.valor_uf_utm)} del ${atraso.calculo.fecha_valor}` : ''}</p>}
                     </Dato>
@@ -1037,14 +982,15 @@ export function PlazosV4({ informe }: { informe: any }) {
                 )}
                 {(topeTexto || atraso.al_superar_tope) && (
                   <Aparece i={5} alto>
-                    <Dato etiqueta="Tope de la multa">
-                      <p className="text-[22px] font-semibold tracking-tight text-tinta dark:text-slate-50 leading-tight tabular-nums">{topeTexto || 'No indicado'}</p>
-                      {atraso.al_superar_tope && <p className="text-[13px] text-tinta-2 dark:text-slate-400 leading-snug"><span className="font-medium text-tinta dark:text-slate-200">Al superarlo:</span> {atraso.al_superar_tope.charAt(0).toLowerCase() + atraso.al_superar_tope.slice(1)}</p>}
+                    <Dato etiqueta="Lo máximo que te pueden cobrar">
+                      <p className="text-[20px] font-semibold tracking-tight text-tinta dark:text-slate-50 leading-tight tabular-nums">{topeTexto || 'No indicado'}</p>
+                      {atraso.al_superar_tope && <p className="text-[13px] text-tinta-2 dark:text-slate-400 leading-snug"><span className="font-medium text-tinta dark:text-slate-200">Si se llega al tope:</span> {atraso.al_superar_tope.charAt(0).toLowerCase() + atraso.al_superar_tope.slice(1)}</p>}
                     </Dato>
                   </Aparece>
                 )}
               </div>
               {multaDia == null && atraso.calculo?.nota && <p className="flex items-start gap-1.5 text-[13px] text-amber-900 bg-amber-50 rounded-xl px-4 py-3 dark:bg-amber-950/30 dark:text-amber-200"><AlertTriangle size={15} className="flex-shrink-0 mt-0.5 text-alerta" />{mayus(atraso.calculo.nota)}</p>}
+              {citaDudosa && <p className="flex items-start gap-1.5 text-[13px] text-amber-900 bg-amber-50 rounded-xl px-4 py-3 dark:bg-amber-950/30 dark:text-amber-200"><AlertTriangle size={15} className="flex-shrink-0 mt-0.5 text-alerta" />Este dato no quedó confirmado con la frase de las bases: revísalo antes de ofertar.</p>}
               {atraso.cita && <div><Cita cita={atraso.cita} /></div>}
             </div>
           )}

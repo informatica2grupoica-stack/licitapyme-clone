@@ -149,7 +149,7 @@ export function SeccionTabs({ items, activo, onSelect }: { items: TabItemNegocio
   // Subrayado teal que se desliza a la pestaña activa (skill licitank-ui).
   const id = useId();
   return (
-    <div role="tablist" className="flex gap-6 mb-5 border-b border-linea dark:border-slate-800 overflow-x-auto">
+    <div role="tablist" className="seccion-tabs flex gap-6 mb-5 border-b border-linea dark:border-slate-800 overflow-x-auto overflow-y-hidden [scrollbar-width:none] max-sm:!px-4 max-sm:!gap-5">
       {items.map(it => {
         const on = activo === it.key;
         return (

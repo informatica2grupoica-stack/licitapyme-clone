@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { useRealtime } from '@/app/lib/use-realtime';
 import { IconFileText as FileText, IconRefresh as RefreshCw, IconLoader2 as Loader2, IconDownload as Download, IconFolderOpen as FolderOpen, IconFolder as Folder, IconAlertTriangle as AlertTriangle, IconUpload as Upload, IconTrash as Trash2, IconPencil as Pencil, IconCheck as Check, IconX as X, IconFolderPlus as FolderPlus, IconScissors as Scissors, IconMessageQuestion as Preguntar, IconCloudDownload as CloudDownload } from '@tabler/icons-react';
 import { DocumentoAdjunto } from '@/app/types/search.types';
-import { getFileIcon, formatFileSize, esUrlAnalizable } from '../utils';
+import { formatFileSize, esUrlAnalizable } from '../utils';
 import { urlDescarga } from '@/app/lib/descargas-cliente';
 import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import { DocumentoIAModal } from '@/app/components/DocumentoIAModal';
@@ -78,21 +78,38 @@ const ESTILO_AUDITOR: Record<EstadoAuditor, { color: string; label: string; tip:
 };
 
 // Estilo del sistema de diseño (skill licitank-ui) para cajas, filas y botones de ícono.
-const CAJA_BASE = 'break-inside-avoid mb-3 rounded-2xl border bg-white shadow-tarjeta transition-[border-color,background-color,box-shadow] duration-150 dark:bg-slate-900';
+const CAJA_BASE = 'break-inside-avoid mb-4 overflow-hidden rounded-2xl border bg-white shadow-tarjeta transition-[border-color,background-color,box-shadow] duration-150 dark:bg-slate-900';
 const CAJA_ESTADO = (isDragOver: boolean, punteada: boolean) => isDragOver
   ? 'border-marca ring-2 ring-marca/20 bg-marca-suave/50 dark:bg-teal-950/30'
   : punteada ? 'border-dashed border-slate-300 dark:border-slate-600' : 'border-linea dark:border-slate-800';
 const ACCION = 'p-1.5 rounded-md text-slate-400 hover:text-tinta hover:bg-slate-100 transition-colors dark:hover:bg-slate-700 dark:hover:text-slate-100 disabled:opacity-50';
-const ACCIONES_VISIBLES = 'flex items-center gap-0.5 flex-shrink-0 lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity';
+const ACCIONES_VISIBLES = 'flex items-center gap-0.5 flex-shrink-0 max-sm:basis-full max-sm:justify-end lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity';
 
 function EncabezadoCaja({ label, cantidad, children }: { label: string; cantidad: number; children?: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-2.5 px-4 pt-3.5 pb-2">
-      <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center flex-shrink-0 dark:bg-slate-800 dark:text-slate-400"><Folder size={15} /></span>
-      <span className="flex-1 min-w-0 text-[13.5px] font-semibold text-tinta dark:text-slate-100 truncate">{label}</span>
-      <span className="text-xs font-semibold tabular-nums text-tinta-3">{cantidad}</span>
+    <div className="flex items-center gap-3 px-4 py-3 border-b border-linea bg-slate-50/70 dark:bg-slate-800/40 dark:border-slate-800">
+      <span className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${cantidad ? 'bg-marca text-white' : 'bg-slate-200/70 text-slate-400 dark:bg-slate-800'}`}><Folder size={18} /></span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-[14px] font-semibold leading-snug text-tinta dark:text-slate-100 break-words">{label}</span>
+        <span className="block text-xs tabular-nums text-tinta-2 dark:text-slate-400">{cantidad ? `${cantidad} archivo${cantidad !== 1 ? 's' : ''}` : 'Sin archivos'}</span>
+      </span>
       {children}
     </div>
+  );
+}
+
+// Ícono de archivo con su tipo, en el color que se reconoce de un vistazo.
+const TIPO_ARCHIVO: Record<string, string> = {
+  pdf: 'bg-red-50 text-red-600 dark:bg-red-950/40', doc: 'bg-sky-50 text-sky-700 dark:bg-sky-950/40',
+  xls: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40', zip: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40',
+};
+function IconoArchivo({ nombre }: { nombre: string }) {
+  const ext = (nombre.split('.').pop() || '').toLowerCase();
+  const tipo = ext.startsWith('doc') ? 'doc' : ext.startsWith('xls') || ext === 'csv' ? 'xls' : ext === 'rar' || ext === '7z' ? 'zip' : ext;
+  return (
+    <span aria-hidden className={`w-9 h-10 rounded-lg flex items-center justify-center flex-shrink-0 text-[10px] font-semibold uppercase ${TIPO_ARCHIVO[tipo] || 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>
+      {ext.length <= 4 ? ext : '···'}
+    </span>
   );
 }
 
@@ -186,9 +203,9 @@ function DocItem({
     <div
       draggable
       onDragStart={(e) => onDragStart(e, doc)}
-      className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
+      className={`group flex flex-wrap sm:flex-nowrap items-center gap-3 px-2.5 py-2.5 rounded-xl cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
     >
-      <span className="text-lg flex-shrink-0 leading-none" aria-hidden>{getFileIcon(doc.nombre)}</span>
+      <IconoArchivo nombre={doc.nombre} />
       <div className="min-w-0 flex-1">
         <button type="button" draggable={false} onClick={(e) => { e.stopPropagation(); onView({ nombre: doc.nombre, url }); }}
           className="block w-full text-left text-[13px] font-medium text-tinta dark:text-slate-100 leading-snug line-clamp-2 break-words hover:text-marca" title={`Ver «${doc.nombre}»`}>
@@ -296,7 +313,7 @@ function CajaDroppable({
         </button>
       </EncabezadoCaja>
 
-      <div className="px-1.5 pb-2">
+      <div className="p-1.5">
         {docs.map((doc) => (
           <DocItem
             key={doc.nombre}
@@ -319,7 +336,7 @@ function CajaDroppable({
           </div>
         )}
         {docs.length === 0 && !isDragOver && (
-          <p className="px-2.5 pb-1.5 text-xs text-slate-400">Vacía · arrastra un documento o súbelo con el ícono</p>
+          <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400 dark:border-slate-700">Arrastra un documento aquí o usa el botón de subir</p>
         )}
       </div>
     </div>
@@ -647,40 +664,38 @@ function DocumentosGrid({
     : modo === 'licitacion'
       ? [...ORDEN_CAJAS.filter(k => k !== CAT_PROPIOS), ...clavesExtra]
       : [...ORDEN_CAJAS, ...clavesExtra];
-  // Las cajas con documentos van primero y las vacías al final (siguen ahí como destino para
-  // arrastrar o subir), en columnas que se rellenan sin dejar huecos.
-  const cajasVisibles: CajaConfig[] = baseKeys
-    .map(key => ({ key, label: labelDeCaja(key) }))
-    .sort((a, b) => Number((grupos[a.key]?.length || 0) === 0) - Number((grupos[b.key]?.length || 0) === 0));
+  // Orden fijo, leído por filas: primero las bases, después los anexos (ORDEN_CAJAS). Ninguna cambia de lugar.
+  const cajasVisibles: CajaConfig[] = baseKeys.map(key => ({ key, label: labelDeCaja(key) }));
 
   return (
     <div
       onDragEnd={handleDragEnd}
       className="space-y-3"
     >
-      <div className="columns-1 md:columns-2 2xl:columns-3 gap-3">
+      <div className="grid grid-cols-1 items-start gap-x-4 md:grid-cols-2">
         {cajasVisibles.map((caja) => (
-          <CajaDroppable
-            key={caja.key}
-            caja={caja}
-            codigoDecoded={codigoDecoded}
-            docs={grupos[caja.key] || []}
-            isDragOver={dragOver === caja.key}
-            isDraggingActive={isDraggingActive}
-            draggingDoc={draggingDoc}
-            onDragStart={handleDragStart}
-            onDragOver={handleDragOver}
-            onDragEnter={handleDragEnter}
-            onDragLeave={handleDragLeave}
-            onDrop={handleDrop}
-            onView={onView}
-            onOpenIA={onOpenIA}
-            onUpload={handleUpload}
-            onDelete={handleDelete}
-            onSepararAnexo={onSepararAnexo ? handleSepararAnexo : undefined}
-            subiendo={subiendo}
-            urlsEnAuditor={urlsEnAuditor}
-          />
+          <div key={caja.key} className="min-w-0">
+            <CajaDroppable
+              caja={caja}
+              codigoDecoded={codigoDecoded}
+              docs={grupos[caja.key] || []}
+              isDragOver={dragOver === caja.key}
+              isDraggingActive={isDraggingActive}
+              draggingDoc={draggingDoc}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDragEnter={handleDragEnter}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onView={onView}
+              onOpenIA={onOpenIA}
+              onUpload={handleUpload}
+              onDelete={handleDelete}
+              onSepararAnexo={onSepararAnexo ? handleSepararAnexo : undefined}
+              subiendo={subiendo}
+              urlsEnAuditor={urlsEnAuditor}
+            />
+          </div>
         ))}
       </div>
 
@@ -695,7 +710,7 @@ function DocumentosGrid({
       {(grupos['SIN_CATEGORIA']?.length || 0) > 0 && (
         <div className={`${CAJA_BASE} border-linea dark:border-slate-800`}>
           <EncabezadoCaja label="Sin clasificar" cantidad={grupos['SIN_CATEGORIA'].length} />
-          <div className="px-1.5 pb-2">
+          <div className="p-1.5">
             {grupos['SIN_CATEGORIA'].map((doc) => (
               <DocItem
                 key={doc.nombre}
@@ -825,9 +840,9 @@ function DocPropioItem({
     <div
       draggable={!isEditing}
       onDragStart={(e) => onDragStart(e, doc)}
-      className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-lg cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
+      className={`group flex flex-wrap sm:flex-nowrap items-center gap-3 px-2.5 py-2.5 rounded-xl cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
     >
-      <span className="text-lg flex-shrink-0 leading-none" aria-hidden>{getFileIcon(doc.nombre)}</span>
+      <IconoArchivo nombre={doc.nombre} />
       <div className="min-w-0 flex-1">
         {isEditing ? (
           <input
@@ -908,7 +923,7 @@ function CajaPropiaDroppable({
       onDrop={(e) => onDrop(e, cajaKey)}
     >
       <EncabezadoCaja label={label} cantidad={docs.length} />
-      <div className="px-1.5 pb-2">
+      <div className="p-1.5">
         {docs.map(doc => (
           <DocPropioItem
             key={doc.nombre}
@@ -935,7 +950,7 @@ function CajaPropiaDroppable({
           </div>
         )}
         {docs.length === 0 && !isDragOver && (
-          <p className="px-2.5 pb-1.5 text-xs text-slate-400">Vacía · arrastra un documento aquí</p>
+          <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400 dark:border-slate-700">Arrastra un documento aquí</p>
         )}
       </div>
     </div>
@@ -1142,7 +1157,8 @@ function DocumentosPropiosGrid({ docs, codigoDecoded, onView, onRefrescar, urlsE
       next[targetKey] = [...(next[targetKey] || []), docActualizado];
       return next;
     });
-    setCajasVacias(prev => prev.filter(c => c !== targetKey)); // ya tiene un documento real
+    // La caja de origen se queda aunque quede vacía.
+    if (sourceKey !== CAJA_SIN_CLASIFICAR) setCajasVacias(prev => prev.includes(sourceKey) ? prev : [...prev, sourceKey]);
     setDraggingDoc(null);
 
     try {
@@ -1175,8 +1191,9 @@ function DocumentosPropiosGrid({ docs, codigoDecoded, onView, onRefrescar, urlsE
     if (!yaExiste) setCajasVacias(prev => [...prev, nombre]);
   };
 
-  const clavesConDocs = Object.keys(grupos).filter(k => k !== CAJA_SIN_CLASIFICAR && (grupos[k]?.length || 0) > 0).sort();
-  const cajas = [CAJA_SIN_CLASIFICAR, ...clavesConDocs, ...cajasVacias.filter(c => !clavesConDocs.includes(c))];
+  // Orden alfabético y estable: una caja que se vacía o se llena no cambia de lugar.
+  const clavesConDocs = Object.keys(grupos).filter(k => k !== CAJA_SIN_CLASIFICAR && (grupos[k]?.length || 0) > 0);
+  const cajas = [CAJA_SIN_CLASIFICAR, ...Array.from(new Set([...clavesConDocs, ...cajasVacias])).sort()];
 
   return (
     <div onDragEnd={handleDragEnd} className="space-y-3">
@@ -1213,7 +1230,7 @@ function DocumentosPropiosGrid({ docs, codigoDecoded, onView, onRefrescar, urlsE
           <p className="mt-1 text-[13px] text-tinta-2 dark:text-slate-400">Sube los que presentarás a Mercado Público, o arrástralos desde tu computador.</p>
         </div>
       ) : (
-        <div className="columns-1 md:columns-2 2xl:columns-3 gap-3">
+        <div className="grid grid-cols-1 items-start gap-x-4 md:grid-cols-2">
           {cajas.map(key => (
             <CajaPropiaDroppable
               key={key}
@@ -1358,7 +1375,7 @@ export function DocumentosSection({
       {/* Las cajas (con su botón de subida manual) se muestran SIEMPRE, incluso sin un solo
           documento todavía: es el único lugar para subir el primer documento a mano sin esperar
           la descarga automática (reportado 24-ago-2026). */}
-      {cargandoDocs ? (
+      {cargandoDocs && documentosCache.length === 0 ? (
         <div className="columns-1 md:columns-2 2xl:columns-3 gap-3">
           {[0, 1, 2].map(k => (
             <div key={k} className={`${CAJA_BASE} border-linea p-4 space-y-3 dark:border-slate-800`}>

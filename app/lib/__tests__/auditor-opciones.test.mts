@@ -291,10 +291,10 @@ test('avance parcial: se puede dejar líneas fuera, salvo licitación GLOBAL', (
   ];
   const porLinea = evaluarAvance({ modalidad: 'por_linea', lineas });
   assert.equal(porLinea.puede, true);
-  assert.match(porLinea.mensaje, /no ofertada: 2/);
+  assert.match(porLinea.mensaje, /no ofertado: 2/);
   const global = evaluarAvance({ modalidad: 'suma_alzada', lineas });
   assert.equal(global.puede, false);
-  assert.match(global.mensaje, /exige ofertar todas las líneas/);
+  assert.match(global.mensaje, /exige ofertar todos los ítems/);
 });
 
 test('avance: una línea ofertada sin opción aprobada bloquea y dice cuál', () => {

@@ -146,22 +146,34 @@ en teal y no se usa: no crear usos nuevos de él.
 - Todo lo que se puede clicar se alcanza con teclado y muestra `focus-visible:ring-2 ring-marca/60`.
 - Botones solo-ícono con `aria-label`. Respetar «reducir movimiento» (`motion-reduce:`).
 
-## Gusto del dueño: moderno, no austero
+## Gusto del dueño (aprobado en el detalle del negocio, 2026-12-18)
 
-La primera versión «sobria» (todo gris, texto con puntos, sin jerarquía) fue rechazada. Lo aprobado es el **bento**
-del Resumen (`app/negocios/[id]/ResumenNegocio.tsx`):
-- Bloques `rounded-2xl p-5` de distinto tamaño en grilla (`@4xl:grid-cols-[1.25fr_1fr_1fr]`, el principal con
-  `row-span-2`); el dato más importante es el bloque más grande.
-- Rótulo con ícono en cuadro suave (`w-7 h-7 rounded-lg bg-slate-100`), que toma el tinte del estado cuando
-  significa algo (rojo urgente, ámbar próximo). Es la única «caja dentro de caja» permitida.
-- Números grandes (24–30 px `font-semibold tracking-tight`), con contexto debajo en `text-xs`.
-- Visualizar en vez de enumerar: medidor por tramos para niveles, barra que se llena para monto vs. tope, con el %
-  y lo que queda.
-- Nunca repetir el mismo texto en dos lugares del bloque.
+Manda sobre cualquier regla anterior de esta skill. «Imponente» = el estilo de la app bien marcado, **no** más grande.
+Se rechazó la primera versión austera (todo gris) y también el bento de cajas sueltas del detalle del negocio.
 
-**Maqueta antes de programar:** solo para pantallas NUEVAS o cambios de estructura (mover secciones, cambiar qué
-datos se muestran). Para aplicar el sistema a una pantalla existente sin cambiar su estructura, no hace falta: se
-aplica y se muestra el resultado.
+**Rechazado, no repetir:** tarjeta oscura con degradado («muy IA») · bloque sólido del color del nivel · medidor en
+arco o por tramos (ni circular ni semicircular) · cajas bento de distinto tamaño · cajas grises o teñidas anidadas ·
+resumir u ocultar contenido · huecos grandes al medio de una cabecera.
+
+**Patrones aprobados** (reutilizar, no reinventar):
+
+| Dónde | Cómo | Pieza |
+|---|---|---|
+| Cabecera del negocio y portada de Viabilidad | Franja `bg-teal-800` con texto blanco (código, estado, título, datos) | en `HeroPro` y `negocios/[id]/page.tsx` |
+| Nivel de atractivo | Nombre grande en el color del nivel + barra **recta y continua** + «Qué hacer» al lado | `FranjaNivel` (`VistaViabilidadPro.tsx`) |
+| Datos clave | 4 columnas (2 en celular), ícono en cuadro `bg-teal-50 text-marca`, valor `text-xl font-bold`, con su unidad | `KpisClave portada` |
+| Resumen | Hoja continua: una fila por pregunta separada con `divide-y` | `ResumenNegocio.tsx` |
+| Viabilidad → Requisitos | **Tarjetas** (tienen desplegable), agrupadas con título y separación; texto largo a todo el ancho | `AdmisibilidadV4` |
+| Multa | Tramos uno por renglón; luego plata por día y máximo; si la cita no sostiene el dato, decirlo con palabras | `PlazosV4` |
+| Documentos | Cajas por tipo en orden fijo (bases primero, después anexos): **la caja no se mueve, solo el archivo** | `DocumentosSection.tsx` |
+| Líneas | Líneas de Mercado Público; con viabilidad, sus productos debajo solo si la línea trae varios; avisar si no suman | `SeccionItems` |
+| Auditor | Plata arriba, una fila por cotización, filtros en la lista de ítems; en celular lista → ítem → volver | `AuditorOpcionesPanel.tsx` |
+
+**Siempre:** 100 % usable en celular (375 px, sin desplazamiento horizontal); textos largos plegables pero completos;
+columnas según el ancho del cuadro (`@container` o `auto-fit`), no de la pantalla.
+
+**Maqueta antes de programar:** solo para pantallas NUEVAS o cambios de estructura. Para cambios visuales, se
+aplica en local y se muestra: el dueño lo mira y pide ajustes sección por sección.
 
 ## Ver lo que se hace (Playwright / navegador) — obligatorio al aplicar el front
 
@@ -215,6 +227,8 @@ Aplicar estilos «a ciegas» ya dejó pantallas sin ver (Auditor, Viabilidad, Co
 
 ## Estado
 
+- 2026-12-18: aprobado el detalle del negocio (Resumen, Viabilidad, Requisitos, Documentos, Líneas, Auditor, cabecera).
+  Faltan: Resultado, Preguntas, Checklist, Pre-postulación, Postulación; modo oscuro sin ver.
 - Aplicado: kit + `/ui-kit` (2026-10-28); Resumen del negocio; `/aprobaciones`; Compras → Seguimiento ·
   Comparativo; barra de gestión del negocio. Detalle y lo que falta aprobar en `docs/memoria/ui.md`.
 - Al 2026-11-20 quedan ~85 archivos con índigo/violeta/morado y ~25 con `font-black` o `uppercase tracking-wider`:

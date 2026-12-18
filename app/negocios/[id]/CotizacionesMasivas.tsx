@@ -24,6 +24,8 @@ interface Fila { key: string; file: File; estado: Estado; mensaje?: string; coti
 
 const MAX_ARCHIVOS = 30;
 const MAX_MB = 20;
+// Los mismos formatos que entiende el lector (lectura-archivo.ts). Antes solo dejaba PDF e imagen y el Word/Excel se omitía.
+const ACEPTA = ['.pdf', '.png', '.jpg', '.jpeg', '.webp', '.doc', '.docx', '.xls', '.xlsx', '.txt', '.csv'];
 const CONCURRENCIA = 2; // el OCR + la IA son lentos y con cuota: de a dos, no todos a la vez
 const fmtCLP = (n: number | null | undefined) => n == null ? '—'
   : new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -66,7 +68,7 @@ export function CotizacionesMasivas({ negocioId, productos, onTerminado }: {
     try {
       const fd = new FormData();
       fd.set('file', fila.file);
-      fd.set('origen', fila.file.type === 'application/pdf' ? 'pdf' : 'imagen');
+      fd.set('origen', fila.file.type === 'application/pdf' ? 'pdf' : fila.file.type.startsWith('image/') ? 'imagen' : 'texto');
       const res = await fetch(`/api/compras/${negocioId}/cotizaciones`, { method: 'POST', body: fd });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.success) {
@@ -123,7 +125,7 @@ export function CotizacionesMasivas({ negocioId, productos, onTerminado }: {
     const yaEstan = new Set(filas.map(f => `${f.file.name}|${f.file.size}`));
     let rechazados = 0, repetidos = 0;
     for (const file of Array.from(lista)) {
-      const okTipo = file.type === 'application/pdf' || file.type.startsWith('image/');
+      const okTipo = ACEPTA.some(e => file.name.toLowerCase().endsWith(e)) || file.type === 'application/pdf' || file.type.startsWith('image/');
       if (!okTipo || file.size > MAX_MB * 1024 * 1024) { rechazados++; continue; }
       const firma = `${file.name}|${file.size}`;
       if (yaEstan.has(firma)) { repetidos++; continue; }
@@ -133,7 +135,7 @@ export function CotizacionesMasivas({ negocioId, productos, onTerminado }: {
     const cupo = Math.max(0, MAX_ARCHIVOS - filas.length);
     const aceptados = validos.slice(0, cupo);
     if (validos.length > cupo) toast.info(`Máximo ${MAX_ARCHIVOS} archivos por tanda`, `Se cargaron ${aceptados.length}; sube el resto en otra tanda.`);
-    if (rechazados) toast.info(`${rechazados} archivo(s) omitidos`, `Solo PDF o imagen de hasta ${MAX_MB} MB.`);
+    if (rechazados) toast.info(`${rechazados} archivo(s) omitidos`, `Solo PDF, imagen, Word, Excel o texto de hasta ${MAX_MB} MB.`);
     if (repetidos) toast.info(`${repetidos} archivo(s) repetidos omitidos`);
     if (aceptados.length === 0) return;
     setFilas(fs => [...fs, ...aceptados]);
@@ -151,7 +153,7 @@ export function CotizacionesMasivas({ negocioId, productos, onTerminado }: {
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-tinta-2">Suelta los PDF o imágenes: cada uno se lee, se registra y la IA lo asigna al producto que corresponde. Revisa la asignación abajo; puedes corregirla con &quot;Asignar productos&quot;.</p>
+      <p className="text-sm text-tinta-2">Suelta las cotizaciones (PDF, foto, Word, Excel o texto): cada uno se lee, se registra y la IA lo asigna al producto que corresponde. Revisa la asignación abajo; puedes corregirla con &quot;Asignar productos&quot;.</p>
 
       <div
         onDragOver={e => e.preventDefault()}
@@ -160,8 +162,8 @@ export function CotizacionesMasivas({ negocioId, productos, onTerminado }: {
         className="cursor-pointer border-2 border-dashed border-teal-200 hover:border-teal-400 bg-white rounded-xl px-4 py-5 text-center transition-colors">
         <Upload size={18} className="mx-auto text-teal-400 mb-1" />
         <p className="text-[12px] font-semibold text-zinc-600">Arrastra los archivos aquí o haz clic para elegirlos</p>
-        <p className="text-[10.5px] text-zinc-400">PDF o imagen · hasta {MAX_ARCHIVOS} archivos · {MAX_MB} MB cada uno</p>
-        <input ref={inputRef} type="file" multiple accept=".pdf,image/*" className="hidden"
+        <p className="text-[10.5px] text-zinc-400">PDF, imagen, Word, Excel o texto · hasta {MAX_ARCHIVOS} archivos · {MAX_MB} MB cada uno</p>
+        <input ref={inputRef} type="file" multiple accept={`${ACEPTA.join(',')},image/*`} className="hidden"
           onChange={e => { if (e.target.files?.length) agregarArchivos(e.target.files); e.target.value = ''; }} />
       </div>
 

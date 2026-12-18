@@ -14,12 +14,13 @@
 // Cada dato con su cita: el ojo abre la página que calculó el código y resalta la FRASE exacta; si
 // la frase no se encontró en las bases, la cita se ve en ámbar "no verificada".
 
-import { useMemo, useState, Fragment } from 'react';
-import { IconShieldCheck as ShieldCheck, IconPackage as Package, IconTarget as Target, IconClipboardCheck as ClipboardCheck, IconEye as Eye, IconLoader2 as Loader2, IconCheck as Check, IconClock as Clock } from '@tabler/icons-react';
+import { useMemo, useRef, useState } from 'react';
+import { IconEye as Eye, IconLoader2 as Loader2, IconCheck as Check } from '@tabler/icons-react';
 import { useSession } from '@/app/lib/session-context';
 import { motion } from 'framer-motion';
 import { PanelValidador, HintOjo } from './viabilidad-ui-comun';
-import { AdmisibilidadV4, CabeceraV4, GanarV4, PlazosV4, PreparacionV4, ProductosV4, TarjetasClaveV4 } from './viabilidad-v4-bloques';
+import { AdmisibilidadV4, CriteriosEvaluacionV4, GanarV4, PlazosV4, PreparacionV4, ProductosV4 } from './viabilidad-v4-bloques';
+import { AvisosNivel, HeroPro, PresupuestoLineas } from './VistaViabilidadPro';
 
 // ─── Confirmación de datos dudosos (recalcula el nivel en el servidor, sin IA) ───────────────
 function DatosDudosos({ codigo, score, adjudicacion, onCambio }: { codigo: string; score: any; adjudicacion: any; onCambio: (score: any, adj: any) => void }) {
@@ -41,10 +42,10 @@ function DatosDudosos({ codigo, score, adjudicacion, onCambio }: { codigo: strin
     finally { setEnviando(null); }
   };
   return (
-    <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 space-y-2.5 dark:bg-sky-950/30 dark:border-sky-900">
-      <p className="text-[12.5px] font-semibold text-sky-900 flex items-center gap-1.5"><Eye size={14} /> Antes de decidir, confirma en el visor:</p>
+    <div className="rounded-2xl border border-slate-200/75 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900 p-5 space-y-2.5">
+      <p className="text-[12.5px] font-semibold text-tinta dark:text-slate-100 flex items-center gap-1.5"><Eye size={14} /> Antes de decidir, confirma en el visor:</p>
       {dudosos.map((d: any) => (
-        <div key={d.clave} className="bg-white rounded-xl border border-sky-100 p-3 dark:bg-slate-900 dark:border-sky-900">
+        <div key={d.clave} className="border-t border-slate-100 pt-3 dark:border-slate-800">
           <p className="text-[12.5px] text-slate-700"><strong>{String(d.dato || '').charAt(0).toUpperCase() + String(d.dato || '').slice(1)}</strong> — {d.razon}.</p>
           {d.clave === 'adjudicacion' && adjudicacion?.pregunta_foro && (
             <p className="text-[11.5px] text-slate-500 mt-0.5">Si las bases no lo aclaran, pregunta en el foro: <em>“{adjudicacion.pregunta_foro}”</em></p>
@@ -65,7 +66,7 @@ function DatosDudosos({ codigo, score, adjudicacion, onCambio }: { codigo: strin
           </div>
         </div>
       ))}
-      <p className="text-[11px] text-sky-700">Si no logras confirmarlo, consulta al jefe de ventas.</p>
+      <p className="text-[11px] text-tinta-2">Si no logras confirmarlo, consulta al jefe de ventas.</p>
       {error && <p className="text-[11.5px] text-red-600">{error}</p>}
     </div>
   );
@@ -74,11 +75,9 @@ function DatosDudosos({ codigo, score, adjudicacion, onCambio }: { codigo: strin
 // ─── Vista principal ───────────────────────────────────────────────────────────────────────
 export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { informe: any; codigo: string; feedbackPanel?: React.ReactNode; onInformeCambio?: (inf: any) => void }) {
   const { usuario } = useSession();
-  const [tab, setTab] = useState<'ganar' | 'admisibilidad' | 'plazos' | 'productos' | 'preparacion'>('ganar');
+  const [tab, setTab] = useState<'resumen' | 'admisibilidad' | 'ganar' | 'productos' | 'plazos' | 'preparacion'>('resumen');
 
   const s = informe.score || {};
-  const t = informe.tarjeta_decision || {};
-  const enRevision = informe.veredicto?.estado_veredicto === 'REVISION_HUMANA';
   const adj = informe.adjudicacion || {};
   const adm = informe.requisitos_admisibilidad || {};
   const prod = informe.productos || {};
@@ -88,69 +87,82 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
   const esCA = usuario?.rol === 'admin';
   const nAdm = Number(adm.conteo ?? requisitos.length) || 0;
 
+  // Recorrido en el orden en que se decide: conviene → se puede → cómo se gana → qué se cotiza → riesgos → preparar.
+  const pasos = [
+    { id: 'resumen', label: '¿Conviene?', titulo: '¿Nos conviene?', guia: 'El veredicto, dónde se decide y lo que falta confirmar.' },
+    { id: 'admisibilidad', label: 'Requisitos', titulo: '¿Podemos participar?', guia: 'Marca cada requisito. Si uno no se cumple, la oferta queda fuera.' },
+    { id: 'ganar', label: 'Cómo ganar', titulo: '¿Cómo ganamos?', guia: 'En qué se reparte el puntaje y qué conviene ofertar.' },
+    { id: 'productos', label: 'Qué cotizar', titulo: '¿Qué hay que cotizar?', guia: 'Presupuesto y lista de productos.' },
+    { id: 'plazos', label: 'Plazos y multa', titulo: '¿Cuándo entregamos y qué arriesgamos?', guia: 'Hitos, plazo de entrega y multas.' },
+    { id: 'preparacion', label: 'Preparar', titulo: 'Preparar la oferta', guia: 'Lo que hay que juntar antes de postular.' },
+  ] as const;
+  const actual = pasos.findIndex(p => p.id === tab);
+  const paso = pasos[actual];
+  const barra = useRef<HTMLDivElement>(null);
+  const ir = (id: typeof tab) => { setTab(id); barra.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+
   const cambioNivel = (score: any, adjudicacion: any) => {
     onInformeCambio?.({ ...informe, score, ...(adjudicacion ? { adjudicacion } : {}) });
   };
 
-  const tabs: Array<{ id: typeof tab; label: string; icon: React.ReactNode; badge?: string; badgeRojo?: boolean }> = [
-    { id: 'ganar', label: 'Cómo ganar', icon: <Target size={14} /> },
-    { id: 'admisibilidad', label: 'Admisibilidad', icon: <ShieldCheck size={14} />, badge: nAdm || causalesSin.length ? String(nAdm) + (causalesSin.length ? ` +${causalesSin.length}` : '') : undefined, badgeRojo: nAdm > 0 },
-    { id: 'plazos', label: 'Plazos y multa', icon: <Clock size={14} /> },
-    { id: 'productos', label: 'Productos', icon: <Package size={14} />, badge: items.length ? String(items.length) : undefined },
-    { id: 'preparacion', label: 'Preparación', icon: <ClipboardCheck size={14} /> },
-  ];
-
   return (
     <div className="@container space-y-3">
-      <CabeceraV4 s={s} t={t} enRevision={enRevision} esCA={esCA} />
-
-      <DatosDudosos codigo={codigo} score={s} adjudicacion={adj} onCambio={cambioNivel} />
-
-      <PanelValidador validador={informe._validador} />
-
-      <TarjetasClaveV4 informe={informe} onVerPlazos={() => setTab('plazos')} />
-
-      {/* ── PESTAÑAS CON FORMA DE PESTAÑA ── la activa se funde con el panel de abajo (skill licitank-ui) */}
-      <div>
-        <div role="tablist" className="relative z-10 flex items-end gap-1 px-3 overflow-x-auto">
-          {tabs.map(tb => {
-            const on = tab === tb.id;
+      {/* Los pasos salen de la cabecera, justo bajo los 4 datos. */}
+      <HeroPro informe={informe} onVer={ir} pestanas={(
+        <div ref={barra} role="tablist" className="flex overflow-x-auto border-t border-slate-200/75 px-3 dark:border-slate-800">
+          {pasos.map((p, k) => {
+            const on = tab === p.id;
             return (
-              <button key={tb.id} role="tab" aria-selected={on} onClick={() => setTab(tb.id)}
-                className={`relative flex items-center gap-1.5 px-4 rounded-t-xl border border-b-0 text-sm whitespace-nowrap transition-colors duration-150 ${on
-                  ? 'h-11 -mb-px bg-slate-50 border-linea font-semibold text-tinta dark:bg-slate-950 dark:border-slate-800 dark:text-slate-50'
-                  : 'h-9 mb-0 bg-slate-100 border-transparent font-medium text-tinta-2 hover:bg-slate-200/70 hover:text-tinta dark:bg-slate-800/60 dark:text-slate-400 dark:hover:text-slate-200'}`}>
-                {on && <motion.span layoutId="vista-v4-tab-top" className="absolute inset-x-2 top-0 h-0.5 rounded-b-full bg-marca" transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }} />}
-                <span className={on ? 'text-marca' : 'text-slate-400'}>{tb.icon}</span> {tb.label}
-                {tb.badge && <span className={`text-xs font-semibold tabular-nums ${tb.badgeRojo ? 'text-urgente' : on ? 'text-marca' : 'text-tinta-3'}`}>{tb.badge}</span>}
+              <button key={p.id} role="tab" aria-selected={on} onClick={() => ir(p.id)}
+                className={`relative flex flex-1 shrink-0 items-center justify-center gap-2 px-3 py-3.5 text-sm whitespace-nowrap ${on ? 'font-semibold text-tinta dark:text-slate-50' : 'font-medium text-tinta-2 hover:text-tinta dark:text-slate-400'}`}>
+                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums ${on ? 'bg-marca text-white' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>{k + 1}</span>
+                {p.label}
+                {p.id === 'admisibilidad' && nAdm > 0 && <span className="text-xs font-semibold tabular-nums text-urgente">{nAdm}{causalesSin.length ? ` +${causalesSin.length}` : ''}</span>}
+                {p.id === 'productos' && items.length > 0 && <span className="text-xs font-semibold tabular-nums text-tinta-3">{items.length}</span>}
+                {on && <motion.span layoutId="vista-v4-tab-top" className="absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-marca" transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }} />}
               </button>
             );
           })}
         </div>
-        <div className="rounded-2xl border border-linea bg-slate-50 p-4 space-y-3 dark:bg-slate-950 dark:border-slate-800">
-      <HintOjo />
+      )} />
 
-      <motion.div key={tab} className="space-y-3" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25, ease: 'easeOut' }}>
-      {/* ═══ CÓMO GANAR ═══ */}
-      {tab === 'ganar' && <GanarV4 informe={informe} />}
+      <div className="px-1 pt-3">
+        <h3 className="text-lg font-semibold tracking-tight text-tinta dark:text-slate-50">{paso.titulo}</h3>
+        <p className="text-sm text-tinta-2 dark:text-slate-400">{paso.guia}</p>
+      </div>
 
-      {/* ═══ ADMISIBILIDAD ═══ */}
-      {tab === 'admisibilidad' && <AdmisibilidadV4 informe={informe} />}
+      {tab === 'resumen' && (<>
+        <DatosDudosos codigo={codigo} score={s} adjudicacion={adj} onCambio={cambioNivel} />
+        <GanarV4 informe={informe} parte="conviene" />
+        <AvisosNivel informe={informe} esCA={esCA} />
+        <PanelValidador validador={informe._validador} />
+      </>)}
 
-      {/* ═══ PLAZOS Y MULTA ═══ */}
+      {/* Se oculta en vez de desmontarse para no perder las marcas al cambiar de paso. */}
+      <div className={tab === 'admisibilidad' ? 'space-y-3' : 'hidden'}>
+        <AdmisibilidadV4 key={codigo} informe={informe} />
+      </div>
+
+      {tab === 'ganar' && (<>
+        <HintOjo />
+        <CriteriosEvaluacionV4 criterios={informe.criterios_evaluacion?.criterios || []} crit={informe.criterios_evaluacion || {}} />
+        <GanarV4 informe={informe} parte="ganar" />
+      </>)}
+      {tab === 'productos' && (<>
+        <PresupuestoLineas informe={informe} />
+        <ProductosV4 informe={informe} codigo={codigo} />
+      </>)}
       {tab === 'plazos' && <PlazosV4 informe={informe} />}
-
-      {/* ═══ PRODUCTOS ═══ */}
-      {tab === 'productos' && <ProductosV4 informe={informe} codigo={codigo} />}
-
-      {/* ═══ PREPARACIÓN ═══ */}
       {tab === 'preparacion' && (<>
         <PreparacionV4 informe={informe} />
         {feedbackPanel}
       </>)}
 
-      </motion.div>
-        </div>
+      <div className="flex items-center justify-between gap-3 border-t border-slate-200/75 pt-4 dark:border-slate-800">
+        {actual > 0
+          ? <button type="button" onClick={() => ir(pasos[actual - 1].id)} className="h-9 rounded-lg border border-linea bg-white px-4 text-sm font-medium text-tinta-2 hover:text-tinta dark:border-slate-700 dark:bg-slate-900">← {pasos[actual - 1].label}</button>
+          : <span />}
+        {actual < pasos.length - 1 && <button type="button" onClick={() => ir(pasos[actual + 1].id)} className="h-9 rounded-lg bg-marca px-4 text-sm font-medium text-white hover:bg-marca-fuerte">Siguiente: {pasos[actual + 1].label} →</button>}
       </div>
 
       <p className="text-xs text-slate-400 text-center pt-1 tabular-nums">

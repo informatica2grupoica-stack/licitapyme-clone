@@ -3,6 +3,18 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-18 — Segunda lectura del costeo sobre la imagen del PDF (pedida y aprobada; sin commit ni desplegar)
+
+Botón «Revisar contra la imagen del PDF» en el aviso del costeo (`costeo-lectura-imagen.ts`, Kimi): mira solo páginas escaneadas cuyo texto trae productos del costeo (máx. 8), guarda la lectura en `historial_eventos` (COSTEO_LECTURA_IMAGEN) y solo AVISA; nunca cambia filas. Manual, no automática. 3477-112: 4 páginas, ~US$0,02, ~35 s. Falsas alarmas vistas y corregidas: inventó «POLIETILENO» en una fila cortada (ahora se le pide [ilegible]) y el OCR de ttr lee «¾» como «3%» (ya cruza). Probado con datos reales y pruebas; **la pantalla no se ha visto**. Multiempresa: documentos filtrados por cliente; la cuenta de IA es la de `.env`. Probado con un solo documento.
+
+## 2026-12-18 — Fracciones mal leídas («GRAVILLA ¾» → «%»): aviso nuevo en el control (sin commit ni desplegar)
+
+3477-112: el OCR del PDF escaneado leyó ¾ como % en gravilla y clavo terrano; el control cruza contra ese mismo texto, así que no podía verlo. Ahora un «%» sin número delante sale como «REVISA» (bloquea exportar hasta corregir o confirmar) y la fila corregida (¾ o 3/4) sigue cruzando. Las 58 filas se compararon contra la imagen del PDF: solo esas dos; los nombres ya los había corregido Alexis. **Límite:** otros errores de OCR que no dejen rastro solo se ven mirando la imagen (segunda lectura con visión: ofrecida, sin decidir). Pruebas: 2 fallos en el total (guardia del radar, factura-xml), de otros módulos.
+
+## 2026-12-18 — 3477-112-LE26 (negocio 1957): unidades corregidas a mano en producción
+
+El costeo salía todo en «UN» porque su informe es del 17-dic 16:27, anterior al arreglo del lector de unidades (ya desplegado, commit 17b64730). Con pedido del dueño se cambiaron solo las unidades de 32 filas (BOLSA, TINETA(4GL), GL, LT, CAJA, KG, M3, GALON), según la columna FORMATO de las bases; precios y cantidades intactos. **Pendiente:** otros costeos creados antes de ese despliegue pueden tener el mismo problema (sin revisar).
+
 ## 2026-12-17 — Dos personas en el mismo costeo: se ve quién está y ya no se rechaza el guardado
 
 **Reporte:** asistente llenó valores y links un buen rato y no pudo guardar («copia vieja»): otra persona había guardado entremedio.
@@ -426,3 +438,10 @@ con el Auditor y reparte hojas) y sale en el tooltip del número; ya no se edita
 ## 2026-12-07 · Regla del dueño: margen mínimo 20 %
 - Nunca se ofrece con menos de 20 % de margen, aunque el precio quede sobre el presupuesto estimado de la línea. En 1434-38-LE26 línea 1 el dueño fijó 27 % (venta neta $4.290.219 contra $3.360.000 estimado; las bases lo llaman «presupuesto estimado» y no lo listan como causal de inadmisibilidad).
 - 07-dic 10:41, con OK del dueño: línea 1 pasó a costo Maigas (c/IVA $1.399.024) con 27 % y se firmó el Maigas (opción 1350; abiertos requisitos 6 ruedas regulables y 8 despacho/instalación). Venta línea 1 $4.479.228. El «Sku proveedor» del costeo sigue diciendo RAC Chile - Hyundai.
+
+## 2026-12-17 — Medición de 30 licitaciones (copia Docker, producción solo lectura)
+- 27 se pudieron juzgar: **17 sin errores de líneas, cantidades ni unidades (63 %)**. La meta es > 90 %.
+- Con error: 5196-12 (29 de 46 líneas), 3000-17 (31 de 38), 2713-60 (78 donde hay 39), 3565-51 (3 repetidas), 4236-19 (una repetida en vez de clavos 2 1/2"), 2793-117 (2 filas basura de los criterios de evaluación, **salió en verde**), 1057509-299 (faltan 2), 5282-26 (el informe no se guardó), 377-53 (1 línea de más, sin confirmar), 2755-28 (unidades caja/m → UN).
+- Sin juzgar: 1110404-295 (anexos contradictorios), 3328-64 y 4474-7 (sin lista en texto legible).
+- Pendiente: diagnosticar las causas (líneas repetidas y líneas perdidas son lo más repetido) y medir de nuevo con licitaciones nuevas.
+- Límite del método: comparación automática por nombre contra listas sacadas a mano de los textos; las diferencias de líneas no se revisaron todas una por una; no se revisaron los nombres recortados.

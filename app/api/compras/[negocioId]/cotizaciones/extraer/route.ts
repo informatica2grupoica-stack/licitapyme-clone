@@ -13,6 +13,7 @@ import { puedeOperarPreAprobacion } from '@/app/api/compras/[negocioId]/route';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { extraerDatosCotizacionDeDocumento } from '@/app/lib/compras-cotizacion-ocr';
+import { ErrorLectura } from '@/app/lib/lectura-archivo';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,8 +48,14 @@ async function __POST(request: NextRequest, { params }: Params) {
     const buffer = Buffer.from(await file.arrayBuffer());
     const archivoUrl = await subirDocumentoR2(`compras/${asignacion.licitacionCodigo}`, file.name, buffer, file.type);
 
-    const extraido = await extraerDatosCotizacionDeDocumento(archivoUrl, buffer, file.type).catch(() => null);
-    return NextResponse.json({ success: true, archivoUrl, archivoNombre: file.name, extraido });
+    // Si no se puede leer, el archivo igual queda subido y la pantalla dice POR QUÉ.
+    let motivo: string | null = null;
+    const extraido = await extraerDatosCotizacionDeDocumento(archivoUrl, buffer, file.type).catch(e => {
+      console.warn('[compras/cotizaciones/extraer] no se pudo leer', file.name, String(e).slice(0, 200));
+      motivo = e instanceof ErrorLectura ? e.message : 'El lector falló. Vuelve a intentarlo en un momento.';
+      return null;
+    });
+    return NextResponse.json({ success: true, archivoUrl, archivoNombre: file.name, extraido, motivo });
   } catch (error: any) {
     console.error('[compras/cotizaciones/extraer][POST]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo leer el documento.') }, { status: 500 });

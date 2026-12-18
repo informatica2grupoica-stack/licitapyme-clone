@@ -11,8 +11,9 @@
 // lo que alguien tipeó a mano (mismo criterio que "la ficha del catálogo manda sobre el texto
 // suelto" en compras-auditor.ts) y, si la IA no está segura de un dato, lo deja en null — no
 // inventa (feedback_datos_reales_nunca_inventados: "un default también desactiva los gates").
-import { ocrImagenConGlmOcr, extraerTextoPdfPorUrlConGlmOcr } from '@/app/lib/zai-ocr';
-import { ocrPdfLocalTesseract, ocrImagenLocalTesseract } from '@/app/lib/tesseract-ocr';
+import { transcribirArchivo, leidoDeImagen, tipoDeArchivo } from '@/app/lib/lectura-archivo';
+import { transcribirConVision } from '@/app/lib/lectura-vision';
+import { MAX_TEXTO_IA, turnoDeRevision, precioRebajado } from '@/app/lib/lectura-verificar';
 import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
@@ -216,19 +217,6 @@ Responde SOLO JSON: {"proveedorNombre":<string o null>,"proveedorRut":<string o 
 /** Lee un archivo de cotización (PDF por URL pública, imagen por buffer) y extrae los campos que
  *  la spec pide (§8.2). Devuelve todo en null si el OCR no logró transcribir nada legible — nunca
  *  se le pasa texto vacío a la IA para que no "complete" con una adivinanza. */
-/** Una línea CSV (con celdas entre comillas) → celdas no vacías unidas por « | ». */
-function celdasCsvConBarras(linea: string): string {
-  const celdas: string[] = [];
-  let actual = '', comillas = false;
-  for (const ch of linea) {
-    if (ch === '"') comillas = !comillas;
-    else if (ch === ',' && !comillas) { celdas.push(actual); actual = ''; }
-    else actual += ch;
-  }
-  celdas.push(actual);
-  return celdas.map(c => c.trim()).filter(Boolean).join(' | ');
-}
-
 /** true si el texto de un PDF no muestra ningún precio ni palabra de tabla de cotización: el membrete es texto pero la tabla es una
  *  imagen pegada (caso INSTRU PRODUCTOS, 16-nov). Un texto con «$ 123», «total», «neto», «cantidad», «precio» ya trae su tabla. */
 export function textoPdfSinPrecios(t: string): boolean {
@@ -238,93 +226,70 @@ export function textoPdfSinPrecios(t: string): boolean {
 export async function extraerDatosCotizacionDeDocumento(
   archivoUrl: string, buffer: Buffer, mimeType: string,
 ): Promise<DatosExtraidosCotizacion | null> {
-  const esPdf = mimeType === 'application/pdf' || archivoUrl.toLowerCase().endsWith('.pdf');
-  const esTextoPlano = mimeType.startsWith('text/') || /\.(txt|eml)$/i.test(archivoUrl);
-  // También por extensión: hay navegadores que suben la foto con tipo vacío y se quedaba sin leer (QA 13-nov).
-  const esImagen = mimeType.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|tiff?)(?:\?|$)/i.test(archivoUrl);
-  // Hallazgo 07-oct-2026: un .xlsx/.txt iba a Tesseract como si fuera imagen y su worker reventaba el proceso entero.
-  // Texto pegado (WhatsApp, correo) se lee tal cual; lo que no es PDF/imagen/texto no pasa por ningún OCR.
-  // QA 13-nov: Excel y Word devolvían null y la cotización quedaba «(por completar)». Se pasan a texto con el mismo
-  // lector del resto del sistema (mammoth / xlsx) y siguen el camino del texto plano.
-  const extOffice = archivoUrl.toLowerCase().match(/\.(xlsx|xls|docx|doc)(?:\?|$)/)?.[1] || null;
-  if (!esPdf && !esTextoPlano && !esImagen && !extOffice) return null;
-  let texto = '';
-  if (extOffice) {
-    try {
-      const { extractTextFromDocument } = await import('@/app/lib/document-extraction');
-      texto = ((await extractTextFromDocument(buffer, extOffice, archivoUrl, { omitirOCR: true })).texto || '').trim();
-      // El Excel sale como CSV: «100,23.100,2.310.000» se leía como UN número y el control «el precio no aparece en el
-      // documento» descartaba precios reales. Se separan las celdas con « | », como las filas de tabla de un PDF.
-      if (extOffice === 'xlsx' || extOffice === 'xls') texto = texto.split('\n').map(celdasCsvConBarras).join('\n');
-    } catch (e) {
-      console.warn('[compras-cotizacion-ocr] no se pudo leer el Excel/Word:', String(e).slice(0, 150));
-    }
-    if (!texto) return null;
-  } else if (esTextoPlano) {
-    texto = buffer.toString('utf8');
-  } else {
-    // Un PDF con capa de texto real se lee DIRECTO (exacto, gratis y con las filas de las tablas bien armadas): el OCR por URL
-    // perdía el membrete y partes de la tabla (caso real: la cotización 17697 de ROHE salió con 399 de 1.325 caracteres y sin proveedor).
-    if (esPdf) {
-      try {
-        const pdfParse = (await import('pdf-parse')).default;
-        const { renderPaginaPorFilas } = await import('@/app/lib/pdf-texto-por-filas');
-        const t = ((await pdfParse(buffer, { pagerender: renderPaginaPorFilas })).text || '').trim();
-        if (t.length >= 150) texto = t;
-        // 16-nov (3789-30-LE26, INSTRU PRODUCTOS #324): el membrete era texto pero la TABLA venía pegada como imagen. Con 150+
-        // caracteres de membrete se daba por leído y quedaba «sin precio». Si el texto no muestra ningún precio, se lee también
-        // la imagen (GLM-OCR; si no trae precios, Tesseract local) y se suma al texto del membrete.
-        if (texto && textoPdfSinPrecios(texto)) {
-          let ocrExtra = '';
-          try { ocrExtra = (await extraerTextoPdfPorUrlConGlmOcr(archivoUrl, 0)) || ''; } catch (e) { console.warn('[compras-cotizacion-ocr] OCR de la tabla en imagen falló:', String(e).slice(0, 120)); }
-          if (textoPdfSinPrecios(ocrExtra)) {
-            try { ocrExtra = await ocrPdfLocalTesseract(buffer); } catch (e) { console.warn('[compras-cotizacion-ocr] Tesseract de la tabla en imagen falló:', String(e).slice(0, 120)); }
-          }
-          if (!textoPdfSinPrecios(ocrExtra)) texto = `${texto}\n${ocrExtra.trim()}`;
-        }
-      } catch (e) {
-        console.warn('[compras-cotizacion-ocr] lectura directa del PDF falló, se usa OCR:', String(e).slice(0, 120));
-      }
-    }
-    if (!texto) {
-      try {
-        texto = esPdf
-          ? await extraerTextoPdfPorUrlConGlmOcr(archivoUrl, 0)
-          : await ocrImagenConGlmOcr(buffer, mimeType.startsWith('image/') ? mimeType : /\.png(?:\?|$)/i.test(archivoUrl) ? 'image/png' : 'image/jpeg');
-      } catch (e) {
-        console.error('[compras-cotizacion-ocr] GLM-OCR falló:', String(e).slice(0, 200));
-      }
-    }
-  }
-
-  // Respaldo 100% local (pedido explícito, 15-sep-2026: "la idea es que las lea todas dependiente
-  // de donde sea, china, estados unidos, chile, de donde sea") — GLM-OCR lee por URL pública: un
-  // proveedor extranjero cuya factura mezcla texto en inglés/chino con una foto de producto grande
-  // puede hacerlo fallar (saturación, timeout, o un formato que no procesa bien), y sin respaldo
-  // el usuario se queda sin nada que leer. Tesseract corre sobre el BUFFER local, sin depender de
-  // que la URL sea alcanzable ni de la cuenta de Z.AI — mismo respaldo que ya usa el resto del
-  // proyecto para documentos escaneados (ver tesseract-ocr.ts). Calidad menor en tablas complejas,
-  // pero mejor un dato imperfecto para revisar que forzar a tipear todo a mano.
-  if (!esTextoPlano && (!texto || texto.trim().length < 20)) {
-    try {
-      texto = esPdf ? await ocrPdfLocalTesseract(buffer) : await ocrImagenLocalTesseract(buffer);
-    } catch (e) {
-      console.error('[compras-cotizacion-ocr] respaldo Tesseract también falló:', String(e).slice(0, 200));
-    }
-  }
-  if (!texto || texto.trim().length < 20) return null; // nada legible: no hay de dónde extraer
-  texto = juntarMilesConEspacio(juntarMontosPartidos(texto));
+  // La lectura de cada formato vive en lectura-archivo.ts, compartida con el Auditor. Si no se puede leer lanza ErrorLectura
+  // con el motivo en castellano: antes devolvía null y la cotización quedaba «(por completar)» sin que nadie supiera por qué.
+  const nombre = decodeURIComponent(archivoUrl.split('?')[0].split('/').pop() || 'cotizacion');
+  const archivo = { buffer, nombre, mime: mimeType, url: archivoUrl };
+  const leido = await transcribirArchivo(archivo, { faltanDatos: textoPdfSinPrecios, modulo: 'compras' });
+  let texto = juntarMilesConEspacio(juntarMontosPartidos(leido.texto));
 
   try {
     const propias = await empresasPropias();
-    const sistema = SYS_EXTRACCION.replace('{{PROPIAS}}', propias.nombres.length ? propias.nombres.map((n, i) => `${n}${propias.ruts[i] ? ` (RUT ${propias.ruts[i]})` : ''}`).join('; ') : 'Inversiones Claro ARZ SpA; Comercial MP SpA');
-    const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
-      messages: [{ role: 'system', content: sistema }, { role: 'user', content: texto.slice(0, 12_000) }],
-      temperature: 0, stream: false, max_tokens: 10_000, // el razonamiento de Kimi gasta del mismo presupuesto que el JSON
-      response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
-    } as any, KIMI_CON_RESPALDO_GLM));
-
-    const parsed: any = parseJsonIA(String(completion.choices?.[0]?.message?.content ?? '')) || {};
+    const sistema = SYS_EXTRACCION.replace('{{PROPIAS}}', propias.nombres.length ? propias.nombres.map((n, i) => `${n}${propias.ruts[i] ? ` (RUT ${propias.ruts[i]})` : ''}`).join('; ') : '(no registradas)');
+    const mensajes = [{ role: 'system', content: sistema }, { role: 'user', content: texto.slice(0, MAX_TEXTO_IA) }];
+    const preguntar = async (msgs: Array<{ role: string; content: string }>) => {
+      const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
+        messages: msgs,
+        // Una cotización larga necesita más salida; el razonamiento de Kimi gasta del mismo presupuesto que el JSON.
+        temperature: 0, stream: false, max_tokens: texto.length > 12_000 ? 24_000 : 10_000,
+        response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
+      } as any, KIMI_CON_RESPALDO_GLM));
+      const crudo = String(completion.choices?.[0]?.message?.content ?? '');
+      return { crudo, json: (parseJsonIA(crudo) || null) as any };
+    };
+    let primera_ = await preguntar(mensajes);
+    let parsed: any = primera_.json || {};
+    const revisar = (p: any, doc = texto) => normalizarLineas(p.lineas, doc, numeroDeTexto(p.totalNetoDocumento), {
+      descuentoPct: Number(p.descuentoPct) > 0 ? Number(p.descuentoPct) : descuentoPctDelTexto(texto),
+      fleteMonto: Number(p.fleteMonto) > 0 ? Number(p.fleteMonto) : fleteMontoDelTexto(texto),
+      descuentoMonto: numeroDeTexto(p.descuentoMonto) ?? descuentoMontoDelTexto(texto),
+    });
+    // SEGUNDA PASADA solo si algo no cuadra: se le dice qué falló. Se adopta únicamente si queda mejor que la primera.
+    const antes = revisar(parsed);
+    const problemas = !primera_.json ? ['La respuesta no era un JSON válido.']
+      : antes.avisos.filter(a => /no aparece|no cuadra/i.test(a));
+    if (problemas.length) {
+      try {
+        const segunda = await preguntar([...mensajes, ...turnoDeRevision(primera_.crudo, problemas)]);
+        if (segunda.json) {
+          const despues = revisar(segunda.json);
+          const malos = (r: typeof antes) => r.avisos.filter(a => /no aparece|no cuadra/i.test(a)).length;
+          if (!primera_.json || (despues.lineas.length >= antes.lineas.length && (malos(despues) < malos(antes) || (despues.cuadra === true && antes.cuadra !== true)))) parsed = segunda.json;
+        }
+      } catch (e) { console.warn('[compras-cotizacion-ocr] segunda pasada falló:', String(e).slice(0, 150)); }
+    }
+    // Si salió de una imagen y sigue sin cuadrar (o sin ninguna línea), se MIRA la hoja con visión: el error puede estar en el OCR.
+    const actual = revisar(parsed);
+    const malas = (r: typeof antes) => r.avisos.filter(a => /no aparece|no cuadra/i.test(a)).length;
+    if (leidoDeImagen(leido.metodo) && (actual.cuadra === false || malas(actual) > 0 || actual.lineas.length === 0)) {
+      const tipo = tipoDeArchivo(archivo);
+      if (tipo === 'pdf' || tipo === 'imagen') {
+        const visto = juntarMilesConEspacio(juntarMontosPartidos(await transcribirConVision(buffer, { esPdf: tipo === 'pdf', mime: mimeType.startsWith('image/') ? mimeType : undefined, modulo: 'compras' })));
+        if (visto.length >= 50) {
+          try {
+            const otra = await preguntar([mensajes[0], { role: 'user', content: visto.slice(0, MAX_TEXTO_IA) }]);
+            if (otra.json) {
+              const r = revisar(otra.json, visto);
+              if (r.lineas.length >= actual.lineas.length && (r.cuadra === true && actual.cuadra !== true || r.lineas.length > actual.lineas.length && malas(r) <= malas(actual) || malas(r) < malas(actual))) { parsed = otra.json; texto = visto; }
+            }
+          } catch (e) { console.warn('[compras-cotizacion-ocr] relectura con visión falló:', String(e).slice(0, 150)); }
+        }
+      }
+    }
+    // Capturas de tienda: rige el precio de oferta, no el tachado (caso real 18-dic-2026: cuna $97.999 tachado, $91.139 vigente).
+    parsed.precioUnitario = precioRebajado(parsed.precioUnitario, texto);
+    parsed.precioTotal = precioRebajado(parsed.precioTotal, texto);
+    if (Array.isArray(parsed.lineas)) parsed.lineas = parsed.lineas.map((l: any) => ({ ...l, precioUnitario: precioRebajado(l?.precioUnitario, texto), total: precioRebajado(l?.total, texto) }));
     // Number(null) es 0 y "consultar precio" volvía como $0 (auditoría 07-oct-2026): un 0 es "sin precio", no un precio.
     const precioUnitario = precioONull(parsed.precioUnitario == null ? null : Number(parsed.precioUnitario));
     const precioTotal = precioONull(parsed.precioTotal == null ? null : Number(parsed.precioTotal));
@@ -378,6 +343,8 @@ export async function extraerDatosCotizacionDeDocumento(
       if (dg.aviso) norm.avisos.push(dg.aviso);
     }
     if (!proveedorNombre && !proveedorRut && unitFinal == null && totalFinal == null && norm.lineas.length === 0) return null;
+    norm.avisos.push(...(leido.avisos || []));
+    if (texto.length > MAX_TEXTO_IA) norm.avisos.push('El documento es muy largo y se leyó solo la primera parte: revisa que estén todas las líneas.');
     return {
       proveedorNombre, proveedorRut,
       precioUnitario: unitFinal,
@@ -385,10 +352,10 @@ export async function extraerDatosCotizacionDeDocumento(
       moneda, plazoEntregaTexto: parsed.plazoEntregaTexto || null,
       direccionBodega: parsed.direccionBodega || null,
       notasAdicionales: Array.isArray(parsed.notasAdicionales) ? parsed.notasAdicionales.filter((n: unknown) => typeof n === 'string' && n.trim()) : [],
-      // Tope generoso (12.000 — el mismo que se le pasa a la IA de extracción arriba) para no
+      // Mismo tope que se le pasa a la IA de extracción, para no
       // guardar un documento gigante entero si alguien sube algo fuera de lo esperado.
       // La tabla de líneas verificadas va ANTES del texto: es lo que lee la homologación para asignar cada línea a su producto.
-      textoCompleto: (tablaDeLineas(norm.lineas) + textoLegible(texto)).slice(0, 12_000),
+      textoCompleto: (tablaDeLineas(norm.lineas) + textoLegible(texto)).slice(0, MAX_TEXTO_IA),
       ivaIncluido: ivaIncl, vigenciaAt: vigenciaDelTexto(texto),
       incluyeFlete: incluyeFleteDelTexto(texto), minimoVenta: minimoDeVentaDelTexto(texto),
       lineas: norm.lineas, lineasCuadran: norm.cuadra, avisosLectura: norm.avisos,
@@ -401,7 +368,7 @@ export async function extraerDatosCotizacionDeDocumento(
       proveedorNombre: null, proveedorRut: null, precioUnitario: null, precioTotal: null,
       descuentoPct: descuentoPctDelTexto(texto), fleteMonto: fleteMontoDelTexto(texto),
       moneda: null, plazoEntregaTexto: null, direccionBodega: null, notasAdicionales: [],
-      textoCompleto: textoLegible(texto).slice(0, 12_000),
+      textoCompleto: textoLegible(texto).slice(0, MAX_TEXTO_IA),
       ivaIncluido: ivaIncluidoDelTexto(texto), vigenciaAt: vigenciaDelTexto(texto),
       incluyeFlete: incluyeFleteDelTexto(texto), minimoVenta: minimoDeVentaDelTexto(texto),
       lineas: [], lineasCuadran: null, avisosLectura: ['La IA no pudo estructurar el documento: se guardó el texto para revisarlo.'],

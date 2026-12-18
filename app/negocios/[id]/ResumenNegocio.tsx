@@ -21,7 +21,6 @@ import { RecorridoNegocio } from './RecorridoNegocio';
 
 // Estilo del sistema de diseño (skill licitank-ui): tarjeta con borde fino, sombra suave, esquinas xl.
 const CAJA = 'bg-white border border-linea rounded-xl shadow-tarjeta dark:bg-slate-900 dark:border-slate-800';
-const ROTULO = 'text-[11px] text-slate-500 dark:text-slate-400';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const fmtCLP = (n?: number | null) => n ? new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n) : null;
@@ -52,15 +51,15 @@ function Panel({ i, icono, titulo, derecha, children }: { i: number; icono: Reac
   );
 }
 
-function Campos({ items, cols = 2 }: { items: Array<[string, React.ReactNode]>; cols?: 1 | 2 }) {
+function Campos({ items }: { items: Array<[string, React.ReactNode]> }) {
   const visibles = items.filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false);
   if (visibles.length === 0) return null;
   return (
-    <dl className={`grid grid-cols-1 ${cols === 2 ? 'sm:grid-cols-2' : ''} gap-x-8 gap-y-3.5`}>
+    <dl className="@container divide-y divide-slate-100 dark:divide-slate-800">
       {visibles.map(([k, v]) => (
-        <div key={k} className="min-w-0">
-          <dt className={ROTULO}>{k}</dt>
-          <dd className="text-[13.5px] font-medium text-tinta dark:text-slate-100 leading-snug break-words mt-0.5">{v}</dd>
+        <div key={k} className="grid grid-cols-1 gap-0.5 py-2.5 first:pt-0 last:pb-0 @xl:grid-cols-[240px_1fr] @xl:gap-6">
+          <dt className="text-[13px] text-tinta-2 dark:text-slate-400">{k}</dt>
+          <dd className="min-w-0 text-[14px] font-medium text-tinta dark:text-slate-100 leading-snug break-words">{v}</dd>
         </div>
       ))}
     </dl>
@@ -248,6 +247,16 @@ function BloqueClave({ d, onIrViabilidad }: { d: ReturnType<typeof datosViabilid
 }
 
 
+// Una sola tarjeta que se lee de arriba abajo: pregunta a la izquierda, respuesta a la derecha.
+function Fila({ pregunta, children }: { pregunta: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-1 gap-1.5 px-5 py-4 @xl:grid-cols-[190px_1fr] @xl:gap-6 @xl:py-5">
+      <h3 className="text-[13px] font-medium text-tinta-2 @xl:pt-1 dark:text-slate-400">{pregunta}</h3>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
 export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange, viabIA, onIrViabilidad, analisisIA }: {
   negocio: any;
   licitacion: any | null;
@@ -295,9 +304,61 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
       onEditar={() => { setMontoTemp(String(negocio.monto_ofertado || '')); setEditMonto(true); }} />
   );
 
+  // Con análisis v4 todo va en UNA hoja: secciones seguidas separadas por una línea, sin columna lateral.
+  const hoja = !!d?.nv;
   return (
-    <div className="space-y-4">
-      {d ? (
+    <div className={hoja ? `${CAJA} !rounded-2xl min-w-0 divide-y divide-linea dark:divide-slate-800 [&_section]:!rounded-none [&_section]:!border-0 [&_section]:!bg-transparent [&_section]:!shadow-none` : 'space-y-4'}>
+      {d?.nv ? (
+        <Aparece i={0}>
+          <section className="@container divide-y divide-linea/70 dark:divide-slate-800">
+            <Fila pregunta="¿Cuándo cierra?">
+              <p className={`text-xl font-semibold tracking-tight ${dias !== null && dias >= 0 && dias <= 2 ? 'text-urgente' : dias !== null && dias >= 0 && dias <= 7 ? 'text-alerta' : 'text-tinta dark:text-slate-50'}`}>
+                {dias === null ? '—' : dias < 0 ? 'Ya cerró' : dias === 0 ? 'Hoy' : dias === 1 ? 'Mañana' : `En ${dias} días`}
+              </p>
+              {negocio.licitacion_cierre && <p className="text-[13px] text-tinta-2 dark:text-slate-400">{new Date(negocio.licitacion_cierre).toLocaleString('es-CL', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'America/Santiago' })}</p>}
+            </Fila>
+            <Fila pregunta="¿Cuánto ofertamos?">
+              {editorMonto || (() => {
+                const ofertado = Number(negocio.monto_ofertado) || 0;
+                const excede = presupuestoBarra > 0 && ofertado > presupuestoBarra;
+                return (
+                  <>
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <p className={`text-xl font-semibold tracking-tight ${excede ? 'text-urgente' : 'text-tinta dark:text-slate-50'}`}>{ofertado ? fmtCLP(ofertado) : 'Todavía sin ofertar'}</p>
+                      <button type="button" onClick={() => { setMontoTemp(String(negocio.monto_ofertado || '')); setEditMonto(true); }} className="text-[13px] font-medium text-marca hover:text-marca-fuerte">{ofertado ? 'Editar' : 'Ingresar oferta'}</button>
+                    </div>
+                    <p className="text-[13px] text-tinta-2 dark:text-slate-400">
+                      {presupuestoBarra > 0 ? `Tope ${fmtCLP(presupuestoBarra)}, ${origenPresupuesto}` : 'Presupuesto no publicado'}
+                      {ofertado > 0 && presupuestoBarra > 0 ? excede ? ` · lo excede por ${fmtCLP(ofertado - presupuestoBarra)}` : ` · ${Math.round(ofertado / presupuestoBarra * 100)}% del tope` : ''}
+                    </p>
+                  </>
+                );
+              })()}
+            </Fila>
+            <Fila pregunta="¿Qué nos puede dejar fuera?">
+              {d.nReq > 0
+                ? <button type="button" onClick={onIrViabilidad} className="group flex items-center gap-2 text-left">
+                    <span className="text-xl font-semibold tracking-tight text-urgente">{d.nReq} {d.nReq === 1 ? 'requisito' : 'requisitos'}</span>
+                    <span className="text-[13px] font-medium text-marca group-hover:text-marca-fuerte">Ver cuáles →</span>
+                  </button>
+                : <p className="text-base font-medium text-exito">{d.sinReq}</p>}
+              {d.motivo && <p className="mt-1 text-sm text-urgente">{mayus(d.motivo)}</p>}
+            </Fila>
+            <Fila pregunta="¿Qué hay que cotizar?">
+              <p className="text-xl font-semibold tracking-tight text-tinta dark:text-slate-50">{d.nProductos ? `${d.nProductos} ${d.nProductos === 1 ? 'producto' : 'productos'}` : '—'}</p>
+              <p className="text-[13px] text-tinta-2 dark:text-slate-400">Adjudicación: {d.adjResultado.toLowerCase()}{d.adjDudosa ? ' (por confirmar)' : ''}</p>
+            </Fila>
+            {d.resumen && (
+              <Fila pregunta="¿Qué dice el análisis?">
+                <ul className="space-y-1.5">
+                  {String(d.resumen).split(' · ').filter(x => !/^\d+ productos?$/i.test(x)).map((x, i) => <li key={i} className="flex gap-2.5 text-[15px] leading-snug text-tinta dark:text-slate-200"><span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-slate-300" />{x}</li>)}
+                </ul>
+                {onIrViabilidad && <button type="button" onClick={onIrViabilidad} className="mt-3 text-[13px] font-medium text-marca hover:text-marca-fuerte">Ver el análisis completo →</button>}
+              </Fila>
+            )}
+          </section>
+        </Aparece>
+      ) : d ? (
         <div className="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr_1fr] gap-3">
           <div className="lg:row-span-2 min-w-0"><Aparece i={0} alto><BloqueViabilidad d={d} onIrViabilidad={onIrViabilidad} /></Aparece></div>
           <div className="lg:col-span-2 min-w-0"><Aparece i={1} alto>{oferta}</Aparece></div>
@@ -312,8 +373,8 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
       )}
 
       {/* Izquierda lo que se lee (descripción y bases); derecha el recorrido, que es una columna larga y angosta. */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-        <div className="lg:col-span-2 space-y-4 min-w-0">
+      <div className={hoja ? 'min-w-0 divide-y divide-linea dark:divide-slate-800' : 'grid grid-cols-1 lg:grid-cols-3 gap-4 items-start'}>
+        <div className={hoja ? 'min-w-0 divide-y divide-linea dark:divide-slate-800' : 'lg:col-span-2 space-y-4 min-w-0'}>
           <Panel i={4} icono={<FileText size={16} />} titulo="Descripción">
             {descripcion
               ? <p className="text-sm text-tinta-2 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">{descripcion}</p>
@@ -330,11 +391,11 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
           {/* Contenido de las bases (ficha oficial de MP): plazos, antecedentes, requisitos, criterios, garantías, cláusulas */}
           {negocio.licitacion_codigo && <FichaMPBases codigo={negocio.licitacion_codigo} />}
         </div>
-        <div className="min-w-0 lg:sticky lg:top-4"><RecorridoNegocio negocioId={negocio.id} /></div>
+        <div className={hoja ? 'min-w-0' : 'min-w-0 lg:sticky lg:top-4'}><RecorridoNegocio negocioId={negocio.id} /></div>
       </div>
 
       {/* Columnas que se rellenan solas (sin los huecos que dejaba la grilla con paneles de distinto alto). */}
-      <div className="columns-1 md:columns-2 2xl:columns-3 gap-4 [&>*]:mb-4 [&>*]:break-inside-avoid">
+      <div className={hoja ? 'divide-y divide-linea dark:divide-slate-800' : `${CAJA} !rounded-2xl divide-y divide-linea/70 dark:divide-slate-800 [&_section]:!border-0 [&_section]:!bg-transparent [&_section]:!shadow-none`}>
         <Panel i={5} icono={<Building2 size={16} />} titulo="Información general">
           <Campos items={[
             ['Organismo', negocio.licitacion_organismo],

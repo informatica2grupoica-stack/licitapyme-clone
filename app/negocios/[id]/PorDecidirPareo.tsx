@@ -6,6 +6,7 @@ import { IconChevronDown as ChevronDown, IconCheck as Check, IconX as X, IconLoa
 import { useToast } from '@/app/components/ui/toast';
 
 interface Caso {
+  tipo: 'OTRO_MODELO' | 'MISMA_LINEA' | 'POR_METRO';
   clave: string; cotizacionId: number; proveedor: string;
   lineaTexto: string; lineaCantidad: number | null; lineaUnidad: string | null; precioNeto: number;
   productoId: number; productoDescripcion: string; productoCantidad: number | null;
@@ -37,7 +38,8 @@ export function PorDecidirPareo({ negocioId, onCambio }: { negocioId: number; on
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.error || 'No se pudo guardar');
       setCasos(data.casos);
-      if (decision === 'NO_SIRVE') toast.info('Anotado: no sirve', 'No se vuelve a ofrecer.');
+      if (decision === 'NO_SIRVE') toast.info(c.tipo === 'POR_METRO' ? 'Se deja como estaba' : 'Anotado', 'No se vuelve a preguntar.');
+      else if (c.tipo !== 'OTRO_MODELO') toast.success('Guardado');
       else toast.success('Asignada', data.equivalenciaCreada ? `«${data.equivalenciaCreada}» quedó como equivalencia de tu empresa.` : decision === 'SOLO_AQUI' ? 'Solo en este negocio.' : undefined);
       await onCambio?.();
     } catch (e: any) { toast.error('No se pudo guardar', e.message); } finally { setTrabajando(null); }
@@ -49,11 +51,11 @@ export function PorDecidirPareo({ negocioId, onCambio }: { negocioId: number; on
       <button onClick={() => setAbierto(a => !a)} aria-expanded={abierto} className="inline-flex items-center gap-1.5 text-[13px] font-medium text-tinta hover:text-tinta-2">
         <ChevronDown size={14} className={`transition-transform ${abierto ? '' : '-rotate-90'}`} />
         Por decidir ({casos.length})
-        <span className="text-xs font-normal text-tinta-3">· cotizaciones de otro modelo o marca que podrían servir</span>
+        <span className="text-xs font-normal text-tinta-3">· dudas de las cotizaciones que decides tú</span>
       </button>
       {abierto && (
         <div className="mt-2 space-y-2">
-          <p className="text-xs text-tinta-3">El sistema no asigna solo un modelo distinto al que piden las bases. Si sirve, dilo aquí: «Sí sirve» queda como equivalencia de tu empresa para los próximos negocios; «Solo aquí» vale únicamente para este.</p>
+          <p className="text-xs text-tinta-3">Cuando hay duda el sistema no elige solo. En otro modelo o marca, «Sí sirve» queda como equivalencia de tu empresa para los próximos negocios; «Sirve solo aquí» vale únicamente para este.</p>
           <ul className="space-y-2">
             {casos.map(c => (
               <li key={c.clave} className="border border-zinc-200 rounded-lg p-3">
@@ -66,17 +68,21 @@ export function PorDecidirPareo({ negocioId, onCambio }: { negocioId: number; on
                   <div className="min-w-0">
                     <p className="text-[11px] uppercase tracking-wide text-tinta-3">Ofrece {c.proveedor}</p>
                     <p className="text-[13px] text-tinta">{c.lineaTexto}</p>
-                    <p className="text-xs text-tinta-3"><span className="font-medium text-tinta">{clp(c.precioNeto)}</span> neto c/u{c.ahorro != null && c.ahorro > 0 ? <> · <span className="text-emerald-700 font-medium">ahorra {clp(c.ahorro)}</span></> : null}</p>
+                    <p className="text-xs text-tinta-3"><span className="font-medium text-tinta">{clp(c.precioNeto)}</span> {c.tipo === 'POR_METRO' ? 'por rollo si se paga todo lo cotizado' : 'neto c/u'}{c.ahorro != null && c.ahorro > 0 ? <> · <span className="text-emerald-700 font-medium">ahorra {clp(c.ahorro)}</span></> : null}</p>
                   </div>
                 </div>
                 <p className="mt-2 text-xs text-tinta-2">
                   {c.diferencias.length > 0 ? <>Cambia: {c.diferencias.join(' · ')}. </> : null}
-                  <span className="text-tinta-3">Es otro modelo o marca: verifica con la ficha que cumple lo que piden las bases.</span>
+                  <span className="text-tinta-3">{c.tipo === 'MISMA_LINEA' ? 'Esta línea ya se usó en otro ítem parecido: ¿es el mismo producto y vale el mismo precio?'
+                    : c.tipo === 'POR_METRO' ? `Cotizan ${c.lineaCantidad} ${c.lineaUnidad ?? ''} para ${c.productoCantidad} rollo(s). Elige el total repartido por rollo, o deja el precio por metro × largo del rollo.`
+                    : 'Es otro modelo o marca: verifica con la ficha que cumple lo que piden las bases.'}</span>
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {([['SI_SIRVE', 'Sí sirve', Check], ['SOLO_AQUI', 'Sirve solo aquí', Check], ['NO_SIRVE', 'No sirve', X]] as const).map(([d, texto, Icono]) => (
+                  {((c.tipo === 'POR_METRO' ? [['SOLO_AQUI', `Usar ${clp(c.precioNeto)}`, Check], ['NO_SIRVE', 'Dejar como está', X]]
+                    : c.tipo === 'MISMA_LINEA' ? [['SOLO_AQUI', `Sí, usar ${clp(c.precioNeto)}`, Check], ['NO_SIRVE', 'No es el mismo', X]]
+                    : [['SI_SIRVE', 'Sí sirve', Check], ['SOLO_AQUI', 'Sirve solo aquí', Check], ['NO_SIRVE', 'No sirve', X]]) as Array<[Decision, string, typeof Check]>).map(([d, texto, Icono]) => (
                     <button key={d} onClick={() => decidir(c, d)} disabled={trabajando !== null}
-                      className={`inline-flex items-center gap-1.5 h-8 text-[13px] font-medium px-3 rounded-lg border disabled:opacity-50 ${d === 'SI_SIRVE' ? 'bg-zinc-900 text-white border-zinc-900 hover:bg-zinc-800' : 'text-tinta-2 border-zinc-200 hover:bg-zinc-50'}`}>
+                      className={`inline-flex items-center gap-1.5 h-8 text-[13px] font-medium px-3 rounded-lg border disabled:opacity-50 ${d === (c.tipo === 'OTRO_MODELO' ? 'SI_SIRVE' : 'SOLO_AQUI') ? 'bg-zinc-900 text-white border-zinc-900 hover:bg-zinc-800' : 'text-tinta-2 border-zinc-200 hover:bg-zinc-50'}`}>
                       {trabajando === `${c.clave}:${d}` ? <Loader2 size={13} className="animate-spin" /> : <Icono size={13} />}{texto}
                     </button>
                   ))}

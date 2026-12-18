@@ -25,6 +25,7 @@ const ESTADO_MP_STYLE: Record<number, { bg: string; color: string; border: strin
   19: { bg: '#fef9c3', color: '#a16207', border: '#fde68a' }, // Suspendida
 };
 import { ViabilidadIAPanel } from '@/app/licitacion/[codigo]/sections/ViabilidadIAPanel';
+import { FranjaNivel, KpisClave } from '@/app/licitacion/[codigo]/sections/VistaViabilidadPro';
 import { InteligenciaSection } from '@/app/licitacion/[codigo]/sections/InteligenciaSection';
 import { DocumentosSection } from '@/app/licitacion/[codigo]/sections/DocumentosSection';
 import { CriteriosSection } from '@/app/licitacion/[codigo]/sections/CriteriosSection';
@@ -239,7 +240,7 @@ function PipelineBadge({ estadoId }: { estadoId: string | null }) {
 }
 
 // ── Sección Ítems ──────────────────────────────────────────────────────────────
-function SeccionItems({ licitacion, analisisIA }: { licitacion: LicitacionRaw | null; analisisIA?: AnalisisIA | null }) {
+function SeccionItems({ licitacion, analisisIA, productos }: { licitacion: LicitacionRaw | null; analisisIA?: AnalisisIA | null; productos?: any[] }) {
   const itemsMP  = licitacion?.Items || [];
   const itemsIA  = analisisIA?.especificacionesTecnicas ?? [];
   // Solo esperamos si NO hay nada que mostrar todavía (ni API ni IA).
@@ -250,15 +251,23 @@ function SeccionItems({ licitacion, analisisIA }: { licitacion: LicitacionRaw | 
   const hayIA    = itemsIA.length > 0;
   const total    = itemsMP.length + (hayMP ? 0 : itemsIA.length); // si hay MP no sumamos IA al conteo de título
 
+  // Sin viabilidad se ven solo las líneas de MP. Con viabilidad, una línea que las bases detallan en
+  // VARIOS productos los muestra debajo; la que es un solo producto queda igual. Se decide línea por
+  // línea, y solo si la numeración de las bases cubre exactamente las líneas de MP.
+  const porLinea = new Map<number, any[]>();
+  for (const p of productos || []) porLinea.set(Number(p.linea), [...(porLinea.get(Number(p.linea)) || []), p]);
+  const calza = porLinea.size === itemsMP.length && itemsMP.every((_, i) => porLinea.has(i + 1));
+  const detalleDe = (i: number): any[] => { const d = calza ? porLinea.get(i + 1)! : []; return d.length > 1 ? d : []; };
+  const nDetalle = itemsMP.reduce((t, _, i) => t + detalleDe(i).length, 0);
+
   return (
     <div className="space-y-3">
       {/* ── Ítems de Mercado Público (fuente oficial) ── */}
-      <div className="bg-white border border-zinc-200/60 rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-zinc-100 flex items-center justify-between">
-          <h3 className="text-[12px] font-semibold text-zinc-400">
-            Líneas y cantidades ({itemsMP.length})
-          </h3>
-          {hayMP && <span className="text-[10px] text-zinc-400 bg-zinc-50 border border-zinc-200 px-2 py-0.5 rounded-full">Fuente: Mercado Público</span>}
+      {/* Cada línea: número, qué pide (grande), categoría y código (chico) y cuánto, a la derecha. */}
+      <div className="bg-white border border-linea rounded-2xl shadow-tarjeta overflow-hidden dark:bg-slate-900 dark:border-slate-800">
+        <div className="px-4 sm:px-5 py-4 border-b border-linea dark:border-slate-800">
+          <h3 className="text-[17px] font-semibold tracking-tight text-tinta dark:text-slate-50">Líneas y cantidades <span className="tabular-nums text-tinta-3">{itemsMP.length}</span></h3>
+          {hayMP && <p className="text-xs text-tinta-2 dark:text-slate-400">Según Mercado Público{nDetalle ? `; debajo de su línea, ${nDetalle} productos que detallan las bases` : ''}</p>}
         </div>
         {!hayMP ? (
           <div className="flex flex-col items-center py-8 text-center">
@@ -267,23 +276,45 @@ function SeccionItems({ licitacion, analisisIA }: { licitacion: LicitacionRaw | 
             {hayIA && <p className="text-[12px] text-zinc-400 mt-1">Ver ítems extraídos de las bases más abajo</p>}
           </div>
         ) : (
-          <div className="divide-y divide-zinc-50">
+          <ol className="divide-y divide-slate-100 dark:divide-slate-800">
             {itemsMP.map((item, i) => (
-              <div key={i} className="px-5 py-3.5">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13.5px] font-semibold text-zinc-900 leading-snug">{item.NombreProducto}</p>
-                    {item.Descripcion && <p className="text-[12px] text-zinc-500 mt-0.5">{item.Descripcion}</p>}
-                    {item.CodigoProducto && <p className="text-[11px] text-zinc-400 mt-1 font-mono">Cód: {item.CodigoProducto}</p>}
-                  </div>
-                  <div className="flex-shrink-0 text-right">
-                    <p className="text-[14px] font-semibold text-zinc-800">{item.Cantidad}</p>
-                    <p className="text-[11px] text-zinc-400">{item.Unidad || 'Unidad'}</p>
-                  </div>
+              <li key={i} className="px-4 sm:px-5 py-3">
+                <div className="flex items-start gap-3">
+                <span className="w-8 h-8 rounded-lg bg-slate-100 text-slate-500 text-[13px] font-semibold tabular-nums flex items-center justify-center flex-shrink-0 dark:bg-slate-800 dark:text-slate-400">{i + 1}</span>
+                <div className="flex-1 min-w-0 break-words">
+                  <p className="text-[14px] font-semibold text-tinta dark:text-slate-100 leading-snug">{item.Descripcion || item.NombreProducto}</p>
+                  <p className="text-xs text-tinta-2 dark:text-slate-400 mt-0.5">
+                    {item.Descripcion ? item.NombreProducto : ''}{item.Descripcion && item.CodigoProducto ? ' · ' : ''}{item.CodigoProducto ? `Cód. ${item.CodigoProducto}` : ''}
+                  </p>
                 </div>
-              </div>
+                <div className="flex-shrink-0 w-20 sm:w-28 text-right">
+                  <p className="text-[18px] font-semibold leading-tight tabular-nums text-tinta dark:text-slate-50">{item.Cantidad}</p>
+                  <p className="text-xs text-tinta-2 dark:text-slate-400 break-words">{item.Unidad || 'Unidad'}</p>
+                </div>
+                </div>
+                {detalleDe(i).length > 0 && (() => {
+                  const detalle = detalleDe(i);
+                  const suma = detalle.reduce((t, p) => t + (Number(p.cantidad) || 0), 0);
+                  const difiere = Number(item.Cantidad) > 1 && suma !== Number(item.Cantidad);
+                  return (
+                    <div className="mt-2 sm:ml-11">
+                      <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                        {detalle.map((p, k) => (
+                          <li key={k} className="flex items-start gap-3 py-2">
+                            <span className="min-w-0 flex-1 break-words text-[13px] leading-snug text-slate-700 dark:text-slate-300">{p.descripcion}</span>
+                            <span className="w-20 shrink-0 text-right text-[14px] font-semibold tabular-nums text-tinta sm:w-28 dark:text-slate-100">{p.cantidad}</span>
+                          </li>
+                        ))}
+                      </ul>
+                      <p className={`border-t border-slate-100 pt-2 text-xs dark:border-slate-800 ${difiere ? 'font-medium text-alerta' : 'text-tinta-2 dark:text-slate-400'}`}>
+                        {detalle.length} productos · suman {suma} unidades{difiere ? `, Mercado Público dice ${item.Cantidad}: revisa las bases` : ''}
+                      </p>
+                    </div>
+                  );
+                })()}
+              </li>
             ))}
-          </div>
+          </ol>
         )}
       </div>
 
@@ -886,20 +917,22 @@ function DetalleContent() {
           {/* Sin max-w: cada módulo ocupa todo el ancho disponible entre los dos sidebars (pedido
               del usuario, 28-sep-2026) — el propio grid/flex de cada sección se encarga de
               reacomodarse en pantallas chicas, así que no rompe el responsive. */}
-          <div key={refrescoKey} className="p-5 sm:p-7 w-full">
+          <div key={refrescoKey} className="negocio-ejecutivo p-5 sm:p-7 w-full">
             {vivo.hay && (
               <div className="mb-4">
                 <Banner variante="warning" accion={{ label: 'Actualizar', onClick: actualizarTodo }}>Otra persona hizo cambios en este negocio. Actualiza para ver lo último.</Banner>
               </div>
             )}
             {/* Encabezado (skill licitank-ui): código y estados como texto con punto, título grande. */}
-            <header className="mb-6">
+            <header className="@container mb-4">
               <Link href="/negocios" className="lg:hidden mb-3 inline-flex items-center gap-1 text-[13px] text-tinta-2 hover:text-tinta">
                 <ArrowLeft size={14} /> Volver
               </Link>
 
-              <div className="flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[13px] text-tinta-2 dark:text-slate-400">
-                <span className="font-mono text-[13px] font-medium text-tinta dark:text-slate-100">{negocio.licitacion_codigo}</span>
+              <div className={seccion === 'viabilidad' ? '' : 'overflow-hidden rounded-2xl border border-slate-200/75 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900'}>
+              <div className={seccion === 'viabilidad' ? '' : 'bg-teal-800 px-5 py-5 dark:bg-teal-900'}>
+              <div className={`flex items-center gap-x-4 gap-y-1.5 flex-wrap text-[13px] ${seccion === 'viabilidad' ? 'text-tinta-2 dark:text-slate-400' : 'text-teal-50'}`}>
+                <span className={`rounded-md px-2.5 py-1 font-mono text-xs font-medium ${seccion === 'viabilidad' ? 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300' : 'bg-white/15 text-white'}`}>{negocio.licitacion_codigo}</span>
                 {tipo && (
                   <span className="inline-flex items-center gap-1.5">
                     <span aria-hidden className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: tipoColor! }} />{tipo}
@@ -924,20 +957,29 @@ function DetalleContent() {
                 )}
               </div>
 
-              <h1 className="mt-2 text-[22px] sm:text-[24px] font-semibold tracking-tight text-tinta dark:text-slate-50 leading-tight max-w-5xl">
+              <h1 className={`mt-2 text-[22px] sm:text-[24px] font-semibold tracking-tight leading-tight max-w-5xl break-words ${seccion === 'viabilidad' ? 'text-tinta dark:text-slate-50' : 'text-white'}`}>
                 {negocio.licitacion_nombre || 'Sin nombre'}
               </h1>
               {negocio.licitacion_organismo && (
-                <p className="mt-1.5 inline-flex items-center gap-1.5 text-sm text-tinta-2 dark:text-slate-400">
-                  <Building2 size={15} className="text-slate-400 flex-shrink-0" />{negocio.licitacion_organismo}
+                <p className={`mt-1.5 flex items-center gap-1.5 text-sm ${seccion === 'viabilidad' ? 'text-tinta-2 dark:text-slate-400' : 'text-teal-100'}`}>
+                  <Building2 size={15} className={`flex-shrink-0 ${seccion === 'viabilidad' ? 'text-slate-400' : 'text-teal-200'}`} />{negocio.licitacion_organismo}
                 </p>
               )}
-              {oportunidad && <ReclamosOrganismo cantidad={oportunidad.reclamos_12m} />}
+              {oportunidad && (seccion === 'viabilidad' || !viabIA?.score?.nivel) && <div className={seccion === 'viabilidad' ? '' : 'mt-3 w-fit rounded-md bg-white px-2.5 pb-1'}><ReclamosOrganismo cantidad={oportunidad.reclamos_12m} /></div>}
+              </div>
+              {/* En Viabilidad la propia vista ya trae el nivel y los 4 datos: no se repiten. */}
+              {seccion !== 'viabilidad' && viabIA?.score?.nivel && (
+                <FranjaNivel score={viabIA.score} onVer={() => setSeccion('viabilidad')}>
+                  {oportunidad && <ReclamosOrganismo cantidad={oportunidad.reclamos_12m} />}
+                </FranjaNivel>
+              )}
+              {seccion !== 'viabilidad' && viabIA?.score?.nivel && <KpisClave informe={viabIA} portada />}
+              </div>
             </header>
 
             {/* Barra de gestión (2026-11-09): antes era la columna derecha; ahora va arriba y queda
                 fija al bajar. Estado, responsable, cierre, historial (panel lateral) y más acciones. */}
-            <div className="sticky top-0 z-20 -mx-1 px-1 pt-1 pb-3 mb-3 bg-slate-50/95 dark:bg-slate-950/95">
+            <div className="sm:sticky top-0 z-20 -mx-1 px-1 pt-1 pb-3 mb-3 bg-slate-50/95 dark:bg-slate-950/95">
               <GestionAside
                 variante="barra"
                 negocio={negocio}
@@ -1087,7 +1129,7 @@ function DetalleContent() {
                 )}
               </>
             )}
-            {seccion === 'items' && <SeccionItems licitacion={licitacion} analisisIA={analisisIA} />}
+            {seccion === 'items' && <SeccionItems licitacion={licitacion} analisisIA={analisisIA} productos={viabIA?.manifiesto_productos} />}
             {seccion === 'viabilidad' && (!conViabilidad
               ? <ModuloBloqueadoPanel modulo="viabilidad" />
               : esICA

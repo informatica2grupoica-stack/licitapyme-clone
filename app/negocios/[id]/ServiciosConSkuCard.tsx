@@ -102,7 +102,7 @@ export function ServiciosConSkuCard({ negocioId, puedeOperar }: { negocioId: num
       setForm(f => (f ? { ...f, precio: f.precio.trim() || (precioNeto != null ? String(precioNeto) : ''), proveedor: f.proveedor.trim() || ex?.proveedorNombre || '', rut: f.rut.trim() || (ex?.proveedorRut ? formatearRut(ex.proveedorRut) : '') } : f));
       setLeyendo(precioNeto != null
         ? { estado: 'ok', texto: `Leí el documento: precio neto ${clp(precioNeto)}${ex?.ivaIncluido ? ' (le descontué el IVA)' : ''}. Revísalo antes de guardar.` }
-        : { estado: 'sin_precio', texto: 'Leí el documento pero no encontré el precio: escríbelo a mano (neto, sin IVA).' });
+        : { estado: 'sin_precio', texto: d.motivo ? `${d.motivo} Escribe el precio a mano (neto, sin IVA).` : 'Leí el documento pero no encontré el precio: escríbelo a mano (neto, sin IVA).' });
     } catch (e: any) { setLeyendo({ estado: 'error', texto: `No se pudo leer el documento (${e.message}). Escribe el precio a mano.` }); }
   };
 

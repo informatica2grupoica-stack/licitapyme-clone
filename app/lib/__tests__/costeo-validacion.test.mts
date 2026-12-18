@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo, lecturaDeInforme } from '../costeo-validacion';
+import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo, lecturaDeInforme, filasDeImagen } from '../costeo-validacion';
 import { fuentesDeDocumentos } from '../costeo-validacion-fuentes';
 
 const anexo = ['LÍNEA N° 01 – Mobiliario', 'Código', 'Producto tipo', 'Cantidad (a)', 'EQP-L01-P01', 'Silla escolar normada N°5', '590', '$31.585',
@@ -126,4 +126,26 @@ test('el rubro repetido delante del nombre no impide cruzar con el documento', (
   const v = validarCosteo(estado([1, 'MOBILIARIO: LOCKER 1 PUERTA', 8], [1, 'MOBILIARIO: MESA PING PONG', 3], [1, 'MOBILIARIO: MESA DE CENTRO RECTANGULAR', 2], [1, 'MOBILIARIO: KARDEX METALICO', 2]), anexo);
   assert.equal(v.comprobados, 3);
   assert.deepEqual(v.cantidadDistinta.map(c => [c.nombre, c.documento, c.costeo]), [['MOBILIARIO: MESA DE CENTRO RECTANGULAR', 1, 2]]);
+});
+
+test('«%» sin número delante se marca como mal leído, y la fila corregida sigue cruzando (3477-112-LE26)', () => {
+  const docs = [{ documento: 'bases', items: [{ linea: null, nombre: 'GRAVILLA %', cantidad: 30 }, { linea: null, nombre: 'Alcohol 70 % litro', cantidad: 5 }] }];
+  const malo = validarCosteo(estado([1, 'GRAVILLA %', 30], [1, 'Alcohol 70 % litro', 5]), docs);
+  assert.deepEqual([malo.estado, malo.malLeidos], ['diferencias', ['GRAVILLA %']]);
+  assert.match(resumenValidacion(malo).lineas[0], /^REVISA: «GRAVILLA %»/);
+  assert.equal(validarCosteo(estado([1, 'GRAVILLA 3/4', 30], [1, 'Alcohol 70 % litro', 5]), [{ documento: 'ttr', items: [{ linea: null, nombre: 'GRAVILLA 3%', cantidad: 30 }, docs[0].items[1]] }]).estado, 'cuadra');
+  for (const nombre of ['GRAVILLA ¾', 'GRAVILLA 3/4']) {
+    const v = validarCosteo(estado([1, nombre, 30], [1, 'Alcohol 70 % litro', 5]), docs);
+    assert.deepEqual([v.estado, v.malLeidos], ['cuadra', []]);
+  }
+});
+
+test('lectura por imagen: avisa fracción, unidad y producto de más; ½ y 1/2 son lo mismo (3477-112-LE26)', () => {
+  const imagen = filasDeImagen('GRAVILLA ¾ | M3 | 30\nCLAVO DE TECHO 2 ½" | KG | 10\nSolerilla 1 MT | UN | 1.650\n[ilegible] | M2 | 16\nPerno | UN | 300');
+  const e = estado([1, 'GRAVILLA %', 30], [1, 'CLAVO DE TECHO 2 1/2"', 10], [1, 'Solerilla 1 MT', 1650]);
+  const v = validarCosteo(e, [], [], imagen);
+  assert.equal(v.estado, 'diferencias');
+  assert.ok(v.imagen.some(t => t === 'IMAGEN: «GRAVILLA %»: en el PDF se lee «GRAVILLA ¾»'), v.imagen.join('\n'));
+  assert.ok(v.imagen.some(t => /Perno.*no en el costeo/.test(t)));
+  assert.ok(!v.imagen.some(t => /TECHO»: en el PDF se lee «|ilegible|SOLERILLA.*cantidad/i.test(t)), v.imagen.join('\n'));
 });

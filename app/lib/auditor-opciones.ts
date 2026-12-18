@@ -8,7 +8,7 @@ import { fetchSeguro } from '@/app/lib/url-segura';
 import pool from '@/app/lib/db';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { leerLineasOfertadas } from '@/app/lib/lineas-oferta';
-import { sugerenciasDeComplementos, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
+import { descuentoGlobalDe, sugerenciasDeComplementos, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { lineasDelCosteo, precioNetoUnitario, type LineaCosteo, type MargenProyecto } from '@/app/lib/auditor-compras-core';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
@@ -66,6 +66,8 @@ export interface OpcionDTO {
   costoIA: CostoIADTO | null;
   /** Precio y/o IVA que una persona corrigió a mano (con su motivo): rige por sobre lo que leyó el Lector. */
   correccionCosto: CorreccionCosto | null;
+  /** La cotización trae un descuento global: `aplicado` null = todavía nadie decidió (el precio va sin descontar). */
+  descuentoGlobal?: { pct: number; confirmado: boolean; aplicado: boolean | null; precioSinDescuento: number; por: string } | null;
   /** Foto que una persona subió para NUESTRA ficha técnica (manda sobre la del costeo y la extraída). */
   fotoFicha?: FotoFicha | null;
   /** Productos y cargos de la MISMA cotización que se suman al costo por unidad (accesorios, instalación, envío). producto.precio ya los incluye; precioBase es el del producto solo. */
@@ -206,7 +208,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   // Todas las lecturas son independientes: van EN PARALELO (la base es remota, ~155 ms por consulta: una a una el panel tardaba segundos).
   const estadoP = cargarEstadoCosteo(negocioId);
   const [estado, estadosLinea, verifTec, habTec, reqPorLinea, exigenCompleta, costosAsociados, mercados, justificadas, costosIA, opRes, reRes, caRes,
-    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas] = await Promise.all([
+    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos] = await Promise.all([
     estadoP, estadosDeLineas(negocioId), ultimasCorridasV3(negocioId), confirmacionesTecnicas(negocioId),
     estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle) })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
     ultimosMercados(negocioId), opcionesConJustificacion(negocioId), ultimasCostoIA(negocioId),
@@ -225,6 +227,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     complementosPorOpcion(negocioId), empresasPropias(negocioId), fotosFichaDeOpciones(negocioId), origenesFichaTexto(negocioId),
     // Opciones cuya marca o modelo escribió una persona: levantan el bloqueo de identidad (V1).
     (pool.query(`SELECT DISTINCT opcion_id FROM auditor_evento WHERE negocio_id = ? AND tipo = 'producto_corregido'`, [negocioId]) as Promise<any>).then(([r]) => new Set((r as any[]).map(x => x.opcion_id as number))),
+    decisionesDeDescuento(negocioId),
   ]);
   const [opRows] = opRes, [reRows] = reRes, [caRows] = caRes;
   const lineas = lineasAuditables(estado);
@@ -271,12 +274,21 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     const correccionCosto = correcciones.get(o.id) ?? null;
     // Sin documento con precio (solo ficha, link caído u opción creada a mano): si la persona ingresó precio e IVA, ese precio rige como tanteo.
     const manualSinDocumento = !productoLeido && correccionCosto?.precio != null && correccionCosto.iva != null;
-    const productoBase: ProductoNormalizado | null = manualSinDocumento ? productoManual(o, correccionCosto!) : productoLeido && correccionCosto
+    let productoBase: ProductoNormalizado | null = manualSinDocumento ? productoManual(o, correccionCosto!) : productoLeido && correccionCosto
       ? { ...productoLeido, ...(correccionCosto.precio != null ? { precio: correccionCosto.precio, precioAmbiguo: false } : {}), ...(correccionCosto.iva ? { iva: correccionCosto.iva, ivaSupuesto: false } : {}) }
       : productoLeido;
     // Complementos (accesorios, instalación, envío de la MISMA cotización): se suman al precio por unidad. Salen del mismo documento, así que
     // comparten su IVA; el costo verificado, la comparación con el costeo y la firma usan el total.
-    const comps = complementos.get(o.id) ?? [];
+    // Descuento global de la cotización: solo se ofrece sobre el precio del documento (uno corregido a mano manda) y rige si la persona lo aplicó.
+    let descuentoGlobal: OpcionDTO['descuentoGlobal'] = null;
+    const desc = data && sostiene?.tipo !== 'link_web' && correccionCosto?.precio == null && productoBase?.precio != null && !productoBase.esCargo ? descuentoGlobalDe(data) : null;
+    if (desc && productoBase?.precio != null) {
+      const dec = descuentos.get(o.id);
+      const vale = dec && dec.extraccionId === sostiene!.extraccion_id ? dec : null;   // otra lectura del documento: se vuelve a preguntar
+      descuentoGlobal = { ...desc, aplicado: vale ? vale.aplicar : null, precioSinDescuento: productoBase.precio, por: vale?.por ?? '' };
+      if (vale?.aplicar) productoBase = { ...productoBase, precio: Math.round(productoBase.precio * (1 - desc.pct / 100)) };
+    }
+    const comps = (complementos.get(o.id) ?? []).map(c => descuentoGlobal?.aplicado && c.clave.startsWith('p:') ? { ...c, porUnidad: Math.round(c.porUnidad * (1 - descuentoGlobal!.pct / 100)) } : c);
     const producto: ProductoNormalizado | null = productoBase && productoBase.precio != null && comps.length
       ? { ...productoBase, precio: Math.round(productoBase.precio + sumaPorUnidad(comps)) }
       : productoBase;
@@ -315,7 +327,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     // Una comparación guardada con requisitos que NO son los del ítem (p. ej. hecha antes de que se filtrara por producto, con los de todos
     // los productos de la línea) no se muestra: se pide volver a comparar. Las especificaciones deben ser siempre las reales del ítem.
     if (est.resultado && !legado && reqTotal > 0 && est.resultado.filas.length !== reqTotal) {
-      est = { resultado: null, corridoAt: est.corridoAt, error: `Comparación desactualizada: tenía ${est.resultado.filas.length} requisitos y este ítem tiene ${reqTotal} en las bases. Pulsa «Volver a comparar la línea».` };
+      est = { resultado: null, corridoAt: est.corridoAt, error: `Comparación desactualizada: tenía ${est.resultado.filas.length} requisitos y este ítem tiene ${reqTotal} en las bases. Pulsa «Volver a comparar el ítem».` };
     }
     const tecnico: TecnicoDTO = {
       estado: o.via === 'liviana' ? 'NO_APLICA' : reqTotal === 0 && !est.resultado ? 'SIN_REQUISITOS' : est.resultado ? est.resultado.estado : 'NO_CORRIDO',
@@ -363,7 +375,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       proveedorDatos: data?.salida.proveedor ?? null,
       documentoInfo: data ? { numero: data.salida.documento?.numero || null, fechaEmision: data.salida.documento?.fecha_emision || null, tipo: data.salida.documento?.tipo || null } : null,
       capturas, estadoLink: capSostiene?.estado ?? null, tecnico, mercado, costoIA, correccionCosto, fotoFicha: fotosFicha.get(o.id) ?? null,
-      complementos: comps, sugerenciasComplemento, precioBase: productoBase?.precio ?? null,
+      descuentoGlobal, complementos: comps, sugerenciasComplemento, precioBase: productoBase?.precio ?? null,
     };
     (opcionesPorFila.get(o.fila_id) || opcionesPorFila.set(o.fila_id, []).get(o.fila_id)!).push(dto);
   }
@@ -397,7 +409,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     .map(o => ({ filaId: l.filaId, neto: o.verificacion!.costoNetoUnitario as number }))), totalAsociados);
   const avance = evaluarAvance({
     modalidad: estado?.modalidad ?? null,
-    lineas: lineasDTO.map(l => ({ filaId: l.filaId, item: l.item, noOfertada: l.noOfertada, tieneAprobada: l.opciones.some(o => o.estado === 'aprobada') })),
+    lineas: lineasDTO.map(l => ({ filaId: l.filaId, item: l.item, lineaReal: l.lineaReal, noOfertada: l.noOfertada, tieneAprobada: l.opciones.some(o => o.estado === 'aprobada') })),
   });
 
   const activas = lineasDTO.flatMap(l => l.opciones.filter(o => o.estado !== 'descartada'));
@@ -517,7 +529,7 @@ async function crearOpcionDesdeProducto(params: {
     return { opcionId: mismo.id, respaldoId };
   }
 
-  if (bloqueada) await evento(negocioId, bloqueada.id, 'documento_nuevo_aparte', 'lector', `Llegó ${documentoNombre} (mismo producto y proveedor); como esta opción está ${bloqueada.estado === 'aprobada' ? 'aprobada' : 'firmada'}, se creó otra opción en la línea para compararla.`);
+  if (bloqueada) await evento(negocioId, bloqueada.id, 'documento_nuevo_aparte', 'lector', `Llegó ${documentoNombre} (mismo producto y proveedor); como esta opción está ${bloqueada.estado === 'aprobada' ? 'aprobada' : 'firmada'}, se creó otra opción en el ítem para compararla.`);
   const [ins] = await pool.query(
     `INSERT INTO auditor_opcion (negocio_id, fila_id, marca, modelo, version_producto, sku_proveedor, proveedor_razon_social, proveedor_rut,
        via, estado, origen, creado_por, creado_por_nombre, creado_at, actualizado_at)
@@ -543,7 +555,7 @@ async function decisionesSinLinea(negocioId: number): Promise<Map<string, Decisi
   for (const r of rows as any[]) {
     try {
       const d = JSON.parse(r.detalle || '{}'); const k = `${d.extraccionId}:${d.idx}`;
-      if (r.tipo === 'producto_ignorado') { if (d.ignorado === false) out.delete(k); else out.set(k, { tipo: 'ignorado', filaId: null, item: null, confianza: '', motivo: String(d.motivo || 'Marcado como «no va en ninguna línea».'), por: String(d.por || '') }); }
+      if (r.tipo === 'producto_ignorado') { if (d.ignorado === false) out.delete(k); else out.set(k, { tipo: 'ignorado', filaId: null, item: null, confianza: '', motivo: String(d.motivo || 'Marcado como «no va en ningún ítem».'), por: String(d.por || '') }); }
       else out.set(k, { tipo: d.filaId ? 'sugerida' : 'ninguna', filaId: d.filaId ?? null, item: d.item ?? null, confianza: String(d.confianza || ''), motivo: String(d.motivo || ''), por: 'la IA' });
     } catch { /* evento mal formado */ }
   }
@@ -585,7 +597,7 @@ export async function sugerirYAsignarSinLinea(negocioId: number, extraccionId: n
         [negocioId, JSON.stringify({ extraccionId, idx: guardar.idx, filaId: guardar.filaId, item: guardar.item, confianza: guardar.confianza, motivo: guardar.motivo }), ahoraChileSQL()]);
       if (guardar.filaId) res.sugeridos++; else res.ninguna++;
     }
-  } catch (e) { res.error = (e instanceof Error ? e.message : String(e)).slice(0, 200); console.warn('[auditor-opciones] sugerir líneas:', res.error); }
+  } catch (e) { res.error = (e instanceof Error ? e.message : String(e)).slice(0, 200); console.warn('[auditor-opciones] sugerir ítems:', res.error); }
   return res;
 }
 
@@ -603,7 +615,7 @@ export async function sugerirLineasDelNegocio(negocioId: number, actor: Actor): 
 /** «Este producto no va en ninguna línea» (o deshacerlo): sale de la lista de pendientes. */
 export async function ignorarProductoSinLinea(negocioId: number, extraccionId: number, idx: number, ignorado: boolean, actor: Actor): Promise<void> {
   await pool.query(`INSERT INTO auditor_evento (negocio_id, opcion_id, tipo, emisor, detalle, creado_at) VALUES (?, 0, 'producto_ignorado', 'asistente', ?, ?)`,
-    [negocioId, JSON.stringify({ extraccionId, idx, ignorado, por: actor.nombre, motivo: 'Marcado a mano: no va en ninguna línea.' }), ahoraChileSQL()]);
+    [negocioId, JSON.stringify({ extraccionId, idx, ignorado, por: actor.nombre, motivo: 'Marcado a mano: no va en ningún ítem.' }), ahoraChileSQL()]);
 }
 
 // ── Corrección manual de precio / IVA ───────────────────────────────────────────────────────────
@@ -615,6 +627,32 @@ function productoManual(o: any, c: CorreccionCosto): ProductoNormalizado {
     cantidadCotizada: null, moq: null, stock: '', plazoTexto: '', plazoDias: null, tipoDias: 'no_declarado', despacho: '', incoterm: '', costosAdicionales: [], garantia: '', condiciones: [], esCargo: false,
   } as ProductoNormalizado;
 }
+/** Última decisión sobre el descuento global de cada opción (eventos `descuento_global`). */
+async function decisionesDeDescuento(negocioId: number): Promise<Map<number, { aplicar: boolean; extraccionId: number; por: string }>> {
+  const [rows] = await pool.query(`SELECT opcion_id, detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'descuento_global' ORDER BY id`, [negocioId]) as any;
+  const out = new Map<number, { aplicar: boolean; extraccionId: number; por: string }>();
+  for (const r of rows as any[]) {
+    try { const d = JSON.parse(r.detalle || '{}'); out.set(r.opcion_id, { aplicar: !!d.aplicar, extraccionId: Number(d.extraccionId), por: String(d.por || '') }); } catch { /* evento mal formado */ }
+  }
+  return out;
+}
+
+/** La persona decide si el descuento global rige: en este ítem o (`todas`) en todos los que salen de la misma cotización. */
+export async function decidirDescuentoGlobal(negocioId: number, opcionId: number, aplicar: boolean, todas: boolean, actor: Actor): Promise<void> {
+  const o = await opcionDe(negocioId, opcionId);
+  if (['en_aprobacion', 'aprobada'].includes(o.estado)) throw new Error('La opción ya está en aprobación: pide rechazarla antes de cambiarle el costo.');
+  const [rows] = await pool.query(
+    `SELECT r.opcion_id, r.extraccion_id, o.estado FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id
+      WHERE o.negocio_id = ? AND r.vigente = 1 AND r.tipo <> 'ficha_tecnica' AND r.extraccion_id IS NOT NULL ORDER BY r.sostiene_costo, r.id`, [negocioId]) as any;
+  const extDe = new Map<number, { extraccionId: number; estado: string }>((rows as any[]).map(r => [Number(r.opcion_id), { extraccionId: Number(r.extraccion_id), estado: r.estado }]));   // gana el que sostiene el costo
+  const propia = extDe.get(opcionId);
+  if (!propia) throw new Error('Esta opción no tiene una cotización que respalde el precio.');
+  const destinos = todas
+    ? [...extDe].filter(([, v]) => v.extraccionId === propia.extraccionId && !['descartada', 'en_aprobacion', 'aprobada'].includes(v.estado)).map(([id]) => id)
+    : [opcionId];
+  for (const id of destinos) await evento(negocioId, id, 'descuento_global', 'asistente', JSON.stringify({ aplicar, extraccionId: propia.extraccionId, por: actor.nombre }));
+}
+
 /** Última corrección de cada opción (eventos `correccion_costo`; `quitar: true` la deshace). */
 async function correccionesDeCosto(negocioId: number): Promise<Map<number, CorreccionCosto>> {
   const [rows] = await pool.query(`SELECT opcion_id, detalle, creado_at FROM auditor_evento WHERE negocio_id = ? AND tipo = 'correccion_costo' ORDER BY id`, [negocioId]) as any;
@@ -723,10 +761,10 @@ export async function asignarProductoALinea(negocioId: number, extraccionId: num
   const ex = await extraccionPorId(extraccionId);
   if (!ex?.data || !ex.documentoUrl) throw new Error('La extracción no existe o no se pudo leer.');
   const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
-  if (!lineas.some(l => l.id === filaId)) throw new Error('Esa línea no existe en el Costeo de este negocio.');
+  if (!lineas.some(l => l.id === filaId)) throw new Error('Ese ítem no existe en el Costeo de este negocio.');
   if (!normalizarExtraccion(ex.data)[productoIdx]) throw new Error('Ese producto no existe en la extracción.');
   const [ya] = await pool.query(`SELECT r.id FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id = ? AND r.producto_idx = ? AND r.vigente = 1 AND o.estado <> 'descartada'`, [extraccionId, productoIdx]) as any;
-  if ((ya as any[]).length) throw new Error('Ese producto ya está asignado a una opción: cámbiale la línea o quítalo primero.');
+  if ((ya as any[]).length) throw new Error('Ese producto ya está asignado a una opción: cámbiale el ítem o quítalo primero.');
   return (await crearOpcionDesdeProducto({ negocioId, filaId, extraccionId, productoIdx, data: ex.data, documentoUrl: ex.documentoUrl, documentoNombre: ex.documentoNombre || 'documento', actor })).opcionId;
 }
 
@@ -800,7 +838,7 @@ export async function cambiarVia(negocioId: number, opcionId: number, via: 'livi
   if (via === 'liviana') {
     const linea = lineasAuditables(await cargarEstadoCosteo(negocioId)).find(l => l.id === o.fila_id);
     if (linea?.lineaReal != null && (await lineasQueExigenViaCompleta(negocioId)).has(linea.lineaReal))
-      throw new Error('Esta línea tiene exigencias que pueden dejarnos fuera: requiere verificación completa.');
+      throw new Error('Este ítem tiene exigencias que pueden dejarnos fuera: requiere verificación completa.');
   }
   await pool.query(`UPDATE auditor_opcion SET via = ?, actualizado_at = ? WHERE id = ?`, [via, ahoraChileSQL(), opcionId]);
 }
@@ -817,15 +855,15 @@ export async function descartarOpcion(negocioId: number, opcionId: number, motiv
  *  la verificación técnica guardada era contra los requisitos de la línea anterior, así que se retira; la de costo se recalcula sola. */
 export async function moverOpcionALinea(negocioId: number, opcionId: number, filaId: string, actor: Actor): Promise<void> {
   const o = await opcionDe(negocioId, opcionId);
-  if (['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado)) throw new Error('Esta opción ya se firmó: quita la firma antes de moverla de línea.');
+  if (['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado)) throw new Error('Esta opción ya se firmó: quita la firma antes de moverla de ítem.');
   if (o.fila_id === filaId) return;
   const destino = lineasAuditables(await cargarEstadoCosteo(negocioId)).find(l => l.id === filaId);
-  if (!destino) throw new Error('La línea de destino no existe en el Costeo.');
+  if (!destino) throw new Error('El ítem de destino no existe en el Costeo.');
   const nuevoEstado = o.estado === 'descartada' ? 'descartada' : (['link', 'manual', 'ficha'].includes(o.origen) ? 'tanteo' : 'formalizada');
   await pool.query(`UPDATE auditor_opcion SET fila_id = ?, estado = ?, actualizado_at = ? WHERE id = ?`, [filaId, nuevoEstado, ahoraChileSQL(), opcionId]);
   const [del] = await pool.query(`DELETE FROM auditor_verificacion_tecnica WHERE opcion_id = ?`, [opcionId]) as any;
   await evento(negocioId, opcionId, 'movida_de_linea', actor.nombre ? 'asistente' : 'sistema',
-    `De la línea ${o.fila_id} a "${destino.detalle.split(' - ')[0]}" (${filaId}) por ${actor.nombre}. Se retiraron ${del?.affectedRows ?? 0} verificación(es) técnica(s) hechas contra la línea anterior.`);
+    `Del ítem ${o.fila_id} a "${destino.detalle.split(' - ')[0]}" (${filaId}) por ${actor.nombre}. Se retiraron ${del?.affectedRows ?? 0} verificación(es) técnica(s) hechas contra el ítem anterior.`);
 }
 
 export async function restaurarOpcion(negocioId: number, opcionId: number): Promise<void> {
@@ -838,7 +876,7 @@ export async function restaurarOpcion(negocioId: number, opcionId: number): Prom
 export async function verificacionActual(negocioId: number, licitacionCodigo: string, opcionId: number): Promise<OpcionDTO> {
   const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
   for (const l of panel.lineas) { const o = l.opciones.find(x => x.id === opcionId); if (o) return o; }
-  throw new Error('La opción no está en el panel (¿su línea ya no existe en el Costeo?).');
+  throw new Error('La opción no está en el panel (¿su ítem ya no existe en el Costeo?).');
 }
 
 export async function firmarOpcion(negocioId: number, licitacionCodigo: string, opcionId: number, actor: Actor, esEM: boolean): Promise<void> {
@@ -846,13 +884,13 @@ export async function firmarOpcion(negocioId: number, licitacionCodigo: string, 
   if (o.estado === 'descartada') throw new Error('La opción está descartada.');
   if (['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado)) throw new Error('La opción ya está elegida para ofertar.');
   const [otras] = await pool.query(`SELECT id FROM auditor_opcion WHERE negocio_id = ? AND fila_id = ? AND id <> ? AND estado IN ('definitiva','en_aprobacion','aprobada')`, [negocioId, o.fila_id, opcionId]) as any;
-  if ((otras as any[]).length) throw new Error('Esta línea ya tiene otra opción elegida: usa «Cambiar de opción» en esa primero.');
+  if ((otras as any[]).length) throw new Error('Este ítem ya tiene otra opción elegida: usa «Cambiar de opción» en esa primero.');
   const actual = await verificacionActual(negocioId, licitacionCodigo, opcionId);
   const v = actual.verificacion;
   if (!v) throw new Error('La opción no tiene verificación.');
   if (v.bloqueos.length) throw new Error(`No se puede enviar a aprobar con bloqueos abiertos: ${v.bloqueos.map(b => b.codigo).join(', ')}.`);
   const t = actual.tecnico;
-  if (t.estado === 'NO_CORRIDO') throw new Error('La verificación técnica todavía no corrió sobre esta opción: compara la línea antes de enviarla a aprobar (o pásala a vía liviana si la línea lo permite).');
+  if (t.estado === 'NO_CORRIDO') throw new Error('La verificación técnica todavía no corrió sobre esta opción: compara el ítem antes de enviarla a aprobar (o pásala a vía liviana si el ítem lo permite).');
   // 12-nov-2026: firmar ya no espera los ❓ (por confirmar): se firma y se siguen respaldando. Solo frena un NO CUMPLE.
   // La aprobación (solicitarAprobacion) sigue exigiendo que TODO cumpla.
   const noCumple = (t.resultado?.bloqueos ?? []).filter(b => b.codigo === 'T_NO_CUMPLE');
@@ -920,7 +958,7 @@ export async function resolverAprobacion(negocioId: number, opcionId: number, de
 export async function crearOpcionManual(negocioId: number, filaId: string,
   d: { marca?: string | null; modelo?: string | null; sku?: string | null; proveedor?: string | null }, actor: Actor): Promise<number> {
   const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
-  if (!lineas.some(l => l.id === filaId)) throw new Error('Esa línea no existe en el Costeo de este negocio.');
+  if (!lineas.some(l => l.id === filaId)) throw new Error('Ese ítem no existe en el Costeo de este negocio.');
   const marca = (d.marca || '').trim().slice(0, 120), modelo = (d.modelo || '').trim().slice(0, 160);
   const sku = (d.sku || '').trim().slice(0, 120), proveedor = (d.proveedor || '').trim().slice(0, 200);
   if (!marca && !modelo) throw new Error('Indica al menos la marca o el modelo del producto.');
@@ -1024,12 +1062,12 @@ export async function agregarFichaAOpcion(params: {
   const { negocioId, url, nombre, actor, forzar = false } = params;
   let opcion: any = null, filaId = params.filaId || null;
   if (params.opcionId) { opcion = await opcionDe(negocioId, params.opcionId); filaId = opcion.fila_id; }
-  if (!filaId) return { estado: 'error', error: 'Indica la opción o la línea a la que pertenece la ficha.' };
+  if (!filaId) return { estado: 'error', error: 'Indica la opción o el ítem al que pertenece la ficha.' };
   if (opcion?.estado === 'descartada') return { estado: 'error', error: 'La opción está descartada: restáurala antes de subirle una ficha.' };
   if (opcion && ['en_aprobacion', 'aprobada'].includes(opcion.estado)) return { estado: 'error', error: 'La opción ya está en aprobación: pide rechazarla antes de cambiar sus documentos.' };
   const lineasAud = lineasAuditables(await cargarEstadoCosteo(negocioId));
   const lineaElegida = lineasAud.find(l => l.id === filaId);
-  if (!lineaElegida) return { estado: 'error', error: 'Esa línea no existe en el Costeo de este negocio.' };
+  if (!lineaElegida) return { estado: 'error', error: 'Ese ítem no existe en el Costeo de este negocio.' };
 
   const leida = await leerFicha(negocioId, url, nombre);
   if ('error' in leida) return { estado: 'error', error: leida.error };
@@ -1145,7 +1183,7 @@ export async function ponerComplemento(negocioId: number, opcionId: number, clav
       [r.extraccion_id, Number(clave.slice(2)), opcionId]) as any;
     for (const otra of otras as any[]) {
       if (otra.fila_id !== o.fila_id || ['definitiva', 'en_aprobacion', 'aprobada'].includes(otra.estado))
-        throw new Error(`«${s.nombre}» ya es una opción propia ${otra.fila_id !== o.fila_id ? 'en otra línea' : 'firmada'}: descártala primero (si no, se contaría dos veces).`);
+        throw new Error(`«${s.nombre}» ya es una opción propia ${otra.fila_id !== o.fila_id ? 'en otro ítem' : 'firmada'}: descártala primero (si no, se contaría dos veces).`);
       await pool.query(`UPDATE auditor_opcion SET estado = 'descartada', motivo_descarte = ?, actualizado_at = ? WHERE id = ?`,
         [`Se sumó como complemento de la opción #${opcionId} (va junto con ese producto, no compite).`, ahoraChileSQL(), otra.id]);
       await evento(negocioId, otra.id, 'descartada', 'asistente', `Pasó a complemento de la opción #${opcionId} (${actor.nombre})`);
@@ -1172,9 +1210,9 @@ export async function quitarComplemento(negocioId: number, opcionId: number, cla
  *  suma al de la principal, en la base de IVA de esta) y queda descartada con su motivo. Todo lo demás (costo verificado, margen, firma, anexos)
  *  sigue usando el complemento, que ya existía. «Quitar» el complemento devuelve la pieza a la línea como opción propia. */
 export async function unirOpcionComoPieza(negocioId: number, licitacionCodigo: string, principalId: number, piezaId: number, actor: Actor): Promise<{ nombre: string; porUnidad: number }> {
-  if (principalId === piezaId) throw new Error('Elige otra opción de la línea como pieza.');
+  if (principalId === piezaId) throw new Error('Elige otra opción del ítem como pieza.');
   const [p, q] = [await opcionDe(negocioId, principalId), await opcionDe(negocioId, piezaId)];
-  if (p.fila_id !== q.fila_id) throw new Error('La pieza y la opción principal tienen que ser de la misma línea.');
+  if (p.fila_id !== q.fila_id) throw new Error('La pieza y la opción principal tienen que ser del mismo ítem.');
   for (const [o, que] of [[p, 'La opción principal'], [q, 'La pieza']] as const)
     if (ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado)) throw new Error(`${que} ya está firmada, en aprobación, aprobada o descartada: quítale la firma (o restáurala) antes de unirlas.`);
   const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
@@ -1255,7 +1293,7 @@ async function crearOpcionSinLectura(negocioId: number, filaId: string, url: str
  *  extrae precio, IVA, marca, modelo y especificaciones (el modelo no navega); se crea la opción en TANTEO. */
 export async function agregarLinkALinea(negocioId: number, filaId: string, urlEntrada: string, actor: Actor): Promise<{ opcionId: number | null; estadoLink: string; error: string | null }> {
   const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
-  if (!lineas.some(l => l.id === filaId)) throw new Error('Esa línea no existe en el Costeo de este negocio.');
+  if (!lineas.some(l => l.id === filaId)) throw new Error('Ese ítem no existe en el Costeo de este negocio.');
   const url = normalizarUrl(urlEntrada);
   try { new URL(url); } catch { throw new Error('El link no es una dirección válida.'); }
   // Un mismo link no se registra dos veces en la misma línea.
@@ -1420,7 +1458,7 @@ export async function verificarCostoIADeOpcion(negocioId: number, licitacionCodi
   const o = await opcionDe(negocioId, opcionId);
   const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
   const linea = panel.lineas.find(l => l.filaId === o.fila_id), dto = linea?.opciones.find(x => x.id === opcionId);
-  if (!linea || !dto) throw new Error('La opción no está en el panel (¿su línea ya no existe en el Costeo?).');
+  if (!linea || !dto) throw new Error('La opción no está en el panel (¿su ítem ya no existe en el Costeo?).');
   return verificarCostoIAOpcion({
     negocioId, opcionId, actor: { id: actor.id },
     linea: { detalle: linea.detalle, unidad: linea.unidad, cantidad: linea.cantidad, costeadoNeto: linea.costeadoNeto },
@@ -1442,7 +1480,7 @@ const comparacionesEnCurso = new Map<string, Promise<ResumenCorridaV3>>();
 export async function verificarTecnicoDeOpcion(negocioId: number, licitacionCodigo: string, opcionId: number, actor: Actor, solo = false): Promise<ResumenCorridaV3> {
   const o = await opcionDe(negocioId, opcionId);
   const linea = lineasAuditables(await cargarEstadoCosteo(negocioId)).find(l => l.id === o.fila_id);
-  if (!linea) throw new Error('La línea de esta opción ya no existe en el Costeo.');
+  if (!linea) throw new Error('El ítem de esta opción ya no existe en el Costeo.');
   const clave = `${negocioId}:${linea.id}:${solo ? `o${opcionId}` : 'linea'}`;
   const enCurso = comparacionesEnCurso.get(clave);
   if (enCurso) return enCurso;

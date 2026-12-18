@@ -11,7 +11,15 @@ export interface FuenteDocumento { documento: string; items: ItemDocumento[] }
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
+// Un «%» sin número delante es una fracción mal leída del PDF escaneado («GRAVILLA ¾» → «GRAVILLA %», 3477-112-LE26).
+const PCT_SUELTO = /(?<![\d.,]\s?)%/g;
+// Otros documentos leen «¾» como «3%». Solo sirve para cruzar con una fila que ya trae la fracción.
+const PCT_EN_DOC = /(?<![\d.,]\s?)%|(?<![\d.,])\b[13]\s?%(?!\S)/g;
+const FRACCION = /(\d\s+)?\b[1357]\s*\/\s*(2|4|8)\b|[½¼¾⅛⅜⅝⅞]/g;
+
 function puntaje(fila: string, doc: string): number {
+  // El documento trae el «%» mal leído y la fila ya está corregida: es el mismo producto.
+  if (doc.search(PCT_EN_DOC) >= 0 && fila.search(FRACCION) >= 0 && norm(fila.replace(FRACCION, ' ')) === norm(doc.replace(PCT_EN_DOC, ' '))) return 2;
   const a = norm(fila), corto = norm(fila.split(' - ')[0]), b = norm(doc);
   if (!a || !b) return 0;
   if (a === b || corto === b) return 3;
@@ -49,6 +57,10 @@ export interface ResultadoValidacion {
   contradicciones: string[];
   /** Donde la lectura de la IA (viabilidad) no coincide con el costeo. Solo puede objetar, nunca dar por bueno. */
   ia: string[];
+  /** Nombres con señales de mala lectura: se revisan en el PDF aunque cuadren con el texto leído. */
+  malLeidos: string[];
+  /** Diferencias contra la lectura de la imagen del PDF. */
+  imagen: string[];
   citas: CitaFila[];
 }
 
@@ -62,6 +74,52 @@ export function lecturaDeInforme(informe: any): ItemDocumento[] {
 }
 
 const CUENTAN_IGUAL = new Set(['un', 'set', 'par', 'juego', 'kit', 'global']);
+const otraUnidad = (doc: string | null | undefined, costeo: string) => {
+  const u = unidadNormal(doc), uf = unidadNormal(costeo || 'UN');
+  return !!u && u !== uf && !(CUENTAN_IGUAL.has(u) && CUENTAN_IGUAL.has(uf));
+};
+
+/** Filas «NOMBRE | UNIDAD | CANTIDAD» de la lectura por imagen. */
+export function filasDeImagen(texto: string): ItemDocumento[] {
+  return texto.split('\n').flatMap(l => {
+    const c = l.replace(/^\s*\||\|\s*$/g, '').split('|').map(x => x.trim());
+    if (c.length !== 3 || !c[0]) return [];
+    const cantidad = Number(c[2].replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
+    return cantidad > 0 ? [{ linea: null, nombre: c[0], cantidad, unidad: c[1] && !/ilegible/i.test(c[1]) ? c[1] : null }] : [];
+  });
+}
+
+// «½» y «1/2» son lo mismo; lo que se compara es el nombre con sus números.
+const FRACCIONES: Record<string, string> = { '½': '1/2', '¼': '1/4', '¾': '3/4', '⅛': '1/8', '⅜': '3/8', '⅝': '5/8', '⅞': '7/8' };
+const conFracciones = (s: string) => norm(s.replace(/[½¼¾⅛⅜⅝⅞]/g, x => ` ${FRACCIONES[x]} `));
+const soloLetras = (s: string) => conFracciones(s).replace(/\d+/g, ' ').replace(/\s+/g, ' ').trim();
+
+/** Diferencias entre la lectura por imagen y el costeo. Una fila que la imagen no trae no se reclama (puede estar en
+ *  una página que no se miró) y un nombre ilegible no prueba nada. */
+function objecionesImagen(filas: Fila[], items: ItemDocumento[]): string[] {
+  const legibles = items.filter(i => !/ilegible/i.test(i.nombre));
+  const filaDe = new Map<number, number>(), usadas = new Set<number>();
+  const parear = (vale: (it: ItemDocumento, f: Fila) => boolean) => legibles.forEach((it, i) => {
+    if (filaDe.has(i)) return;
+    const j = filas.findIndex((f, k) => !usadas.has(k) && vale(it, f));
+    if (j >= 0) { filaDe.set(i, j); usadas.add(j); }
+  });
+  const igual = (it: ItemDocumento, f: Fila) => conFracciones(it.nombre) === conFracciones(f.detalle.split(' - ')[0]);
+  parear((it, f) => igual(it, f) && it.cantidad === f.cantidad);
+  parear(igual);
+  parear((it, f) => it.cantidad === f.cantidad && soloLetras(it.nombre) === soloLetras(f.detalle.split(' - ')[0]));
+  parear((it, f) => it.cantidad === f.cantidad && puntaje(f.detalle, it.nombre) > 0);
+  if (usadas.size < filas.length * 0.3) return []; // no es la misma lista
+  return legibles.flatMap((it, i) => {
+    const j = filaDe.get(i);
+    if (j == null) return [`IMAGEN: «${it.nombre}» (${it.cantidad}) está en el PDF y no en el costeo`];
+    const f = filas[j], nombre = f.detalle.split(' - ')[0], out: string[] = [];
+    if (conFracciones(it.nombre).replace(/\D+/g, ' ') !== conFracciones(nombre).replace(/\D+/g, ' ')) out.push(`IMAGEN: «${nombre}»: en el PDF se lee «${it.nombre}»`);
+    if (it.cantidad !== f.cantidad) out.push(`IMAGEN: «${nombre}»: en el PDF se lee cantidad ${it.cantidad} y el costeo tiene ${f.cantidad}`);
+    if (otraUnidad(it.unidad, f.unidad)) out.push(`IMAGEN: «${nombre}»: en el PDF se lee la unidad «${it.unidad}» y el costeo tiene «${f.unidad || 'UN'}»`);
+    return out;
+  });
+}
 
 function objecionesIA(filas: Fila[], items: ItemDocumento[]): string[] {
   if (!items.length) return [];
@@ -112,21 +170,23 @@ function cruzar(filas: Fila[], fuente: FuenteDocumento) {
   return { fuente, itemDe, usados };
 }
 
-export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumento[] | null | undefined, lecturaIA: ItemDocumento[] = []): ResultadoValidacion {
+export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumento[] | null | undefined, lecturaIA: ItemDocumento[] = [], lecturaImagen: ItemDocumento[] = []): ResultadoValidacion {
   const crudas: Fila[] = (estado.grupos || []).flatMap(g => (g.filas || []).map(f => ({ f, linea: f.lineaReal ?? g.linea ?? null })))
     .filter(x => x.f.detalle?.trim() && !x.f.esCostoAdicional && !x.f.agregadoPorCompras)
     .map(x => ({ detalle: x.f.detalle, cantidad: Number(x.f.cantidad) || 0, unidad: String((x.f as { unidad?: string }).unidad ?? ''), linea: x.linea }));
   const filas = conSinRubro(crudas);
-  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [], ia: [], citas: [] };
+  const vacio: ResultadoValidacion = { estado: 'sin_validar', documentos: [], comprobados: 0, total: filas.length, faltan: [], cantidadDistinta: [], noAparecen: [], unidadDistinta: [], contradicciones: [], ia: [], malLeidos: [], imagen: [], citas: [] };
   if (!filas.length) return vacio;
   const ia = objecionesIA(filas, lecturaIA);
+  const malLeidos = filas.filter(f => f.detalle.search(PCT_SUELTO) >= 0).map(f => f.detalle.split(' - ')[0]);
 
   // Sirve como referencia la lectura que de verdad es la lista de este costeo: contiene el 60 % de las filas. Del
   // documento basta que calce el 30 %: un costeo MUY incompleto (78 de 208) tiene que salir «faltan», no «sin validar».
   const buenas = (fuentes ?? []).map(f => cruzar(filas, f))
     .filter(c => c.usados.size >= c.fuente.items.length * 0.3 && c.usados.size >= filas.length * 0.6)
     .sort((a, b) => b.usados.size - a.usados.size || b.fuente.items.length - a.fuente.items.length);
-  if (!buenas.length) return ia.length ? { ...vacio, estado: 'diferencias', ia } : vacio;
+  const imagen = objecionesImagen(filas, lecturaImagen);
+  if (!buenas.length) return ia.length || malLeidos.length || imagen.length ? { ...vacio, estado: 'diferencias', ia, malLeidos, imagen } : vacio;
 
   const principal = buenas[0];
   // Un segundo documento solo puede contradecir si se leyó bien: coincide con el costeo en 8 de cada 10 cantidades.
@@ -179,8 +239,8 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
     return { nombre: f.detalle.split(' - ')[0], linea: f.linea, cantidad: f.cantidad, documento: hallada?.documento ?? null, cita: hallada?.cita ?? null };
   });
   return {
-    estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length || ia.length ? 'diferencias' : 'cuadra',
-    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones, ia, citas,
+    estado: faltan.length || cantidadDistinta.length || noAparecen.length || unidadDistinta.length || ia.length || malLeidos.length || imagen.length ? 'diferencias' : 'cuadra',
+    documentos: porDoc.map(c => c.fuente.documento), comprobados, total: filas.length, faltan, cantidadDistinta, noAparecen, unidadDistinta, contradicciones, ia, malLeidos, imagen, citas,
   };
 }
 
@@ -197,14 +257,18 @@ export function resumenValidacion(v: ResultadoValidacion): { nivel: 'ok' | 'erro
     nivel: 'error',
     titulo: v.faltan.length || v.cantidadDistinta.length || v.noAparecen.length || v.unidadDistinta.length
       ? `El costeo NO cuadra con ${doc}: corrige antes de cotizar`
-      : 'La lectura de la IA y el costeo no coinciden: revisa contra las bases antes de cotizar',
+      : v.ia.length ? 'La lectura de la IA y el costeo no coinciden: revisa contra las bases antes de cotizar'
+      : v.imagen.length ? 'La imagen del PDF no coincide con el costeo: revísalo antes de cotizar'
+      : 'Hay nombres mal leídos: revísalos en las bases antes de cotizar',
     lineas: [
+      ...v.malLeidos.map(n => `REVISA: «${n}»: el «%» suelto suele ser una fracción mal leída (¾, ½ o ¼). Míralo en el PDF y corrige el nombre`),
       ...v.faltan.map(f => `FALTA: ${L(f.linea)}${f.nombre} (${f.cantidad})`),
       ...v.cantidadDistinta.map(c => `CANTIDAD: ${L(c.linea)}${c.nombre}: el documento pide ${c.documento} y el costeo tiene ${c.costeo} (${c.fuente})`),
       ...v.contradicciones.map(t => `LOS DOCUMENTOS NO COINCIDEN (pregunta en el foro): ${t}`),
       ...v.unidadDistinta.map(c => `UNIDAD: ${L(c.linea)}${c.nombre}: el documento pide «${c.documento}» y el costeo tiene «${c.costeo}» (${c.fuente})`),
       ...v.noAparecen.map(n => `NO ESTÁ EN EL DOCUMENTO: ${n}`),
       ...v.ia,
+      ...v.imagen,
     ],
   };
 }

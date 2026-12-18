@@ -444,7 +444,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
       const notasAdicionales: string[] = Array.isArray(ex?.notasAdicionales) ? ex.notasAdicionales : [];
       setArchivoExtraido({ estado: 'listo', url: data.archivoUrl, nombre: data.archivoNombre, textoCompleto: ex?.textoCompleto || null, huboDatos, notasAdicionales });
       if (huboDatos) toast.success('Datos leídos del documento', 'Revisa y corrige lo que haga falta antes de guardar.');
-      else toast.error('No se pudo leer el documento con certeza', 'Completa los datos a mano — el archivo igual queda adjunto.');
+      else toast.error('No se pudo leer el documento con certeza', `${data.motivo ? `${data.motivo} ` : ''}Completa los datos a mano — el archivo igual queda adjunto.`);
       if (notasAdicionales.length > 0) toast.success('El documento trae más información', notasAdicionales.join(' · '));
     } catch (e: any) {
       setArchivoExtraido({ estado: 'error' });
@@ -1194,8 +1194,8 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
             </div>
             {editandoId == null && (
               <label className="block text-xs font-medium text-tinta-2">
-                Archivo (PDF, imagen o texto .txt de WhatsApp/correo — opcional)
-                <input type="file" accept=".pdf,.txt,image/*,text/plain" onChange={e => {
+                Archivo (PDF, imagen, Word, Excel o texto de WhatsApp/correo — opcional)
+                <input type="file" accept=".pdf,.txt,.csv,.doc,.docx,.xls,.xlsx,image/*,text/plain" onChange={e => {
                   const f = e.target.files?.[0] || null;
                   setArchivo(f); setArchivoExtraido({ estado: 'idle' });
                   if (f) leerArchivo(f);

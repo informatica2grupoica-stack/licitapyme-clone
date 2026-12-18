@@ -60,10 +60,12 @@ export async function decidirCaso(negocioId: number, clave: string, decision: De
   if (decision !== 'NO_SIRVE') {
     await emparejarAMano(negocioId, {
       cotizacionId: caso.cotizacionId, productoId: caso.productoId, precio: caso.precioNeto, linea: caso.lineaTexto, cumple: 'INFERIOR_NEGOCIABLE',
-      aviso: `Equivalente decidido por ${actor.nombre ?? 'el equipo'} (${decision === 'SI_SIRVE' ? 'queda como equivalencia de la empresa' : 'solo en este negocio'})`,
+      aviso: caso.tipo === 'POR_METRO' ? `Precio por rollo = total de la línea ÷ rollos pedidos, decidido por ${actor.nombre ?? 'el equipo'}`
+        : caso.tipo === 'MISMA_LINEA' ? `${actor.nombre ?? 'El equipo'} confirmó que es el mismo producto`
+        : `Equivalente decidido por ${actor.nombre ?? 'el equipo'} (${decision === 'SI_SIRVE' ? 'queda como equivalencia de la empresa' : 'solo en este negocio'})`,
     }, actor);
   }
-  if (decision === 'SI_SIRVE') {
+  if (decision === 'SI_SIRVE' && caso.tipo === 'OTRO_MODELO') {
     patron = patronDeLinea(caso.lineaTexto);
     const ya = (await listarEquivalencias(clienteId)).some(e => e.patron.toLowerCase() === patron!.toLowerCase());
     if (!ya) { await guardarEquivalencia(clienteId, patron, caso.productoDescripcion, actor.nombre); equivalenciaCreada = patron; }   // no se pisa una que el equipo ya fijó

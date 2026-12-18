@@ -7,7 +7,11 @@ import { conEquivalenciaNominal, choqueDeFamilia, type LineaPareo, type Producto
 
 export type Decision = 'SI_SIRVE' | 'NO_SIRVE' | 'SOLO_AQUI';
 
+/** OTRO_MODELO: equivalencia; MISMA_LINEA: una línea ya usada en otro ítem parecido; POR_METRO: rollo cotizado por metro, dos maneras de calcularlo. */
+export type TipoCaso = 'OTRO_MODELO' | 'MISMA_LINEA' | 'POR_METRO';
+
 export interface CasoPorDecidir {
+  tipo: TipoCaso;
   /** estable entre corridas: cotización + producto + texto de la línea */
   clave: string;
   cotizacionId: number; proveedor: string;
@@ -43,6 +47,11 @@ export const claveCaso = (cotizacionId: number, productoId: number, lineaTexto: 
 const yaAsignada = (l: LineaPareo, items: EntradaPorDecidir['itemsGuardados']) =>
   items.some(i => i.cotizacionId === l.cotizacionId && i.precioBase != null && l.precioNeto != null && Math.abs(i.precioBase - l.precioNeto) <= Math.max(2, l.precioNeto * 0.01));
 
+// «Toldo vela (HDPE)» y «Toldo vela de 9 x 7 metros» sí pueden ser lo mismo; «juego de resortes» y «juego giratorio» no: cada uno tiene una
+// palabra que el otro niega. Solo se pregunta si las palabras de un nombre están todas en el otro.
+const palabrasDe = (x: string) => new Set((String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z]{4,}/g) ?? []).filter(w => !/^(metro|metros|unidad|unidades)$/.test(w)));
+const contenido = (a: string, b: string) => { const x = palabrasDe(a), y = palabrasDe(b); const [menor, mayor] = x.size <= y.size ? [x, y] : [y, x]; return menor.size > 0 && [...menor].every(w => mayor.has(w)); };
+
 export function detectarPorDecidir(e: EntradaPorDecidir): CasoPorDecidir[] {
   const umbral = e.umbral ?? UMBRAL_POR_DECIDIR;
   const movibles = e.productos.filter(p => SE_PUEDE_MOVER.has(p.subestado));
@@ -73,12 +82,46 @@ export function detectarPorDecidir(e: EntradaPorDecidir): CasoPorDecidir[] {
     if (ahorro != null && ahorro <= 0) continue;
     const diferencias = conflictosMedibles(conEquivalenciaNominal(mejor.p.descripcion), conEquivalenciaNominal(l.descripcion)).map(c => c.texto);
     out.push({
-      clave, cotizacionId: l.cotizacionId, proveedor: e.proveedorDe?.(l.cotizacionId) ?? l.proveedor,
+      tipo: 'OTRO_MODELO', clave, cotizacionId: l.cotizacionId, proveedor: e.proveedorDe?.(l.cotizacionId) ?? l.proveedor,
       lineaTexto: l.descripcion, lineaCantidad: l.cantidad, lineaUnidad: l.unidad, precioNeto: Math.round(l.precioNeto),
       productoId: mejor.p.id, productoDescripcion: mejor.p.descripcion, productoCantidad: mejor.p.cantidad,
       precioActual: actual ? Math.round(actual.precio) : null, proveedorActual: actual ? (e.proveedorDe?.(actual.cotizacionId) ?? null) : null,
       ahorro, puntaje: Math.round(mejor.puntaje * 100) / 100, diferencias,
     });
+  }
+  // DUDAS DE CÁLCULO Y DE REPARTO: el sistema no elige por su cuenta, lo pregunta (18-dic-2026, pedido del dueño).
+  const caso = (tipo: TipoCaso, l: LineaPareo, p: (typeof movibles)[number], precio: number, puntaje: number) => {
+    const clave = `${tipo}:${claveCaso(l.cotizacionId, p.id, l.descripcion)}`;
+    if (e.decididas.has(clave)) return;
+    const actual = mejorPorProducto.get(p.id) ?? null;
+    out.push({
+      tipo, clave, cotizacionId: l.cotizacionId, proveedor: e.proveedorDe?.(l.cotizacionId) ?? l.proveedor,
+      lineaTexto: l.descripcion, lineaCantidad: l.cantidad, lineaUnidad: l.unidad, precioNeto: Math.round(precio),
+      productoId: p.id, productoDescripcion: p.descripcion, productoCantidad: p.cantidad,
+      precioActual: actual ? Math.round(actual.precio) : null, proveedorActual: actual ? (e.proveedorDe?.(actual.cotizacionId) ?? null) : null,
+      ahorro: null, puntaje: Math.round(puntaje * 100) / 100, diferencias: [],
+    });
+  };
+  const precioDe = (cotizacionId: number, productoId: number) => e.itemsGuardados.find(i => i.cotizacionId === cotizacionId && i.productoId === productoId)?.precioBase ?? null;
+  for (const l of e.lineas) {
+    if (l.esFlete || l.precioNeto == null || !(l.precioNeto > 0)) continue;
+    for (const p of movibles) {
+      const guardado = precioDe(l.cotizacionId, p.id);
+      const parecido = () => puntajeLineaProducto(l.linea, { id: p.id, descripcion: p.descripcion, cantidad: p.cantidad }, undefined, { penalizar: false });
+      if (guardado != null) {
+        // Rollo por metro: hoy vale precio × largo del rollo; si cotizan algo más de metros que los pedidos, lo que se paga por rollo es otro.
+        const largo = Math.round(guardado / l.precioNeto), pide = Number(p.cantidad) || 0;
+        if (largo > 1 && pide > 0 && l.cantidad != null && Math.abs(guardado - l.precioNeto * largo) <= Math.max(2, guardado * 0.005)
+          && new RegExp(`(^|[^0-9.,])${largo}\\s*(m|mt|mts|metros?|kg|kgs|l|lt|lts|litros?)\\b`, 'i').test(p.descripcion)
+          && l.cantidad > largo * pide && l.cantidad <= largo * pide * 1.15) caso('POR_METRO', l, p, l.precioNeto * l.cantidad / pide, 1);
+        continue;
+      }
+      // Ítem sin precio en esta cotización y muy parecido a una línea que ya se usó en otro.
+      // Con descuento global lo guardado es el precio impreso, no el neto: vale cualquiera de los dos.
+      if (!yaAsignada(l, e.itemsGuardados) && !(l.precioDoc != null && yaAsignada({ ...l, precioNeto: l.precioDoc }, e.itemsGuardados))) continue;
+      const { puntaje, choca } = parecido();
+      if (!choca && puntaje >= 0.4 && contenido(p.descripcion, l.descripcion) && !choqueDeFamilia(p.descripcion, l.descripcion)) caso('MISMA_LINEA', l, p, l.precioNeto, puntaje);
+    }
   }
   // Primero lo que más ahorra; después lo que no tiene precio; dentro de cada grupo, lo más parecido.
   return out.sort((a, b) => (b.ahorro ?? -1) - (a.ahorro ?? -1) || b.puntaje - a.puntaje);

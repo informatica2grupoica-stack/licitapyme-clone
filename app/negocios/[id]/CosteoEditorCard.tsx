@@ -1111,9 +1111,10 @@ export function CosteoEditorCard({
   const [alertaCantidad, setAlertaCantidad] = useState<{ quien: string; fecha: string; cambios: string[] } | null>(null);
   const [itemsEsperados, setItemsEsperados] = useState<ItemsEsperados | null>(null);
   const [integridad, setIntegridad] = useState<ReferenciaIntegridad | null>(null);
-  const [controlDoc, setControlDoc] = useState<{ documentos: string[]; fuentes: FuenteDocumento[]; confirmacion: Confirmacion | null; lecturaIA?: ItemDocumento[]; urls?: Record<string, string> }>({ documentos: [], fuentes: [], confirmacion: null });
+  const [controlDoc, setControlDoc] = useState<{ documentos: string[]; fuentes: FuenteDocumento[]; confirmacion: Confirmacion | null; lecturaIA?: ItemDocumento[]; lecturaImagen?: ItemDocumento[] | null; urls?: Record<string, string> }>({ documentos: [], fuentes: [], confirmacion: null });
   const [notaConfirmacion, setNotaConfirmacion] = useState('');
   const [confirmando, setConfirmando] = useState(false);
+  const [leyendoImagen, setLeyendoImagen] = useState(false);
 
   const cargar = useCallback(async (soloSiLimpio = false) => {
     try {
@@ -1596,7 +1597,7 @@ export function CosteoEditorCard({
   const margen = estado.margenVenta ?? MARGEN_VENTA_DEFECTO;
   // Regla del dueño (11-dic-2026): el costeo nunca queda con menos ítems que la lista de la viabilidad sin avisarlo.
   const faltanItems = itemsFaltantes(estado, itemsEsperados);
-  const cruce = validarCosteo(estado, controlDoc.fuentes, controlDoc.lecturaIA);
+  const cruce = validarCosteo(estado, controlDoc.fuentes, controlDoc.lecturaIA, controlDoc.lecturaImagen ?? []);
   const validacion = resumenValidacion(cruce);
   // Si los documentos cuadran uno a uno, el «conteo declarado» por la IA ya no dice nada.
   const avisosIntegridad = alertasIntegridad(estado, integridad).filter(a => !(validacion.nivel === 'ok' && a.corto.startsWith('Revisar conteo')));
@@ -1604,6 +1605,21 @@ export function CosteoEditorCard({
     validacion: cruce, incompleto: avisosIntegridad.some(a => a.nivel === 'incompleto'),
     huella: huellaCosteo(estado, controlDoc.documentos), confirmacion: controlDoc.confirmacion,
   });
+
+  // Segunda lectura: un modelo mira las páginas escaneadas de las bases. Solo avisa; no cambia el costeo.
+  const revisarImagen = async () => {
+    setLeyendoImagen(true);
+    try {
+      if (!congelado && !(await guardar())) return;
+      const r = await fetch(`/api/negocios/${negocioId}/comercial/costeo-editor/lectura-imagen`, { method: 'POST' });
+      const d = await r.json();
+      if (!r.ok) { toast.error(d.error || 'No se pudo leer la imagen'); return; }
+      setControlDoc(c => ({ ...c, lecturaImagen: d.items }));
+      toast.success('Imagen del PDF revisada', `${d.paginas} página(s) leída(s)${d.sinLeer ? `; ${d.sinLeer} sin leer` : ''}.`);
+    } catch (e: any) {
+      toast.error(e?.message || 'Error de red al leer la imagen');
+    } finally { setLeyendoImagen(false); }
+  };
 
   // Se firma lo GUARDADO: primero se guarda lo que está en pantalla.
   const confirmarCosteo = async () => {
@@ -1769,6 +1785,12 @@ export function CosteoEditorCard({
             : validacion.titulo}
         </p>
         {control.estado !== 'confirmado' && validacion.lineas.length > 0 && <ul className="mt-1 space-y-0.5 max-h-40 overflow-y-auto">{validacion.lineas.map((t, i) => <li key={i}>{t}</li>)}</ul>}
+        {!congelado && (
+          <button type="button" onClick={revisarImagen} disabled={leyendoImagen}
+            className="mt-2 rounded border border-current bg-white px-2 py-1 font-semibold disabled:opacity-40">
+            {leyendoImagen ? 'Mirando el PDF…' : controlDoc.lecturaImagen ? 'Volver a revisar la imagen del PDF' : 'Revisar contra la imagen del PDF'}
+          </button>
+        )}
         {!control.permitido && !congelado && (
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span>No se puede exportar ni enviar a aprobar.</span>

@@ -15,6 +15,7 @@ import { puedeOperarPreAprobacion, puedeVerPreAprobacion } from '@/app/api/compr
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { extraerDatosCotizacionDeDocumento } from '@/app/lib/compras-cotizacion-ocr';
+import { ErrorLectura } from '@/app/lib/lectura-archivo';
 import { parsearMontoCL, TOPE_MONTO_CLP } from '@/app/lib/numeros';
 import { fusionarDirectasDelNegocio } from '@/app/lib/compras-directas';
 import { fichasDesdeCotizacionEnSegundoPlano } from '@/app/lib/compras-cotizacion-specs';
@@ -141,11 +142,19 @@ async function __POST(request: NextRequest, { params }: Params) {
       if (buffer && archivoUrl) {
         let precioDelDocumento = false;
         // Un fallo pasajero del proveedor de IA (429, timeout) dejaba la cotización sin leer; se reintenta una vez antes de rendirse.
-        let extraido = await extraerDatosCotizacionDeDocumento(archivoUrl, buffer, file!.type).catch(() => null);
-        if (!extraido) {
+        // Un formato que no se puede leer no mejora reintentando: su motivo queda en las notas de la cotización.
+        let motivo: string | null = null;
+        const leer = () => extraerDatosCotizacionDeDocumento(archivoUrl!, buffer!, file!.type).catch(e => {
+          console.warn('[compras/cotizaciones] no se pudo leer', file!.name, String(e).slice(0, 200));
+          motivo = e instanceof ErrorLectura ? e.message : null;
+          return null;
+        });
+        let extraido = await leer();
+        if (!extraido && !motivo) {
           await new Promise(r => setTimeout(r, 4000));
-          extraido = await extraerDatosCotizacionDeDocumento(archivoUrl, buffer, file!.type).catch(() => null);
+          extraido = await leer();
         }
+        if (motivo) datos.notas = [datos.notas, `Lectura: ${motivo}`].filter(Boolean).join(' · ');
         if (extraido) {
           if (!datos.proveedorNombre && !datos.proveedorId && extraido.proveedorNombre) datos.proveedorNombre = extraido.proveedorNombre;
           if (!datos.proveedorRut && extraido.proveedorRut) datos.proveedorRut = extraido.proveedorRut;

@@ -16,28 +16,38 @@ const CAJA = 'bg-white border border-linea rounded-2xl shadow-tarjeta dark:bg-sl
 
 type Pestana = 'antecedentes' | 'requisitos' | 'garantias' | 'clausulas';
 
+// Texto oficial tal cual (solo se quita el guion inicial). Lo largo muestra 2 líneas y se abre al tocarlo.
+function Punto({ texto }: { texto: string }) {
+  const [abierto, setAbierto] = useState(false);
+  const t = texto.replace(/^\s*-\s*/, '');
+  const largo = t.length > 160;
+  return (
+    <li className="py-1.5 first:pt-0 last:pb-0 text-[14px] leading-relaxed text-slate-700 dark:text-slate-300 break-words">
+      <p className={largo && !abierto ? 'line-clamp-2' : 'whitespace-pre-line'}>{t}</p>
+      {largo && <button type="button" onClick={() => setAbierto(a => !a)} aria-expanded={abierto} className="text-[13px] font-medium text-marca hover:text-marca-fuerte">{abierto ? 'Ver menos' : 'Ver completo'}</button>}
+    </li>
+  );
+}
+
 function Lista({ items }: { items: string[] }) {
   if (!items.length) return null;
-  return (
-    <ul className="space-y-1.5">
-      {items.map((t, i) => (
-        <li key={i} className="flex gap-2 text-[13px] text-tinta-2 dark:text-slate-300 leading-relaxed">
-          <span aria-hidden className="w-1 h-1 rounded-full bg-slate-400 mt-[9px] flex-shrink-0" />{t}
-        </li>
-      ))}
-    </ul>
-  );
+  return <ul className="divide-y divide-slate-100 dark:divide-slate-800">{items.map((t, i) => <Punto key={i} texto={t} />)}</ul>;
 }
 
 function Grupo({ titulo, cantidad, children }: { titulo: string; cantidad?: number; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl bg-slate-50/80 p-4 dark:bg-slate-800/40">
-      <p className="flex items-center justify-between gap-2 text-[13px] font-semibold text-tinta dark:text-slate-100 mb-2.5">
-        {titulo}{cantidad !== undefined && <span className="text-xs font-semibold tabular-nums text-tinta-3">{cantidad}</span>}
-      </p>
-      {children}
+    <div className="grid grid-cols-1 gap-2 py-4 first:pt-0 last:pb-0 @xl:grid-cols-[150px_1fr] @xl:gap-6">
+      <p className="text-[13px] font-semibold text-tinta dark:text-slate-100">{titulo}{cantidad !== undefined && <span className="ml-1.5 font-medium tabular-nums text-tinta-3">{cantidad}</span>}</p>
+      <div className="min-w-0">{children}</div>
     </div>
   );
+}
+
+// Mercado Público repite casi todo para persona natural y jurídica: lo común se muestra una sola vez.
+function separar(natural: string[], juridica: string[]) {
+  const clave = (t: string) => t.replace(/^\s*-\s*/, '').trim().toLowerCase();
+  const n = new Set(natural.map(clave)), j = new Set(juridica.map(clave));
+  return { ambas: natural.filter(t => j.has(clave(t))), natural: natural.filter(t => !j.has(clave(t))), juridica: juridica.filter(t => !n.has(clave(t))) };
 }
 
 export function FichaMPBases({ codigo }: { codigo: string }) {
@@ -77,10 +87,12 @@ export function FichaMPBases({ codigo }: { codigo: string }) {
   ].filter(Boolean)) as { valor: Pestana; etiqueta: string; contador?: number }[];
 
   if (!opciones.length) return null;
+  const inhab = separar(conDato(req.personaNatural), conDato(req.personaJuridica));
+  const docs = separar(req.documentosNatural, req.documentosJuridica);
   const activa = pestana && opciones.some(o => o.valor === pestana) ? pestana : opciones[0].valor;
 
   return (
-    <section className={`${CAJA} p-5`}>
+    <section className={`${CAJA} @container p-5`}>
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div className="flex items-center gap-2.5">
           <span className="w-7 h-7 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center dark:bg-slate-800 dark:text-slate-400"><FileDescription size={16} /></span>
@@ -98,27 +110,17 @@ export function FichaMPBases({ codigo }: { codigo: string }) {
         <motion.div key={activa} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }}
           transition={{ duration: 0.18, ease: EASE_LK }}>
           {activa === 'antecedentes' && (
-            <div className="grid md:grid-cols-3 gap-3">
-              {ant.administrativos.length > 0 && <Grupo titulo="Administrativos" cantidad={ant.administrativos.length}><Lista items={ant.administrativos} /></Grupo>}
-              {ant.tecnicos.length > 0 && <Grupo titulo="Técnicos" cantidad={ant.tecnicos.length}><Lista items={ant.tecnicos} /></Grupo>}
-              {ant.economicos.length > 0 && <Grupo titulo="Económicos" cantidad={ant.economicos.length}><Lista items={ant.economicos} /></Grupo>}
+            <div className="divide-y divide-linea dark:divide-slate-800">
+              {([['Administrativos', ant.administrativos], ['Técnicos', ant.tecnicos], ['Económicos', ant.economicos]] as Array<[string, string[]]>)
+                .filter(([, l]) => l.length > 0).map(([t, l]) => <Grupo key={t} titulo={t} cantidad={l.length}><Lista items={l} /></Grupo>)}
             </div>
           )}
 
           {activa === 'requisitos' && (
-            <div className="grid md:grid-cols-2 gap-3">
-              {(conDato(req.personaNatural).length > 0 || req.documentosNatural.length > 0) && (
-                <Grupo titulo="Persona natural">
-                  {conDato(req.personaNatural).length > 0 && <><p className="text-[11px] text-slate-500 mb-1">Inhabilidades</p><Lista items={req.personaNatural} /></>}
-                  {req.documentosNatural.length > 0 && <><p className="text-[11px] text-slate-500 mt-3 mb-1">Documentos</p><Lista items={req.documentosNatural} /></>}
-                </Grupo>
-              )}
-              {(conDato(req.personaJuridica).length > 0 || req.documentosJuridica.length > 0) && (
-                <Grupo titulo="Persona jurídica">
-                  {conDato(req.personaJuridica).length > 0 && <><p className="text-[11px] text-slate-500 mb-1">Inhabilidades</p><Lista items={req.personaJuridica} /></>}
-                  {req.documentosJuridica.length > 0 && <><p className="text-[11px] text-slate-500 mt-3 mb-1">Documentos</p><Lista items={req.documentosJuridica} /></>}
-                </Grupo>
-              )}
+            <div className="divide-y divide-linea dark:divide-slate-800">
+              {([['No pueden ofertar quienes…', inhab.ambas], ['Solo persona natural', inhab.natural], ['Solo persona jurídica', inhab.juridica],
+                ['Documentos que piden', docs.ambas], ['Documentos: persona natural', docs.natural], ['Documentos: persona jurídica', docs.juridica]] as Array<[string, string[]]>)
+                .filter(([, l]) => l.length > 0).map(([t, l]) => <Grupo key={t} titulo={t} cantidad={l.length}><Lista items={l} /></Grupo>)}
             </div>
           )}
 

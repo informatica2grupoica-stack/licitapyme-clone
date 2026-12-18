@@ -6,7 +6,6 @@
 // que se usan (no `styles.css`, que traería el reset global de Mantine al resto de la app).
 
 import { useContext } from 'react';
-import { IconEye as Eye } from '@tabler/icons-react';
 import { FuenteDocsContext, VisorContext } from './viabilidad-ui-comun';
 
 // ─── Formato y ortografía ──────────────────────────────────────────────────────────────────
@@ -80,16 +79,9 @@ export function Cita({ cita, etiqueta, compacta }: { cita?: any; etiqueta?: stri
   const noVerificada = cita.verificada === false || cita.semantica === 'NO' || cita.semantica === 'PARCIAL';
   const texto = [nombreDoc, cita.numeral, pagina ? `pág. ${pagina}${cita.pagina == null && cita.pagina_aprox ? ' aprox.' : ''}` : ''].filter(Boolean).join(' · ');
   const aviso = cita.verificada === false ? 'La frase citada no se encontró en las bases: confírmala antes de usar el dato.' : `La frase existe, pero no sostiene el dato${cita.motivo_semantica ? `: ${cita.motivo_semantica}` : ''}.`;
-  const estilo = noVerificada
-    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/30 dark:border-amber-900 dark:text-amber-200'
-    : 'border-teal-200 bg-marca-suave text-marca hover:bg-teal-50 dark:bg-teal-950/30 dark:border-teal-900 dark:text-teal-300';
-  const etiquetaCita = (
-    <>
-      <Eye size={14} className="flex-shrink-0" />
-      <span className="font-semibold">Cita</span>
-    </>
-  );
-  const cls = `inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md border px-2 py-1 text-xs leading-none transition-colors duration-150 ${estilo}`;
+  const estilo = noVerificada ? 'text-amber-700 dark:text-amber-300' : 'text-marca dark:text-teal-300';
+  const etiquetaCita = <span className="text-left underline decoration-current/30 underline-offset-2 group-hover/cita:decoration-current">Ver en las bases{pagina ? ` · pág. ${pagina}` : ''} ↗</span>;
+  const cls = `group/cita inline-flex min-w-0 max-w-full items-center text-xs font-medium leading-none ${estilo}`;
   // Un Word no trae páginas: el visor busca la frase en su versión PDF.
   const esWord = !!doc && /\.docx?$/i.test(doc.url);
   const abrir = doc && abrirVisor && (esWord ? !!frase : !!pagina)

@@ -2,6 +2,16 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-18 — Viabilidad: recorrido en 6 pasos (PRUEBA local, sin aprobar)
+El dueño la encontró desordenada y sin flujo. Quedó: cabecera compacta y pasos ¿Conviene? → Requisitos → Cómo ganar → Qué cotizar → Plazos y multa → Preparar, con «Siguiente». Gusto del dueño: criterios completos con círculo de porcentaje (no resumir), sin cajas teñidas, cita como enlace «Ver en las bases · pág. N» (sin ícono de ojo). Nivel de atractivo: rechazó la tarjeta oscura con degradado («muy IA»); quiere lo de antes pero imponente y bonito (semicírculo CONTINUO, sin cortes). Regla suya: todo debe verse 100 % en celular. Resumen reordenado: cierre y oferta primero; el nivel no se repite bajo la cabecera («Puntos clave»). Visto a 375 en la 1945, claro. Después rechazó las cajas sueltas (bento, «estilo japonés»): el Resumen es UNA tarjeta de filas pregunta → respuesta, fácil de entender a primera vista. Requisitos (Viabilidad) igual: lista de corrido sin cajas, 2 líneas por requisito cerrado y texto completo al abrir; debe aguantar textos largos. Resumen: UNA hoja continua (preguntas, descripción, bases, recorrido, información), sin tarjetas ni columna lateral; las Bases de MP muestran una sola vez lo común a persona natural y jurídica. EXCEPCIÓN Documentos: rechazó la lista; quiere las CAJAS por tipo como estaban, con mejor aspecto (carpeta de color, ícono por tipo de archivo). Las cajas NUNCA cambian de lugar al mover un archivo (orden y columnas fijas, sin esqueleto al refrescar). Falta que el dueño pruebe el arrastre. Líneas: misma lista, numerada, descripción en grande y cantidad a la derecha. Ojo sin revisar: la 1945 (3017-105-LE26) tiene 88 líneas en MP y 87 productos en la viabilidad. Líneas: sin viabilidad solo las de MP; con viabilidad, los productos van debajo de su línea SOLO cuando esa línea trae varios; avisa si las unidades no suman lo de MP. Reemplaza las pestañas anotadas abajo. Sin ver: oscuro y 800 px.
+
+## 2026-12-18 — Viabilidad v4: cabecera ejecutiva nueva (PRUEBA en local, sin aprobar)
+El dueño pasó una referencia (estilo Linear/Stripe). Nuevo `sections/VistaViabilidadPro.tsx` (hero con 4 datos, presupuesto por línea, requisitos con marcas que no se guardan,
+pauta compacta); las pestañas de siempre quedan debajo. Cambios chicos en `VistaViabilidadV4.tsx` y `viabilidad-v4-bloques.tsx` (export + `sinCriterios`). Si lo rechaza: `git checkout` de esos dos y borrar el nuevo.
+Visto a 1366 claro con 1548962-3-LE26 y 3017-105-LE26. Sin ver: oscuro y 800 px. Sin commit ni desplegar.
+Después pidió el mismo estilo en TODO el negocio: cabecera-tarjeta con índice y 4 datos en `negocios/[id]/page.tsx` (en Viabilidad no se repiten) y clase `.negocio-ejecutivo` al final de `globals.css`. Para deshacer: revertir también esos dos.
+Luego: las pestañas de Viabilidad salen de la cabecera (bajo los 4 datos), con pestaña «Resumen» (avisos, presupuesto, requisitos, pauta); `SeccionTabs` va en tarjeta (clase `.seccion-tabs`, también toca `MenuNegocioLateral.tsx`).
+
 ## 2026-12-07 — «Revisar los SKU» (`RevisionSkuModal`): filas compactas
 Vista en el local a 1366 (claro) y 800 px (oscuro), sin desbordes; el dueño aún no la aprueba. Detalle en `compras.md`.
 
@@ -589,3 +599,34 @@ Estado de «aplicar licitank-ui a todo el sistema» (pedido del dueño). Todo es
 - `/aprobaciones` tenía un buscador por sección (Compras, Licitaciones). Ahora hay UNO arriba, bajo las cifras, que filtra Compras, Licitaciones y Opciones del Auditor (`BandejaAuditorEM` recibe `busqueda`). Cada sección conserva solo sus filtros propios (tipo, quién lo mandó, antigüedad, asistente, urgencia).
 - Comprobado: `tsc` sin errores. NO visto en pantalla (el navegador de la sesión no dejó abrir localhost y el servidor de desarrollo salió con código 1) → revisar a ojo.
 - 2026-11-25 (2): Aprobaciones con PESTAÑAS «Licitaciones» (negocios + opciones del Auditor) y «Compras», cada una con su cifra; ya no hay vista «Todo» ni tarjetas de cifras; abre en la primera que tenga algo; «N urgentes» a la derecha de las pestañas. Visto en navegador (localhost:3000) y probada la búsqueda sin resultados; sin errores de consola.
+
+## 18-dic-2026 — Auditor (compra y técnico) ordenado (aprobado por el dueño, sin commit)
+- Encabezado sin las cajas «Ítems aprobados» y «Documentos» (repetían los pasos); un solo «Subir cotizaciones».
+- El resumen de plata va arriba de los documentos; los ítems pasan a ser «2 · Ítems».
+- Cotizaciones: una fila por archivo (ya no cajas). En Documentos del negocio las cajas siguen igual.
+- El recuadro amarillo de ítems sin cotizar ahora es un filtro de la lista: Todos · Sin cotizar · Por revisar · Listos.
+- «Falta dato» dice cuántos requisitos faltan por confirmar. En celular: lista → ítem → «Volver a la lista».
+- Visto en la 1844 a 1366 y 375. Sin ver: modo oscuro, ~800 px, Checklist y Pre-postulación, PDF y «Copiar todo».
+
+## 18-dic-2026 — Viabilidad → Requisitos en tarjetas (pedido del dueño, sin commit)
+- El dueño prefiere TARJETAS en Requisitos porque tiene desplegables: una por requisito (marcar y abrir) y una por dato
+  (visita, muestras, garantías, firma, plazo de pago, lugar); el texto largo ocupa todo el ancho. Reemplaza la lista continua.
+- Auditor: las opciones cotizadas se acomodan según el ancho del cuadro (antes se aplastaban con dos opciones en ventana angosta).
+- Visto a 1366, 1100 (Auditor) y 375. Sin ver: modo oscuro.
+
+## 18-dic-2026 — Viabilidad: multa legible y requisitos separados por grupo (sin commit)
+- Multa: los tramos («0,3% del día 1 al 5; …») van uno por renglón; el tope ya no muestra «PESOS» pegado; si la cita no
+  sostiene el dato, se avisa en texto. Requisitos: grupos con título (Visita y muestras · Garantías · Firma, pago y entrega).
+- Sin ver en pantalla: una licitación con tramos (solo probado el separado de texto). Visto en la 1844 a 1366 y 375.
+
+## 18-dic-2026 — Portada de Viabilidad con estilo de la app (sin commit)
+- «Imponente» para el dueño NO es más grande ni un bloque de color del nivel: es el estilo de la app. Quedó franja teal
+  con título y datos, abajo nivel + «Qué hacer», y los 4 datos con ícono en cuadro teal.
+- El medidor en arco se descartó («la barra es fea», el texto lo pisaba): nivel en grande con barra recta y continua.
+  Es el mismo `TarjetaIndice` de la cabecera del negocio en las otras secciones.
+- Plazo de entrega muestra la unidad («Máx. 14 días corridos»). Visto en la 1844 a 1366 y 375; sin ver modo oscuro.
+
+## 18-dic-2026 — Cabecera del negocio igual a la portada de Viabilidad (sin commit)
+- En Resumen, Documentos, etc.: franja teal (código, tipo, estado, nombre) + la misma `FranjaNivel` de la portada
+  (nivel con barra recta y «Qué hacer») + los 4 datos con ícono. Antes quedaba un hueco al medio.
+- Visto en la 1844 (Resumen) a 1366 y 375. Sin ver: modo oscuro, licitación sin viabilidad.

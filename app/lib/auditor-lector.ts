@@ -13,18 +13,18 @@ import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'lector');
 import { parseJsonIA, sacarCaracteresSueltos } from '@/app/lib/json-ia';
-import { ocrImagenConGlmOcr, extraerTextoPdfPorUrlConGlmOcr } from '@/app/lib/zai-ocr';
-import { ocrPdfLocalTesseract, ocrImagenLocalTesseract } from '@/app/lib/tesseract-ocr';
+import { transcribirArchivo, leidoDeImagen, tipoDeArchivo, MARCA_OCR_COMBINADO } from '@/app/lib/lectura-archivo';
+import { transcribirConVision } from '@/app/lib/lectura-vision';
 import * as P from '@/app/lib/auditor-lector-prompts';
 import { limpiarProveedorPropio } from '@/app/lib/auditor-complementos-core';
 import { monedaDeTexto } from '@/app/lib/moneda-texto';
+import { MAX_TEXTO_IA, preciosAusentes, turnoDeRevision } from '@/app/lib/lectura-verificar';
 
 export type ModoLector = 'completo' | 'comercial';
 // Kimi en todo el Auditor (26-oct-2026). NO usar K2.6 sin razonar (kimi_rapido): probado 06-nov-2026 contra 8 cotizaciones ya
 // leídas, en 5 no vio «PRECIO NETO»/«TOTAL NETO» (IVA quedó «no_declarado») y en una tomó el total con IVA como precio.
 const MOTOR_LECTOR = 'kimi';
 const MODELO_RESPALDO_GLM = 'glm-4.7';   // si Kimi falla
-const MAX_CHARS_TEXTO = 40_000;
 
 // ── Forma de la salida del Lector (subconjunto de PROMPT_6 Parte V.1 que usa el código) ────────────
 export interface DatoConCita { valor?: string; cita?: string }
@@ -87,113 +87,21 @@ export async function tiposCambioDeLaLectura(salida: SalidaLector): Promise<Tipo
 }
 
 // ── 1) Transcribir el archivo ────────────────────────────────────────────────────────────────────
-const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-const MIME_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-
-function mimeDe(url: string, contentType: string | null): string {
-  const ct = (contentType || '').split(';')[0].trim().toLowerCase();
-  if (ct && ct !== 'application/octet-stream') return ct;
-  const ext = url.split('?')[0].split('.').pop()?.toLowerCase() || '';
-  return ({ pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', txt: 'text/plain', md: 'text/plain', tsv: 'text/plain', csv: 'text/csv', docx: MIME_DOCX, doc: 'application/msword', xlsx: MIME_XLSX, xls: 'application/vnd.ms-excel' } as Record<string, string>)[ext] || 'application/octet-stream';
-}
-
-/** Marca con la que empieza el texto cuando trae DOS transcripciones OCR del mismo archivo (re-análisis). */
-export const MARCA_OCR_COMBINADO = 'TRANSCRIPCIÓN 1 (GLM-OCR';
-function unirTranscripciones(glm: string, tesseract: string): string {
-  return `${MARCA_OCR_COMBINADO}: conserva la estructura del documento pero puede perder textos, p. ej. cifras grandes o de color)\n${glm.trim() || '(no entregó texto)'}\n\nTRANSCRIPCIÓN 2 (Tesseract: texto suelto, sin estructura; las columnas de una tabla quedan en una misma línea, en el mismo orden que en el documento)\n${tesseract.trim() || '(no entregó texto)'}`;
-}
+export { MARCA_OCR_COMBINADO };
 
 /** @param opts.combinar re-análisis: para imágenes y PDFs escaneados junta GLM-OCR y Tesseract, porque cada uno pierde cosas distintas
- *  (caso real: una lista de precios donde GLM-OCR perdió los precios vigentes y Tesseract los tenía todos). */
-export async function transcribirDocumento(url: string, opts: { combinar?: boolean } = {}): Promise<{ texto: string; metodo: string }> {
+ *  (caso real: una lista de precios donde GLM-OCR perdió los precios vigentes y Tesseract los tenía todos).
+ *  La lectura de cada formato vive en lectura-archivo.ts, compartida con Compras. */
+export async function transcribirDocumento(url: string, opts: { combinar?: boolean } = {}): Promise<{ texto: string; metodo: string; avisos?: string[]; releerConVision?: () => Promise<string> }> {
   const res = await fetchSeguro(url);   // la dirección puede venir de un link que trajo una persona (SSRF, QA 2026-11-27)
   if (!res.ok) throw new Error(`no se pudo descargar el documento (HTTP ${res.status})`);
   const buffer = Buffer.from(await res.arrayBuffer());
-  if (buffer.length === 0) throw new Error('el archivo quedó vacío al subirlo (0 bytes): elimínalo y vuelve a subirlo en Documentos');
-  const mime = mimeDe(url, res.headers.get('content-type'));
-  const esPdf = mime === 'application/pdf';
-
-  if (esPdf) {
-    // 1º capa de texto real (exacta y gratis).
-    try {
-      const pdfParse = (await import('pdf-parse')).default;
-      const { renderPaginaPorFilas } = await import('@/app/lib/pdf-texto-por-filas');
-      const r = await pdfParse(buffer, { pagerender: renderPaginaPorFilas });
-      const t = (r.text || '').trim();
-      if (t.length >= 150) {
-        // Capa de texto escasa (caso real: catálogo BESDATA en inglés, 385 car. en 2 págs; la tabla de
-        // especificaciones era una imagen): el texto no trae las características → se suma el OCR.
-        if (t.length / Math.max(1, r.numpages || 1) < 400) {
-          const [g, o] = await Promise.all([
-            extraerTextoPdfPorUrlConGlmOcr(url, 0).catch(() => ''),
-            ocrPdfLocalTesseract(buffer).catch(() => ''),
-          ]);
-          if ((g + o).trim().length >= 50) {
-            return { texto: `TEXTO DIGITAL DEL PDF (puede ser parcial: las tablas e imágenes no vienen aquí)\n${t}\n\n${unirTranscripciones(g, o)}`, metodo: 'pdf-parse+ocr' };
-          }
-        }
-        // Con texto abundante puede haber igual una página que es imagen (ficha técnica dentro de la cotización).
-        const { textoDePaginasConImagen } = await import('@/app/lib/pdf-paginas-imagen');
-        const img = await textoDePaginasConImagen(buffer);
-        return img ? { texto: `${t}\n\n${img}`, metodo: 'pdf-parse+imagenes' } : { texto: t, metodo: 'pdf-parse' };
-      }
-    } catch (e) { console.warn('[auditor-lector] pdf-parse falló:', String(e).slice(0, 120)); }
-    if (opts.combinar) {
-      const [g, t] = await Promise.all([
-        extraerTextoPdfPorUrlConGlmOcr(url, 0).catch(() => ''),
-        ocrPdfLocalTesseract(buffer).catch(() => ''),
-      ]);
-      if ((g + t).trim().length >= 50) return { texto: unirTranscripciones(g, t), metodo: 'glm-ocr+tesseract' };
-    }
-    // 2º GLM-OCR por URL pública (escaneados), 3º Tesseract local.
-    try {
-      const t = (await extraerTextoPdfPorUrlConGlmOcr(url, 0)).trim();
-      if (t.length >= 50) return { texto: t, metodo: 'glm-ocr' };
-    } catch (e) { console.warn('[auditor-lector] GLM-OCR (pdf) falló:', String(e).slice(0, 120)); }
-    const t = (await ocrPdfLocalTesseract(buffer).catch(() => '')).trim();
-    if (t.length >= 50) return { texto: t, metodo: 'tesseract' };
-    throw new Error('no se pudo leer el PDF (sin texto y el OCR no transcribió nada)');
-  }
-
-  if (mime.startsWith('image/')) {
-    if (opts.combinar) {
-      const [g, t] = await Promise.all([ocrImagenConGlmOcr(buffer, mime).catch(() => ''), ocrImagenLocalTesseract(buffer).catch(() => '')]);
-      if ((g + t).trim().length >= 20) return { texto: unirTranscripciones(g, t), metodo: 'glm-ocr+tesseract' };
-      throw new Error('no se pudo leer la imagen (ningún OCR transcribió texto legible)');
-    }
-    const g = (await ocrImagenConGlmOcr(buffer, mime).catch(() => '')).trim();
-    if (g.length >= 20) return { texto: g, metodo: 'glm-ocr' };
-    const t = (await ocrImagenLocalTesseract(buffer).catch(() => '')).trim();
-    if (t.length >= 20) return { texto: t, metodo: 'tesseract' };
-    throw new Error('no se pudo leer la imagen (el OCR no transcribió texto legible)');
-  }
-  // Documentos con texto propio (no necesitan OCR): txt/csv, Word y Excel.
-  const ext = url.split('?')[0].split('.').pop()?.toLowerCase() || '';
-  if (mime.startsWith('text/') || ext === 'txt' || ext === 'csv' || ext === 'md' || ext === 'tsv') {
-    const t = buffer.toString('utf8').trim();
-    if (t.length >= 20) return { texto: t, metodo: 'texto' };
-    throw new Error('el archivo de texto está vacío o es demasiado corto');
-  }
-  if (mime === MIME_DOCX || ext === 'docx') {
-    const mammoth = await import('mammoth');
-    const t = ((await mammoth.extractRawText({ buffer })).value || '').trim();
-    if (t.length >= 20) return { texto: t, metodo: 'word' };
-    throw new Error('el Word no tiene texto legible (¿es una imagen pegada? sube la imagen o el PDF)');
-  }
-  if (mime === 'application/msword' || ext === 'doc') {
-    const WordExtractor = (await import('word-extractor')).default;
-    const t = ((await new WordExtractor().extract(buffer)).getBody() || '').trim();
-    if (t.length >= 20) return { texto: t, metodo: 'word' };
-    throw new Error('el Word no tiene texto legible');
-  }
-  if (mime === MIME_XLSX || mime === 'application/vnd.ms-excel' || ext === 'xlsx' || ext === 'xls') {
-    const XLSX = await import('xlsx');
-    const wb = XLSX.read(buffer, { type: 'buffer' });
-    const t = wb.SheetNames.map(n => ['HOJA: ' + n, XLSX.utils.sheet_to_csv(wb.Sheets[n], { blankrows: false })].join(String.fromCharCode(10))).join(String.fromCharCode(10, 10)).trim();
-    if (t.length >= 20) return { texto: t, metodo: 'excel' };
-    throw new Error('la planilla está vacía');
-  }
-  throw new Error(`formato no soportado por el Lector (${mime})`);
+  const nombre = decodeURIComponent(url.split('?')[0].split('/').pop() || 'documento').trim();
+  const archivo = { buffer, nombre, mime: res.headers.get('content-type'), url };
+  const leido = await transcribirArchivo(archivo, { combinar: opts.combinar, ocrSiTextoEscaso: true, modulo: 'auditor' });
+  const tipo = tipoDeArchivo(archivo);
+  if (!leidoDeImagen(leido.metodo) || (tipo !== 'pdf' && tipo !== 'imagen')) return leido;
+  return { ...leido, releerConVision: () => transcribirConVision(buffer, { esPdf: tipo === 'pdf', mime: archivo.mime?.startsWith('image/') ? archivo.mime : undefined, modulo: 'auditor' }) };
 }
 
 // ── 2) Prompt + llamada ──────────────────────────────────────────────────────────────────────────
@@ -236,11 +144,13 @@ export function topeKimiMs(largoTexto: number): number {
   return 240_000;
 }
 
+type ParamsLector = { messages: Array<{ role: string; content: string }>; temperature: number; stream: boolean; max_tokens: number; response_format: { type: string } };
+
 async function llamarLector(texto: string, nombre: string, modo: ModoLector, esWeb = false): Promise<{ salida: SalidaLector; motor: string }> {
   const system = promptSistema(modo, esWeb);
   const combinado = texto.includes(MARCA_OCR_COMBINADO);
-  const user = `${esWeb ? 'PÁGINA WEB' : 'DOCUMENTO'}: ${nombre}\n\n${combinado ? NOTA_OCR_COMBINADO + '\n\n' : ''}${esWeb ? 'TEXTO CAPTURADO DE LA PÁGINA' : 'TEXTO TRANSCRITO DEL DOCUMENTO'}:\n${texto.slice(0, MAX_CHARS_TEXTO)}`;
-  const params = {
+  const user = `${esWeb ? 'PÁGINA WEB' : 'DOCUMENTO'}: ${nombre}\n\n${combinado ? NOTA_OCR_COMBINADO + '\n\n' : ''}${esWeb ? 'TEXTO CAPTURADO DE LA PÁGINA' : 'TEXTO TRANSCRITO DEL DOCUMENTO'}:\n${texto.slice(0, MAX_TEXTO_IA)}`;
+  const params: ParamsLector = {
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     temperature: 0, stream: false, max_tokens: 12_000, response_format: { type: 'json_object' },
   };
@@ -248,7 +158,7 @@ async function llamarLector(texto: string, nombre: string, modo: ModoLector, esW
   // tardó 3 min). Si Kimi falla (caída, tiempo), se lee con GLM; el motor que leyó queda guardado en auditor_extraccion.motor.
   // GLM como respaldo puede rechazar un documento por su filtro de contenido (falso positivo, ficha Getac B360): ese error se explica claro.
   let motor = MOTOR_LECTOR;
-  const pedir = async (): Promise<any> => {
+  const pedir = async (params: ParamsLector): Promise<any> => {
     if (motor !== MOTOR_LECTOR) return crearChatIA(params, { timeoutMs: 240_000, modeloPreferido: MODELO_RESPALDO_GLM, soloGlm: true });
     // max_tokens 16k: el razonamiento de Kimi gasta del MISMO presupuesto que el JSON (margen como el del comparador).
     try { return await crearChatIA({ ...params, max_tokens: 16_000, _esfuerzoKimi: 'low' }, { timeoutMs: topeKimiMs(texto.length), proveedorPreferido: MOTOR_LECTOR, sinRespaldo: true }); }
@@ -266,11 +176,27 @@ async function llamarLector(texto: string, nombre: string, modo: ModoLector, esW
     }
   };
   let ultimo = '';
+  const preciosDe = (s: SalidaLector) => (s.productos || []).flatMap(p => (p.comercial?.precios || []).map(x => x.valor));
+  /** Precios que no están en el documento: se pregunta UNA vez más; si siguen sin estar, queda anotado para quien revisa. */
+  const verificar = async (salida: SalidaLector, contenido: string): Promise<SalidaLector> => {
+    let ausentes = preciosAusentes(preciosDe(salida), texto);
+    if (!ausentes.length) return salida;
+    try {
+      const c: any = await pedir({ ...params, messages: [...params.messages, ...turnoDeRevision(contenido, ausentes.map(v => `El precio «${v}» no aparece en el documento.`))] });
+      const otra = parseJsonIA<SalidaLector>(String(c.choices?.[0]?.message?.content ?? ''));
+      if (otra && (otra.productos || []).length >= (salida.productos || []).length) {
+        const quedan = preciosAusentes(preciosDe(otra), texto);
+        if (quedan.length < ausentes.length) { salida = otra; ausentes = quedan; }
+      }
+    } catch (e) { console.warn('[auditor-lector] segunda pasada falló:', String(e).slice(0, 150)); }
+    if (ausentes.length) salida.observaciones = [...(salida.observaciones || []), `Revisar precio: ${ausentes.join(', ')} no aparece escrito en el documento.`];
+    return salida;
+  };
   for (let intento = 1; intento <= 2; intento++) {
-    const completion: any = await pedir();
+    const completion: any = await pedir(params);
     const contenido = String(completion.choices?.[0]?.message?.content ?? '');
     const parsed = parseJsonIA<SalidaLector>(contenido) ?? sacarCaracteresSueltos<SalidaLector>(contenido);
-    if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) return { salida: parsed, motor };
+    if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) return { salida: await verificar(parsed, contenido), motor };
     ultimo = `finish=${completion.choices?.[0]?.finish_reason} largo=${contenido.length}`;
     console.warn(`[auditor-lector] intento ${intento}: respuesta no interpretable (${ultimo})`);
   }
@@ -281,6 +207,26 @@ async function llamarLector(texto: string, nombre: string, modo: ModoLector, esW
 export const leerSinGuardar = (texto: string, nombre: string, modo: ModoLector = 'completo') => llamarLector(texto, nombre, modo);
 
 // ── 3) Leer y guardar ────────────────────────────────────────────────────────────────────────────
+/** Archivo → texto → datos, SIN guardar. Si salió de una imagen y los precios no cuadran (o no salió ningún producto), se relee mirando la hoja. */
+export async function leerDocumento(url: string, nombre: string, modo: ModoLector = 'comercial', combinar = false): Promise<{ salida: SalidaLector; motor: string; texto: string; metodo: string }> {
+  const t = await transcribirDocumento(url, { combinar });
+  let { texto, metodo } = t;
+  let { salida, motor } = await llamarLector(texto, nombre, modo);
+  const malos = (s: SalidaLector, doc: string) => preciosAusentes((s.productos || []).flatMap(p => (p.comercial?.precios || []).map(x => x.valor)), doc).length;
+  if (t.releerConVision && (malos(salida, texto) > 0 || !(salida.productos || []).length)) {
+    const visto = await t.releerConVision();
+    if (visto.length >= 50) {
+      try {
+        const otra = await llamarLector(visto, nombre, modo);
+        const n = (otra.salida.productos || []).length;
+        if (n >= (salida.productos || []).length && n > 0 && malos(otra.salida, visto) <= malos(salida, texto)) { salida = otra.salida; motor = otra.motor; texto = visto; metodo = 'vision'; }
+      } catch (e) { console.warn('[auditor-lector] relectura con visión falló:', String(e).slice(0, 150)); }
+    }
+  }
+  if (t.avisos?.length) salida.observaciones = [...(salida.observaciones || []), ...t.avisos];
+  return { salida, motor, texto, metodo };
+}
+
 /** Lee un documento con el Lector y guarda la extracción (o el error) en auditor_extraccion. Devuelve el
  *  id de la extracción. Nunca lanza: si la lectura falla, queda una fila con `error` para que la pantalla
  *  muestre por qué y permita reintentar. */
@@ -293,14 +239,13 @@ export async function leerYGuardarDocumento(params: {
   const { negocioId, url, nombre, modo = 'comercial', opcionId = null, respaldoId = null, combinarOCR = false } = params;
   const ahora = ahoraChileSQL();
   try {
-    const { texto, metodo } = await transcribirDocumento(url, { combinar: combinarOCR });
-    const { salida, motor } = await llamarLector(texto, nombre, modo);
+    const { salida, motor, texto, metodo } = await leerDocumento(url, nombre, modo, combinarOCR);
     // «Señores / Razón social: Comercial MP SpA» es el CLIENTE de la cotización (nosotros), no el proveedor (casos GETAC y horno Unox, 26-oct-2026).
     try {
       const [propias] = await pool.query(`SELECT e.rut, e.razon_social FROM empresas e JOIN negocios n ON n.cliente_id = e.cliente_id WHERE n.id = ?`, [negocioId]) as any;
       limpiarProveedorPropio(salida, propias as any[]);
     } catch { /* sin tabla de empresas: se guarda tal cual */ }
-    const guardada: ExtraccionGuardada = { modo, salida, texto: texto.slice(0, MAX_CHARS_TEXTO), metodoTexto: metodo, tiposCambio: await tiposCambioDeLaLectura(salida) };
+    const guardada: ExtraccionGuardada = { modo, salida, texto: texto.slice(0, MAX_TEXTO_IA), metodoTexto: metodo, tiposCambio: await tiposCambioDeLaLectura(salida) };
     const [ins] = await pool.query(
       `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, opcion_id, respaldo_id, modo, extraccion_json, motor, creado_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -329,7 +274,7 @@ export async function leerYGuardarPaginaWeb(params: {
   try {
     if (!texto || texto.trim().length < 80) throw new Error('la página no entregó texto legible (¿bloquea navegadores automáticos o pide iniciar sesión?)');
     const { salida, motor } = await llamarLector(texto, `${titulo || url} (${url})`, modo, true);
-    const guardada: ExtraccionGuardada = { modo, salida, texto: texto.slice(0, MAX_CHARS_TEXTO), metodoTexto: 'captura-web' };
+    const guardada: ExtraccionGuardada = { modo, salida, texto: texto.slice(0, MAX_TEXTO_IA), metodoTexto: 'captura-web' };
     const [ins] = await pool.query(
       `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, opcion_id, respaldo_id, modo, extraccion_json, motor, creado_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

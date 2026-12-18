@@ -171,8 +171,20 @@ function elegirPrecio(p: ProductoLector, cantidad: number | null): { precio: num
   const totales = lista.filter(esTotal), unitarios = lista.filter(x => !esTotal(x));
   if (totales.length === 1 && unitarios.length > 1 && !lista.some(x => x.seleccionada)) {
     const t = totales[0].n!;
-    const exactos = unitarios.filter(u => t > u.n! && Math.abs(t - Math.round(t / u.n!) * u.n!) <= 2);
+    let exactos = unitarios.filter(u => t > u.n! && Math.abs(t - Math.round(t / u.n!) * u.n!) <= 2);
+    // Cantidad 1 con descuento: el total ES el precio con descuento (1.250.000 lista, 1.150.000 final y total: quedaba el de lista).
+    if (!exactos.length && cantidad === 1) exactos = unitarios.filter(u => Math.abs(t - u.n!) <= 2);
     if (exactos.length === 1) elegido = exactos[0];
+  }
+  // Con cantidad y total de línea a la vista manda el unitario que multiplicado da el total, aunque otro venga marcado «actual» (el de lista).
+  // El total puede venir como precio aparte o anotado en el detalle de otro («Precio con 10% de descuento; total línea: 341820»): 18-dic-2026.
+  const soloTotal = (x: { condicion?: string; detalle_condicion?: string }) => /total/i.test(x.condicion || '') || /^\s*total/i.test(x.detalle_condicion || '');
+  const totalAnotado = (x: { detalle_condicion?: string }) => parsearMonto(x.detalle_condicion?.match(/total(?:\s+(?:de\s+)?l[ií]nea)?\s*[:=]?\s*\$?\s*(\d[\d.]*)/i)?.[1]?.replace(/\.$/, ''));
+  const sumas = new Set([...lista.filter(soloTotal).map(x => x.n!), ...lista.map(totalAnotado).filter((n): n is number => n != null && n > 0)]);
+  if (cantidad != null && cantidad > 0 && sumas.size === 1 && !lista.some(x => x.seleccionada)) {
+    const [t] = sumas;
+    const cuadran = lista.filter(x => !soloTotal(x) && Math.abs(x.n! * cantidad - t) <= Math.max(2, cantidad));
+    if (new Set(cuadran.map(x => x.n)).size === 1) elegido = cuadran[0];
   }
   // Otros precios "distintos": no cuenta el total de la línea (precio × cantidad), que no es otro precio.
   const esTotalDeLinea = (n: number) => cantidad != null && cantidad > 1 && Math.abs(n - (elegido.n as number) * cantidad) <= Math.max(2, cantidad);
@@ -446,20 +458,25 @@ export function margenProyectoConOpciones(lineas: LineaCosteo[], verificados: Ar
 // ── Avance parcial a PRE-POSTULACIÓN (spec §11.4) ────────────────────────────────────────────────
 export interface EntradaAvance {
   modalidad: string | null;                                   // 'suma_alzada' = licitación GLOBAL
-  lineas: Array<{ filaId: string; item: number; noOfertada: boolean; tieneAprobada: boolean }>;
+  lineas: Array<{ filaId: string; item: number; lineaReal?: number | null; noOfertada: boolean; tieneAprobada: boolean }>;
 }
 export interface ResultadoAvance { puede: boolean; mensaje: string; ofertadas: number; aprobadas: number; sinResolver: number[]; noOfertadas: number[] }
 export function evaluarAvance(e: EntradaAvance): ResultadoAvance {
   const ofertadas = e.lineas.filter(l => !l.noOfertada);
   const sinResolver = ofertadas.filter(l => !l.tieneAprobada).map(l => l.item);
   const noOfertadas = e.lineas.filter(l => l.noOfertada).map(l => l.item);
+  // Una línea de las bases se oferta entera o no se oferta: con parte de sus ítems fuera, esa línea no vale (dueño, 18-dic-2026).
+  const incompletas = [...new Set(e.lineas.filter(l => l.noOfertada && l.lineaReal != null).map(l => l.lineaReal))]
+    .filter(n => ofertadas.some(l => l.lineaReal === n));
   const base = { ofertadas: ofertadas.length, aprobadas: ofertadas.length - sinResolver.length, sinResolver, noOfertadas };
-  if (ofertadas.length === 0) return { ...base, puede: false, mensaje: 'No hay ninguna línea ofertada.' };
+  if (ofertadas.length === 0) return { ...base, puede: false, mensaje: 'No hay ningún ítem ofertado.' };
   if (e.modalidad === 'suma_alzada' && noOfertadas.length > 0)
-    return { ...base, puede: false, mensaje: `Esta licitación exige ofertar todas las líneas (es GLOBAL): ${noOfertadas.length === 1 ? 'la línea' : 'las líneas'} ${noOfertadas.join(', ')} no se puede${noOfertadas.length === 1 ? '' : 'n'} dejar fuera.` };
+    return { ...base, puede: false, mensaje: `Esta licitación exige ofertar todos los ítems (es GLOBAL): ${noOfertadas.length === 1 ? 'el ítem' : 'los ítems'} ${noOfertadas.join(', ')} no se puede${noOfertadas.length === 1 ? '' : 'n'} dejar fuera.` };
+  if (incompletas.length > 0)
+    return { ...base, puede: false, mensaje: `La línea ${incompletas.join(', ')} quedaría incompleta: una línea se oferta con todos sus ítems o no se oferta. Vuelve a ofertar los que sacaste, o saca la línea entera.` };
   if (sinResolver.length > 0)
-    return { ...base, puede: false, mensaje: `Faltan líneas sin opción aprobada: ${sinResolver.join(', ')}. Apruébalas o márcalas como NO OFERTADA (con motivo).` };
-  return { ...base, puede: true, mensaje: noOfertadas.length ? `Listo para PRE-POSTULACIÓN con ${ofertadas.length} línea${ofertadas.length === 1 ? '' : 's'} (no ofertada${noOfertadas.length === 1 ? '' : 's'}: ${noOfertadas.join(', ')}).` : 'Todas las líneas tienen su opción aprobada.' };
+    return { ...base, puede: false, mensaje: `Faltan ítems sin opción aprobada: ${sinResolver.join(', ')}. Apruébalos o márcalos como NO OFERTADO (con motivo).` };
+  return { ...base, puede: true, mensaje: noOfertadas.length ? `Listo para PRE-POSTULACIÓN con ${ofertadas.length} ítem${ofertadas.length === 1 ? '' : 's'} (no ofertado${noOfertadas.length === 1 ? '' : 's'}: ${noOfertadas.join(', ')}).` : 'Todos los ítems tienen su opción aprobada.' };
 }
 
 export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
@@ -709,15 +726,15 @@ export function destinoDeFicha(
   const calzan = opciones.filter(o => productos.some(p => coincidenciaIdentidad(o, p) === 'coincide'));
   if (calzan.length) {
     return new Set(calzan.map(o => o.filaId)).size === 1 ? { opcionIds: calzan.map(o => o.id) }
-      : { motivo: 'El modelo calza con opciones de varias líneas.' };
+      : { motivo: 'El modelo calza con opciones de varios ítems.' };
   }
   if (productos.length !== 1) return { motivo: 'El documento trae varios modelos.' };
   if (filaSugerida === undefined) return { buscarLinea: true };
-  if (filaSugerida === null) return { motivo: 'No se supo a qué línea corresponde.' };
+  if (filaSugerida === null) return { motivo: 'No se supo a qué ítem corresponde.' };
   const deLaLinea = opciones.filter(o => o.filaId === filaSugerida);
   if (!deLaLinea.length) return { filaId: filaSugerida };
   if (deLaLinea.length === 1 && coincidenciaIdentidad(deLaLinea[0], productos[0]) !== 'distinto') return { opcionIds: [deLaLinea[0].id] };
-  return { motivo: deLaLinea.length === 1 ? 'La opción de su línea es de otra marca o modelo.' : 'Su línea tiene varias opciones y ninguna dice esa marca y modelo.', filaId: filaSugerida };
+  return { motivo: deLaLinea.length === 1 ? 'La opción de su ítem es de otra marca o modelo.' : 'Su ítem tiene varias opciones y ninguna dice esa marca y modelo.', filaId: filaSugerida };
 }
 
 /** Lo que la bases piden que HAGAMOS (despacho, instalación, puesta en marcha, capacitación): ninguna ficha de producto lo demuestra. */

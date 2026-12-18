@@ -44,8 +44,8 @@ export function PanelValidador({ validador }: { validador?: { ok?: boolean; hall
   if (usuario?.rol !== 'admin' || hallazgos.length === 0) return null;
   const hayErrores = errores.length > 0;
   return (
-    <div className={`rounded-xl border ${hayErrores ? 'border-red-200 bg-red-50/60' : 'border-amber-200 bg-amber-50/60'}`}>
-      <button onClick={() => setAbierto(o => !o)} className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-left">
+    <div className="rounded-2xl border border-slate-200/75 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      <button onClick={() => setAbierto(o => !o)} className="w-full flex items-center gap-2.5 px-5 py-3.5 text-left">
         <AlertTriangle size={16} className={hayErrores ? 'text-red-600' : 'text-amber-600'} />
         <p className="flex-1 text-[13px] text-slate-700 leading-snug">
           <span className="font-semibold">Validador automático:</span> {hallazgos.length} {hallazgos.length === 1 ? 'inconsistencia' : 'inconsistencias'}
@@ -54,9 +54,9 @@ export function PanelValidador({ validador }: { validador?: { ok?: boolean; hall
         <ChevronDown size={14} className={`text-slate-400 transition-transform ${abierto ? 'rotate-180' : ''}`} />
       </button>
       {abierto && (
-        <div className="px-3 pb-3 space-y-1.5">
+        <div className="divide-y divide-slate-100 border-t border-slate-100 px-5 dark:divide-slate-800 dark:border-slate-800">
           {[...errores, ...avisos].map((h, i) => (
-            <div key={i} className={`flex items-start gap-2 text-[12px] rounded-lg px-2.5 py-1.5 ${h.severidad === 'error' ? 'bg-red-100/60 text-red-800' : 'bg-amber-100/50 text-amber-800'}`}>
+            <div key={i} className={`flex items-start gap-2 py-2 text-[12px] ${h.severidad === 'error' ? 'text-red-700 dark:text-red-300' : 'text-amber-700 dark:text-amber-300'}`}>
               <span className="font-mono font-semibold flex-shrink-0">{h.regla}</span>
               <span className="flex-1 leading-snug">{h.mensaje}</span>
             </div>
@@ -78,7 +78,7 @@ export function HintOjo() {
   return (
     <div className="flex items-center gap-2.5 text-[12.5px] text-teal-900 bg-marca-suave border border-teal-200 rounded-lg px-3 py-2">
       <Eye size={15} className="flex-shrink-0 text-teal-600" />
-      <p className="flex-1 leading-snug">Cada dato de este análisis trae su fuente: haz clic en el ojo <Eye size={12} className="inline align-[-1px] text-teal-600" /> de cualquier cita para ver la página exacta de las bases donde aparece, con el texto resaltado.</p>
+      <p className="flex-1 leading-snug">Cada dato de este análisis trae su fuente: haz clic en «Ver en las bases» de cualquier dato para ver la página exacta de las bases donde aparece, con el texto resaltado.</p>
       <button onClick={cerrar} className="text-teal-500 hover:text-marca-fuerte flex-shrink-0" title="Entendido, no volver a mostrar"><X size={15} /></button>
     </div>
   );

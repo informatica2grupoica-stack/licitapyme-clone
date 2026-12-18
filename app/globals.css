@@ -548,3 +548,10 @@
 .dark [class~="bg-zinc-50/50"]:not([class*="dark:bg-"]) { background-color: var(--color-surface-3); }
 .dark [class~="bg-zinc-50/60"]:not([class*="dark:bg-"]) { background-color: var(--color-surface-3); }
 .dark [class~="bg-zinc-50/70"]:not([class*="dark:bg-"]) { background-color: var(--color-surface-3); }
+
+/* Negocio, estilo ejecutivo (PRUEBA 18-dic-2026): borde fino, sombra leve, sin MAYÚSCULAS y cifras alineadas. */
+.negocio-ejecutivo { font-variant-numeric: tabular-nums; }
+.negocio-ejecutivo .uppercase { text-transform: none; letter-spacing: normal; }
+.negocio-ejecutivo .border-2 { border-width: 1px; }
+html:not(.dark) .negocio-ejecutivo :is(.rounded-xl, .rounded-2xl).border.bg-white { border-color: rgb(226 232 240 / 0.75); box-shadow: 0 1px 2px rgb(15 23 42 / 0.05); }
+html:not(.dark) .negocio-ejecutivo .seccion-tabs { background: #fff; border: 1px solid rgb(226 232 240 / 0.75); border-radius: 1rem; padding: 0.875rem 1.5rem 0; box-shadow: 0 1px 2px rgb(15 23 42 / 0.05); }
