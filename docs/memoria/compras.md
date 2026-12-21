@@ -8,7 +8,12 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 **Pedido del dueño:** las fichas se veían muy grandes y asignarlas era tedioso (50 filas iguales de «PERFECO · COT PETROFLEX»).
 **Hecho:** «Fichas subidas» pasó a lista densa de una línea (ver / descargar / eliminar con ícono; con más de 6, desplegable con scroll). «Por asignar» agrupa por documento, trae la sugerencia ya puesta con un solo botón «Asignar», buscador de producto escribiendo (lo sugerido primero), «Asignar las sugeridas (N)» y «Descartar las que no calzan (N)» (con confirmación; solo documentos sin ninguna sugerencia). Cada ficha muestra sus características (`detalle`) para distinguir las que llegan con el mismo nombre.
 **Por qué no se emparejan solas:** son cotizaciones de precio con productos genéricos («Manguera PERFECO», solo diámetro y presión); el sistema solo asigna con confianza ALTA y aquí ninguna línea calza con seguridad. No se cambió ese criterio a propósito: asignar a ciegas contaminaría el costeo.
+**Mejora 21-dic:** la sugerencia por nombre ahora suma las características de la ficha (diámetro, presión…) pero solo entre líneas que ya comparten una palabra del nombre (sin eso daba falsos positivos: cable de 50 m ↔ llave de 50 N). Sigue siendo solo sugerencia.
+**Genéricos con «Sí, cumple / No cumple» (21-dic):** en un producto genérico una persona responde directo si cumple lo que piden las bases (sin ficha ni especificación escrita); «Sí» deja pasar, «No» bloquea. Queda registrado quién y cuándo (evento `generico_cumple` en auditor_evento, sin migración). Subir ficha sigue disponible. Para productos con «ficha obligatoria» el Sí/No no cuenta.
 **Visto:** negocio 1356 (local, BD Docker) a 1366 y 800 px; oscuro solo parcialmente. Sin probar el clic de Asignar ni Descartar (no se tocan datos).
+
+## 2026-12-21 · Rechazar y deshacer precio y margen desde la tabla de aprobación (sin commit, pantalla sin ver)
+La barra de cierre de «Qué se va a aprobar» solo tenía «Aprobar la compra completa y el margen». Ahora el jefe de ventas también ve «Rechazar precio y margen» (pide motivo; rechaza la compra y el margen pendiente juntos) y, ya aprobada, «Deshacer aprobación» (vuelve ambos a pendiente). La ruta `PATCH aprobaciones` con `DESHACER` ahora acepta `tipos` (antes solo `tipo`). Archivos: `TablaAprobacionCompra.tsx`, `AprobacionesCompraCard.tsx`, `aprobaciones/route.ts`. tsc limpio; sin probar en pantalla.
 
 ## 2026-12-21 · Ficha técnica o especificación a mano, obligatoria para mandar a aprobar
 

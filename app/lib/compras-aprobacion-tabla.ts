@@ -131,11 +131,12 @@ export async function tablaAprobacion(negocioId: number): Promise<TablaAprobacio
     if (difPct != null && difPct > 0) { subePrecio('REVISAR'); motivos.push(`Cuesta ${difPct}% más que lo costeado`); }
     if (margenLineaPct != null && margenLineaPct < MARGEN_MINIMO_PCT && margenLineaPct > 0) { subePrecio('REVISAR'); motivos.push(`Margen de la línea ${margenLineaPct}% (mínimo ${MARGEN_MINIMO_PCT}%)`); }
     // Lo que se exige de este producto (ficha técnica o especificación a mano): si no se cumple, NO pasa (antes solo «Revisar»; pedido del dueño, 21-dic-2026).
-    const exigido = (panel as PanelFichasDTO | null)?.productos.find(x => x.productoId === p.id)?.exigencia.tipo ?? 'FICHA';
+    const pf = (panel as PanelFichasDTO | null)?.productos.find(x => x.productoId === p.id);
+    const exigido = pf?.exigencia.tipo ?? 'FICHA';
     // Sin panel de fichas (falló la lectura) no se puede juzgar: no se bloquea por algo que no se pudo ver.
     if (panel && tecnico.estado !== 'SIN_COMPRA' && tecnico.estado !== 'NO_CUMPLE') {
       const estadosOpcion = { CUMPLE: ['CUMPLE'], FALTA_DATO: ['CON_PENDIENTES'], SIN_COMPARAR: ['NO_CORRIDO'], SIN_FICHA: [] as string[] }[tecnico.estado] ?? [];
-      const v = veredictoFicha(exigido, estadosOpcion);
+      const v = veredictoFicha(exigido, estadosOpcion, exigido === 'ESPECIFICACION' ? (pf?.confirmacion?.cumple ?? null) : null);
       if (!v.pasa) { subeFicha('NO_PASA'); motivos.push(v.motivo!); }
     }
     const estado = peorEstado(porPrecio, porFicha);

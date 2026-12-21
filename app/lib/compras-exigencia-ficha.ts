@@ -26,9 +26,11 @@ export function normalizarExigencia(valor: unknown): ExigenciaFicha | null {
 export interface VeredictoFicha { pasa: boolean; motivo: string | null }
 
 /** `opciones` = estados de comparación (los de `OpcionFichaDTO.tecnico.estado`) de los modelos del producto que TIENEN ficha o especificación. */
-export function veredictoFicha(exigencia: ExigenciaFicha, opciones: string[]): VeredictoFicha {
+export function veredictoFicha(exigencia: ExigenciaFicha, opciones: string[], confirmacion: boolean | null = null): VeredictoFicha {
   const palabra = exigencia === 'FICHA' ? 'la ficha técnica' : 'la especificación';
-  if (opciones.length === 0) return { pasa: false, motivo: exigencia === 'FICHA' ? 'Falta la ficha técnica del modelo' : 'Falta escribir la especificación' };
+  // Genérico: una persona puede decir directamente «cumple» (sí/no) sin ficha ni especificación escrita. Queda registrado quién y cuándo.
+  if (exigencia === 'ESPECIFICACION' && confirmacion != null) return confirmacion ? { pasa: true, motivo: null } : { pasa: false, motivo: 'Se marcó que no cumple lo que piden las bases' };
+  if (opciones.length === 0) return { pasa: false, motivo: exigencia === 'FICHA' ? 'Falta la ficha técnica del modelo' : 'Falta confirmar que cumple (o subir la ficha)' };
   if (exigencia === 'ESPECIFICACION') {
     return opciones.some(e => e !== 'NO_CUMPLE') ? { pasa: true, motivo: null } : { pasa: false, motivo: `${palabra[0].toUpperCase()}${palabra.slice(1)} no cumple lo que piden las bases` };
   }

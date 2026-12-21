@@ -2,6 +2,18 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-21 — 3268-40-LE26 (negocio 1953): la línea 4 y 7 líneas más se perdían; la tabla de las bases se descartaba
+**Qué pasaba:** MP tiene 29 líneas y las bases traen un formulario (Anexo B) con los 29 renglones numerados igual, pero el lector los deja
+todos en «línea 1». Por eso `planillaDegradaLineas` descartaba la tabla, la IA había listado solo 22 (líneas 8 a 29) y
+`conteo_cruzado` decía «cuadra» (declarado 22). El costeo guardado quedó con 28 filas (sin la línea 4, 48 rollos de vinilo).
+No hay presupuesto por línea: solo «Monto Total Estimado $13.883.216» (con IVA, neto $11.666.568; por eso cada hoja sale «sin presupuesto» y
+solo «Todas juntas» compara). El otro PDF (CCF_000182) es de otra licitación (electrodomésticos): ruido.
+**Hecho (sin commit, sin re-analizar, sin desplegar):** `numerarTablaComoLineasMP` (manifiesto-por-linea.ts): si la tabla tiene un renglón por
+línea de MP y ≥90 % de cantidades iguales una a una, el renglón es la línea; usado en `viabilidad-ia.ts` y `cv/viabilidad-ia.ts` antes de
+decidir si la tabla manda. Probado con el texto real (29 líneas, la 4 = vinilo 48) + test `tabla-como-lineas-mp.test.mts`; tsc limpio.
+**Pendiente:** re-analizar 3268-40-LE26 tras desplegar y «Actualizar» el costeo; la viabilidad guardada y el costeo siguen con la lista corta.
+Aparte: `desglose.presupuesto` (viabilidad.ts) dice «tratado como neto» con $13.883.216 mientras el informe v3 lo da con IVA (neto $11.666.568).
+
 ## 2026-12-16 — Las citas sobre bases en Word descargaban el archivo (633-90-LP26); ahora abren la página marcada
 Un `.docx` no trae páginas, así que el botón «Cita» caía a un enlace al archivo. **Regla del dueño:** la cita abre el
 documento en el visor, marca en amarillo de dónde salió y no inventa. Ahora `/api/pdf-pagina` convierte el Word a PDF

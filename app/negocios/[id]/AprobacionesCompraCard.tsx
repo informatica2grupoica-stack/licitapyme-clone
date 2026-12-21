@@ -718,6 +718,9 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       <TablaAprobacionCompra negocioId={negocioId} refresco={`${compra?.estado}|${compra?.propuestoAt}|${margen?.estado}|${margen?.propuestoAt}`}
         esJefeDeVentas={esJefeDeVentas} puedeOperar={puedeOperar} compraEstado={compra?.estado ?? null} margenPendiente={margen?.estado === 'PENDIENTE'}
         onAprobarCompra={() => enAmbas(margen?.estado === 'PENDIENTE' ? ['COMPRA', 'MARGEN'] : ['COMPRA'], 'PATCH', { decision: 'APROBAR', comentario: null }, 'Decisión registrada')}
+        onRechazarCompra={(comentario) => enAmbas(margen?.estado === 'PENDIENTE' ? ['COMPRA', 'MARGEN'] : ['COMPRA'], 'PATCH', { decision: 'RECHAZAR', comentario }, 'Precio y margen rechazados')}
+        puedeDeshacer={puedeDeshacer}
+        onDeshacerCompra={() => enAmbas(['COMPRA', 'MARGEN'].filter(t => (t === 'COMPRA' ? compra : margen) && (t === 'COMPRA' ? compra : margen)!.estado !== 'PENDIENTE') as Tipo[], 'PATCH', { decision: 'DESHACER', comentario: null }, 'Aprobación deshecha')}
         onRapidaCambio={cargar} />
       </>)}
       {agrupar === 'proveedor' && <PrecioYMargen

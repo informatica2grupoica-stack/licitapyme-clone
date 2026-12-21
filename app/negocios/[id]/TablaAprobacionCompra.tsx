@@ -45,8 +45,13 @@ const TECNICO: Record<string, { texto: string; clase: string }> = {
 interface DecisionLinea { estado: 'APROBADA' | 'RECHAZADA' | 'CORREGIDA'; comentario: string | null; porNombre: string | null; corregidoPorNombre?: string | null; notaCorreccion?: string | null }
 const aDecision = (l: any): [number, DecisionLinea] => [l.productoId, { estado: l.estado, comentario: l.comentario, porNombre: l.porNombre, corregidoPorNombre: l.corregidoPorNombre, notaCorreccion: l.notaCorreccion }];
 
-export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, puedeOperar, compraEstado, margenPendiente, onAprobarCompra, onRapidaCambio }: {
+export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, puedeOperar, compraEstado, margenPendiente, onAprobarCompra, onRechazarCompra, puedeDeshacer, onDeshacerCompra, onRapidaCambio }: {
   negocioId: number; refresco: string; esJefeDeVentas: boolean; puedeOperar: boolean; compraEstado: string | null; margenPendiente: boolean; onAprobarCompra: () => Promise<unknown> | void;
+  /** Rechaza el precio (y el margen si está pendiente) con motivo; el encargado lo recibe para corregir. */
+  onRechazarCompra: (comentario: string) => Promise<unknown> | void;
+  puedeDeshacer: boolean;
+  /** Vuelve a «pendiente» el precio y el margen ya resueltos. */
+  onDeshacerCompra: () => Promise<unknown> | void;
   /** Se llama tras aprobar/rechazar un producto o una compra rápida (para que la pantalla habilite su SKU y su OC). */
   onRapidaCambio?: () => Promise<unknown> | void;
 }) {
@@ -61,6 +66,8 @@ export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, pue
   const [notaCorreccion, setNotaCorreccion] = useState('');
   const [guardando, setGuardando] = useState(false);
   const [aprobandoCompra, setAprobandoCompra] = useState(false);
+  const [rechazandoCompra, setRechazandoCompra] = useState(false);
+  const [motivoCompra, setMotivoCompra] = useState('');
   const [tabla, setTabla] = useState<TablaAprobacion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filtro, setFiltro] = useState<'TODAS' | 'PROBLEMAS'>('TODAS');
@@ -438,6 +445,26 @@ export function TablaAprobacionCompra({ negocioId, refresco, esJefeDeVentas, pue
             className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-2.5 rounded-lg">
             {aprobandoCompra && <Loader2 size={14} className="animate-spin" />} {margenPendiente ? 'Aprobar la compra completa y el margen' : 'Aprobar la compra completa'}
           </button>
+        )}
+        {esJefeDeVentas && !compraAprobada && compraEstado === 'PENDIENTE' && !rechazandoCompra && (
+          <button type="button" onClick={() => setRechazandoCompra(true)} disabled={aprobandoCompra} data-testid="apr-rechazar-compra-completa"
+            className="text-[13px] font-semibold text-rose-700 border border-rose-300 hover:bg-rose-50 disabled:opacity-40 px-4 py-2.5 rounded-lg">
+            {margenPendiente ? 'Rechazar precio y margen' : 'Rechazar el precio'}
+          </button>
+        )}
+        {esJefeDeVentas && compraAprobada && puedeDeshacer && (
+          <button type="button" onClick={() => { if (window.confirm('La compra y el margen vuelven a «pendiente» y no se podrán crear SKU ni OC hasta aprobarlos otra vez. ¿Deshacer la aprobación?')) onDeshacerCompra(); }} data-testid="apr-deshacer-compra-completa"
+            className="text-[13px] font-semibold text-rose-700 border border-rose-300 hover:bg-rose-50 px-4 py-2.5 rounded-lg">Deshacer aprobación</button>
+        )}
+        {rechazandoCompra && (
+          <div className="basis-full flex items-center gap-2 flex-wrap">
+            <input value={motivoCompra} onChange={e => setMotivoCompra(e.target.value)} placeholder={margenPendiente ? '¿Por qué se rechazan el precio y el margen?' : '¿Por qué se rechaza el precio?'} autoFocus
+              className="flex-1 min-w-[240px] text-[12.5px] border border-rose-300 rounded-lg px-3 py-2 outline-none focus:ring-1 focus:ring-rose-400" />
+            <button type="button" disabled={!motivoCompra.trim() || aprobandoCompra} data-testid="apr-confirmar-rechazo-compra"
+              onClick={async () => { setAprobandoCompra(true); try { await onRechazarCompra(motivoCompra.trim()); setRechazandoCompra(false); setMotivoCompra(''); } finally { setAprobandoCompra(false); } }}
+              className="text-[13px] font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-40 px-4 py-2 rounded-lg">Rechazar</button>
+            <button type="button" onClick={() => { setRechazandoCompra(false); setMotivoCompra(''); }} className="text-[12px] text-zinc-500">Cancelar</button>
+          </div>
         )}
       </div>
       {fichaDe?.proveedor && (

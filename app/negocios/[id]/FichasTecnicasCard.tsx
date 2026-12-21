@@ -267,6 +267,10 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
     try { await post({ accion: 'exigencia', productoCompraId: p.productoId, tipo }); await cargar(); }
     catch (e: any) { toast.error('No se pudo cambiar lo que se exige', e.message); }
   };
+  const confirmarCumple = async (p: ProductoFichasDTO, cumple: boolean | null) => {
+    try { await post({ accion: 'cumple_generico', productoCompraId: p.productoId, cumple }); toast.success(cumple === true ? 'Marcado como «cumple»' : cumple === false ? 'Marcado como «no cumple»' : 'Respuesta quitada'); await cargar(); }
+    catch (e: any) { toast.error('No se pudo guardar', e.message); }
+  };
   const complementar = async (o: OpcionFichaDTO, n: number, resultado: 'CUMPLE' | 'NO_CUMPLE' | null, dato: string, fuente: string, adjunto: AdjuntoComplemento) => {
     try { await enviarComplemento(negocioId, { opcionId: o.opcionId, n, resultado, dato, fuente, adjunto }); toast.success(resultado ? 'Complemento guardado' : 'Complemento quitado'); await cargar(); }
     catch (e: any) { toast.error('No se pudo guardar el complemento', e.message); throw e; }
@@ -624,6 +628,23 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
                       ))}
                       {p.exigencia.sugerida && <span className="text-zinc-400">(sugerido por lo que piden las bases)</span>}
                     </div>
+                    {p.exigencia.tipo === 'ESPECIFICACION' && (
+                      <div className="rounded-lg border border-linea bg-white dark:bg-slate-900 dark:border-slate-800 px-3 py-2.5 space-y-2" data-testid={`cumple-generico-${p.productoId}`}>
+                        <p className="text-[13px] font-medium text-tinta dark:text-slate-100">¿Este producto cumple lo que piden las bases?</p>
+                        {p.requisitosBase.length > 0 && (
+                          <ul className="text-xs text-tinta-2 dark:text-slate-400 list-disc pl-4 space-y-0.5">
+                            {p.requisitosBase.slice(0, 6).map(r => <li key={r.n}>{r.texto}</li>)}
+                            {p.requisitosBase.length > 6 && <li>y {p.requisitosBase.length - 6} más (ábrelos al escribir la especificación)</li>}
+                          </ul>
+                        )}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Boton tamano="sm" variante={p.confirmacion?.cumple === true ? 'primario' : 'secundario'} disabled={!puedeOperar} aria-pressed={p.confirmacion?.cumple === true} data-testid={`cumple-si-${p.productoId}`} onClick={() => void confirmarCumple(p, true)}>Sí, cumple</Boton>
+                          <Boton tamano="sm" variante={p.confirmacion?.cumple === false ? 'peligro' : 'secundario'} disabled={!puedeOperar} aria-pressed={p.confirmacion?.cumple === false} data-testid={`cumple-no-${p.productoId}`} onClick={() => void confirmarCumple(p, false)}>No cumple</Boton>
+                          {p.confirmacion && <Boton tamano="sm" variante="fantasma" disabled={!puedeOperar} onClick={() => void confirmarCumple(p, null)}>Quitar</Boton>}
+                          <span className="text-xs text-tinta-2 dark:text-slate-400">{p.confirmacion ? `Lo marcó ${p.confirmacion.por ?? 'una persona'}.` : 'O sube la ficha del proveedor, abajo.'}</span>
+                        </div>
+                      </div>
+                    )}
                     {p.faltaParaAprobar && <p className="text-[12.5px] text-rose-700 font-medium">Falta: {p.faltaParaAprobar}.</p>}
                     <div className="flex items-center gap-2 flex-wrap">
                       {puedeOperar && (

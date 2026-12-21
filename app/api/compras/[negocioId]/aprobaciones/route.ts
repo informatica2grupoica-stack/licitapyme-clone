@@ -126,7 +126,9 @@ async function __PATCH(request: NextRequest, { params }: Params) {
     if (body.decision === 'DESHACER') {
       if (!(await esJefeDeVentas(userId, rol)))
         return NextResponse.json({ error: 'Solo el asesor o un admin pueden deshacer una aprobación.' }, { status: 403 });
-      await deshacerAprobacion(id, body.tipo as TipoAprobacion, body.comentario || null, userId, nombre);
+      const aDeshacer = leerTipos(body);
+      if (!aDeshacer.length) return NextResponse.json({ error: 'Tipo de compuerta inválido.' }, { status: 400 });
+      for (const t of aDeshacer) await deshacerAprobacion(id, t, body.comentario || null, userId, nombre);
       const aprobaciones = await obtenerAprobaciones(id);
       return NextResponse.json({ success: true, ...aprobaciones });
     }

@@ -44,8 +44,17 @@ test('ficha obligatoria: sin ficha, sin comparar, con datos que faltan o que no 
 
 test('especificación a mano: pasa con la especificación escrita, salvo que incumpla las bases', () => {
   assert.equal(veredictoFicha('ESPECIFICACION', []).pasa, false);
-  assert.match(veredictoFicha('ESPECIFICACION', []).motivo || '', /especificación/);
+  assert.match(veredictoFicha('ESPECIFICACION', []).motivo || '', /confirmar que cumple/);
   assert.equal(veredictoFicha('ESPECIFICACION', ['NO_CORRIDO']).pasa, true);
   assert.equal(veredictoFicha('ESPECIFICACION', ['CON_PENDIENTES']).pasa, true);
   assert.equal(veredictoFicha('ESPECIFICACION', ['NO_CUMPLE']).pasa, false);
+});
+
+test('genérico: una persona dice «cumple» sí/no y eso manda; para FICHA no cuenta', () => {
+  assert.equal(veredictoFicha('ESPECIFICACION', [], true).pasa, true);
+  assert.equal(veredictoFicha('ESPECIFICACION', ['NO_CUMPLE'], true).pasa, true);
+  const no = veredictoFicha('ESPECIFICACION', ['NO_CORRIDO'], false);
+  assert.equal(no.pasa, false);
+  assert.match(no.motivo || '', /no cumple/);
+  assert.equal(veredictoFicha('FICHA', [], true).pasa, false);
 });

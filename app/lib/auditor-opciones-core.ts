@@ -319,7 +319,7 @@ function singular(w: string): string {
   return w.endsWith('es') && /(or|on|ad|ez)es$/.test(w) ? w.slice(0, -2) : w.slice(0, -1);
 }
 function palabras(s: string): string[] {
-  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/(\d)[.,](\d{3})(?!\d)/g, '$1$2').replace(/["”“']/g, ' pulg ').replace(/[^a-z0-9]+/g, ' ').split(' ')
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/(\d)[.,](\d{3})(?!\d)/g, '$1$2').replace(/\bde(\d)/g, 'de $1').replace(/(\d)(mm|cm|hp|hz|kw|kva)\b/g, '$1 $2').replace(/["”“']/g, ' pulg ').replace(/[^a-z0-9]+/g, ' ').split(' ')
     .filter(w => w.length >= 2 && !STOP.has(w)).map(singular);
 }
 

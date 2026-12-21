@@ -311,3 +311,24 @@ export function alinearLineasConMP<T extends FilaManifiesto>(
     cambios,
   };
 }
+
+// ── Tabla de las bases con un renglón por línea de Mercado Público ───────────────────────────
+// CASO REAL (21-dic-2026, 3268-40-LE26, negocio 1953): las bases traen UN formulario con los 29 ítems numerados
+// como las 29 líneas de MP, pero el lector de tablas los deja todos en «línea 1». El código descartaba la tabla por
+// «degradar las líneas», la IA había listado solo 22 (faltaban 1 a 7) y la línea 4 (48 rollos de vinilo) se perdía
+// sin aviso. Si la tabla tiene exactamente un renglón por línea de MP y las cantidades calzan una a una, el
+// número de renglón ES el número de línea.
+export function numerarTablaComoLineasMP<T extends { linea: number; descripcion: string; cantidad: number | null }>(
+  items: T[],
+  itemsMP: { cantidad?: number | null }[],
+): T[] | null {
+  const n = itemsMP.length;
+  if (n < 2 || items.length < n) return null;
+  if (new Set(items.map(i => i.linea || 1)).size !== 1) return null;
+  // Una celda suelta («CANTIDAD:08 UNIDADES») que el lector tomó por producto no es un renglón.
+  const limpios = items.filter(i => !/^\s*cantidad\s*:/i.test(i.descripcion || ''));
+  if (limpios.length !== n) return null;
+  const calzan = limpios.filter((it, k) => it.cantidad != null && Number(itemsMP[k]?.cantidad) === Number(it.cantidad)).length;
+  if (calzan < n * 0.9) return null;
+  return limpios.map((it, k) => ({ ...it, linea: k + 1 }));
+}

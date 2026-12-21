@@ -51,7 +51,7 @@ import { analizarRemisionACriterios, hayTablaDeCriterios, motivoCriteriosNoConfi
 import { esMensajeSinSaldo, marcarAnalisisCaidoPorSaldo, MENSAJE_SIN_SALDO } from '@/app/lib/ia-saldo';
 import { conTurno } from '@/app/lib/viabilidad-turnos';
 import { aplanarGrupos, depurarSubfactores, comprobarCriterios, traePautaDeEvaluacion, type CriterioReleido } from '@/app/lib/criterios-verificacion';
-import { completarLineas, sumarFaltantesDeTabla, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
+import { completarLineas, numerarTablaComoLineasMP, sumarFaltantesDeTabla, lineasEsperadas, pareceTablaDeRequisitos, PROMPT_PRODUCTOS_POR_LINEA, type ProductoLeido } from '@/app/lib/manifiesto-por-linea';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { calcularNivel } from '@/app/lib/cv/score-viabilidad';
 import { nombresFamilias } from '@/app/lib/cv/v4/config';
@@ -1921,6 +1921,14 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   // GATE DE CALIDAD para que el parser de planilla pise al modelo (2178-14-LE26, 2981-225-LE26,
   // 1057922-23-LE26): descripciones reales, sin rótulos, sin degradar las líneas, y que RECONOZCA el
   // listado que el modelo ya identificó.
+  // Un renglón por línea de Mercado Público: el número de renglón es el de la línea (3268-40-LE26: 7 líneas perdidas).
+  if (planilla && tipoCosteo === 'por_linea') {
+    const numerada = numerarTablaComoLineasMP(planilla.items, ctx.itemsMP || []);
+    if (numerada) {
+      planilla = { ...planilla, items: numerada, lineas: numerada.map(i => i.linea) };
+      console.log(`[viabilidad-ia-v4] ${codigo}: la tabla "${planilla.fuenteDoc}" trae un renglón por línea de Mercado Público (${numerada.length}); se numeró como ellas.`);
+    }
+  }
   const planillaSana = !!planilla
     && !pareceTablaDeRequisitos(planilla.items)
     && planilla.items.filter(i => /[a-záéíóúñ]/i.test(i.descripcion)).length >= planilla.items.length * 0.7

@@ -419,6 +419,8 @@ export interface ProductoFichasDTO {
   /** Qué se exige antes de mandar a aprobar: ficha técnica o basta la especificación a mano (migration-229). `sugerida` = la propuso el sistema, nadie la cambió. */
   exigencia: { tipo: ExigenciaFicha; sugerida: boolean; por: string | null };
   /** null = cumple lo exigido; si no, qué falta. Es lo que frena el envío a aprobar. */
+  /** Genérico: lo que una persona respondió a «¿cumple lo que piden las bases?» (sí/no), con quién y cuándo. */
+  confirmacion: { cumple: boolean; por: string | null; at: string | null } | null;
   faltaParaAprobar: string | null;
   cotizados: Array<{ proveedor: string; proveedorRut: string | null; precioUnit: number | null }>;
   opciones: OpcionFichaDTO[];
@@ -457,6 +459,22 @@ async function leerExigencias(negocioId: number): Promise<Map<number, { tipo: Ex
   const [rows] = await pool.query(`SELECT id, exigencia_ficha, exigencia_ficha_por_nombre FROM compras_producto WHERE negocio_id = ? AND exigencia_ficha IS NOT NULL`, [negocioId]) as any;
   for (const r of rows as any[]) { const tipo = normalizarExigencia(r.exigencia_ficha); if (tipo) out.set(Number(r.id), { tipo, por: r.exigencia_ficha_por_nombre ?? null }); }
   return out;
+}
+
+/** Lo que una persona dijo de un producto genérico: «cumple» sí/no (la última respuesta manda). */
+async function leerConfirmaciones(negocioId: number): Promise<Map<number, { cumple: boolean; por: string | null; at: string | null }>> {
+  const out = new Map<number, { cumple: boolean; por: string | null; at: string | null }>();
+  const [rows] = await pool.query(`SELECT detalle, creado_at FROM auditor_evento WHERE negocio_id = ? AND tipo = 'generico_cumple' ORDER BY id ASC`, [negocioId]) as any;
+  for (const r of rows as any[]) { try { const d = JSON.parse(r.detalle); if (typeof d?.productoId === 'number') { if (d.cumple === null) out.delete(d.productoId); else out.set(d.productoId, { cumple: !!d.cumple, por: d.por ?? null, at: r.creado_at ? String(r.creado_at) : null }); } } catch { /* evento mal formado */ } }
+  return out;
+}
+
+/** Una persona confirma que un producto genérico cumple (o no) lo que piden las bases. `cumple` null = quita la confirmación. */
+export async function confirmarCumpleGenerico(negocioId: number, productoId: number, cumple: boolean | null, actor: Actor): Promise<void> {
+  const [r] = await pool.query(`SELECT id FROM compras_producto WHERE id = ? AND negocio_id = ? LIMIT 1`, [productoId, negocioId]) as any;
+  if (!(r as any[]).length) throw new Error('Producto no encontrado.');
+  await pool.query(`INSERT INTO auditor_evento (negocio_id, opcion_id, tipo, emisor, detalle, creado_at) VALUES (?, 0, 'generico_cumple', 'compras', ?, ?)`,
+    [negocioId, JSON.stringify({ productoId, cumple, por: actor.nombre }), ahoraChileSQL()]);
 }
 
 /** Cambia lo que se exige de un producto. `tipo` null = vuelve a la sugerencia del sistema. */
@@ -507,6 +525,7 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
   const lineas = lineasAuditables(estado);
   const vigentes = productos.filter(p => !['RENUNCIADO', 'NO_ADJUDICADA'].includes(p.subestado));
   const exigencias = await leerExigencias(negocioId);
+  const confirmaciones = await leerConfirmaciones(negocioId);
   const [corridas, conf, segundas, complementos, [marcadas], [asig], [evs], [quitRows]] = await Promise.all([
     ultimasCorridasV3(negocioId), confirmacionesTecnicas(negocioId), ultimasSegundasPasadasV3(negocioId), complementosDeCompras(negocioId),
     pool.query(`SELECT detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'ficha_compras' ORDER BY id DESC LIMIT 400`, [negocioId]) as any,
@@ -581,7 +600,8 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
     return {
       productoId: p.id, descripcion: corto(p.descripcion), cantidad: p.cantidad, filaId: fila, lineaReal,
       requisitosBase: reqProducto.map(r => ({ n: r.n, texto: r.texto, criticidad: r.criticidad })),
-      exigencia, faltaParaAprobar: veredictoFicha(exigencia.tipo, estadosConFicha).motivo,
+      exigencia, confirmacion: exigencia.tipo === 'ESPECIFICACION' ? (confirmaciones.get(p.id) ?? null) : null,
+      faltaParaAprobar: veredictoFicha(exigencia.tipo, estadosConFicha, exigencia.tipo === 'ESPECIFICACION' ? (confirmaciones.get(p.id)?.cumple ?? null) : null).motivo,
       cotizados: cubren.map(c => ({ proveedor: c.proveedorNombre, proveedorRut: c.proveedorRut ?? null, precioUnit: c.items.find(i => i.productoId === p.id)?.precioUnitario ?? null })),
       opciones,
     };
@@ -620,8 +640,16 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
       if (esCotizacion && !productoTraeEspecificaciones(ex.data.salida.productos?.[p.idx])) continue;
       // Sin sugerencia guardada (las fichas sin marca ni modelo no pasan por la IA): se sugiere por el nombre, solo si una línea gana con claridad.
       let s = sugerencias.get(`${ex.id}:${p.idx}`);
+      // Misma marca y modelo que un modelo ya asignado a un producto (p. ej. la cotización del PQWT-125C ya está en su producto): la ficha es de ese mismo modelo.
+      if (!s?.filaId && identificable(p)) {
+        const igual = salida.filter(x => x.opciones.some(o => coincidenciaIdentidad({ marca: o.marca, modelo: o.modelo, sku: '' }, p) === 'coincide'));
+        if (igual.length === 1) s = { filaId: igual[0].filaId, confianza: 'alta', motivo: `Es el mismo modelo (${[p.marca, p.modelo].filter(Boolean).join(' ')}) que ya está en «${igual[0].descripcion}». Confírmalo.` };
+      }
       if (!s) {
-        const ranking = lineas.map(l => ({ l, ...puntuar(p, l) })).sort((a, b) => b.puntaje - a.puntaje);
+        // Sin las características el nombre solo dice «Manguera/Tubería PERFECO»: el diámetro y la presión (75 mm, PN10) son los que distinguen la línea.
+        const conDatos = { ...p, nombre: `${p.nombre}${resumenCaracteristicas(ex.data.salida.productos?.[p.idx]).replace(/^ — según la ficha: /, ' ')}` };
+        // Solo compiten las líneas que ya comparten una palabra del NOMBRE: las características solas dan coincidencias falsas (un «cable de 50 m» con una llave de 50 N).
+        const ranking = lineas.filter(l => puntuar(p, l).motivos.some(m => m.startsWith('palabras en común'))).map(l => ({ l, ...puntuar(conDatos, l) })).sort((a, b) => b.puntaje - a.puntaje);
         if (ranking[0] && ranking[0].puntaje >= 0.5 && ranking[0].puntaje - (ranking[1]?.puntaje ?? 0) >= 0.2 && !ranking[0].motivos.some(m => m.startsWith('número distinto')))
           s = { filaId: ranking[0].l.id, confianza: 'media', motivo: `Por el nombre de la ficha se parece a «${corto(ranking[0].l.detalle)}» (${ranking[0].motivos[0] || 'nombre'}). Confírmalo.` };
       }
