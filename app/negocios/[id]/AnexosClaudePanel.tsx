@@ -132,6 +132,7 @@ function PedirAnexos({ negocioId, info, onPedido, copiar }: { negocioId: number;
           {info.esAdmin && <Boton variante="fantasma" tamano="sm" icono={<IconCopy size={16} stroke={1.75} />} onClick={() => copiar(FRASE_PEDIDOS)}>Copiar frase</Boton>}
         </div>
       ) : (
+        <>
         <div className="flex items-center gap-3 flex-wrap">
           <label className="flex items-center gap-2 text-[13px] text-tinta dark:text-slate-200">
             <input type="checkbox" checked={firmar} onChange={e => setFirmar(e.target.checked)} className="accent-marca" />
@@ -142,6 +143,7 @@ function PedirAnexos({ negocioId, info, onPedido, copiar }: { negocioId: number;
           <Boton variante="secundario" tamano="sm" onClick={pedir} disabled={ocupado || !info.tieneEmpresa}>Pedir anexos</Boton>
         </div>
         {!info.tieneEmpresa && <AvisoSinEmpresa />}
+        </>
       )}
     </div>
   );
