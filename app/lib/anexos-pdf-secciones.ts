@@ -36,7 +36,9 @@ const LARGO_MAX_ANCLA = 30;
 // Palabra con la que un organismo chileno titula un formulario a rellenar. `formulario` se acepta
 // solo cuando viene con número ("FORMULARIO N°2"): a secas es el subtítulo descriptivo que suele
 // ir DEBAJO del ancla ("FORMULARIO DE IDENTIFICACIÓN DEL OFERENTE"), no el ancla misma.
-const RE_ANCLA = /^(formato|anexo)\b/;
+// «FORMATO» solo es ancla con su número («FORMATO N°1», y el OCR lo deja como «FORMATO NI»): «FORMATO DE
+// DECLARACIÓN JURADA» es el subtítulo que va debajo de «ANEXO N°3» y se contaba como un formato más (3017-105-LE26).
+const RE_ANCLA = /^(anexo\b|formato\s*n)/;
 const RE_ANCLA_CON_NUMERO = /^(formulario)\b.{0,6}\bn/;
 
 // Cierre del decreto: después de esto ya no hay formatos, vuelve el acto administrativo.
@@ -135,6 +137,12 @@ export function armarSecciones(paginas: LineaOcr[][]): SeccionPdf[] {
   // "FORMATO N*%" (el 4), "FORMATO N*S" (el 5) y "FORMATO NS" (el 6) ilegibles. Numerar por orden
   // los deja bien solo si NINGÚN ancla falta; deducir del anterior aguanta además que el OCR se
   // salte un título, que es lo que pasa cuando el escaneo viene torcido.
+  // Un número leído que rompe el orden («FORMULARIO N°1» leído como 4, antes del 3) no es confiable:
+  // se deduce del anterior + 1, igual que uno ilegible.
+  const lecturas = anclas.map(a => numeroDeAncla(a.etiqueta));
+  lecturas.forEach((v, i) => {
+    if (v != null && lecturas.slice(i + 1).some(w => w != null && w <= v)) lecturas[i] = null;
+  });
   let ultimo = 0;
   return anclas.map((a, i) => {
     const siguiente = anclas[i + 1];
@@ -166,7 +174,7 @@ export function armarSecciones(paginas: LineaOcr[][]): SeccionPdf[] {
       }
     }
 
-    const leido = numeroDeAncla(a.etiqueta);
+    const leido = lecturas[i] != null && lecturas[i]! > ultimo ? lecturas[i] : null;
     const numero = leido ?? ultimo + 1;
     ultimo = numero;
     return {

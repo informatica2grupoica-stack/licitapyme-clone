@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Carpeta de compilación: por defecto `.next`. Una segunda copia del servidor de desarrollo (p. ej. contra la base Docker, sin tocar la real) necesita la suya.
+  distDir: process.env.NEXT_DIST_DIR || '.next',
+
   // Paquetes server-only que no deben empacarse con Turbopack/Webpack
   serverExternalPackages: [
     'pdf-parse',

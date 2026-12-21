@@ -13,8 +13,9 @@ import { puedeOperarPreAprobacion, puedeVerPreAprobacion } from '@/app/api/compr
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { MAX_SUBIDA_BYTES, MAX_SUBIDA_MB } from '@/app/lib/subidas';
 import {
-  panelFichas, procesarFicha, asignarProductoDeFicha, cambiarProveedorDeOpcion, compararProducto, filaDeProductoCompra, quitarOpcionDeCompras, moverOpcionDeCompras, quitarFichaDeOpcion, restaurarFichaDeOpcion, olvidarDocumentoDeCompras, complementarRequisito, restaurarOpcionDeCompras, eliminarDocumentosDeFichas,
+  panelFichas, procesarFicha, asignarProductoDeFicha, cambiarProveedorDeOpcion, compararProducto, filaDeProductoCompra, quitarOpcionDeCompras, moverOpcionDeCompras, quitarFichaDeOpcion, restaurarFichaDeOpcion, olvidarDocumentoDeCompras, complementarRequisito, restaurarOpcionDeCompras, eliminarDocumentosDeFichas, fijarExigenciaFicha,
 } from '@/app/lib/compras-fichas';
+import { normalizarExigencia } from '@/app/lib/compras-exigencia-ficha';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -116,6 +117,13 @@ async function __POST(request: NextRequest, { params }: Params) {
       case 'complementar': {
         const resultado = body.resultado === 'CUMPLE' || body.resultado === 'NO_CUMPLE' ? body.resultado : null;
         await complementarRequisito({ negocioId: c.id, opcionId: Number(body.opcionId), n: Number(body.n), resultado, dato: String(body.dato || ''), fuente: String(body.fuente || ''), actor: c.actor, quitarAdjunto: !!body.quitarAdjunto });
+        return NextResponse.json({ success: true });
+      }
+      case 'exigencia': {
+        // Qué se exige del producto antes de mandar a aprobar: ficha técnica o especificación a mano. `tipo` vacío = vuelve a la sugerencia.
+        const tipo = normalizarExigencia(body.tipo);
+        if (body.tipo && !tipo) return NextResponse.json({ error: 'Tipo de exigencia inválido.' }, { status: 400 });
+        await fijarExigenciaFicha(c.id, Number(body.productoCompraId), tipo, c.actor);
         return NextResponse.json({ success: true });
       }
       case 'quitar_modelo': {

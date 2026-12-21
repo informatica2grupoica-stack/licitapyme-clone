@@ -3,6 +3,30 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-21 — Lista igualada al anexo: la lectura de la IA y sus unidades ya no cuentan (sin commit ni desplegar)
+- Tras el 2.º re-análisis el control seguía rojo con 17 avisos «IA»: `p3.lectura_modelo` guardaba la lista cruda del modelo (168 ítems, con las bases técnicas mezcladas) y se comparaba contra el costeo. Ahora, si la lista se igualó al anexo económico (`alineadoAlAnexo`), `lectura_modelo` queda vacía y no se copian las unidades del modelo (`conUnidadDelModelo`); el control compara directo contra el documento. Tercer re-análisis del 1912 (14:44): «Validado: 102 de 102», Exportar Excel habilitado. Cambios en `viabilidad-ia.ts` y `cv/viabilidad-ia.ts`.
+- Ojo: el re-análisis cambia de una corrida a otra los «requisitos que pueden dejar fuera» (15, 7, 16 en tres corridas del 1912): la IA no es determinista en esa parte.
+- Efecto lateral visto: la decisión de líneas del 1912 (`negocio_lineas_oferta`) quedó con las 8 líneas en «ofertamos» a las 14:36; antes la Línea 1 estaba apagada. Pendiente de confirmar con el dueño si se restaura.
+
+## 2026-12-21 — 1912 re-analizado con el código nuevo: costeo limpio
+- Segundo re-análisis (14:29): lista de 102 productos = los 102 del anexo 7; el costeo del editor se regeneró (102 filas) y el control da «Validado: 102 de 102» sin avisos. El «Kit Válvula» partido ya no está (queda el del anexo, entero). Las unidades `servicio` de los 8 «Traslado» se dejaron como estaban por decisión del dueño. Sigue con 1 fila con precio.
+
+## 2026-12-21 — REGLA del dueño: la unidad es solo la que dicen los documentos (sin commit ni desplegar)
+- «Las unidades de kg, unidad, saco, rollo siempre tiene que ser lo que piden en las bases; no ponemos lo que queramos; no modificamos nada.» El control YA NO compara la unidad contra la lectura de la IA (en el 1912 daba 37 avisos falsos: la IA infería Saco/Caja/Bolsa/Bidón sin que el anexo traiga unidad); sí contra documentos y contra la imagen del PDF. Al igualar la lista al anexo (`alinearConAnexo`) la unidad queda la del anexo o vacía, nunca la de la IA. Tests actualizados (galón ahora se prueba contra documento).
+- PENDIENTE: la unidad que el modelo pone en el manifiesto cuando NO es inferida (costeo-editor.ts:84) no se verifica contra el texto; revisar si alguna licitación trae unidades inventadas por ese camino.
+
+## 2026-12-21 — El costeo toma SOLO la lista del anexo económico (sin commit ni desplegar)
+- Pedido del dueño: el costeo a veces trae cosas que no son de la licitación. Causa: la lista sale de la IA, que mezcla las bases técnicas (agrega especificaciones a los nombres, parte un producto en tres, duplica). En 1430525-7-LP26 el parser de planilla leyó la tabla equivocada (8 rubros) y la IA ganó.
+- Ahora, en viabilidad (`app/lib/viabilidad-ia.ts` y `cv/viabilidad-ia.ts`), si la lista viene del modelo y el anexo económico se lee con claridad (`listaDelAnexoEconomico`, ≥8 productos) y es la misma lista (≥70 % calza), `alinearConAnexo` deja nombre y cantidad del anexo, conserva línea y datos de la IA, saca lo que no está en el anexo y agrega lo que falta; avisa en «a revisar». Lo que la IA tiene y el anexo escribe tal cual pero el lector no leyó («2 tiras») se queda. Si no es la misma lista, no toca nada.
+- Probado en solo lectura con 70 viabilidades de producción: 17 con anexo legible, 6 ya iguales, 8 cambian (2675-169-LE26 le faltaban 9 productos), 3 no se tocan. Aplica a viabilidades NUEVAS: las ya hechas (ej. negocio 1912) siguen con su lista hasta re-analizar.
+- Probado en vivo (21-dic, local contra producción): re-análisis del 1912 → lista de 103 productos contra 102 del anexo 7 (antes 105 con 22 nombres/cantidades distintos); el costeo del editor se regeneró con esa lista. Quedaron 2 avisos: la marca tras « - » del anexo («… avellana - Coimsa») se contaba como nombre distinto (ya corregido en el validador) y 1 fila «Kit Válvula…» que la IA partió del producto del anexo (ya corregido en `alinearConAnexo`, pero ese análisis se hizo antes: borrar la fila o re-analizar tras el deploy).
+- Límites conocidos: el lector del anexo no entiende unidades como «tiras» o «juegos» en la celda de cantidad; si el nombre del anexo trae código («MOB-01 Silla…») el costeo lo lleva.
+
+## 2026-12-21 — Alerta del control en un modal y falsos «FALTA» del cuadro de rubros (sin commit ni desplegar)
+- La alerta roja del control ya no ocupa media pantalla: arriba queda UNA línea con el título y «Ver detalle y confirmar»; la lista de avisos, «Revisar contra la imagen del PDF» y la confirmación con motivo están en un modal (CosteoEditorCard.tsx, `verDetalleControl`).
+- 1430525-7-LP26 (negocio 1912) tras re-análisis: 21 «FALTA». 7 eran falsos: el anexo 7 trae al final un cuadro resumen de rubros («2 Materiales eléctricos … 8 Sanitario») y se leía el N° de rubro como cantidad. Ahora `sinNumeracionFinal` (costeo-validacion-fuentes.ts) descarta 5 o más cantidades seguidas de a una al final. Test nuevo.
+- Los 14 restantes son REALES: el re-análisis reescribió nombres del costeo con datos de las bases técnicas (agrega «mm», «de 12” y 40 dientes», «de 90 L»…) y no son el nombre del anexo; además «Disco para banco de trabajo» pide 10 y el costeo tiene 3+3+3, y «Automatico diferencial trifasico (15)» está como dos monofásicos (15 y 10). PENDIENTE: decidir si el costeo usa el nombre del anexo (regla del dueño) y corregir esas filas.
+
 ## 2026-12-18 — Prueba con 10 licitaciones nuevas: 4 listas malas (PENDIENTE, sin arreglar)
 Comparadas a mano contra las bases. Bien: 2410-125-L126, 3017-112-L126, 1057417-293-LE26, 2363-12-L126 (121), 1026727-19-LE26, 1230848-85-L126 (este solo tras relanzar: la primera vez bajó los documentos y no los leyó ni registró fallo). Mal:
 - 1274285-66-L126: 71 de 78 sin cantidad (venían como «60 Mts.», «2 Tiras»); 78 filas contra 80 del lector por código, que sí traía las cantidades.

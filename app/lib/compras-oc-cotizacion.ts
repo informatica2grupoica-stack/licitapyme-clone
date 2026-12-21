@@ -56,6 +56,10 @@ export async function enviarCotizacionAAprobacion(negocioId: number, cotizacionI
   const t = p.tarjetas.find(x => !x.yaCreada && x.cotizacion?.id === cotizacionId);
   if (!t?.cotizacion) throw new Error('Esa cotización no tiene productos pendientes en la compra elegida.');
   const productos = t.items.map(i => i.productoId);
+  // Ficha técnica o especificación a mano de los productos de esta cotización (pedido del dueño, 21-dic-2026).
+  const { bloqueosDeFicha, textoBloqueosDeFicha } = await import('@/app/lib/compras-fichas');
+  const sinFicha = await bloqueosDeFicha(negocioId, productos);
+  if (sinFicha.length) throw new Error(textoBloqueosDeFicha(sinFicha));
   const m = p.margen.margenPct;
   const resumen = `cotización ${t.cotizacion.numero} de ${t.proveedorNombre} (${productos.length} producto${productos.length === 1 ? '' : 's'}, ${pesos(t.subtotal)} neto)`;
   const actor = { id: actorId, nombre: actorNombre };

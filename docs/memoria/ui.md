@@ -630,3 +630,6 @@ Estado de «aplicar licitank-ui a todo el sistema» (pedido del dueño). Todo es
 - En Resumen, Documentos, etc.: franja teal (código, tipo, estado, nombre) + la misma `FranjaNivel` de la portada
   (nivel con barra recta y «Qué hacer») + los 4 datos con ícono. Antes quedaba un hueco al medio.
 - Visto en la 1844 (Resumen) a 1366 y 375. Sin ver: modo oscuro, licitación sin viabilidad.
+
+## 21-dic-2026 — Compras → Fichas técnicas: subidas y por asignar (sin commit)
+- Lista densa de fichas subidas y «Por asignar» agrupado por documento con buscador de producto. Visto en el negocio 1356 a 1366 y 800 px. Sin ver: modo oscuro real, 375 px, el resto de la tarjeta (chips de «Ficha obligatoria» siguen con estilo pastilla, pendiente pasarlos a `Estado`).

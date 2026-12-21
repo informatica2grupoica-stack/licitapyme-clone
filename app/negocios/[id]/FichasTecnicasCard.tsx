@@ -6,6 +6,7 @@
 import { useCerrarConEsc } from '@/app/lib/use-cerrar-con-esc';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '@/app/components/ui/toast';
+import { useConfirm } from '@/app/components/ui/confirm';
 import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import {
   IconLoader2 as Loader2, IconUpload as Upload, IconFolderPlus as FolderPlus, IconCircleCheck as Check, IconAlertTriangle as Alerta,
@@ -13,10 +14,8 @@ import {
 } from '@tabler/icons-react';
 import { LinksProducto, type LinksCosteo } from './LinksProducto';
 import { IncidenciaFichaModal } from './IncidenciaFichaModal';
-import { Tarjeta, Datos, Dato, Estado } from '@/app/components/ui/kit/Tarjeta';
-import { Pestanas } from '@/app/components/ui/kit/Pestanas';
+import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Boton } from '@/app/components/ui/kit/Boton';
-import { Lista } from '@/app/components/ui/kit/Aparecer';
 import { urlDescarga } from '@/app/lib/descargas-cliente';
 import { estadoDeProductoConFichas } from '@/app/lib/compras-fichas-estado';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';
@@ -27,7 +26,7 @@ const hora = (f: string | null) => f ? f.replace('T', ' ').slice(0, 16).split(' 
 
 type EstadoCola = 'esperando' | 'leyendo' | 'listo' | 'error';
 interface ItemCola { id: number; nombre: string; estado: EstadoCola; resultado?: ResultadoRuteo; error?: string; file?: File; url?: string }
-type FiltroFichas = 'conFicha' | 'cumplen' | 'noCumplen';
+type FiltroFichas = 'conFicha' | 'cumplen' | 'noCumplen' | 'faltan';
 interface DocProyecto { nombre: string; url: string; yaLeido: boolean; parece: boolean }
 
 const FORMATOS = /\.(pdf|png|jpe?g|webp|docx?|xlsx?|txt|md|csv|tsv)$/i;
@@ -95,7 +94,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   const [destino, setDestino] = useState<ProductoFichasDTO | null>(null);
   const [subiendoA, setSubiendoA] = useState<number | null>(null);
   // «Completar a mano»: no hay ficha del proveedor; una persona escribe las características y se guardan como la ficha de ESE producto.
-  const [manual, setManual] = useState<{ p: ProductoFichasDTO; marca: string; modelo: string; texto: string } | null>(null);
+  const [manual, setManual] = useState<{ p: ProductoFichasDTO; marca: string; modelo: string; texto: string; valores: string[] } | null>(null);
   useCerrarConEsc(() => setManual(null), !!manual);
 
   const [linksCosteo, setLinksCosteo] = useState<LinksCosteo>({});
@@ -244,7 +243,9 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   };
   const enviarManual = async () => {
     if (!manual) return;
-    const { p, marca, modelo, texto } = manual;
+    const { p, marca, modelo, valores } = manual;
+    // Con requisitos de las bases, la especificación es un dato por requisito (lo que se va a ofertar); si no hay, queda el texto libre.
+    const texto = p.requisitosBase.length > 0 ? p.requisitosBase.map((r, i) => `${r.texto}: ${valores[i].trim()}`).join('\n') : manual.texto;
     setManual(null);
     // Se guarda como un .txt (igual que «Pegar texto») y entra por el mismo camino que una ficha subida a este producto.
     const cabecera = [marca.trim() && `Marca: ${marca.trim()}`, modelo.trim() && `Modelo: ${modelo.trim()}`, `Producto: ${p.descripcion}`].filter(Boolean).join('\n');
@@ -261,6 +262,10 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   const cambiarProveedor = async (o: OpcionFichaDTO, proveedor: string) => {
     try { await post({ accion: 'proveedor', opcionId: o.opcionId, proveedor: proveedor || null }); await cargar(); }
     catch (e: any) { toast.error('No se pudo cambiar el proveedor', e.message); }
+  };
+  const cambiarExigencia = async (p: ProductoFichasDTO, tipo: 'FICHA' | 'ESPECIFICACION') => {
+    try { await post({ accion: 'exigencia', productoCompraId: p.productoId, tipo }); await cargar(); }
+    catch (e: any) { toast.error('No se pudo cambiar lo que se exige', e.message); }
   };
   const complementar = async (o: OpcionFichaDTO, n: number, resultado: 'CUMPLE' | 'NO_CUMPLE' | null, dato: string, fuente: string, adjunto: AdjuntoComplemento) => {
     try { await enviarComplemento(negocioId, { opcionId: o.opcionId, n, resultado, dato, fuente, adjunto }); toast.success(resultado ? 'Complemento guardado' : 'Complemento quitado'); await cargar(); }
@@ -297,6 +302,20 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   };
   const olvidar = async (extraccionId: number) => {
     try { await post({ accion: 'olvidar_documento', extraccionId }); await cargar(); } catch (e: any) { toast.error('No se pudo quitar de la lista', e.message); }
+  };
+  // Documentos donde ninguna ficha tiene producto sugerido: se quitan de la lista de una vez, con confirmación.
+  const confirmar = useConfirm();
+  const descartarSinCoincidencia = async (docs: Array<{ extraccionId: number; documento: string; fichas: number }>) => {
+    const ok = await confirmar({
+      titulo: `¿Descartar ${docs.length} documento(s) sin coincidencia?`,
+      mensaje: 'Son documentos cuyas fichas no calzan con ningún producto de la compra. Salen de esta lista; el documento no se borra.',
+      confirmarLabel: 'Descartar', peligro: true, lista: docs.map(d => `${sinExtension(d.documento)} (${d.fichas})`),
+    });
+    if (!ok) return;
+    let hechos = 0;
+    for (const d of docs) { try { await post({ accion: 'olvidar_documento', extraccionId: d.extraccionId }); hechos++; } catch (e: any) { toast.error(`No se pudo quitar «${d.documento}»`, e.message); } }
+    if (hechos) toast.success(`${hechos} documento(s) quitados de la lista`);
+    await cargar();
   };
   // «Eliminar» una o todas las fichas subidas: siempre con confirmación.
   const [porEliminar, setPorEliminar] = useState<FichaSubida[] | null>(null);
@@ -384,6 +403,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
     conFicha,
     cumplen: conFicha.filter(p => estadoProducto(p) === 'CUMPLE'),
     noCumplen: conFicha.filter(p => estadoProducto(p) === 'NO_CUMPLE'),
+    faltan: panel.productos.filter(p => !!p.faltaParaAprobar),
   };
   const productosVisibles = filtro ? encontrados.filter(p => grupos[filtro].includes(p)) : encontrados;
 
@@ -464,20 +484,9 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
       {/* Documentos subidos: ver y descargar todos */}
       {subidas.length > 0 && <FichasSubidas subidas={subidas} onVer={setVisor} onDescargarTodas={descargarTodas} onEliminar={puedeOperar && !procesando ? setPorEliminar : undefined} />}
 
-      {/* 3 · Por confirmar */}
+      {/* 3 · Por asignar */}
       {panel.pendientes.length > 0 && (
-        <div className="rounded-xl border border-linea bg-white shadow-tarjeta p-4 space-y-3 dark:bg-slate-900 dark:border-slate-800" data-testid="fichas-pendientes">
-          <div className="flex items-center gap-3 flex-wrap">
-            <h3 className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-100"><Estado color={AMBAR}>Por asignar a un producto</Estado> <span className="ml-1 text-xs font-semibold tabular-nums text-tinta-3">{panel.pendientes.length}</span></h3>
-            {puedeOperar && panel.pendientes.some(f => f.sugerencia?.productoCompraId) && (
-              <Boton variante="primario" tamano="sm" className="ml-auto" onClick={asignarSugeridas} disabled={asignandoSug} data-testid="fichas-asignar-sugeridas" icono={asignandoSug ? <Loader2 size={13} className="animate-spin" /> : undefined}>
-                Asignar todas las sugeridas ({panel.pendientes.filter(f => f.sugerencia?.productoCompraId).length})
-              </Boton>
-            )}
-          </div>
-          <p className="text-xs text-tinta-2 dark:text-slate-400">Elige a qué producto pertenece cada ficha. Si asignas una mal no pasa nada grave: abre ese producto y usa «Cambiar de producto…» (o la ✕ de la ficha) y vuelve a comparar. Nada se compra ni se envía por asignar.</p>
-          {panel.pendientes.map(f => <PendienteFila key={`${f.extraccionId}:${f.idx}`} f={f} panel={panel} puedeOperar={puedeOperar} onAsignar={asignar} onDescartar={olvidar} />)}
-        </div>
+        <PendientesPanel panel={panel} puedeOperar={puedeOperar} onAsignar={asignar} onDescartar={olvidar} onAsignarSugeridas={asignarSugeridas} asignandoSug={asignandoSug} onDescartarSinCoincidencia={descartarSinCoincidencia} />
       )}
       {panel.noSonFichas.length > 0 && (
         <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 px-3 py-2 space-y-0.5" data-testid="fichas-no-son">
@@ -516,8 +525,9 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
       <div>
         <p className="text-[11px] font-medium text-marca">Paso 2 · Revisa y compara con las bases</p>
         <div className="@container my-2.5" data-testid="fichas-resumen">
-          <div className="grid grid-cols-1 @xl:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 @xl:grid-cols-4 gap-3">
             {([
+              { id: 'faltan', rotulo: 'Falta para mandar a aprobar', de: panel.productos.length, color: AMBAR },
               { id: 'conFicha', rotulo: 'Productos con ficha', de: panel.productos.length, color: GRIS },
               { id: 'cumplen', rotulo: 'Cumplen las bases', de: null, color: VERDE },
               { id: 'noCumplen', rotulo: 'No cumplen', de: null, color: ROJO },
@@ -587,7 +597,14 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
                       </span>
                     </span>
                   </button>
-                  {est ? <Insignia estado={est} /> : <span className="text-[12px] font-medium text-tinta-3">Sin ficha</span>}
+                  <span className="text-[11.5px] px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600 whitespace-nowrap" data-testid={`ficha-exigencia-${p.productoId}`}
+                    title={p.exigencia.sugerida ? 'Lo propone el sistema según lo que piden las bases. Ábrelo para cambiarlo.' : `Lo definió ${p.exigencia.por ?? 'una persona'}.`}>
+                    {p.exigencia.tipo === 'FICHA' ? 'Ficha obligatoria' : 'Genérico · especificación'}
+                  </span>
+                  {est ? <Insignia estado={est} /> : <span className="text-[12px] font-medium text-tinta-3">{p.exigencia.tipo === 'FICHA' ? 'Sin ficha' : 'Sin especificación'}</span>}
+                  {p.faltaParaAprobar
+                    ? <span className="text-[11.5px] font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 whitespace-nowrap" title={p.faltaParaAprobar} data-testid={`ficha-falta-${p.productoId}`}>Falta</span>
+                    : <span className="text-[11.5px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 whitespace-nowrap" data-testid={`ficha-lista-${p.productoId}`}>Listo</span>}
                   {puedeOperar && conFichas.length > 0 && (
                     <Boton tamano="sm" onClick={() => comparar(p)} disabled={comparando.has(p.productoId)} data-testid={`ficha-comparar-${p.productoId}`}
                       icono={comparando.has(p.productoId) ? <Loader2 size={13} className="animate-spin" /> : <Chispa size={14} />}>
@@ -597,6 +614,17 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
                 </div>
                 {abierta && (
                   <div className="border-t border-linea/80 dark:border-slate-800 px-4 py-3 space-y-3 bg-slate-50/60 dark:bg-slate-900/40">
+                    <div className="flex items-center gap-2 flex-wrap text-[12.5px]" data-testid={`exigencia-${p.productoId}`}>
+                      <span className="text-zinc-600">Para mandar a aprobar se exige:</span>
+                      {(['FICHA', 'ESPECIFICACION'] as const).map(t => (
+                        <button key={t} type="button" disabled={!puedeOperar} onClick={() => p.exigencia.tipo !== t && void cambiarExigencia(p, t)} aria-pressed={p.exigencia.tipo === t} data-testid={`exigencia-${t.toLowerCase()}-${p.productoId}`}
+                          className={`px-2.5 py-1 rounded-full border font-semibold ${p.exigencia.tipo === t ? 'border-marca bg-marca-suave text-marca' : 'border-zinc-200 bg-white text-zinc-500 enabled:hover:border-zinc-300'}`}>
+                          {t === 'FICHA' ? 'Ficha técnica obligatoria' : 'Basta la especificación a mano'}
+                        </button>
+                      ))}
+                      {p.exigencia.sugerida && <span className="text-zinc-400">(sugerido por lo que piden las bases)</span>}
+                    </div>
+                    {p.faltaParaAprobar && <p className="text-[12.5px] text-rose-700 font-medium">Falta: {p.faltaParaAprobar}.</p>}
                     <div className="flex items-center gap-2 flex-wrap">
                       {puedeOperar && (
                         <Boton tamano="sm" onClick={() => { setDestino(p); subirRef.current?.click(); }} disabled={subiendoA === p.productoId} data-testid={`ficha-subir-${p.productoId}`}
@@ -604,9 +632,9 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
                           icono={subiendoA === p.productoId ? <Loader2 size={13} className="animate-spin" /> : <Upload size={14} />}>{conFichas.length > 0 ? 'Subir otra ficha' : 'Subir ficha'}</Boton>
                       )}
                       {puedeOperar && (
-                        <Boton tamano="sm" onClick={() => setManual({ p, marca: '', modelo: '', texto: '' })} disabled={subiendoA === p.productoId} data-testid={`ficha-manual-${p.productoId}`}
+                        <Boton tamano="sm" onClick={() => setManual({ p, marca: '', modelo: '', texto: '', valores: p.requisitosBase.map(() => '') })} disabled={subiendoA === p.productoId} data-testid={`ficha-manual-${p.productoId}`}
                           title="Si no tienes la ficha del proveedor, escribe tú las características del producto: se guardan como su ficha y se comparan con las bases."
-                          icono={<Doc size={14} />}>Completar a mano</Boton>
+                          icono={<Doc size={14} />}>{p.exigencia.tipo === 'ESPECIFICACION' ? 'Escribir especificación' : 'Completar a mano'}</Boton>
                       )}
                       {puedeOperar && (
                         <Boton tamano="sm" variante="fantasma" onClick={() => setIncidenciaDe([p])} data-testid={`ficha-incidencia-${p.productoId}`}
@@ -706,23 +734,30 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
               <button onClick={() => setManual(null)} aria-label="Cerrar" className="text-zinc-500 hover:text-zinc-900"><X size={18} /></button>
             </div>
             <div className="p-4 space-y-3">
-              <p className="text-[12px] text-zinc-500">Escribe las características del producto que vas a ofertar, una por línea (por ejemplo «Capacidad de soporte: 150 kg»). Se guarda como su ficha y se compara con lo que piden las bases.</p>
-              {manual.p.requisitosBase.length > 0 && (
-                <details className="rounded-lg border border-teal-200 bg-teal-50/50 px-3 py-2">
-                  <summary className="cursor-pointer text-[12px] font-semibold text-teal-900">Lo que piden las bases ({manual.p.requisitosBase.length})</summary>
-                  <ol className="mt-1.5 space-y-1 max-h-[200px] overflow-y-auto">
-                    {manual.p.requisitosBase.map(r => <li key={r.n} className="flex gap-2 text-[12px] text-zinc-800"><span className="text-zinc-400 tabular-nums w-5 text-right flex-shrink-0">{r.n}.</span><span>{r.texto}</span></li>)}
-                  </ol>
-                </details>
-              )}
+              {manual.p.requisitosBase.length > 0
+                ? <p className="text-[12px] text-zinc-500">Escribe, para cada cosa que piden las bases, lo que vas a ofertar (por ejemplo «Largo total mínimo 90 mm» → «93 mm»). Se guarda como su ficha y se compara con las bases. Todos los datos son obligatorios.</p>
+                : <p className="text-[12px] text-zinc-500">Escribe las características del producto que vas a ofertar, una por línea (por ejemplo «Capacidad de soporte: 150 kg»). Se guarda como su ficha y se compara con lo que piden las bases.</p>}
               <div className="grid grid-cols-2 gap-2">
-                <input value={manual.marca} onChange={e => setManual(m => m && { ...m, marca: e.target.value })} placeholder="Marca" data-testid="ficha-manual-marca" className="text-[13px] border border-zinc-200 rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500" />
-                <input value={manual.modelo} onChange={e => setManual(m => m && { ...m, modelo: e.target.value })} placeholder="Modelo" data-testid="ficha-manual-modelo" className="text-[13px] border border-zinc-200 rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500" />
+                <input value={manual.marca} onChange={e => setManual(m => m && { ...m, marca: e.target.value })} placeholder="Marca (si la tiene)" data-testid="ficha-manual-marca" className="text-[13px] border border-zinc-200 rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500" />
+                <input value={manual.modelo} onChange={e => setManual(m => m && { ...m, modelo: e.target.value })} placeholder="Modelo (si lo tiene)" data-testid="ficha-manual-modelo" className="text-[13px] border border-zinc-200 rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500" />
               </div>
-              <textarea value={manual.texto} onChange={e => setManual(m => m && { ...m, texto: e.target.value })} rows={10} data-testid="ficha-manual-texto" placeholder={'Material: cuero sintético PVC lavable\nRelleno: espuma de alta densidad\nCapacidad de soporte: 150 kg\n…'} className="w-full text-[13px] border border-zinc-200 rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500" />
+              {manual.p.requisitosBase.length > 0
+                ? (
+                  <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1" data-testid="ficha-manual-requisitos">
+                    {manual.p.requisitosBase.map((r, i) => (
+                      <label key={r.n} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 items-center">
+                        <span className="text-[12.5px] text-zinc-700 leading-snug"><span className="text-zinc-400 tabular-nums mr-1">{r.n}.</span>{r.texto}</span>
+                        <input value={manual.valores[i] ?? ''} onChange={e => setManual(m => m && { ...m, valores: m.valores.map((v, j) => j === i ? e.target.value : v) })} placeholder="Lo que ofertas" data-testid={`ficha-manual-valor-${i}`}
+                          className="text-[13px] border border-zinc-200 rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500" />
+                      </label>
+                    ))}
+                  </div>
+                )
+                : <textarea value={manual.texto} onChange={e => setManual(m => m && { ...m, texto: e.target.value })} rows={10} data-testid="ficha-manual-texto" placeholder={'Material: cuero sintético PVC lavable\nRelleno: espuma de alta densidad\nCapacidad de soporte: 150 kg\n…'} className="w-full text-[13px] border border-zinc-200 rounded-lg px-2.5 py-2 outline-none focus:ring-1 focus:ring-teal-500" />}
               <div className="flex items-center justify-end gap-3">
+                {manual.p.requisitosBase.length > 0 && <span className="mr-auto text-[12px] text-zinc-500">{manual.valores.filter(v => v.trim()).length} de {manual.p.requisitosBase.length} completos</span>}
                 <button onClick={() => setManual(null)} className="text-[13px] text-zinc-500 hover:text-zinc-800">Cancelar</button>
-                <button onClick={enviarManual} disabled={manual.texto.trim().length < 20} data-testid="ficha-manual-guardar" className="text-[13px] font-semibold text-white bg-marca hover:bg-marca-fuerte disabled:opacity-50 px-4 py-2 rounded-lg">Guardar como ficha</button>
+                <button onClick={enviarManual} disabled={manual.p.requisitosBase.length > 0 ? manual.valores.some(v => v.trim().length < 1) : manual.texto.trim().length < 20} data-testid="ficha-manual-guardar" className="text-[13px] font-semibold text-white bg-marca hover:bg-marca-fuerte disabled:opacity-50 px-4 py-2 rounded-lg">Guardar como ficha</button>
               </div>
             </div>
           </div>
@@ -806,61 +841,39 @@ const extension = (nombre: string) => (nombre.match(/\.([a-z0-9]{2,4})$/i)?.[1] 
 const sinExtension = (nombre: string) => nombre.replace(/\.[a-z0-9]{2,4}$/i, '');
 const VISIBLES = 6;
 
-/** Documentos subidos: tarjetas (o lista) con Ver, Descargar y Eliminar, para revisarlos todos sin abrir producto por producto. */
+/** Documentos subidos: una lista densa (una línea por ficha) con Ver, Descargar y Eliminar. Plegada muestra pocas; desplegada, con su propio scroll. */
 function FichasSubidas({ subidas, onVer, onDescargarTodas, onEliminar }: { subidas: FichaSubida[]; onVer: (d: VisorDoc) => void; onDescargarTodas: () => Promise<void>; onEliminar?: (docs: FichaSubida[]) => void }) {
-  const [vista, setVista] = useState<'tarjetas' | 'lista'>('tarjetas');
   const [todas, setTodas] = useState(false);
   const [bajando, setBajando] = useState(false);
   const mostradas = todas ? subidas : subidas.slice(0, VISIBLES);
+  const iconoBtn = 'inline-flex items-center justify-center h-8 w-8 rounded-lg transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-marca/60 outline-none';
   return (
     <section className="@container" data-testid="fichas-subidas">
-      <div className="flex items-center gap-3 flex-wrap mb-2.5">
+      <div className="flex items-center gap-3 flex-wrap mb-2">
         <h3 className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-100">Fichas subidas <span className="ml-1 text-xs font-semibold tabular-nums text-tinta-3">{subidas.length}</span></h3>
-        <div className="ml-auto flex items-center gap-2">
-          <Pestanas id="fichas-vista" valor={vista} onCambio={setVista} opciones={[{ valor: 'tarjetas', etiqueta: 'Tarjetas' }, { valor: 'lista', etiqueta: 'Lista' }]} />
-          <Boton tamano="sm" data-testid="fichas-descargar-todas" disabled={bajando} icono={bajando ? <Loader2 size={14} className="animate-spin" /> : <Descarga size={14} />}
+        <div className="ml-auto flex items-center gap-1.5">
+          <Boton tamano="sm" variante="fantasma" data-testid="fichas-descargar-todas" disabled={bajando} icono={bajando ? <Loader2 size={14} className="animate-spin" /> : <Descarga size={14} />}
             onClick={async () => { setBajando(true); await onDescargarTodas(); setBajando(false); }}>Descargar todas</Boton>
           {onEliminar && <Boton tamano="sm" variante="fantasma" data-testid="fichas-eliminar-todas" className="!text-rose-700" icono={<Basura size={14} />} onClick={() => onEliminar(subidas)}>Eliminar todas</Boton>}
         </div>
       </div>
-      {vista === 'tarjetas' ? (
-        <Lista className="grid grid-cols-1 @xl:grid-cols-2 @4xl:grid-cols-3 gap-3">
-          {mostradas.map(d => (
-            <Tarjeta key={d.url}>
-              <div className="flex items-start gap-3">
-                <span className="w-9 h-9 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-tinta-2 dark:text-slate-300 flex items-center justify-center flex-shrink-0 tracking-tight">{extension(d.nombre)}</span>
-                <div className="min-w-0 flex-1">
-                  <p title={d.nombre} className="text-[13px] font-semibold text-tinta dark:text-slate-100 leading-snug line-clamp-2">{sinExtension(d.nombre)}</p>
-                  <p className="mt-1 text-xs text-tinta-2 dark:text-slate-400"><Estado color={d.color}>{d.estado}</Estado></p>
-                </div>
-              </div>
-              <Datos columnas={2}><Dato rotulo="Producto">{d.producto}</Dato></Datos>
-              <div className="mt-3 pt-3 border-t border-linea/80 dark:border-slate-800 flex items-center gap-2">
-                <Boton tamano="sm" variante="secundario" icono={<Eye size={14} />} onClick={() => onVer({ nombre: d.nombre, url: d.url })}>Ver</Boton>
-                <a href={urlDescarga(d.url)} download={d.nombre} className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-tinta-2 hover:bg-slate-100 hover:text-tinta dark:text-slate-300 dark:hover:bg-slate-800 transition-colors duration-150"><Descarga size={14} /> Descargar</a>
-                {onEliminar && <button type="button" onClick={() => onEliminar([d])} data-testid="ficha-eliminar" className="ml-auto inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors duration-150"><Basura size={14} /> Eliminar</button>}
-              </div>
-            </Tarjeta>
-          ))}
-        </Lista>
-      ) : (
-        <ul className="rounded-xl border border-linea bg-white shadow-tarjeta divide-y divide-linea/80 dark:bg-slate-900 dark:border-slate-800 dark:divide-slate-800">
-          {mostradas.map(d => (
-            <li key={d.url} className="px-3.5 py-2.5 flex items-center gap-3">
-              <span className="w-8 h-8 rounded-lg bg-slate-100 dark:bg-slate-800 text-[10px] font-semibold text-tinta-2 dark:text-slate-300 flex items-center justify-center flex-shrink-0">{extension(d.nombre)}</span>
-              <div className="min-w-0 flex-1">
-                <p title={d.nombre} className="text-[13px] font-medium text-tinta dark:text-slate-100 truncate">{sinExtension(d.nombre)}</p>
-                <p className="text-xs text-tinta-2 dark:text-slate-400 truncate"><Estado color={d.color}>{d.estado}</Estado>{d.producto ? ` · ${d.producto}` : ''}</p>
-              </div>
-              <Boton tamano="sm" variante="secundario" icono={<Eye size={14} />} onClick={() => onVer({ nombre: d.nombre, url: d.url })}>Ver</Boton>
-              <a href={urlDescarga(d.url)} download={d.nombre} title="Descargar" aria-label={`Descargar ${d.nombre}`} className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-tinta-2 hover:bg-slate-100 hover:text-tinta dark:text-slate-300 dark:hover:bg-slate-800 transition-colors duration-150"><Descarga size={15} /></a>
-              {onEliminar && <button type="button" onClick={() => onEliminar([d])} title="Eliminar" aria-label={`Eliminar ${d.nombre}`} data-testid="ficha-eliminar" className="inline-flex items-center justify-center h-8 w-8 rounded-lg text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors duration-150"><Basura size={15} /></button>}
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className={`rounded-xl border border-linea bg-white shadow-tarjeta divide-y divide-linea/80 dark:bg-slate-900 dark:border-slate-800 dark:divide-slate-800 ${todas ? 'max-h-[22rem] overflow-y-auto' : ''}`}>
+        {mostradas.map(d => (
+          <li key={d.url} className="pl-3 pr-1.5 py-1.5 flex items-center gap-2.5 min-h-11">
+            <span className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 text-[9.5px] font-semibold text-tinta-2 dark:text-slate-300 flex items-center justify-center flex-shrink-0">{extension(d.nombre)}</span>
+            <p title={d.nombre} className="min-w-0 flex-1 text-[13px] text-tinta dark:text-slate-100 truncate">
+              <span className="font-medium">{sinExtension(d.nombre)}</span>
+              {d.producto && <span className="text-tinta-2 dark:text-slate-400"> · {d.producto}</span>}
+            </p>
+            <span className="hidden @xl:inline text-xs text-tinta-2 dark:text-slate-400"><Estado color={d.color}>{d.estado}</Estado></span>
+            <button type="button" onClick={() => onVer({ nombre: d.nombre, url: d.url })} title="Ver" aria-label={`Ver ${d.nombre}`} className={`${iconoBtn} text-tinta-2 hover:bg-slate-100 hover:text-tinta dark:text-slate-300 dark:hover:bg-slate-800`}><Eye size={16} stroke={1.75} /></button>
+            <a href={urlDescarga(d.url)} download={d.nombre} title="Descargar" aria-label={`Descargar ${d.nombre}`} className={`${iconoBtn} text-tinta-2 hover:bg-slate-100 hover:text-tinta dark:text-slate-300 dark:hover:bg-slate-800`}><Descarga size={16} stroke={1.75} /></a>
+            {onEliminar && <button type="button" onClick={() => onEliminar([d])} title="Eliminar" aria-label={`Eliminar ${d.nombre}`} data-testid="ficha-eliminar" className={`${iconoBtn} text-rose-700 hover:bg-rose-50 dark:hover:bg-rose-950/40`}><Basura size={16} stroke={1.75} /></button>}
+          </li>
+        ))}
+      </ul>
       {subidas.length > VISIBLES && (
-        <div className="mt-2.5 flex justify-center">
+        <div className="mt-1.5 flex justify-center">
           <Boton tamano="sm" variante="fantasma" onClick={() => setTodas(v => !v)}>{todas ? 'Mostrar menos' : `Ver las ${subidas.length} fichas`}</Boton>
         </div>
       )}
@@ -868,38 +881,171 @@ function FichasSubidas({ subidas, onVer, onDescargarTodas, onEliminar }: { subid
   );
 }
 
-function PendienteFila({ f, panel, puedeOperar, onAsignar, onDescartar }: {
-  f: PanelFichasDTO['pendientes'][number]; panel: PanelFichasDTO; puedeOperar: boolean;
-  onAsignar: (extraccionId: number, idx: number, productoCompraId: number, proveedor: string, sinMarca?: boolean) => Promise<void>;
-  onDescartar: (extraccionId: number) => Promise<void>;
-}) {
-  const [producto, setProducto] = useState<number>(f.sugerencia?.productoCompraId ?? 0);
-  const [proveedor, setProveedor] = useState('');
-  const [enviando, setEnviando] = useState(false);
-  const cotizados = panel.productos.find(p => p.productoId === producto)?.cotizados.map(c => c.proveedor) ?? [];
+const normBusqueda = (t: string) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+/** Elige el producto escribiendo (con 100 o más productos una lista desplegable sola no sirve). Lo sugerido sale primero. */
+function SelectorProducto({ productos, valor, sugerido, onCambio, disabled }: { productos: ProductoFichasDTO[]; valor: number; sugerido: number | null; onCambio: (id: number) => void; disabled?: boolean }) {
+  const [abierto, setAbierto] = useState(false);
+  const [q, setQ] = useState('');
+  const raiz = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: MouseEvent) => { if (!raiz.current?.contains(e.target as Node)) { setAbierto(false); setQ(''); } };
+    document.addEventListener('mousedown', fuera);
+    return () => document.removeEventListener('mousedown', fuera);
+  }, [abierto]);
+  const etiqueta = (p: ProductoFichasDTO) => `${p.lineaReal != null ? `L${p.lineaReal} · ` : ''}${p.descripcion}`;
+  const actual = productos.find(p => p.productoId === valor);
+  const palabras = normBusqueda(q).split(/\s+/).filter(Boolean);
+  const lista = productos
+    .filter(p => palabras.every(w => normBusqueda(etiqueta(p)).includes(w)))
+    .sort((a, b) => Number(b.productoId === sugerido) - Number(a.productoId === sugerido));
+  const elegir = (id: number) => { onCambio(id); setAbierto(false); setQ(''); };
   return (
-    <div className="rounded-xl border border-linea bg-white shadow-tarjeta px-3.5 py-3 text-[12.5px] space-y-1.5 dark:bg-slate-900 dark:border-slate-800">
-      <p className="text-zinc-800"><b>{[f.marca, f.modelo].filter(Boolean).join(' ') || f.nombre}</b> <span className="text-zinc-400">· {f.documento}</span>{f.url && <a href={f.url} target="_blank" rel="noreferrer" className="ml-2 text-[11.5px] font-semibold text-teal-700 hover:text-teal-900">Ver</a>}</p>
-      {f.sinMarca && <p className="text-[11.5px] text-amber-800">No trae marca ni modelo: si es la ficha del producto que se va a comprar, asígnala igual (el nombre hará de modelo). Si es la propuesta técnica de la oferta, descártala.</p>}
-      {f.sugerencia?.motivo && <p className="text-[11.5px] text-amber-800">{f.sugerencia.productoCompraId ? `Sugerencia (${f.sugerencia.confianza}): ` : 'No pude ubicarla: '}{f.sugerencia.motivo}</p>}
-      {puedeOperar && (
-        <div className="flex items-center gap-2 flex-wrap">
-          <select value={producto} onChange={e => { setProducto(Number(e.target.value)); setProveedor(''); }} className="text-[12px] border border-zinc-200 rounded-lg px-2 py-1.5 bg-white">
-            <option value={0}>¿De qué producto es?</option>
-            {panel.productos.map(p => <option key={p.productoId} value={p.productoId}>{p.productoId === f.sugerencia?.productoCompraId ? '★ Sugerido: ' : ''}{p.descripcion}{p.opciones.some(o => o.fichas.length > 0) ? ' (ya tiene ficha)' : ' (sin ficha)'}</option>)}
-          </select>
-          <select value={proveedor} onChange={e => setProveedor(e.target.value)} disabled={!producto} className="text-[12px] border border-zinc-200 rounded-lg px-2 py-1.5 bg-white">
-            <option value="">{cotizados.length ? '¿De qué proveedor? (detectar)' : 'Proveedor (opcional)'}</option>
-            {cotizados.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
-          <button type="button" disabled={!producto || enviando} onClick={async () => { setEnviando(true); await onAsignar(f.extraccionId, f.idx, producto, proveedor, f.sinMarca); setEnviando(false); }}
-            className="inline-flex items-center gap-1 text-[12px] font-semibold text-white bg-marca hover:bg-marca-fuerte disabled:opacity-50 px-3 py-1.5 rounded-lg">
-            {enviando && <Loader2 size={12} className="animate-spin" />} {producto ? `Asignar a «${(panel.productos.find(p => p.productoId === producto)?.descripcion ?? '').slice(0, 32)}»` : 'Asignar'}
-          </button>
-          <button type="button" onClick={() => onDescartar(f.extraccionId)} className="text-[12px] font-semibold text-zinc-500 hover:text-rose-700">Descartar</button>
-        </div>
+    <div ref={raiz} className="relative min-w-0">
+      <input
+        value={abierto ? q : (actual ? etiqueta(actual) : '')} disabled={disabled}
+        onFocus={() => setAbierto(true)} onChange={e => { setQ(e.target.value); setAbierto(true); }}
+        onKeyDown={e => { if (e.key === 'Escape') { setAbierto(false); setQ(''); } if (e.key === 'Enter' && lista[0]) elegir(lista[0].productoId); }}
+        placeholder="Buscar producto…" aria-label="Producto de la ficha" title={actual ? etiqueta(actual) : undefined}
+        className="w-full h-8 rounded-lg border border-linea bg-white px-2.5 text-[13px] text-tinta outline-none focus:ring-2 focus:ring-marca/60 disabled:opacity-60 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-100" />
+      {abierto && (
+        <ul className="absolute z-30 left-0 right-0 mt-1 max-h-60 overflow-y-auto rounded-lg border border-linea bg-white shadow-flotante py-1 dark:bg-slate-900 dark:border-slate-700" role="listbox">
+          {lista.length === 0 && <li className="px-3 py-2 text-xs text-tinta-2">Ningún producto coincide con «{q}».</li>}
+          {lista.slice(0, 60).map(p => (
+            <li key={p.productoId}>
+              <button type="button" role="option" aria-selected={p.productoId === valor} onMouseDown={e => e.preventDefault()} onClick={() => elegir(p.productoId)}
+                className="w-full text-left px-3 py-1.5 text-[13px] hover:bg-slate-50 dark:hover:bg-slate-800 flex items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate text-tinta dark:text-slate-100">{etiqueta(p)}</span>
+                {p.productoId === sugerido && <span className="text-[11px] font-medium text-marca flex-shrink-0">Sugerido</span>}
+                {p.opciones.some(o => o.fichas.length > 0) && <span className="text-[11px] text-tinta-3 flex-shrink-0">ya tiene ficha</span>}
+              </button>
+            </li>
+          ))}
+          {lista.length > 60 && <li className="px-3 py-1.5 text-[11px] text-tinta-3">Hay {lista.length - 60} más: escribe para acotar.</li>}
+        </ul>
       )}
     </div>
+  );
+}
+
+/** Qué tan segura está la sugerencia: tres barritas (llenas según el nivel) + texto. Nunca solo color. */
+function NivelConfianza({ nivel }: { nivel?: string }) {
+  const n = nivel === 'alta' ? 3 : nivel === 'media' ? 2 : 1;
+  const color = n === 3 ? VERDE : n === 2 ? AMBAR : GRIS;
+  const texto = n === 3 ? 'Confianza alta' : n === 2 ? 'Confianza media' : 'Confianza baja';
+  return (
+    <span className="inline-flex items-center gap-1.5 flex-shrink-0 font-medium text-tinta dark:text-slate-200" title={`${texto}: ${n === 3 ? 'casi seguro que es este producto' : n === 2 ? 'probable, revísalo antes de asignar' : 'dudosa, confirma que sea este producto'}`}>
+      <span aria-hidden className="inline-flex items-end gap-0.5 h-3">
+        {[1, 2, 3].map(i => <span key={i} className="w-1 rounded-sm" style={{ height: `${4 + i * 3}px`, backgroundColor: i <= n ? color : '#cbd5e1' }} />)}
+      </span>
+      {texto}
+    </span>
+  );
+}
+
+/** Por asignar: agrupado por documento (una cotización trae decenas de productos), con la sugerencia ya puesta y un clic para asignar. */
+function PendientesPanel({ panel, puedeOperar, onAsignar, onDescartar, onAsignarSugeridas, asignandoSug, onDescartarSinCoincidencia }: {
+  panel: PanelFichasDTO; puedeOperar: boolean;
+  onAsignar: (extraccionId: number, idx: number, productoCompraId: number, proveedor: string, sinMarca?: boolean) => Promise<void>;
+  onDescartar: (extraccionId: number) => Promise<void>;
+  onAsignarSugeridas: () => Promise<void>; asignandoSug: boolean;
+  onDescartarSinCoincidencia: (docs: Array<{ extraccionId: number; documento: string; fichas: number }>) => Promise<void>;
+}) {
+  const grupos = (() => {
+    const m = new Map<number, { extraccionId: number; documento: string; url: string | null; filas: PanelFichasDTO['pendientes'] }>();
+    for (const f of panel.pendientes) {
+      const g = m.get(f.extraccionId) ?? { extraccionId: f.extraccionId, documento: f.documento, url: f.url, filas: [] };
+      g.filas.push(f); m.set(f.extraccionId, g);
+    }
+    const conSug = (g: { filas: PanelFichasDTO['pendientes'] }) => g.filas.filter(f => f.sugerencia?.productoCompraId).length;
+    return [...m.values()].sort((a, b) => conSug(b) - conSug(a));
+  })();
+  const nSugeridas = panel.pendientes.filter(f => f.sugerencia?.productoCompraId).length;
+  // Documentos donde NINGUNA ficha tiene producto sugerido: descartarlos de una vez no pierde ninguna sugerencia.
+  const sinCoincidencia = grupos.filter(g => !g.filas.some(f => f.sugerencia?.productoCompraId));
+  const [abiertos, setAbiertos] = useState<Set<number>>(() => new Set(grupos.filter(g => g.filas.some(f => f.sugerencia?.productoCompraId) || grupos.length <= 2).map(g => g.extraccionId)));
+  const alternar = (id: number) => setAbiertos(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  return (
+    <section className="rounded-xl border border-linea bg-white shadow-tarjeta dark:bg-slate-900 dark:border-slate-800" data-testid="fichas-pendientes">
+      <div className="px-4 pt-3.5 pb-2.5 flex items-center gap-2 flex-wrap">
+        <h3 className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-100"><Estado color={AMBAR}>Por asignar a un producto</Estado> <span className="ml-1 text-xs font-semibold tabular-nums text-tinta-3">{panel.pendientes.length}</span></h3>
+        {puedeOperar && (
+          <div className="ml-auto flex items-center gap-1.5 flex-wrap">
+            {sinCoincidencia.length > 0 && (
+              <Boton variante="fantasma" tamano="sm" data-testid="fichas-descartar-sin-coincidencia" icono={<Basura size={14} />}
+                onClick={() => onDescartarSinCoincidencia(sinCoincidencia.map(g => ({ extraccionId: g.extraccionId, documento: g.documento, fichas: g.filas.length })))}>
+                Descartar las que no calzan ({sinCoincidencia.reduce((n, g) => n + g.filas.length, 0)})
+              </Boton>
+            )}
+            {nSugeridas > 0 && (
+              <Boton variante="primario" tamano="sm" onClick={onAsignarSugeridas} disabled={asignandoSug} data-testid="fichas-asignar-sugeridas" icono={asignandoSug ? <Loader2 size={13} className="animate-spin" /> : undefined}>
+                Asignar las sugeridas ({nSugeridas})
+              </Boton>
+            )}
+          </div>
+        )}
+      </div>
+      <p className="px-4 pb-2.5 text-xs text-tinta-2 dark:text-slate-400">El sistema asigna solo lo que reconoce con seguridad; esto es lo que quedó. Confirma la sugerencia o busca el producto. Si te equivocas se corrige desde el producto.</p>
+      <div className="border-t border-linea/80 dark:border-slate-800 divide-y divide-linea/80 dark:divide-slate-800">
+        {grupos.map(g => {
+          const abierto = abiertos.has(g.extraccionId);
+          const sug = g.filas.filter(f => f.sugerencia?.productoCompraId).length;
+          return (
+            <div key={g.extraccionId} data-testid={`pendiente-doc-${g.extraccionId}`}>
+              <div className="px-4 py-2 flex items-center gap-2.5 min-h-11">
+                <button type="button" onClick={() => alternar(g.extraccionId)} aria-expanded={abierto} className="flex items-center gap-2 min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-marca/60 rounded-md">
+                  <Chevron size={16} stroke={1.75} className={`text-slate-400 flex-shrink-0 transition-transform duration-150 ${abierto ? '' : '-rotate-90'}`} />
+                  <span className="min-w-0 truncate text-[13px] font-medium text-tinta dark:text-slate-100" title={g.documento}>{sinExtension(g.documento)}</span>
+                  <span className="text-xs tabular-nums text-tinta-2 dark:text-slate-400 flex-shrink-0">{g.filas.length} {g.filas.length === 1 ? 'ficha' : 'fichas'}{sug > 0 ? ` · ${sug} con sugerencia` : ''}</span>
+                </button>
+                {g.url && <a href={g.url} target="_blank" rel="noreferrer" className="text-xs font-medium text-marca dark:text-teal-400 hover:underline flex-shrink-0">Ver</a>}
+                {puedeOperar && <button type="button" onClick={() => onDescartar(g.extraccionId)} title="Quitar este documento de la lista: no era una ficha de un producto" className="text-xs font-medium text-tinta-2 dark:text-slate-300 hover:text-rose-700 flex-shrink-0">Descartar</button>}
+              </div>
+              {abierto && (
+                <ul className="pb-1.5">
+                  {g.filas.map(f => <PendienteFila key={`${f.extraccionId}:${f.idx}`} f={f} panel={panel} puedeOperar={puedeOperar} onAsignar={onAsignar} />)}
+                </ul>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function PendienteFila({ f, panel, puedeOperar, onAsignar }: {
+  f: PanelFichasDTO['pendientes'][number]; panel: PanelFichasDTO; puedeOperar: boolean;
+  onAsignar: (extraccionId: number, idx: number, productoCompraId: number, proveedor: string, sinMarca?: boolean) => Promise<void>;
+}) {
+  const sugeridoId = f.sugerencia?.productoCompraId ?? null;
+  const [producto, setProducto] = useState<number>(sugeridoId ?? 0);
+  const [enviando, setEnviando] = useState(false);
+  const nombre = [f.marca, f.modelo].filter(Boolean).join(' ') || f.nombre;
+  const nota = sugeridoId
+    ? `Sugerido (confianza ${f.sugerencia?.confianza || 'media'}): ${f.sugerencia?.motivo ?? ''}`
+    : (f.sugerencia?.motivo ? `Sin coincidencia clara: ${f.sugerencia.motivo}` : 'Sin coincidencia clara con ningún producto: búscalo a mano.');
+  return (
+    <li className="@container px-4 pl-9 py-1.5" data-testid={`pendiente-${f.extraccionId}-${f.idx}`}>
+      <div className="grid grid-cols-1 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_auto] gap-x-3 gap-y-1.5 items-center">
+        <div className="min-w-0">
+          <p className="text-[13px] text-tinta dark:text-slate-100 truncate" title={f.nombre}>{nombre}{f.sinMarca && <span className="text-tinta-3"> · sin marca ni modelo</span>}</p>
+          <p className="text-xs flex items-center gap-1.5 min-w-0" title={`${f.detalle ? f.detalle + ' — ' : ''}${nota}`}>
+            {sugeridoId && <NivelConfianza nivel={f.sugerencia?.confianza} />}
+            <span className="truncate text-tinta-2 dark:text-slate-400">{f.detalle || (sugeridoId ? '' : 'Sin coincidencia clara: búscalo a mano.')}</span>
+          </p>
+        </div>
+        {puedeOperar ? (
+          <>
+            <SelectorProducto productos={panel.productos} valor={producto} sugerido={sugeridoId} onCambio={setProducto} disabled={enviando} />
+            <Boton tamano="sm" variante={sugeridoId && producto === sugeridoId ? "primario" : "secundario"} className="justify-self-start" disabled={!producto || enviando} data-testid={`pendiente-asignar-${f.extraccionId}-${f.idx}`}
+              onClick={async () => { setEnviando(true); await onAsignar(f.extraccionId, f.idx, producto, '', f.sinMarca); setEnviando(false); }}
+              icono={enviando ? <Loader2 size={13} className="animate-spin" /> : undefined}>Asignar</Boton>
+          </>
+        ) : null}
+      </div>
+    </li>
   );
 }
 

@@ -1180,7 +1180,10 @@ export function tituloDesdeNombreDeArchivo(nombre: string): string {
  *  ANEXOS_OFERENTE: es un anexo individual (no un paquete apilado, cuyo nombre no es así), así que
  *  tiene casilla sin que haya que arrastrarlo a mano a Anexos Administrativos (1090-17-LE26). */
 export function esArchivoDeAnexoSuelto(nombre: string): boolean {
-  return /^(?:anexo|formulario|formato)[\s_.-]*n?[°º.]*[\s_.-]*\d+[a-z]?(?:[\s_.-]|$)/i.test(String(nombre || '').replace(RE_EXT_DOC, '').trim());
+  const base = String(nombre || '').replace(RE_EXT_DOC, '').trim();
+  // «FORMULARIOS N°2» (plural) es suelto; «FORMULARIOS N°1, N°3, N°4 y N°5» es un paquete: no.
+  if ((base.match(/n[°º]\s*\d+/gi) ?? []).length > 1) return false;
+  return /^(?:anexo|formulario|formato)s?[\s_.-]*n?[°º.]*[\s_.-]*\d+[a-z]?(?:[\s_.-]|$)/i.test(base);
 }
 
 /** Los archivos de «Documentos» que alimentan las casillas de anexo: las 3 cajas de anexos ya

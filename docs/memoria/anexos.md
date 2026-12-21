@@ -745,3 +745,10 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
   (la versión vieja no lo clasificaba); al volver a separar con la versión nueva debería ir a técnicos.
 
 - 2026-12-18: «Usar en anexo…» mandaba POST a `/comercial` (es PATCH) y nunca cargaba; corregido y probado. Un mismo borrador ahora se puede poner en varios puntos (PDF con varios anexos sin separar).
+
+## 2026-12-21 — Separar PDF escaneado: «FORMATO DE …» contaba como formato y los números salían mal (3017-105-LE26)
+- Los 4 formularios de Lota (1 por hoja, escaneados) salían como «FORMATO 4 …» ×3 y «FORMATO 5»: el subtítulo «FORMATO DE DECLARACIÓN JURADA» se contaba como un formato más, el nombre siempre decía «FORMATO» y el OCR leyó «FORMULARIO N°1» como 4.
+- `anexos-pdf-secciones.ts`: «FORMATO» es ancla solo con su número (`formato\s*n`, «FORMATO NI» sigue valiendo); un número leído fuera de orden se deduce del anterior + 1. `nombreDeFormato` usa FORMULARIO/ANEXO/FORMATO según el título. `esArchivoDeAnexoSuelto` acepta el plural («FORMULARIOS N°2») y rechaza paquetes con varios N°.
+- Probado con el PDF real en local: 4 archivos (págs 1, 2, 3, 4) con nombres FORMULARIO_1…, ANEXO_3…, ANEXO_4…, ANEXO_5…. Tests nuevos en `anexos-pdf-secciones.test.mts`. Falta: pulsar «Separar anexos» en el 1945 (escribe en producción, pendiente del OK del dueño).
+- Recordatorio (regla del dueño 07-sep-2026): en Pre-postulación TODOS los anexos van en «Administrativo», sea técnico, económico o administrativo; las cajas de Documentos solo ordenan archivos.
+- 2026-12-21 (cierre): «Separar» del PDF combinado de 3017-105-LE26 hecho en producción (4 archivos en Anexos Administrativos; Formas de Pago se movió a administrativo con `ajustes`). Los 4 puntos manuales vacíos que el dueño había creado a mano se eliminaron: al separar, Pre-postulación crea sola cada punto con la cita de las bases, así que no hay que agregarlos a mano. Vale para cualquier licitación una vez desplegado (el dueño sube a producción).

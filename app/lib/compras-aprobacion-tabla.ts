@@ -10,6 +10,7 @@ import { obtenerEscenarioElegido, MARGEN_MINIMO_PCT } from '@/app/lib/compras-ap
 import { panelFichas, type PanelFichasDTO } from '@/app/lib/compras-fichas';
 import { listarComprasRapidas, type CompraRapida } from '@/app/lib/compras-compra-rapida';
 import { mismoProveedor } from '@/app/lib/auditor-proveedor';
+import { veredictoFicha } from '@/app/lib/compras-exigencia-ficha';
 
 export type EstadoLinea = 'PASA' | 'REVISAR' | 'NO_PASA';
 export type EstadoTecnico = 'CUMPLE' | 'NO_CUMPLE' | 'FALTA_DATO' | 'SIN_COMPARAR' | 'SIN_FICHA' | 'SIN_COMPRA';
@@ -129,9 +130,14 @@ export async function tablaAprobacion(negocioId: number): Promise<TablaAprobacio
     if (compraUnit != null && p.montoUnitario != null && compraUnit >= p.montoUnitario) { subePrecio('NO_PASA'); motivos.push('Se compra a un precio igual o mayor al que paga el cliente (pérdida)'); }
     if (difPct != null && difPct > 0) { subePrecio('REVISAR'); motivos.push(`Cuesta ${difPct}% más que lo costeado`); }
     if (margenLineaPct != null && margenLineaPct < MARGEN_MINIMO_PCT && margenLineaPct > 0) { subePrecio('REVISAR'); motivos.push(`Margen de la línea ${margenLineaPct}% (mínimo ${MARGEN_MINIMO_PCT}%)`); }
-    if (tecnico.estado === 'FALTA_DATO') { subeFicha('REVISAR'); motivos.push('Faltan datos técnicos en la ficha'); }
-    if (tecnico.estado === 'SIN_COMPARAR') { subeFicha('REVISAR'); motivos.push('La ficha está cargada pero no se comparó con las bases'); }
-    if (tecnico.estado === 'SIN_FICHA') { subeFicha('REVISAR'); motivos.push('Sin ficha técnica de este modelo: lo técnico no está verificado'); }
+    // Lo que se exige de este producto (ficha técnica o especificación a mano): si no se cumple, NO pasa (antes solo «Revisar»; pedido del dueño, 21-dic-2026).
+    const exigido = (panel as PanelFichasDTO | null)?.productos.find(x => x.productoId === p.id)?.exigencia.tipo ?? 'FICHA';
+    // Sin panel de fichas (falló la lectura) no se puede juzgar: no se bloquea por algo que no se pudo ver.
+    if (panel && tecnico.estado !== 'SIN_COMPRA' && tecnico.estado !== 'NO_CUMPLE') {
+      const estadosOpcion = { CUMPLE: ['CUMPLE'], FALTA_DATO: ['CON_PENDIENTES'], SIN_COMPARAR: ['NO_CORRIDO'], SIN_FICHA: [] as string[] }[tecnico.estado] ?? [];
+      const v = veredictoFicha(exigido, estadosOpcion);
+      if (!v.pasa) { subeFicha('NO_PASA'); motivos.push(v.motivo!); }
+    }
     const estado = peorEstado(porPrecio, porFicha);
 
     return {

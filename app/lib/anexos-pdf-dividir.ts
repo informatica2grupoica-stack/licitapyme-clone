@@ -75,7 +75,10 @@ export function nombreDeFormato(seccion: SeccionPdf): string {
     .replace(/[^A-Z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 60);
-  return `FORMATO_${seccion.numero}${titulo ? '_' + titulo : ''}.pdf`;
+  // Lleva la palabra con que el organismo lo titula: «FORMULARIO N°1», «ANEXO N°3»; sin ella, «FORMATO».
+  const palabra = /^anexo/i.test(seccion.etiqueta.normalize('NFD').replace(/[̀-ͯ]/g, '').trim()) ? 'ANEXO'
+    : /^formulario/i.test(seccion.etiqueta.normalize('NFD').replace(/[̀-ͯ]/g, '').trim()) ? 'FORMULARIO' : 'FORMATO';
+  return `${palabra}_${seccion.numero}${titulo ? '_' + titulo : ''}.pdf`;
 }
 
 /**

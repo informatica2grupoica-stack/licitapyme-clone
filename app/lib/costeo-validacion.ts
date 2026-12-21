@@ -104,7 +104,8 @@ function mismoNombre(f: Fila, doc: string): boolean {
   return [f.detalle, f.sinRubro].some(d => {
     if (!d) return false;
     if (doc.search(PCT_EN_DOC) >= 0 && d.search(FRACCION) >= 0 && norm(d.replace(FRACCION, ' ')) === norm(doc.replace(PCT_EN_DOC, ' '))) return true;
-    return [d, d.split(' - ')[0]].some(x => conFracciones(x) === conFracciones(doc));
+    // El documento puede traer la marca tras « - » («… avellana - Coimsa»); el costeo la guarda aparte.
+    return [d, d.split(' - ')[0]].some(x => [doc, doc.split(' - ')[0]].some(y => conFracciones(x) === conFracciones(y)));
   });
 }
 
@@ -145,8 +146,7 @@ function objecionesIA(filas: Fila[], items: ItemDocumento[]): string[] {
     if (i == null) return;
     const it = items[i], nombre = f.detalle.split(' - ')[0], L = f.linea == null ? '' : `Línea ${f.linea} · `;
     if (it.cantidad !== f.cantidad) out.push(`IA: ${L}${nombre}: la IA leyó ${it.cantidad} y el costeo tiene ${f.cantidad}`);
-    // «set», «par» o «global» contra «unidad» es lo mismo para contar; metros, kilos o cajas no.
-    if (otraUnidad(it.unidad, f.unidad)) out.push(`IA: ${L}${nombre}: la IA leyó la unidad «${it.unidad}» y el costeo tiene «${f.unidad || 'UN'}»`);
+    // La unidad NO se compara con la IA (regla del dueño, 21-dic-2026): solo vale la que escriben los documentos, y la IA la infiere («Saco» para «Cemento de 25 kg.»).
   });
   items.forEach((it, i) => { if (!c.usados.has(i)) out.push(`IA: ${it.linea == null ? '' : `Línea ${it.linea} · `}${it.nombre} (${it.cantidad}) está en la lectura de la IA y no en el costeo`); });
   return out;

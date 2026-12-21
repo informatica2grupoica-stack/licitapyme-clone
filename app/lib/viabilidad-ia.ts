@@ -38,6 +38,7 @@ import { parsearPlanillaCosteo, detectarOfertaTotalUnico, detectarLenguajePorLin
 // pueda usarlo sin crear una importación circular — ver el comentario de la función).
 export { esFilaNoProducto };
 import { planillaReconoceElListado } from '@/app/lib/fila-no-producto';
+import { listaDelAnexoEconomico, alinearConAnexo } from '@/app/lib/costeo-validacion-fuentes';
 import { desplegarItemsDesdeCaracteristicas } from '@/app/lib/manifiesto-desde-caracteristicas';
 import { seccionesDeEquipos } from '@/app/lib/caracteristicas-seccion';
 import { evaluarCoberturaLectura, resumirCobertura, esFormatoLegible, esDocumentoCritico } from '@/app/lib/lectura-documentos';
@@ -1996,6 +1997,25 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       origenManifiesto = 'modelo';
     }
   }
+  // EL COSTEO SOLO LLEVA LO QUE LA LICITACIÓN PIDE: si el anexo económico se lee con claridad y es la misma lista que armó
+  // la IA, manda el anexo (nombre y cantidad tal cual). La IA mezcla las bases técnicas: agrega especificaciones, parte o duplica productos.
+  let alineadoAlAnexo = false; // la lista es la del anexo: la lectura de la IA y sus unidades ya no sirven de referencia
+  if (origenManifiesto === 'modelo') {
+    try {
+      const anexo = listaDelAnexoEconomico(fuentes.map(d => ({ nombre: d.nombre, categoria: d.categoria, texto: d.texto })));
+      const al = anexo ? alinearConAnexo<ManifiestoLinea>(manifiesto, anexo.items, (it, linea) => ({ linea, categoria: null, descripcion: it.nombre, modelo: '', cantidad: it.cantidad,
+        unidad_medida: '', unidad_inferida: true, presupuesto_linea: presupuestoDeLinea(linea), tipo: 'generico', ruta: '' }), anexo.texto) : null;
+      if (anexo && al && (al.cambiados || al.sobran.length || al.agregados.length)) {
+        manifiesto = al.lista;
+        origenManifiesto = 'planilla';
+        alineadoAlAnexo = true;
+        aRevision('Productos: la lista se igualó al anexo "' + anexo.documento + '" (' + al.lista.length + ' productos, ' + al.cambiados + ' con nombre o cantidad corregidos).'
+          + (al.sobran.length ? ' Salieron por no estar en el anexo: ' + al.sobran.slice(0, 8).join('; ') + '.' : '')
+          + (al.agregados.length ? ' Entraron por estar en el anexo y faltar en la lista: ' + al.agregados.slice(0, 8).join('; ') + '.' : ''));
+        console.warn('[viabilidad-ia-v4] ' + codigo + ': lista igualada al anexo económico "' + anexo.documento + '" — ' + al.cambiados + ' corregidos, ' + al.sobran.length + ' sobraban, ' + al.agregados.length + ' agregados.');
+      }
+    } catch (e) { console.warn('[viabilidad-ia-v4] ' + codigo + ': igualar con el anexo económico falló:', String(e).slice(0, 140)); }
+  }
   // LO LEÍDO DE LAS TABLAS NO SE PIERDE: la tabla de una sola línea no reemplaza la lista, pero lo que falte se suma.
   if (planilla && planillaSana && planillaDegradaLineas && planillaReconoceAlLLM && origenManifiesto === 'modelo') {
     const suma = sumarFaltantesDeTabla<ManifiestoLinea>(manifiesto, planilla.items, planilla.fuenteDoc,
@@ -2100,7 +2120,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     aRevision(`Productos: se sacaron de la lista por ser exigencias y no productos: ${exigencias.map(m => `«${m.descripcion}» (línea ${m.linea})`).join('; ')}. Si alguna se cobra aparte, agregarla como gasto en el costeo.`);
   }
   if (nombresDescartados.size) huboDescartes = true;
-  manifiesto = conUnidadDelModelo(manifiesto, manifiestoDelModelo);
+  if (!alineadoAlAnexo) manifiesto = conUnidadDelModelo(manifiesto, manifiestoDelModelo);
   prod.items = construirListaUnica(manifiesto, itemsFuente.filter((it: any) => !nombresDescartados.has(_str(it.nombre))));
   // La exigencia queda anotada como característica del producto de su línea.
   for (const m of exigencias) {
@@ -2110,7 +2130,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   }
   p3.manifiesto_productos = manifiesto;
   // Lo que leyó la IA antes de que el código reemplazara o completara la lista: el control del costeo lo usa como segunda lectura.
-  p3.lectura_modelo = manifiestoDelModelo;
+  p3.lectura_modelo = alineadoAlAnexo ? [] : manifiestoDelModelo; // igualada al anexo: el control compara directo contra el documento
   if (huboDescartes) {
     // El conteo que el modelo declaró incluía los ítems descartados: se alinea con la lista final.
     prod.total_items = (prod.items as any[]).length;

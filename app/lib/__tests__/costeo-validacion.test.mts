@@ -152,11 +152,13 @@ test('lectura por imagen: avisa fracción, unidad y producto de más; ½ y 1/2 s
 
 test('galón: sus escrituras son la misma unidad, y nunca pasa por «unidad» (ni escrito «GL»)', () => {
   const con = (unidad: string) => ({ modalidad: 'suma_alzada', margenVenta: 25, grupos: [{ nombre: 'x', linea: null, filas: [{ detalle: 'Esmalte sintético blanco', cantidad: 4, unidad }] }] }) as any;
-  const lee = (unidad: string) => [{ linea: null, nombre: 'Esmalte sintético blanco', cantidad: 4, unidad }];
-  assert.equal(validarCosteo(con('Galones'), [], lee('gal')).ia.length, 0);
-  assert.equal(validarCosteo(con('UN'), [], lee('galón')).ia.length, 1);
-  assert.equal(validarCosteo(con('UN'), [], lee('GL')).ia.length, 1);
-  assert.equal(validarCosteo(con('uni'), [], lee('unidad')).ia.length, 0);
+  const doc = (unidad: string) => [{ documento: 'd', items: [{ linea: null, nombre: 'Esmalte sintético blanco', cantidad: 4, unidad }] }];
+  assert.equal(validarCosteo(con('Galones'), doc('gal')).unidadDistinta.length, 0);
+  assert.equal(validarCosteo(con('UN'), doc('galón')).unidadDistinta.length, 1);
+  assert.equal(validarCosteo(con('UN'), doc('GL')).unidadDistinta.length, 1);
+  assert.equal(validarCosteo(con('uni'), doc('unidad')).unidadDistinta.length, 0);
+  // La unidad que infiere la IA no cuenta: solo vale la que escriben los documentos.
+  assert.equal(validarCosteo(con('UN'), [], [{ linea: null, nombre: 'Esmalte sintético blanco', cantidad: 4, unidad: 'galón' }]).ia.length, 0);
 });
 
 test('nombre: cualquier diferencia se marca; mayúsculas, tildes y la especificación tras « - » no', () => {
@@ -175,4 +177,38 @@ test('el anexo de reparto por colegio no agrega productos a la lista (1414396-34
     + '<table>' + fila('RBD', 'Unidad Educativa', 'Productos', 'Cantidad') + fila('9583', 'Liceo El Roble', 'Dixit Jenga gigante', '1') + fila('9591', 'Escuela Capitán Ávalos', 'Dixit', '1') + '</table>';
   const nombres = fuentesDeDocumentos([{ nombre: 'bases.pdf', texto }]).flatMap(f => f.items.map(i => i.nombre));
   assert.deepEqual([...new Set(nombres)].sort(), ['Dixit', 'Jenga gigante', 'Laberinto Mágico']);
+});
+
+test('el cuadro resumen de rubros al final del anexo no se lee como productos (1430525-7-LP26)', () => {
+  const fila = (...c: string[]) => '<tr>' + c.map(x => '<td>' + x + '</td>').join('') + '</tr>';
+  const rubros = ['Materiales eléctricos', 'Materiales de construcción', 'Fierro y perfiles', 'Herramientas y accesorios', 'Áridos', 'Gomas y adhesivos'];
+  const texto = '<table>' + fila('N°', 'Nombre Producto', 'Cantidad') + fila('1', 'Alambre blanco 1,5 de 100 metros', '3') + fila('2', 'Cemento de 25 kg', '60') + fila('3', 'Arena m3', '23') + fila('4', 'Traslado al complejo', '1')
+    + '</table><table>' + fila('Rubro', 'Cantidad') + '</table>'
+    + '<table>' + fila('N°', 'Nombre Producto', 'Cantidad') + rubros.map((r, i) => fila(String(i + 1), r, String(i + 2))).join('') + '</table>';
+  const nombres = fuentesDeDocumentos([{ nombre: 'anexo7.docx', texto }]).flatMap(f => f.items.map(i => i.nombre));
+  assert.ok(!nombres.some(n => rubros.includes(n)), nombres.join(' | '));
+  assert.ok(nombres.includes('Traslado al complejo'));
+});
+
+test('alinearConAnexo: el anexo manda en nombre y cantidad; sobra lo que no está y entra lo que falta', async () => {
+  const { alinearConAnexo } = await import('../costeo-validacion-fuentes');
+  const nombres = ['Silla azul', 'Mesa de reunión', 'Escritorio gerencial', 'Estante metálico', 'Lámpara de pie', 'Casillero doble', 'Pizarra blanca', 'Papelero plástico'];
+  const anexo = nombres.map((nombre, i) => ({ linea: null, nombre, cantidad: i + 2 }));
+  const ia = anexo.slice(0, 7).map((a, i) => ({ linea: i < 4 ? 1 : 2, descripcion: i === 0 ? 'Silla azul ergonómica con ruedas' : a.nombre, cantidad: i === 1 ? 9 : a.cantidad }))
+    .concat([{ linea: 2, descripcion: 'Producto inventado por la IA', cantidad: 1 }]);
+  const r = alinearConAnexo(ia, anexo, (it, linea) => ({ linea, descripcion: it.nombre, cantidad: it.cantidad }))!;
+  assert.equal(r.lista.length, 8);
+  assert.deepEqual(r.lista.map(x => x.descripcion), nombres);
+  assert.equal(r.lista[1].cantidad, 3);
+  assert.equal(r.lista[7].linea, 2); // el que entra hereda la línea del anterior
+  assert.deepEqual(r.sobran, ['Producto inventado por la IA']);
+  assert.deepEqual(r.agregados, ['Papelero plástico']);
+  // Una tabla que no es la misma lista no se usa.
+  assert.equal(alinearConAnexo(ia, nombres.map((_, i) => ({ linea: null, nombre: 'Otra cosa distinta número ' + 'abcdefgh'[i], cantidad: 1 })), (it, linea) => ({ linea, descripcion: it.nombre, cantidad: it.cantidad })), null);
+});
+
+test('la marca tras « - » en el documento no hace distinto el nombre (1430525-7-LP26)', () => {
+  const items = [{ linea: null, nombre: 'Siding metal 1.6x38x380 cm avellana - Coimsa', cantidad: 30 }, ...['A', 'B', 'C'].map((x, i) => ({ linea: null, nombre: 'Producto ' + x + ' largo', cantidad: i + 2 }))];
+  const v = validarCosteo(estado([1, 'Siding metal 1.6x38x380 cm avellana', 30], ...['A', 'B', 'C'].map((x, i) => [1, 'Producto ' + x + ' largo', i + 2] as [number, string, number])), [{ documento: 'd', items }]);
+  assert.equal(v.nombreDistinto.length, 0);
 });

@@ -3,6 +3,20 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-21 · Fichas técnicas: «Fichas subidas» y «Por asignar» compactas (sin commit)
+
+**Pedido del dueño:** las fichas se veían muy grandes y asignarlas era tedioso (50 filas iguales de «PERFECO · COT PETROFLEX»).
+**Hecho:** «Fichas subidas» pasó a lista densa de una línea (ver / descargar / eliminar con ícono; con más de 6, desplegable con scroll). «Por asignar» agrupa por documento, trae la sugerencia ya puesta con un solo botón «Asignar», buscador de producto escribiendo (lo sugerido primero), «Asignar las sugeridas (N)» y «Descartar las que no calzan (N)» (con confirmación; solo documentos sin ninguna sugerencia). Cada ficha muestra sus características (`detalle`) para distinguir las que llegan con el mismo nombre.
+**Por qué no se emparejan solas:** son cotizaciones de precio con productos genéricos («Manguera PERFECO», solo diámetro y presión); el sistema solo asigna con confianza ALTA y aquí ninguna línea calza con seguridad. No se cambió ese criterio a propósito: asignar a ciegas contaminaría el costeo.
+**Visto:** negocio 1356 (local, BD Docker) a 1366 y 800 px; oscuro solo parcialmente. Sin probar el clic de Asignar ni Descartar (no se tocan datos).
+
+## 2026-12-21 · Ficha técnica o especificación a mano, obligatoria para mandar a aprobar
+
+**Pedido del dueño:** los productos genéricos (brocas, discos de corte: las bases solo piden medidas) se resuelven con una especificación escrita a mano; los específicos necesitan ficha técnica sí o sí; sin una u otra no se puede mandar a aprobar.
+**Hecho (código, sin commit ni desplegar):** `compras-exigencia-ficha.ts` (puro, 7 pruebas): sugiere FICHA o ESPECIFICACION según los requisitos de las bases (genérico solo con ≤ 4 requisitos y ninguno de marca, modelo, norma, potencia, controlador, capacidad…; sin requisitos = ficha) y da el veredicto. migration-229 (3 columnas en `compras_producto`; **aplicada solo en el Docker local, falta producción**; sin ella todo sigue como antes con la sugerencia). `panelFichas` trae `exigencia` y `faltaParaAprobar`; acción `exigencia` en `/api/compras/[id]/fichas`. Bloqueo SIN excepción en `proponerAprobacionCompra` y `enviarCotizacionAAprobacion` (`bloqueosDeFicha`); la tabla de aprobación pasa «sin ficha» de Revisar a No pasa. Pantalla (`FichasTecnicasCard.tsx`): etiqueta de tipo, «Listo/Falta», cuadro «Falta para mandar a aprobar», selector del tipo y «Completar a mano» con una casilla por requisito de las bases.
+**Verificado:** tsc, 504 pruebas de compras, y en el servidor local (puerto 3100, BD Docker, `NEXT_DIST_DIR=.next-docker`) el negocio 891: etiquetas, cambio de tipo guardado, formulario y bloqueo al proponer (400 con el aviso). **No verificado:** guardar la especificación (R2 apagado en local) ni en producción.
+**Pendiente:** definir quién puede cambiar el tipo (hoy cualquiera que opere Compras), si aplica igual a compras rápidas y OC propias, y revisar con casos reales que la sugerencia no deje genéricos equipos que necesitan ficha.
+
 ## 2026-12-18 · Lectura de cotizaciones compartida entre Compras y Negocio
 
 **Pedido del dueño:** que las cotizaciones se lean en todos los formatos y no fallen, en Compras y en Negocio a la vez.

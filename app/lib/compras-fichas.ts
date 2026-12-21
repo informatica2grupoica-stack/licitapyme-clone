@@ -31,6 +31,8 @@ import { listarProductosCompra, type ProductoCompra } from '@/app/lib/compras';
 import type { LineaCosteo } from '@/app/lib/auditor-compras-core';
 import { productoTraeEspecificaciones, destinoDeProducto } from '@/app/lib/compras-cotizacion-specs-core';
 import { motivoLegible } from '@/app/lib/comparador-respaldo-core';
+import { mismoProveedor } from '@/app/lib/auditor-proveedor';
+import { sugerirExigenciaFicha, normalizarExigencia, veredictoFicha, type ExigenciaFicha } from '@/app/lib/compras-exigencia-ficha';
 
 const norm = (s: string | null | undefined) => (s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
 
@@ -414,11 +416,17 @@ export interface ProductoFichasDTO {
   productoId: number; descripcion: string; cantidad: number | null; filaId: string | null; lineaReal: number | null;
   /** Lo que piden las bases para ESTE producto (de la línea del informe de viabilidad), haya o no ficha. */
   requisitosBase: Array<{ n: number; texto: string; criticidad: string }>;
+  /** Qué se exige antes de mandar a aprobar: ficha técnica o basta la especificación a mano (migration-229). `sugerida` = la propuso el sistema, nadie la cambió. */
+  exigencia: { tipo: ExigenciaFicha; sugerida: boolean; por: string | null };
+  /** null = cumple lo exigido; si no, qué falta. Es lo que frena el envío a aprobar. */
+  faltaParaAprobar: string | null;
   cotizados: Array<{ proveedor: string; proveedorRut: string | null; precioUnit: number | null }>;
   opciones: OpcionFichaDTO[];
 }
 export interface FichaPendienteDTO {
   extraccionId: number; idx: number; documento: string; url: string | null; nombre: string; marca: string; modelo: string;
+  /** Lo que dice la ficha (medidas, material…), para distinguir productos que llegan con el mismo nombre (una cotización con 10 «Manguera PERFECO»). */
+  detalle: string;
   /** No trae marca ni modelo: puede ser una ficha de fabricación propia o la propuesta técnica; lo decide la persona al asignar. */
   sinMarca: boolean;
   sugerencia: { filaId: string | null; productoCompraId: number | null; confianza: string; motivo: string } | null;
@@ -432,6 +440,62 @@ export interface PanelFichasDTO {
   quitados: Array<{ opcionId: number; productoDescripcion: string; marca: string | null; modelo: string | null; proveedor: string | null; fichas: string[] }>;
 }
 
+// ── Qué se exige de cada producto (ficha técnica o especificación a mano) ───────────────────────────
+let columnaExigencia: Promise<boolean> | null = null;
+/** La columna es de migration-229: sin ella (producción antes de aplicarla) todo sigue como antes, con la sugerencia automática. */
+// Solo se recuerda el «sí»: si todavía no está la columna, se vuelve a mirar (al aplicar la migración no hace falta reiniciar).
+const hayColumnaExigencia = async (): Promise<boolean> => {
+  if (await columnaExigencia) return true;
+  const consulta: Promise<boolean> = (pool.query(`SHOW COLUMNS FROM compras_producto LIKE 'exigencia_ficha'`) as any).then(([r]: any) => (r as any[]).length > 0).catch(() => false);
+  columnaExigencia = consulta;
+  return consulta;
+};
+
+async function leerExigencias(negocioId: number): Promise<Map<number, { tipo: ExigenciaFicha; por: string | null }>> {
+  const out = new Map<number, { tipo: ExigenciaFicha; por: string | null }>();
+  if (!(await hayColumnaExigencia())) return out;
+  const [rows] = await pool.query(`SELECT id, exigencia_ficha, exigencia_ficha_por_nombre FROM compras_producto WHERE negocio_id = ? AND exigencia_ficha IS NOT NULL`, [negocioId]) as any;
+  for (const r of rows as any[]) { const tipo = normalizarExigencia(r.exigencia_ficha); if (tipo) out.set(Number(r.id), { tipo, por: r.exigencia_ficha_por_nombre ?? null }); }
+  return out;
+}
+
+/** Cambia lo que se exige de un producto. `tipo` null = vuelve a la sugerencia del sistema. */
+export async function fijarExigenciaFicha(negocioId: number, productoId: number, tipo: ExigenciaFicha | null, actor: Actor): Promise<void> {
+  if (!(await hayColumnaExigencia())) throw new Error('Falta aplicar migration-229 (qué se exige de cada producto) en la base de datos.');
+  const ahora = ahoraChileSQL();
+  const [r] = await pool.query(
+    `UPDATE compras_producto SET exigencia_ficha = ?, exigencia_ficha_por_nombre = ?, exigencia_ficha_at = ?, updated_at = ? WHERE id = ? AND negocio_id = ?`,
+    [tipo, tipo ? actor.nombre : null, tipo ? ahora : null, ahora, productoId, negocioId]) as any;
+  if (!r.affectedRows) throw new Error('Producto no encontrado.');
+}
+
+/** Productos que todavía no cumplen lo que se les exige (ficha o especificación), para frenar el envío a aprobar. Los servicios (flete) no llevan ficha.
+ *  `soloProductos` limita la revisión (aprobación por cotización: solo los productos de esa cotización). */
+export async function bloqueosDeFicha(negocioId: number, soloProductos?: number[]): Promise<Array<{ productoId: number; linea: number | null; descripcion: string; motivo: string }>> {
+  const [[neg], productos] = await Promise.all([
+    pool.query(`SELECT licitacion_codigo FROM negocios WHERE id = ? LIMIT 1`, [negocioId]) as any,
+    listarProductosCompra(negocioId),
+  ]);
+  const codigo = (neg as any[])[0]?.licitacion_codigo;
+  if (!codigo) return [];
+  const panel = await panelFichas(negocioId, codigo);
+  const out: Array<{ productoId: number; linea: number | null; descripcion: string; motivo: string }> = [];
+  for (const pp of panel.productos) {
+    const prod = productos.find(x => x.id === pp.productoId);
+    if (!prod || prod.esServicio || !pp.faltaParaAprobar) continue;
+    if (soloProductos && !soloProductos.includes(pp.productoId)) continue;
+    out.push({ productoId: pp.productoId, linea: prod.correlativo, descripcion: pp.descripcion, motivo: pp.faltaParaAprobar });
+  }
+  return out;
+}
+
+/** Texto del aviso de bloqueo al mandar a aprobar. */
+export function textoBloqueosDeFicha(b: Array<{ linea: number | null; descripcion: string; motivo: string }>): string {
+  // Corto a propósito: mensajeSeguro descarta los textos de más de 300 caracteres. El detalle de cada producto está en Fichas técnicas.
+  const lista = b.slice(0, 4).map(x => `${x.linea != null ? `L${x.linea} ` : ''}${x.descripcion.split(' - ')[0].slice(0, 24)}`).join(', ');
+  return `No se puede mandar a aprobar: a ${b.length} producto(s) les falta la ficha técnica o la especificación que se les exige (${lista}${b.length > 4 ? ` y ${b.length - 4} más` : ''}). Revísalos en Fichas técnicas.`;
+}
+
 export async function panelFichas(negocioId: number, licitacionCodigo: string): Promise<PanelFichasDTO> {
   // Lecturas independientes en dos tandas (antes ~12 viajes en serie a la base, 22-oct-2026). Dos tandas y no una para no pasar la cola del pool.
   const [productos, estado, cotizaciones, [opsRows], [respRows]] = await Promise.all([
@@ -442,6 +506,7 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
   ]);
   const lineas = lineasAuditables(estado);
   const vigentes = productos.filter(p => !['RENUNCIADO', 'NO_ADJUDICADA'].includes(p.subestado));
+  const exigencias = await leerExigencias(negocioId);
   const [corridas, conf, segundas, complementos, [marcadas], [asig], [evs], [quitRows]] = await Promise.all([
     ultimasCorridasV3(negocioId), confirmacionesTecnicas(negocioId), ultimasSegundasPasadasV3(negocioId), complementosDeCompras(negocioId),
     pool.query(`SELECT detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'ficha_compras' ORDER BY id DESC LIMIT 400`, [negocioId]) as any,
@@ -507,9 +572,16 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
       };
     });
     const cubren = cotizaciones.filter(c => c.items.some(i => i.productoId === p.id && i.precioUnitario != null));
+    const fijada = exigencias.get(p.id);
+    const exigencia = { tipo: fijada?.tipo ?? sugerirExigenciaFicha(reqProducto), sugerida: !fijada, por: fijada?.por ?? null };
+    // Cuentan los modelos con ficha de un proveedor cotizado (o cualquiera si todavía no hay cotizaciones de este producto).
+    const estadosConFicha = opciones
+      .filter(o => o.fichas.length > 0 && (cubren.length === 0 || !o.proveedor || cubren.some(c => mismoProveedor({ nombre: o.proveedor, rut: o.proveedorRut }, { nombre: c.proveedorNombre, rut: c.proveedorRut ?? null }))))
+      .map(o => o.tecnico.estado);
     return {
       productoId: p.id, descripcion: corto(p.descripcion), cantidad: p.cantidad, filaId: fila, lineaReal,
       requisitosBase: reqProducto.map(r => ({ n: r.n, texto: r.texto, criticidad: r.criticidad })),
+      exigencia, faltaParaAprobar: veredictoFicha(exigencia.tipo, estadosConFicha).motivo,
       cotizados: cubren.map(c => ({ proveedor: c.proveedorNombre, proveedorRut: c.proveedorRut ?? null, precioUnit: c.items.find(i => i.productoId === p.id)?.precioUnitario ?? null })),
       opciones,
     };
@@ -556,6 +628,7 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
       const linea = s?.filaId ? lineas.find(l => l.id === s.filaId) : null;
       pendientes.push({
         extraccionId: ex.id, idx: p.idx, documento: ex.documentoNombre || 'documento', url: ex.documentoUrl, nombre: corto(p.nombre || `${p.marca} ${p.modelo}`), marca: p.marca, modelo: p.modelo, sinMarca: !identificable(p),
+        detalle: resumenCaracteristicas(ex.data.salida.productos?.[p.idx], 160).replace(/^ — según la ficha: /, ''),
         sugerencia: s ? { filaId: s.filaId ?? null, productoCompraId: linea ? (productoDeLinea(linea, productos, lineas)?.id ?? null) : null, confianza: String(s.confianza || ''), motivo: String(s.motivo || '') } : null,
       });
     }

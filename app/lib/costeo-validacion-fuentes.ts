@@ -2,6 +2,7 @@
 // costeo. Reglas fijas, sin IA: es una comprobación independiente de la viabilidad. Solo servidor.
 import { esTablaDeReparto, extraerTablaProductoCantidad, extraerListaNumeradaCantidadTotal, parsearPlanillaCosteo, reunirCeldasMultilinea } from '@/app/lib/planilla-costeo-parser';
 import type { ItemDocumento, FuenteDocumento } from '@/app/lib/costeo-validacion';
+import { esFilaNoProducto } from '@/app/lib/fila-no-producto';
 
 export interface DocumentoTexto { nombre: string; categoria?: string | null; texto: string }
 
@@ -115,6 +116,16 @@ function esNumeracion(items: ItemDocumento[]): boolean {
   return seguidas >= (items.length - 1) * 0.6;
 }
 
+// Un cuadro resumen al final del anexo («2 Materiales eléctricos, 3 Materiales de construcción, 4 …») trae el N° de
+// rubro donde iría la cantidad: 5 o más seguidas, de a una, son numeración y no productos (1430525-7-LP26).
+function sinNumeracionFinal(items: ItemDocumento[]): ItemDocumento[] {
+  let n = 1;
+  for (let i = items.length - 1; i > 0 && items[i].cantidad - items[i - 1].cantidad === 1; i--) n++;
+  // Un «1» justo antes del cuadro es un producto de cantidad 1 que solo calza con la cuenta: se queda.
+  if (n >= 5 && items[items.length - n].cantidad === 1) n--;
+  return n >= 5 ? items.slice(0, items.length - n) : items;
+}
+
 function sinTablaRepetida(items: ItemDocumento[]): ItemDocumento[] {
   const veces = new Map<string, number>();
   const clave = (i: ItemDocumento) => `${i.linea}|${i.nombre.toLowerCase().replace(/\s+/g, ' ')}|${i.cantidad}`;
@@ -160,8 +171,72 @@ export function fuentesDeDocumentos(docs: DocumentoTexto[]): FuenteDocumento[] {
     ];
     const cita = buscadorDeCitas(d.texto);
     // Filas de criterios, plazos o totales que alguna lectura toma por productos.
-    for (const items of lecturas.map(l => sinTablaRepetida(l.filter(i => !RE_NO_PRODUCTO.test(i.nombre.trim()))))) if (items.length >= 2 && !esNumeracion(items)) out.push({ documento: d.nombre, items: items.map(i => ({ ...i, cita: cita(i.nombre, i.cantidad) })) });
+    for (const items of lecturas.map(l => sinNumeracionFinal(sinTablaRepetida(l.filter(i => !RE_NO_PRODUCTO.test(i.nombre.trim())))))) if (items.length >= 2 && !esNumeracion(items)) out.push({ documento: d.nombre, items: items.map(i => ({ ...i, cita: cita(i.nombre, i.cantidad) })) });
   }
   return out;
 }
 
+
+// ── Lista oficial para el costeo ─────────────────────────────────────────────────────────────────────────
+// El costeo solo lleva lo que la licitación pide: si el anexo económico (propuesta / formulario de oferta) se lee
+// bien, su lista manda sobre la que armó la IA mezclando las bases técnicas (1430525-7-LP26: nombres con
+// especificaciones agregadas, un producto partido en tres y otro duplicado).
+const RE_DOC_ECONOMICO = /econ[oó]mic|propuesta|oferta|presupuesto|itemizad|cuadro/i;
+const RE_DOC_NO_ECONOMICO = /declaraci[oó]n|jurada|plazo|requerimientos|uniones/i;
+
+/** La lista de productos del anexo económico, o null si no hay uno que se lea con claridad (8 productos o más). */
+export function listaDelAnexoEconomico(docs: DocumentoTexto[]): { documento: string; items: ItemDocumento[]; texto: string } | null {
+  const candidatos = fuentesDeDocumentos(docs.filter(d => RE_DOC_ECONOMICO.test(d.nombre) && !RE_DOC_NO_ECONOMICO.test(d.nombre)))
+    .map(f => ({ ...f, items: f.items.filter(i => !esFilaNoProducto(i.nombre) && !/^\(/.test(i.nombre.trim()) && i.nombre.length <= 150) }))
+    .filter(f => f.items.length >= 8 && !f.items.some(i => !i.cantidad || i.cantidad <= 0))
+    .sort((a, b) => b.items.length - a.items.length);
+  return candidatos[0] ? { documento: candidatos[0].documento, items: candidatos[0].items, texto: docs.find(d => d.nombre === candidatos[0].documento)?.texto ?? '' } : null;
+}
+
+const palabrasDe = (s: string) => new Set(plano(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length > 2));
+function similitud(a: string, b: string): number {
+  const x = palabrasDe(a), y = palabrasDe(b);
+  if (!x.size || !y.size) return 0;
+  const comunes = [...x].filter(w => y.has(w)).length;
+  // Entran las que comparten dos tercios de las palabras de la más corta (la IA agrega especificaciones); a igual calce, gana la más parecida.
+  return comunes / Math.min(x.size, y.size) >= 0.66 ? comunes / Math.max(x.size, y.size) + 0.5 : 0;
+}
+
+export interface FilaLista { linea: number; descripcion: string; cantidad: number | null }
+
+/** Deja la lista del anexo como lista del costeo (nombre y cantidad del anexo), conservando de la lista de la IA la
+ *  línea y los demás datos de cada producto. null = no se puede asegurar que es la misma lista: no se toca nada. */
+export function alinearConAnexo<T extends FilaLista>(manifiesto: T[], anexo: ItemDocumento[], nuevo: (it: ItemDocumento, linea: number) => T, textoAnexo = ''): { lista: T[]; sobran: string[]; agregados: string[]; cambiados: number } | null {
+  if (manifiesto.length < 4 || anexo.length < 8 || anexo.length < manifiesto.length * 0.8) return null;
+  const pares: { i: number; j: number; p: number }[] = [];
+  anexo.forEach((it, i) => manifiesto.forEach((m, j) => {
+    const p = similitud(it.nombre, m.descripcion);
+    if (p > 0) pares.push({ i, j, p: p + (m.cantidad === it.cantidad ? 0.01 : 0) - Math.abs(i - j) / 1e6 });
+  }));
+  pares.sort((a, b) => b.p - a.p);
+  const deAnexo = new Map<number, number>(), usadosM = new Set<number>();
+  for (const x of pares) if (!deAnexo.has(x.i) && !usadosM.has(x.j)) { deAnexo.set(x.i, x.j); usadosM.add(x.j); }
+  if (deAnexo.size < anexo.length * 0.7) return null; // no es la misma lista
+  let linea = 1, cambiados = 0;
+  const agregados: string[] = [];
+  const lista = anexo.map((it, i) => {
+    const j = deAnexo.get(i);
+    if (j == null) { agregados.push(it.nombre); return nuevo(it, linea); }
+    const m = manifiesto[j];
+    linea = m.linea;
+    if (m.descripcion !== it.nombre || m.cantidad !== it.cantidad) cambiados++;
+    // La unidad es la que escribe el anexo; si no la trae, queda vacía (nunca la de la IA).
+    const unidad = 'unidad_medida' in m ? { unidad_medida: it.unidad ?? '', unidad_inferida: !it.unidad } : {};
+    return { ...m, descripcion: it.nombre, cantidad: it.cantidad, ...unidad };
+  });
+  // Lo que la IA tiene y el lector del anexo no calzó, pero el anexo lo escribe tal cual (celdas que el lector no supo leer, «2 tiras»), se queda.
+  const textoPlano = plano(textoAnexo);
+  const sobran: string[] = [];
+  manifiesto.forEach((m, j) => {
+    if (usadosM.has(j)) return;
+    const mia = plano(m.descripcion);
+    // …salvo que sea un trozo del nombre de un producto del anexo (la IA partió en dos una fila): ese sobra.
+    if (textoPlano && mia.length >= 4 && textoPlano.includes(mia) && !lista.some(l => plano(l.descripcion).includes(mia))) lista.push(m); else sobran.push(m.descripcion);
+  });
+  return { lista, sobran, agregados, cambiados };
+}

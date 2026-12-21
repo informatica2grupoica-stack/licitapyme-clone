@@ -155,6 +155,10 @@ export async function proponerAprobacionCompra(
 ): Promise<void> {
   const escenario = await obtenerEscenarioElegido(negocioId);
   if (!escenario) throw new Error('Primero hay que elegir un escenario de compra (spec §8.10.4).');
+  // Ficha técnica o especificación a mano de cada producto: sin ella no se puede mandar a aprobar (pedido del dueño, 21-dic-2026). Sin excepción.
+  const { bloqueosDeFicha, textoBloqueosDeFicha } = await import('@/app/lib/compras-fichas');
+  const sinFicha = await bloqueosDeFicha(negocioId);
+  if (sinFicha.length) throw new Error(textoBloqueosDeFicha(sinFicha));
   const presupuesto = await calcularPresupuestoCompra(negocioId);
   if (presupuesto.excede && !motivoSiExcedePresupuesto?.trim()) {
     const fmt = (n: number) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);

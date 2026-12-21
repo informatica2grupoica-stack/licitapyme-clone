@@ -1096,6 +1096,7 @@ export function CosteoEditorCard({
   const [controlDoc, setControlDoc] = useState<{ documentos: string[]; fuentes: FuenteDocumento[]; confirmacion: Confirmacion | null; lecturaIA?: ItemDocumento[]; lecturaImagen?: ItemDocumento[] | null; urls?: Record<string, string> }>({ documentos: [], fuentes: [], confirmacion: null });
   const [notaConfirmacion, setNotaConfirmacion] = useState('');
   const [confirmando, setConfirmando] = useState(false);
+  const [verDetalleControl, setVerDetalleControl] = useState(false);
   const [leyendoImagen, setLeyendoImagen] = useState(false);
 
   const cargar = useCallback(async (soloSiLimpio = false) => {
@@ -1773,33 +1774,57 @@ export function CosteoEditorCard({
           <p>{guardoOtro ? `${presencia?.por || 'Otra persona'} guardó cambios. ` : ''}Al guardar se juntan los trabajos; si dos cambian la misma casilla, queda el último guardado y se avisa.</p>
         </div>
       )}
-      <div role={control.permitido ? 'status' : 'alert'} className={`mb-2 rounded-lg border px-3 py-2 text-[12px] leading-snug ${control.permitido ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : control.estado === 'diferencias' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
-        <p className="font-bold">
+      {/* Una sola línea: el detalle, la revisión de la imagen y la confirmación viven en un modal (pantallas chicas). */}
+      <div role={control.permitido ? 'status' : 'alert'} className={`mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 text-[12px] leading-snug ${control.permitido ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : control.estado === 'diferencias' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
+        <p className="min-w-0 flex-1 font-bold truncate" title={control.estado === 'confirmado' ? undefined : validacion.titulo}>
           {control.estado === 'confirmado'
             ? `Confirmado por ${controlDoc.confirmacion?.por ?? 'una persona'}${controlDoc.confirmacion?.en ? ` el ${controlDoc.confirmacion.en}` : ''}${controlDoc.confirmacion?.nota ? `: ${controlDoc.confirmacion.nota}` : ''}`
             : validacion.titulo}
+          {control.estado !== 'confirmado' && validacion.lineas.length > 0 && ` · ${validacion.lineas.length} aviso${validacion.lineas.length === 1 ? '' : 's'}`}
         </p>
-        {control.estado !== 'confirmado' && validacion.lineas.length > 0 && <ul className="mt-1 space-y-0.5 max-h-40 overflow-y-auto">{validacion.lineas.map((t, i) => <li key={i}>{t}</li>)}</ul>}
-        {!congelado && (
-          <button type="button" onClick={revisarImagen} disabled={leyendoImagen}
-            className="mt-2 rounded border border-current bg-white px-2 py-1 font-semibold disabled:opacity-40">
-            {leyendoImagen ? 'Mirando el PDF…' : controlDoc.lecturaImagen ? 'Volver a revisar la imagen del PDF' : 'Revisar contra la imagen del PDF'}
-          </button>
-        )}
-        {!control.permitido && !congelado && (
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span>No se puede exportar ni enviar a aprobar.</span>
-            {control.estado === 'diferencias' && (
-              <input value={notaConfirmacion} onChange={e => setNotaConfirmacion(e.target.value)} aria-label="Por qué el costeo está bien"
-                placeholder="Si está bien así, escribe por qué" className="min-w-[220px] flex-1 rounded border border-red-300 bg-white px-2 py-1 text-zinc-800" />
-            )}
-            <button type="button" onClick={confirmarCosteo} disabled={confirmando || (control.estado === 'diferencias' && notaConfirmacion.trim().length < 10)}
-              className="rounded border border-current bg-white px-2 py-1 font-semibold disabled:opacity-40">
-              {confirmando ? 'Confirmando…' : 'Lo comparé con las bases: confirmar'}
-            </button>
-          </div>
-        )}
+        <button type="button" onClick={() => setVerDetalleControl(true)}
+          className="shrink-0 rounded border border-current bg-white px-2 py-0.5 font-semibold">
+          {control.permitido ? 'Ver control' : 'Ver detalle y confirmar'}
+        </button>
       </div>
+      {verDetalleControl && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[120] bg-black/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={() => setVerDetalleControl(false)}>
+          <div className="bg-white rounded-xl shadow-flotante w-full max-w-2xl max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+            <div className="flex items-start gap-2 px-4 py-3 border-b border-zinc-200">
+              <h3 className="text-[14px] font-semibold text-zinc-900 flex-1">{control.estado === 'confirmado' ? 'Costeo confirmado' : validacion.titulo}</h3>
+              <button onClick={() => setVerDetalleControl(false)} className="p-1 text-zinc-400 hover:text-zinc-700" title="Cerrar"><X size={16} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-4 py-3 text-[12.5px] text-zinc-800">
+              {control.estado === 'confirmado' && (
+                <p className="mb-2 font-semibold">{`Confirmado por ${controlDoc.confirmacion?.por ?? 'una persona'}${controlDoc.confirmacion?.en ? ` el ${controlDoc.confirmacion.en}` : ''}${controlDoc.confirmacion?.nota ? `: ${controlDoc.confirmacion.nota}` : ''}`}</p>
+              )}
+              {validacion.lineas.length > 0
+                ? <ul className="space-y-1">{validacion.lineas.map((t, i) => <li key={i}>{t}</li>)}</ul>
+                : <p className="text-zinc-500">Sin avisos.</p>}
+            </div>
+            <div className="border-t border-zinc-200 px-4 py-3 space-y-2 text-[12px]">
+              {!congelado && (
+                <button type="button" onClick={revisarImagen} disabled={leyendoImagen}
+                  className="rounded border border-zinc-300 bg-white px-2 py-1 font-semibold disabled:opacity-40">
+                  {leyendoImagen ? 'Mirando el PDF…' : controlDoc.lecturaImagen ? 'Volver a revisar la imagen del PDF' : 'Revisar contra la imagen del PDF'}
+                </button>
+              )}
+              {!control.permitido && !congelado && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-red-700">No se puede exportar ni enviar a aprobar.</span>
+                  {control.estado === 'diferencias' && (
+                    <input value={notaConfirmacion} onChange={e => setNotaConfirmacion(e.target.value)} aria-label="Por qué el costeo está bien"
+                      placeholder="Si está bien así, escribe por qué" className="min-w-[220px] flex-1 rounded border border-red-300 bg-white px-2 py-1 text-zinc-800" />
+                  )}
+                  <button type="button" onClick={confirmarCosteo} disabled={confirmando || (control.estado === 'diferencias' && notaConfirmacion.trim().length < 10)}
+                    className="rounded border border-zinc-300 bg-white px-2 py-1 font-semibold disabled:opacity-40">
+                    {confirmando ? 'Confirmando…' : 'Lo comparé con las bases: confirmar'}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>, document.body)}
       <CitasCantidad citas={cruce.citas} urls={controlDoc.urls ?? {}} />
       {avisosIntegridad.length > 0 && (() => {
         const incompleto = avisosIntegridad.some(a => a.nivel === 'incompleto');

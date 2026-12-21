@@ -69,3 +69,4 @@ scripts/scratch/
 # textos de bases del banco de costeos: se bajan con scripts/banco-costeos/correr.mts --bajar
 /scripts/banco-costeos/datos/
 /scripts/banco-lectura/datos/
+.next-docker
