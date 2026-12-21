@@ -1754,6 +1754,13 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                               {lineasSinAsignar.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
                             </select>
                           ) : <span className="text-slate-500">sin precio: no se puede asignar</span>}
+                          {!p.complementoDe && !p.esCargo && !p.filaId && p.precio != null && principalesParaComplemento.length > 0 && (
+                            <select defaultValue="" onChange={e => sumarComoComplemento(d, p.idx, e.target.value)} title="Accesorio que va junto a un producto cotizado: su costo se suma al de esa opción"
+                              className="ml-1.5 text-[12.5px] border border-teal-300 rounded-md px-1.5 py-1 bg-white text-zinc-700 max-w-[320px]">
+                              <option value="">＋ Sumar como complemento de…</option>
+                              {principalesParaComplemento.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                            </select>
+                          )}
                       </td>
                     </tr>
                   ))}
