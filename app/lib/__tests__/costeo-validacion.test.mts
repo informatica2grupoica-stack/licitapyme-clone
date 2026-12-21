@@ -168,3 +168,11 @@ test('nombre: cualquier diferencia se marca; mayúsculas, tildes y la especifica
   assert.equal(v.estado, 'diferencias');
   assert.equal(v.comprobados, 1);
 });
+
+test('el anexo de reparto por colegio no agrega productos a la lista (1414396-34-LE26)', () => {
+  const fila = (...c: string[]) => '<tr>' + c.map(x => '<td>' + x + '</td>').join('') + '</tr>';
+  const texto = '<table>' + fila('N°', 'Nombre Producto', 'Cantidad') + fila('1', 'Dixit', '79') + fila('2', 'Laberinto Mágico', '79') + fila('3', 'Jenga gigante', '79') + '</table>'
+    + '<table>' + fila('RBD', 'Unidad Educativa', 'Productos', 'Cantidad') + fila('9583', 'Liceo El Roble', 'Dixit Jenga gigante', '1') + fila('9591', 'Escuela Capitán Ávalos', 'Dixit', '1') + '</table>';
+  const nombres = fuentesDeDocumentos([{ nombre: 'bases.pdf', texto }]).flatMap(f => f.items.map(i => i.nombre));
+  assert.deepEqual([...new Set(nombres)].sort(), ['Dixit', 'Jenga gigante', 'Laberinto Mágico']);
+});

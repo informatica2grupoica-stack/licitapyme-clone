@@ -62,7 +62,7 @@ export async function textoBasesCompleto(codigo: string): Promise<string> {
 }
 
 /** El mismo candado de la pantalla: sin certificado de admisibilidad no salen económico ni técnico. */
-async function exigirCandado(n: NegocioAnexo) {
+export async function exigirCandado(n: NegocioAnexo) {
   if (!['ANEXOS', 'ANEXO_LISTO', 'VISADO'].includes(normalizarEstado(n.estadoPipeline))) return;
   const candado = await candadoDelNegocio(n.id, n.codigo);
   if (candado && !candado.puedeGenerarAnexos) {
@@ -71,11 +71,12 @@ async function exigirCandado(n: NegocioAnexo) {
 }
 
 /** Nombre con fecha y hora: un borrador nuevo nunca pisa uno anterior ni un anexo corregido a mano. */
-async function subirBorrador(n: NegocioAnexo, nombreOriginal: string, buffer: Buffer, usuarioId: number) {
+export async function subirBorrador(n: NegocioAnexo, nombreOriginal: string, buffer: Buffer, usuarioId: number) {
   const sello = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
   const excel = ES_EXCEL.test(nombreOriginal);
-  const nombre = `BORRADOR_CLAUDE_${sello}_${nombreOriginal.replace(/\.(docx?|xls[xm])$/i, '')}.${excel ? 'xlsx' : 'docx'}`;
-  const tipo = excel ? CONTENT_TYPE_XLSX : CONTENT_TYPE_DOCX;
+  const pdf = /\.pdf$/i.test(nombreOriginal);
+  const nombre = `BORRADOR_CLAUDE_${sello}_${nombreOriginal.replace(/\.(docx?|xls[xm]|pdf)$/i, '')}.${pdf ? 'pdf' : excel ? 'xlsx' : 'docx'}`;
+  const tipo = pdf ? 'application/pdf' : excel ? CONTENT_TYPE_XLSX : CONTENT_TYPE_DOCX;
   const url = await subirDocumentoR2(n.codigo, nombre, buffer, tipo);
   await pool.query(
     `INSERT INTO documentos_cache

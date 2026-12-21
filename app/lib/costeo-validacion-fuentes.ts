@@ -1,6 +1,6 @@
 // Lee «producto + cantidad» de los documentos de una licitación (anexo económico, bases técnicas) para validar el
 // costeo. Reglas fijas, sin IA: es una comprobación independiente de la viabilidad. Solo servidor.
-import { extraerTablaProductoCantidad, extraerListaNumeradaCantidadTotal, parsearPlanillaCosteo, reunirCeldasMultilinea } from '@/app/lib/planilla-costeo-parser';
+import { esTablaDeReparto, extraerTablaProductoCantidad, extraerListaNumeradaCantidadTotal, parsearPlanillaCosteo, reunirCeldasMultilinea } from '@/app/lib/planilla-costeo-parser';
 import type { ItemDocumento, FuenteDocumento } from '@/app/lib/costeo-validacion';
 
 export interface DocumentoTexto { nombre: string; categoria?: string | null; texto: string }
@@ -85,6 +85,7 @@ function leerColumnas(texto: string): ItemDocumento[] {
   for (const c of filasDeTabla(texto)) {
     const l = c.join(' ').match(RE_LINEA);
     if (l) { linea = Number(l[1]); continue; }
+    if (out.length && esTablaDeReparto(c)) { col = null; continue; } // anexo de reparto: repite lo ya listado
     const cant = c.findIndex(x => /^cant(idad|\.|$)/i.test(x));
     if (cant >= 0) {
       const busca = (re: RegExp) => c.findIndex((x, i) => i !== cant && re.test(x));

@@ -4,6 +4,40 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-18 (5) — Negocio 1945: borradores separados por anexo y cargados en sus casillas; un re-análisis borró 4 casillas (PENDIENTE)
+- Se cortaron los 2 borradores en 5 PDF (uno por hoja), se subieron a Documentos y se cargaron con «Traer desde Documentos». Quedan «Por aprobar».
+- Al re-analizar la viabilidad (17:33) desaparecieron las casillas vírgenes de Formulario 1, Formulario 2, Anexo 3 y Anexo 4; el informe nuevo igual las lista en `requisitos_admisibilidad.documentos_solicitados`. Causa: el informe redactó los títulos con otras palabras (slug distinto); la creación descarta los «repetidos» y la poda (`podarFilasObsoletas`) borra las viejas. Arreglado 2026-12-21: la poda no borra una casilla de anexo vieja que coincide por número/núcleo con un título del informe (`anexoSigueVigente`, prueba `checklist-comercial-poda-anexos.test.mts`); sin commit ni deploy. Se recrearon como puntos manuales (salen «Informativo», no «Admisibilidad»).
+
+## 2026-12-18 (4) — «Generar con Claude» ya llena PDF (escaneados incluidos)
+- app/lib/anexos-claude-pdf.ts: listar_pdf, ver_pdf (hojas como imagen) y guardar_pdf (vista previa con guardar=false, luego borrador). Escribe sobre el original; candado, congelado y firma igual que Word/Excel. Solo en el botón (API), no en el conector MCP.
+- Probado con el 1945 en localhost: 2 borradores PDF, US$ 0,28, cerca de 1 minuto. Bien ubicados. Después se ajustó la instrucción (timbre solo si lo pide; domicilio del representante en blanco) y eso NO se volvió a probar.
+- Segunda corrida (plazo 15 días en la nota): sin timbre, domicilio del representante en blanco y Anexos 4 y 5 firmados; US$ 0,39. La tarjeta muestra los pasos mientras corre (se guardan en `claude_generacion.resumen`); ese avance no se ha visto en una corrida real.
+- Regla del dueño: domicilio, ciudad y teléfono del representante legal = los de la empresa (guardada en `claude_notas`, cliente 1).
+- Cuenta bancaria en PDF: la IA recibe banco y tipo; el número lo pone el servidor con la marca `{{banco_numero}}` (en la vista previa va en ceros).
+- Tercera corrida del 1945 (se borraron los 4 borradores anteriores): 5 PDF, uno por formato, con cuenta en el Anexo 4 y domicilio del representante; US$ 0,50. Revisados hoja por hoja. Gasto del día en el 1945: US$ 1,17.
+- El motor no verifica los precios del PDF contra el costeo (en Word/Excel sí): revisar el monto a mano.
+- Borradores de Claude (tarjeta): «Usar en anexo…» (acción CARGAR, queda «Por aprobar» y sale en Postulación), descargar y eliminar. Visto en Chrome a 1568 px, claro; no se cargó ninguno de verdad. 
+- Editor de borradores (lápiz): PDF (mover/cambiar textos, firma, timbre), Word (párrafos) y Excel (celdas); guardar crea un borrador nuevo. Los PDF generados antes de hoy 2026-12-18 ~19:50 UTC no recuerdan sus textos: solo se les puede agregar. PDF visto en Chrome (abrir, agregar, guardar, reabrir, arrastrar); Word y Excel probados por la ruta de lectura, la pantalla y el guardado sin ver. Una persona puede cambiar montos y RUT (sin candado).
+
+## 2026-12-18 (3) — Negocio 1945 (3017-105-LE26, cierra 21-12): anexos PDF llenados a mano con Inversiones Claro
+- Visto en Chrome (localhost): «Generar anexo» de Pre-postulación dice que no hay Word ni Excel y **no llena PDF**; ninguna pantalla llama a `/api/anexos/rellenar-pdf`. «Generar con Claude» tampoco. Candado: económico bloqueado (76/88 líneas, 73/85 causales).
+- Faltan del dueño: plazo ofrecido (Anexo 5), forma de pago y cuenta (Anexo 4), estado civil y domicilio del representante (no están en la ficha).
+- **Oferta sobre presupuesto:** costeo da $18.686.394 con IVA y las bases dicen $13.500.000. El negocio sigue sin empresa elegida en LICITANK.
+
+## 2026-12-18 (2) — «Generar con Claude» con la API (en código, sin commit ni deploy, sin probar con la API real)
+- **Decisión del dueño:** probar con la API; él carga saldo y pone la llave (`ANTHROPIC_API_KEY` en `.env.local` y en el VPS; nunca por el chat).
+- **Hecho:** `app/lib/anexos-claude-api.ts` (bucle con las herramientas del conector, `claude-sonnet-5-5` (el dueño no quiso Opus por precio), tope US$ 3 por corrida; se cambian con `ANEXOS_API_MODELO` y `ANEXOS_API_TOPE_USD`), tabla `claude_generacion` (migration-228), botón en Pre-postulación. El botón solo aparece si hay llave. Dependencia nueva `@anthropic-ai/sdk`.
+- **Probado:** bucle con API simulada contra Docker 3308, `tsc` y eslint. **Falta:** corrida real (calidad y costo), verlo en navegador y migration-228 en producción.
+- **Queda además** el flujo de pedidos de la entrada de abajo (no se quitó; decidir si se deja).
+- **Multiempresa:** datos por `cliente_id`; la llave es una sola y de ICA.
+
+## 2026-12-18 — Pedidos de anexos: el equipo pide, un administrador aprueba desde su Claude (en código, sin commit ni deploy)
+- **Por qué:** el dueño no puede pagar la API ahora y quiere que los anexos del equipo salgan con su Claude, solo para Grupo ICA (Inversiones Claro y Comercial MP).
+- **Hecho:** tabla `claude_pedido` (migration-227), `app/lib/claude-pedidos.ts`, bloque «Pedir anexos al administrador» en Pre-postulación y herramientas del conector `listar_pedidos_anexos` / `resolver_pedido_anexos` (solo admin). Frase: «Muéstrame los pedidos de anexos pendientes en LICITANK para aprobarlos».
+- **Probado:** lógica contra el espejo Docker 3308, `tsc` y eslint limpios. La pantalla **sin ver** en navegador; el conector sin probar desde claude.ai.
+- **Pendiente:** aplicar migration-227 en producción (`node scripts/aplicar-migration-227.mjs --produccion`, con OK del dueño) antes o junto con el deploy. Sin aviso automático al administrador de que hay pedidos.
+- **Multiempresa:** la tabla y las consultas van por `cliente_id`; el conector y la pantalla siguen solo para ICA, como el resto de anexos.
+
 ## CONTINUAR AQUÍ (traspaso entre sesiones, actualizado 2026-12-09 tarde)
 - **Caso de prueba:** 1434-38-LE26 (negocio 1895, cierra 17-12-2026 15:01), se postula con **Inversiones Claro ARZ SPA** (antes Comercial MP). Costeo: línea 1 = 3 refrigeradores $1.493.076 neto c/u ($4.479.228); línea 2 = 3 productos sumados $2.819.521; total neto $7.298.749; líneas 3 y 4 apagadas (no se ofertan).
 - **Estado del candado:** ABIERTO en producción (21/21 causales, 18/18 compromisos). Pre-postulación › Anexos a generar estaba en **0/9**: faltan generar A a H y el respaldo de G para Inversiones Claro.
@@ -709,3 +743,5 @@ De paso: «representación de ___» sin «en» delante también se llena con la 
 - 9-dic-2026: borrados en producción (con el visto bueno del dueño) los 8 archivos «NOMBRE_FIRMA_Y_TIMBRE*» de 2427-115-LE26 (ids 34532…34546 pares,
   con su archivo en R2 y su marca de «separado»). Quedan los 8 anexos buenos. «Anexo 7 - Garantía Adicional» quedó en la caja ANEXOS_OFERENTE
   (la versión vieja no lo clasificaba); al volver a separar con la versión nueva debería ir a técnicos.
+
+- 2026-12-18: «Usar en anexo…» mandaba POST a `/comercial` (es PATCH) y nunca cargaba; corregido y probado. Un mismo borrador ahora se puede poner en varios puntos (PDF con varios anexos sin separar).

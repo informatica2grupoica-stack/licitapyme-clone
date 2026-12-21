@@ -30,7 +30,8 @@ export const documentoNumerado = (xml: string) => [...xml.matchAll(RE_PARRAFO)]
   .map(m => [m[1], textoDeParrafoXml(m[0]).trim()])
   .filter(([, t]) => t).map(([id, t]) => `${id}|${t}`).join('\n');
 
-export function corregirParrafos(xml: string, correcciones: Correccion[], ficha: string) {
+/** `ficha` null: edita una persona, así que no se protegen montos ni RUT. */
+export function corregirParrafos(xml: string, correcciones: Correccion[], ficha: string | null) {
   const rechazadas: CorreccionRechazada[] = [];
   let aplicadas = 0;
   for (const c of correcciones) {
@@ -42,7 +43,7 @@ export function corregirParrafos(xml: string, correcciones: Correccion[], ficha:
     const antes = crudo.trim();
     const despues = c.texto.trim();
     if (antes === despues) continue;
-    const motivo = motivoDatoProtegido(antes, despues, ficha);
+    const motivo = ficha === null ? null : motivoDatoProtegido(antes, despues, ficha);
     if (motivo) { rechazar(motivo); continue; }
     if (!antes) xml = rellenarCeldaVacia(xml, c.id, despues);
     else {

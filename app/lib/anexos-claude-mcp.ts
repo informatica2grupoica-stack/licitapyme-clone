@@ -11,6 +11,7 @@ import { paqueteDeNegocio, PaqueteNoDisponible } from '@/app/lib/postulacion-paq
 import type { Propuesta } from '@/app/lib/anexos-claude-core';
 import type { Correccion } from '@/app/lib/anexos-claude-corregir';
 import { reglasPara, guardarReglas, olvidarRegla } from '@/app/lib/claude-notas';
+import { pedidosPendientes, resolverPedido } from '@/app/lib/claude-pedidos';
 import type { UsuarioConector } from '@/app/lib/claude-conexion';
 import { documentosDeEmpresa, textoDeDocumento, empresasParaClaude } from '@/app/lib/claude-empresa';
 import { candadoDelNegocio, migracionAplicada, armarPrePostulacionCompartida } from '@/app/lib/auditor-prepostulacion';
@@ -41,7 +42,7 @@ async function negocioDe(u: UsuarioConector, codigo: unknown) {
   return n;
 }
 
-async function negocioListo(u: UsuarioConector, codigo: unknown): Promise<NegocioAnexo> {
+export async function negocioListo(u: UsuarioConector, codigo: unknown): Promise<NegocioAnexo> {
   const n = await negocioDe(u, codigo);
   if (!n.empresa_id) throw new AvisoMcp('Falta elegir en LICITANK la empresa que postula a esta licitación.');
   return { id: n.id, clienteId: u.clienteId, codigo: n.licitacion_codigo, empresaId: n.empresa_id, estadoPipeline: n.estado_pipeline };
@@ -72,8 +73,43 @@ const REGLA = {
   },
 };
 
+/** Los pedidos del equipo los aprueba un administrador: a los demás ni se les muestran. */
+function herramientasDePedidos(u: UsuarioConector): Herramienta[] {
+  if (u.rol !== 'admin') return [];
+  return [
+    {
+      name: 'listar_pedidos_anexos', title: 'Pedidos de anexos pendientes',
+      description: 'Anexos que el equipo pidió en LICITANK y esperan aprobación, primero los que cierran antes: quién lo pidió, la empresa que postula, si van firmados y su nota.',
+      inputSchema: { type: 'object', properties: {} },
+      annotations: { readOnlyHint: true },
+      ejecutar: async () => JSON.stringify(await pedidosPendientes(u.clienteId)),
+    },
+    {
+      name: 'resolver_pedido_anexos', title: 'Cerrar un pedido de anexos',
+      description: 'Marca un pedido como hecho (con sus borradores ya guardados) o rechazado. Solo lo que la persona aprobó o rechazó. Quien lo pidió ve el resumen en LICITANK.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          pedido_id: { type: 'integer', description: 'pedido_id de listar_pedidos_anexos' },
+          resultado: { type: 'string', enum: ['hecho', 'rechazado'] },
+          resumen: texto('Para quien lo pidió: qué quedó en blanco y qué revisar, o por qué se rechazó'),
+        },
+        required: ['pedido_id', 'resultado', 'resumen'],
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      ejecutar: async ({ pedido_id, resultado, resumen }) => {
+        if (resultado !== 'hecho' && resultado !== 'rechazado') throw new AvisoMcp('El resultado es "hecho" o "rechazado".');
+        const ok = await resolverPedido(u.clienteId, Number(pedido_id) || 0, resultado === 'hecho', String(resumen ?? ''), u.id);
+        if (!ok) throw new AvisoMcp('No encontré ese pedido pendiente.');
+        return JSON.stringify({ cerrado: true });
+      },
+    },
+  ];
+}
+
 export function herramientasDe(u: UsuarioConector): Herramienta[] {
   return [
+    ...herramientasDePedidos(u),
     {
       name: 'listar_licitaciones', title: 'Listar licitaciones',
       description: 'Licitaciones en preparación (antes de postular) que puedes ver, primero las que cierran antes. Se puede buscar por código, nombre u organismo.',

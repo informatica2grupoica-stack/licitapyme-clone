@@ -1,37 +1,47 @@
 // app/api/negocios/[id]/anexos-claude/route.ts
-// GET → lo que muestra Pre-postulación sobre los anexos hechos con Claude: código a pedirle y borradores.
-import { NextRequest, NextResponse } from 'next/server';
+// GET → lo que muestra Pre-postulación sobre los anexos hechos con Claude: código, borradores y el pedido.
+// POST → {conApi} genera los anexos en el servidor (migration-228); sin eso, los pide para que un administrador los haga
+// desde su Claude (migration-227).
+import { NextRequest, NextResponse, after } from 'next/server';
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { getAuthedUser, puedeVerLicitacion, tienePermiso } from '@/app/lib/api-auth';
 import { CLIENTE_ICA } from '@/app/lib/tenant';
+import { entrar, error, type Ctx } from '@/app/lib/anexos-claude-entrar';
 import { borradoresDeClaude } from '@/app/lib/anexos-claude';
+import { pedirAnexos, ultimoPedido } from '@/app/lib/claude-pedidos';
+import { crearGeneracion, generarAnexos, hayLlave, ultimaGeneracion } from '@/app/lib/anexos-claude-api';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-type Ctx = { params: Promise<{ id: string }> };
-const error = (mensaje: string, status: number) => NextResponse.json({ error: mensaje }, { status });
-
-async function entrar(req: NextRequest, ctx: Ctx) {
-  const usuario = await getAuthedUser(req);
-  if (!usuario) return error('No autenticado', 401);
-  // Solo Grupo ICA: las funciones de anexos todavía no separan por cliente.
-  if (usuario.clienteId !== CLIENTE_ICA) return error('No disponible', 404);
-  const [rows] = await pool.query<RowDataPacket[]>(
-    'SELECT licitacion_codigo, empresa_id FROM negocios WHERE id = ? AND cliente_id = ? AND activo = TRUE LIMIT 1',
-    [Number((await ctx.params).id), usuario.clienteId],
-  );
-  const negocio = rows[0];
-  if (!negocio) return error('Negocio no encontrado', 404);
-  if (!(await puedeVerLicitacion(req, negocio.licitacion_codigo)) || !(await tienePermiso(req, 'anexos'))) {
-    return error('Requiere el permiso «Anexos».', 403);
-  }
-  return { codigo: negocio.licitacion_codigo as string, tieneEmpresa: !!negocio.empresa_id };
-}
-
 export async function GET(req: NextRequest, ctx: Ctx) {
   const e = await entrar(req, ctx);
   if (e instanceof NextResponse) return e;
-  return NextResponse.json({ ...e, borradores: await borradoresDeClaude(e.codigo) });
+  return NextResponse.json({
+    codigo: e.codigo, tieneEmpresa: e.tieneEmpresa, esAdmin: e.usuario.rol === 'admin',
+    borradores: await borradoresDeClaude(e.codigo), pedido: await ultimoPedido(e.clienteId, e.negocioId),
+    generacion: await ultimaGeneracion(e.clienteId, e.negocioId), hayApi: hayLlave(),
+  });
+}
+
+/** Pedir los anexos: queda pendiente hasta que un administrador lo apruebe desde su Claude. */
+export async function POST(req: NextRequest, ctx: Ctx) {
+  const e = await entrar(req, ctx);
+  if (e instanceof NextResponse) return e;
+  if (!e.tieneEmpresa) return error('Elige primero la empresa que postula.', 400);
+  const body = await req.json().catch(() => ({}));
+  // «Generar con Claude»: los hace el servidor con la API, sin esperar aprobación. Responde de inmediato y sigue solo.
+  if (body.conApi === true) {
+    if (!hayLlave()) return error('Falta configurar ANTHROPIC_API_KEY en el servidor.', 503);
+    const id = await crearGeneracion(e.clienteId, e.negocioId, e.usuario.id);
+    if (!id) return error('Ya se están generando los anexos de este negocio.', 409);
+    after(() => generarAnexos(
+      { id: e.usuario.id, rol: e.usuario.rol, clienteId: e.clienteId },
+      { id, codigo: e.codigo, firmar: body.firmar === true, nota: String(body.nota ?? '').trim().slice(0, 500) },
+    ));
+    return NextResponse.json({ generacion: await ultimaGeneracion(e.clienteId, e.negocioId) });
+  }
+  await pedirAnexos(e.clienteId, e.negocioId, e.usuario.id, body.firmar === true, String(body.nota ?? ''));
+  return NextResponse.json({ pedido: await ultimoPedido(e.clienteId, e.negocioId) });
 }

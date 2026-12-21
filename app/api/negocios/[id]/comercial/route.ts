@@ -26,7 +26,7 @@ import {
   planDeLineasTecnicas, hayLineasTecnicasHuerfanas, type FilaLineaTecnicaExistente,
   planDeFilasPrecio, hayPreciosObsoletos, type FilaPrecioExistente,
   ACCIONES_ITEM, type AccionItem,
-  tituloDesdeNombreDeArchivo, nombresDeArchivosConCasilla, slug,
+  tituloDesdeNombreDeArchivo, nombresDeArchivosConCasilla, slug, anexoSigueVigente,
 } from '@/app/lib/checklist-comercial';
 import { calcularSemaforo, causalesDeBloqueo } from '@/app/lib/semaforo-auditor';
 import { leerCachePreguntas } from '@/app/lib/preguntas-respuestas';
@@ -302,7 +302,7 @@ export async function sincronizar(negocioId: number, codigo: string, informe: an
     if ((r as any).affectedRows) nuevos++;
   }
 
-  await podarFilasObsoletas(negocioId, clavesVigentes);
+  await podarFilasObsoletas(negocioId, clavesVigentes, items.filter(i => i.claveOrigen.startsWith('anexo:')).map(i => i.titulo));
   await reubicarExistentes(negocioId);
   await reconciliarExistentes(negocioId);
   await reconciliarLineasTecnicas(negocioId, informe);
@@ -327,17 +327,20 @@ export async function sincronizar(negocioId: number, codigo: string, informe: an
  * exigencias del primero seguían en el Auditor). Solo origen 'viabilidad', sin línea (las de línea las
  * resuelven reconciliarLineasTecnicas/reconciliarFilasPrecio) y sin ningún trabajo cargado.
  */
-async function podarFilasObsoletas(negocioId: number, vigentes: Set<string>): Promise<void> {
+async function podarFilasObsoletas(negocioId: number, vigentes: Set<string>, titulosAnexosVigentes: string[] = []): Promise<void> {
   try {
     const [rows] = await pool.query(
-      `SELECT c.id, c.clave_origen FROM checklist_comercial c
+      `SELECT c.id, c.clave_origen, c.titulo FROM checklist_comercial c
         WHERE c.negocio_id = ? AND c.origen = 'viabilidad' AND c.linea_numero IS NULL AND c.clave_origen IS NOT NULL
           AND c.estado = 'PENDIENTE' AND c.valor_texto IS NULL AND c.valor_numero IS NULL AND c.observacion IS NULL
           AND c.cargado_por IS NULL AND c.aprobado_por IS NULL
           AND NOT EXISTS (SELECT 1 FROM checklist_comercial_documentos d WHERE d.item_id = c.id)`,
       [negocioId],
     ) as any;
-    const borrar = (rows as Array<{ id: number; clave_origen: string }>).filter(r => !vigentes.has(r.clave_origen)).map(r => r.id);
+    const borrar = (rows as Array<{ id: number; clave_origen: string; titulo: string }>)
+      .filter(r => !vigentes.has(r.clave_origen)
+        && !(r.clave_origen.startsWith('anexo:') && anexoSigueVigente(String(r.titulo || ''), titulosAnexosVigentes)))
+      .map(r => r.id);
     if (!borrar.length) return;
     await pool.query(`DELETE FROM checklist_comercial WHERE id IN (?)`, [borrar]);
     console.log(`[checklist] negocio ${negocioId}: ${borrar.length} casilla(s) virgen(es) de un análisis anterior quitadas.`);

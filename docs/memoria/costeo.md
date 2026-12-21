@@ -3,6 +3,17 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-18 — Prueba con 10 licitaciones nuevas: 4 listas malas (PENDIENTE, sin arreglar)
+Comparadas a mano contra las bases. Bien: 2410-125-L126, 3017-112-L126, 1057417-293-LE26, 2363-12-L126 (121), 1026727-19-LE26, 1230848-85-L126 (este solo tras relanzar: la primera vez bajó los documentos y no los leyó ni registró fallo). Mal:
+- 1274285-66-L126: 71 de 78 sin cantidad (venían como «60 Mts.», «2 Tiras»); 78 filas contra 80 del lector por código, que sí traía las cantidades.
+- 1057489-392-LE26: CE322A dos veces y falta CF413A MAGENTA (mismo total, 78, y conteo_cruzado «cuadra»). El lector por código estaba bien; el validador sí lo detecta.
+- 1093303-7-LE26: 9 de 17 cantidades en 1 (la demanda anual dice 2 a 10). El validador no lee ninguna tabla y no avisa.
+- 4469-279-L126: 6 filas, las bases tienen 5 (pantalla repetida, sin cantidad).
+Siguiente: en viabilidad, preferir la lista del lector por código cuando difiere de la IA, aunque tengan el mismo número de filas.
+
+## 2026-12-18 — Anexo de reparto por colegio metía productos falsos (1414396-34-LE26, sin commit ni desplegar)
+Las bases piden 6 productos ×79; la viabilidad daba 22 filas (colegios y direcciones como productos) y el control decía «cuadra» porque leía la misma tabla. Ahora, si la lista ya se leyó, las tablas con RBD / Unidad educativa / Establecimiento se saltan. Re-analizada en la app: 6 de 6 cuadran. Comparado en 214 licitaciones: ninguna otra cambia. Sigue: el control da «cuadra» si lee las mismas filas que el costeo, aunque estén mal.
+
 ## 2026-12-18 — Regla del dueño: nombre, unidad y cantidad del costeo siempre correctos (sin commit ni desplegar)
 Hecho: galón y sus escrituras (gal, gln, galones), «uni» y plurales cuentan como la misma unidad; «GL» ya no pasa por «unidad» en la lectura por IA ni por imagen; la tabla de las bases lee «20 galones». El dueño pidió endurecer el nombre: ahora cualquier diferencia con el documento se marca «NOMBRE:» y bloquea exportar/aprobar hasta corregir o confirmar (se perdonan mayúsculas, tildes, puntuación, rubro antepuesto y lo que va tras « - »). En 86 costeos: 22 nombres marcados de 1768 filas y 3 pasan de cuadra a diferencias. Pendiente: 48 de 86 costeos no se pueden verificar contra documentos (quedan bloqueados para exportar y aprobar hasta que alguien confirme); Compras no se bloquea.
 

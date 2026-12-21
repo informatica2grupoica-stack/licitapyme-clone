@@ -1307,6 +1307,10 @@ const decodificarEntidades = (s: string) => s
   .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&nbsp;/g, ' ').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, '&');
 
+/** Cabecera de un anexo de REPARTO (qué recibe cada colegio o recinto): repite los productos ya listados y pone
+ *  nombres de establecimientos donde se esperan productos (1414396-34-LE26: 6 productos salían como 22 filas). */
+export const esTablaDeReparto = (celdas: string[]) => celdas.some(c => /^(rbd|unidad(es)? educativas?|establecimientos?( educacional(es)?)?)$/i.test(c.trim()));
+
 function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   const t = doc.texto;
   if (!/<tr[\s>]/i.test(t)) return null;
@@ -1336,9 +1340,12 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   // descripción real pero sin correlativo NI cantidad se juntan aparte; si la tabla resulta ser un
   // catálogo (muchas de estas filas y casi ningún ítem "normal"), SÍ son el listado a costear.
   const catalogo: ItemPlanilla[] = [];
+  let huboReparto = false;
 
   for (const celdas of filas) {
     if (esHeaderEspecificaciones(celdas)) { col = null; continue; }
+    // Solo se salta si la lista ya se leyó antes: hay compras cuya única lista viene por establecimiento.
+    if (items.length && esTablaDeReparto(celdas)) { col = null; huboReparto = true; continue; }
     const h = detectarHeader(celdas);
     if (h) {
       col = h; vistoHeader = true; numEsLinea = h.num >= 0 && /^l[ií]nea/.test(normalizar(celdas[h.num] || ''));
@@ -1466,6 +1473,15 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
       });
     };
     for (let i = items.length - 1; i >= 0; i--) if (items[i].numero == null && esRepetido(items[i])) quitadas.push(items.splice(i, 1)[0].descripcion);
+  }
+  // La fila sin número, sin ficha ni destino, con el MISMO nombre y cantidad que una numerada es su copia en el anexo
+  // económico. Solo en documentos con anexo de reparto (1414396-34-LE26: 6 productos salían dos veces); en el resto las
+  // listas cortas repetidas pasan el piso de filas gracias a la copia (29-118-LE26).
+  const exacto = (i: ItemPlanilla) => `${normalizar(i.descripcion).replace(/[^a-z0-9]/g, '')}|${i.cantidad}`;
+  const conNumero = new Set(numerados.map(exacto));
+  for (let i = items.length - 1; huboReparto && i >= 0; i--) {
+    const it = items[i];
+    if (it.numero == null && !fichas.get(it) && !destinos.get(it) && conNumero.has(exacto(it))) quitadas.push(items.splice(i, 1)[0].descripcion);
   }
   // La misma tabla sin correlativo copiada varias veces con otro espaciado (Correspondencia_3837.pdf):
   // misma cantidad y las mismas palabras, con a lo más un error de OCR.

@@ -416,6 +416,17 @@ function coincidenEntradas(a: EntradaAdmin, b: EntradaAdmin): boolean {
   return nucleosCoinciden(a.nucleo, b.nucleo);
 }
 
+/** ¿Esta casilla de anexo vieja sigue siendo un anexo del informe vigente, aunque el informe lo haya
+ *  redactado con otras palabras (slug distinto)? Misma regla de coincidencia que excluirYaExistentes:
+ *  sin esto, un re-análisis que reescribe el título borra la casilla vieja (la creación ya la dio por
+ *  repetida) y el anexo se queda sin casilla (3017-105-LE26, 18-dic-2026). Una casilla combinada
+ *  («Anexos 1, 4 y 5») no se protege: se reemplaza por las sueltas. */
+export function anexoSigueVigente(tituloExistente: string, titulosVigentes: string[]): boolean {
+  const e: EntradaAdmin = { numeros: numerosDeFormatoEn(tituloExistente), nucleo: nucleoDeTitulo(tituloExistente) };
+  if (e.numeros.length > 1) return false;
+  return titulosVigentes.some(t => coincidenEntradas(e, { numeros: numerosDeFormatoEn(t), nucleo: nucleoDeTitulo(t) }));
+}
+
 /** Registro compartido por TODA una corrida de generarItemsDesdeViabilidad — ver arriba. */
 function creaRegistroAdmin() {
   const registrados: Array<EntradaAdmin & { item?: ItemGenerado }> = [];
