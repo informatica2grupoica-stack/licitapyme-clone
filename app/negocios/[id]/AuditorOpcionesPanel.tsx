@@ -107,7 +107,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const [agregandoLink, setAgregandoLink] = useState<string | null>(null);
   const [verificando, setVerificando] = useState<Set<number>>(new Set());
   const [enviandoLote, setEnviandoLote] = useState<{ actual: number; total: number } | null>(null);
-  const [modal, setModal] = useState<{ tipo: 'descartar' | 'rechazar' | 'no_ofertar' | 'anular_costo'; ref: number | string } | null>(null);
+  const [modal, setModal] = useState<{ tipo: 'descartar' | 'rechazar' | 'retirar' | 'no_ofertar' | 'anular_costo'; ref: number | string } | null>(null);
   const [texto, setTexto] = useState('');
 
   const cargar = useCallback(async (silencioso = false): Promise<PanelAuditorDTO | null> => {
@@ -729,10 +729,11 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const confirmarModal = async () => {
     if (!modal) return;
     const { tipo, ref } = modal;
-    if (!texto.trim()) { toast.error(({ descartar: 'Indica el motivo del descarte', rechazar: 'El rechazo requiere un comentario', no_ofertar: 'Indica el motivo por el que no se oferta el ítem', anular_costo: 'Anular un costo asociado exige un comentario' })[tipo]); return; }
+    if (!texto.trim()) { toast.error(({ descartar: 'Indica el motivo del descarte', rechazar: 'El rechazo requiere un comentario', retirar: 'Indica por qué se retira la aprobación', no_ofertar: 'Indica el motivo por el que no se oferta el ítem', anular_costo: 'Anular un costo asociado exige un comentario' })[tipo]); return; }
     setModal(null);
     if (tipo === 'descartar') await accion(Number(ref), 'descartar', { motivo: texto }, 'Opción descartada');
     else if (tipo === 'rechazar') await accion(Number(ref), 'rechazar', { comentario: texto }, 'Opción devuelta a verificada');
+    else if (tipo === 'retirar') await accion(Number(ref), 'retirar_aprobacion', { motivo: texto }, 'Aprobación retirada: la opción volvió a verificada');
     else if (tipo === 'no_ofertar') await accionLinea('no_ofertar', { filaId: String(ref), motivo: texto }, 'Ítem marcado como NO OFERTADO');
     else await accionLinea('anular_costo_asociado', { id: Number(ref), comentario: texto }, 'Costo asociado anulado');
     setTexto('');
@@ -1814,6 +1815,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           no_ofertar: { titulo: `¿Sacar el ítem ${lineaModal ?? ''} de la oferta?`, boton: `Sí, sacar el ítem ${lineaModal ?? ''}`,
             aviso: 'El ítem no se oferta: sale del resumen, del margen y de Pre-postulación, y no se le genera anexo. Si la licitación es global (suma alzada) no se puede postular sin ella. Se puede volver a ofertar después.' },
           descartar: { titulo: '¿Descartar esta opción?', boton: 'Sí, descartarla', aviso: 'La opción sale de la comparación del ítem. Queda en «opciones descartadas» y se puede restaurar.' },
+          retirar: { titulo: '¿Retirar la aprobación de esta opción?', boton: 'Sí, retirar la aprobación', aviso: 'La opción vuelve a «verificada», sin firma: podrás sumarle complementos, cambiar documentos o elegir otra, y después volver a aprobarla. Si ya se crearon anexos o se avanzó a Compras con ella, revísalos.' },
           rechazar: { titulo: '¿Rechazar esta opción?', boton: 'Rechazar y devolver', aviso: 'Vuelve al asistente con tu comentario. Tendrá que corregirla y volver a enviarla a aprobar.' },
           anular_costo: { titulo: '¿Anular este costo asociado?', boton: 'Sí, anularlo', aviso: 'Deja de sumarse al costo. Se puede restaurar.' },
         } as Record<string, { titulo: string; boton: string; aviso: string }>)[modal?.tipo || 'descartar'];
@@ -1826,7 +1828,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">{t.aviso}</p>
         <label className="block text-[13px] font-medium text-slate-700 mb-1">{modal?.tipo === 'rechazar' ? 'Comentario para el asistente' : 'Motivo'} <span className="font-normal text-slate-500">(obligatorio)</span></label>
         <textarea value={texto} onChange={e => setTexto(e.target.value)} rows={3} autoFocus
-          placeholder={({ descartar: 'Motivo del descarte (obligatorio)…', rechazar: 'Comentario para el asistente (obligatorio)…', no_ofertar: 'Motivo por el que no se oferta este ítem (obligatorio)…', anular_costo: 'Por qué este costo no aplica (obligatorio)…' } as Record<string, string>)[modal?.tipo || 'descartar']}
+          placeholder={({ descartar: 'Motivo del descarte (obligatorio)…', rechazar: 'Comentario para el asistente (obligatorio)…', retirar: 'Por qué se retira la aprobación (obligatorio)…', no_ofertar: 'Motivo por el que no se oferta este ítem (obligatorio)…', anular_costo: 'Por qué este costo no aplica (obligatorio)…' } as Record<string, string>)[modal?.tipo || 'descartar']}
           className="w-full border border-zinc-200 rounded-lg px-3 py-2 text-[13px] outline-none focus:border-amber-400" />
       </Modal>
         );
@@ -2728,7 +2730,7 @@ function CuadroLinea({ opcionVista = null, onOpcionVista, negocioId, linea, vist
   buscandoMercado: Set<number>; onMercado: (opcionId: number) => void;
   verificandoCosto: Set<number>; onCostoIA: (opcionId: number) => void;
   onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void;
-  onModal: (tipo: 'descartar' | 'rechazar', opcionId: number) => void;
+  onModal: (tipo: 'descartar' | 'rechazar' | 'retirar', opcionId: number) => void;
 }) {
   const vivas = linea.opciones.filter(o => o.estado !== 'descartada');
   const costos = vivas.map(o => o.verificacion?.costoNetoUnitario).filter((x): x is number => x != null);
@@ -3062,7 +3064,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
   negocioId: number; linea: LineaAuditorDTO; vista?: 'cotizado' | 'ficha' | 'todo'; onIrAFicha?: () => void; onVerificarSolo?: (opcionId: number) => void; ocupado: number | null; accionEnCurso?: string | null; onFotoFicha: (opcionId: number, f: File) => void; puedeAprobar: boolean; verificando: Set<number>; subiendoFicha: Set<string>;
   onSubirFicha: (opcionId: number, archivos: File[], origen?: File) => void; onRespaldarCelda: (opcionId: number, n: number, archivos: File[], nota?: string) => Promise<boolean>;
   onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void;
-  onModal: (tipo: 'descartar' | 'rechazar', opcionId: number) => void;
+  onModal: (tipo: 'descartar' | 'rechazar' | 'retirar', opcionId: number) => void;
 }) {
   const v2 = useUxV2();
   const [opLocal, setOpLocal] = useState<number | null>(null);
@@ -3455,7 +3457,7 @@ function FichasDeLaLinea({ negocioId, columnas, ocupado, verificando, onVerifica
   negocioId: number; columnas: OpcionDTO[]; ocupado: number | null; verificando: Set<number>; onVerificar: (opcionId: number) => void; subiendoFicha: Set<string>;
   onSubirFicha: (opcionId: number, archivos: File[], origen?: File) => void;
   onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void;
-  onModal: (tipo: 'descartar' | 'rechazar', opcionId: number) => void;
+  onModal: (tipo: 'descartar' | 'rechazar' | 'retirar', opcionId: number) => void;
 }) {
   return (
     <div className="rounded-xl border border-zinc-200 divide-y divide-zinc-100">
@@ -3654,7 +3656,7 @@ function motivoNoFirmable(o: OpcionDTO): string | null {
 function Acciones({ o, exigeViaCompleta, ocupado, puedeAprobar, onAccion, onModal, modo = 'principal', enCurso = null }: {
   o: OpcionDTO; exigeViaCompleta: boolean; ocupado: boolean; puedeAprobar: boolean; enCurso?: string | null;
   onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void;
-  onModal: (tipo: 'descartar' | 'rechazar', opcionId: number) => void;
+  onModal: (tipo: 'descartar' | 'rechazar' | 'retirar', opcionId: number) => void;
   /** 'via' = solo el selector de vía (vive en el detalle avanzado); 'principal' = firmar, aprobar, descartar… */
   modo?: 'principal' | 'via';
 }) {
@@ -3692,6 +3694,7 @@ function Acciones({ o, exigeViaCompleta, ocupado, puedeAprobar, onAccion, onModa
       </>}
       {o.estado === 'en_aprobacion' && !puedeAprobar && <span className="text-[12.5px] text-amber-700">Esperando al EM</span>}
       {o.estado === 'aprobada' && <span className="text-[12.5px] text-emerald-700 font-semibold">✓ Aprobada</span>}
+      {o.estado === 'aprobada' && puedeAprobar && <button className={`${btn} border border-amber-300 text-amber-800 hover:bg-amber-50`} title="Vuelve la opción a «verificada» para poder cambiarla (por ejemplo, sumarle complementos)" onClick={() => onModal('retirar', o.id)}>Retirar aprobación</button>}
       {!motivoFichaNoLista(o) && (
         <button className={`${btn} border border-teal-200 text-teal-800 hover:bg-teal-50`} title="Arma nuestra ficha técnica de todo el ítem (cada ítem en su página) con lo que ofrecemos en cada requisito; queda en Documentos › Anexos Técnicos"
           onClick={() => onAccion(o.id, 'generar_ficha_propia')}>Generar nuestra ficha técnica</button>

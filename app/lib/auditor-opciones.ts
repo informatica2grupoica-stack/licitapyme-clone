@@ -954,6 +954,17 @@ export async function resolverAprobacion(negocioId: number, opcionId: number, de
   await evento(negocioId, opcionId, 'aprobada', 'em', `Aprobada por ${actor.nombre}${comentario?.trim() ? `: ${comentario.trim().slice(0, 400)}` : ''}`);
 }
 
+/** RETIRAR LA APROBACIÓN de una opción ya aprobada (solo EM, con motivo): vuelve a «verificada», sin firma, para poder cambiarle el costo (sumar
+ *  complementos), la ficha o los documentos, o elegir otra opción. Antes una opción aprobada no tenía salida en la pantalla. Queda quién y por qué. */
+export async function retirarAprobacion(negocioId: number, opcionId: number, motivo: string, actor: Actor): Promise<void> {
+  const o = await opcionDe(negocioId, opcionId);
+  if (o.estado !== 'aprobada') throw new Error('La opción no está aprobada.');
+  const m = (motivo || '').trim();
+  if (m.length < 8) throw new Error('Escribe el motivo (por ejemplo: «hay que sumarle los accesorios de otra cotización»).');
+  await pool.query(`UPDATE auditor_opcion SET estado = 'verificada', firmada_por = NULL, firmada_por_nombre = NULL, firmada_at = NULL, actualizado_at = ? WHERE id = ?`, [ahoraChileSQL(), opcionId]);
+  await evento(negocioId, opcionId, 'aprobacion_retirada', 'em', `${actor.nombre} retiró la aprobación: ${m.slice(0, 400)}`);
+}
+
 // ── Opción manual y ficha técnica ────────────────────────────────────────────────────────────────
 /** Crea una opción SIN link ni cotización (el producto no está en la web): línea + marca/modelo (+ proveedor si se sabe).
  *  Sirve de base para subirle después la ficha técnica y compararla contra las bases. */

@@ -18,7 +18,7 @@ import { invalidarEnVuelo } from '@/app/lib/en-vuelo';
 import { contextoAuditor } from '@/app/lib/auditor-acceso';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
-  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
+  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto,
 } from '@/app/lib/auditor-opciones';
@@ -280,6 +280,10 @@ export async function POST(request: NextRequest, { params }: Params) {
         if (!perm.esEM) return NextResponse.json({ error: 'Aprobar o rechazar requiere ser EM (jefe de ventas o admin).' }, { status: 403 });
         await resolverAprobacion(negocio.id, opcionId, accion, body.comentario ? String(body.comentario) : null, actor);
         await avisarDecisionAlAsistente(negocio.id, accion, actor, body.comentario ? String(body.comentario) : null);
+        break;
+      case 'retirar_aprobacion':
+        if (!perm.esEM) return NextResponse.json({ error: 'Retirar una aprobación requiere ser EM (jefe de ventas o admin).' }, { status: 403 });
+        await retirarAprobacion(negocio.id, opcionId, String(body.motivo || ''), actor);
         break;
       default:
         return NextResponse.json({ error: `Acción desconocida: ${accion}` }, { status: 400 });
