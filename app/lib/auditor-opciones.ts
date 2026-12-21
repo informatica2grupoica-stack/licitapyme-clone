@@ -442,7 +442,7 @@ function piezasParaSumar(o: OpcionDTO, linea: LineaAuditorDTO, documentos: Docum
     if (h.id === o.id || ESTADOS_SIN_CAMBIO_DE_COSTO.includes(h.estado) || h.producto?.precio == null) continue;   // sin precio (solo ficha) no hay qué sumar
     const neto = h.verificacion?.costoNetoUnitario ?? null;
     out.push({ clave: `o:${h.id}`, nombre: [h.marca, h.modelo].filter(Boolean).join(' ') || h.producto?.nombre || `Opción ${h.id}`,
-      origen: h.proveedorRazonSocial || 'Otra opción del ítem', unitario: neto == null ? 0 : iva === 'incluido' ? neto * 1.19 : neto, cantidad: q,
+      origen: h.proveedorRazonSocial || 'Otra opción del ítem', unitario: neto == null ? 0 : iva === 'incluido' ? neto * 1.19 : neto, cantidad: h.producto.cantidadCotizada || q,
       bloqueo: neto != null && neto > 0 ? null : 'Confirma su precio o su IVA antes de sumarla.' });
   }
   // Lo de su cotización y lo de otras cotizaciones solo se puede sumar si la opción se apoya en una cotización leída.

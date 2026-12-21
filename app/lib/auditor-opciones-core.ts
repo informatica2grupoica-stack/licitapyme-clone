@@ -113,7 +113,7 @@ const ES_CARGO = /\b(despacho|flete|env[ií]o|transporte|instalaci[oó]n|shippin
  *  (Prompt 5 v2.0: "PROHIBIDO suponer si un precio incluye IVA"). */
 export function ivaConfiable(iva: string | undefined, frase: string | undefined): 'incluido' | 'neto' | 'no_declarado' {
   const f = (frase || '').toLowerCase();
-  if (iva === 'incluido' && /incluid|iva\s*incl|con\s*i\.?v\.?a|precio\s*final|total\s*con|bruto/.test(f)) return 'incluido';
+  if (iva === 'incluido' && /incluid|(?<!no\s)incluyen?\s+(el\s+)?i\.?v\.?a|iva\s*incl|con\s*i\.?v\.?a|precio\s*final|total\s*con|bruto/.test(f)) return 'incluido';
   if (iva === 'neto' && /neto|\+\s*i\.?v\.?a|m[aá]s\s*i\.?v\.?a|sin\s*i\.?v\.?a|afecto|exento|no\s*incluye/.test(f)) return 'neto';
   return 'no_declarado';
 }

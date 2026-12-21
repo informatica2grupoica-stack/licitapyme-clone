@@ -6,6 +6,25 @@ import { juntarMilesConEspacio, numeroApareceEnTexto, numeroDeTexto } from '@/ap
 /** Cuánto texto se le pasa a la IA. Antes Compras cortaba en 12.000 y perdía las últimas líneas sin avisar. */
 export const MAX_TEXTO_IA = 40_000;
 
+const TITULO_ESPECIFICACIONES = /^[#*\s\d.]*(technical\s+)?(specifications|especificaciones(\s+t[eé]cnicas)?|technical data|datos t[eé]cnicos)[*\s:]*$/gim;
+
+/** Un manual largo trae la tabla de especificaciones al final (DriveRack VENU360, pág. 122 de 127): además del comienzo,
+ *  va lo que sigue a cada título de especificaciones que haya quedado después del corte. Sin ese título, se corta igual que siempre. */
+export function textoParaLector(texto: string): string {
+  if (texto.length <= MAX_TEXTO_IA) return texto;
+  const tramos: string[] = [];
+  let hasta = MAX_TEXTO_IA, quedan = 12_000;
+  for (const m of texto.matchAll(TITULO_ESPECIFICACIONES)) {
+    const desde = Math.max(m.index, hasta);
+    if (quedan <= 0 || m.index + 6_000 <= desde) continue;
+    const tramo = texto.slice(desde, Math.min(m.index + 6_000, desde + quedan));
+    tramos.push(tramo);
+    hasta = desde + tramo.length;
+    quedan -= tramo.length;
+  }
+  return [texto.slice(0, MAX_TEXTO_IA), ...tramos].join('\n\n[…]\n\n');
+}
+
 /** Precios «leídos» que no están escritos en el documento (la IA los calculó, los inventó o los leyó mal). */
 export function preciosAusentes(valores: Array<string | number | null | undefined>, texto: string): string[] {
   const t = juntarMilesConEspacio(texto);

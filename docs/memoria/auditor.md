@@ -626,5 +626,15 @@ Pedido del dueño: cargar varias cotizaciones en un ítem, elegir más de una y 
   cotización = la cantidad cotizada.
 - Visto en local a 1366 px (claro): ventana, casillas, cantidad y totales correctos, sin apretar «Sumar» (no se probó guardar).
   La función de reparto vive en `auditor-piezas.ts` sin imports: desde un núcleo con dependencias arrastraba la BD al navegador.
-- Pendiente: sin ver celular ni modo oscuro; sin commit ni despliegue. La COT-30919 (Tecnomas) se leyó sin IVA
+- Desplegado y visto en licitank.cl el 21-dic (ventana y totales; no se probó guardar).
+- Pendiente: sin ver celular ni modo oscuro. La COT-30919 (Tecnomas) se leyó sin IVA
   declarado aunque dice «Los precios incluyen IVA»: revisar el Lector.
+
+## 2026-12-21 — Relectura de cotizaciones y fichas de 1274565-23-LE26 (pendientes)
+
+- Cotizaciones: precios, cantidades, proveedor y descuentos bien leídos contra los originales.
+- ALA-218A (ítem 2): las bases piden 35–1.800 Hz y 140 dB; la ficha dice 40–200 Hz y 132/138 dB pico. El lector marcó NO_CUMPLE y se cambió a mano. Falta que el dueño lo decida.
+- «Sumar varias piezas» propone la cantidad del ítem para opciones hermanas, no la cotizada (DPC-1000 = 2, Kirlin = 4). Corregido (usa la cotizada; sin ver en pantalla).
+- `ivaConfiable` (`auditor-opciones-core.ts`) no reconoce «incluyen IVA» (solo «incluid…»): deja `no_declarado` en COT-30919. Corregido.
+- El lector corta a 40.000 caracteres: en el manual VENU360 no llega a la tabla de especificaciones (pág. 124; revisada a mano, coincide). Corregido: `textoParaLector` agrega las especificaciones que quedan después del corte; los documentos ya leídos hay que releerlos.
+- Falso aviso «$15.118 no aparece escrito» (el PDF lo extrae como «$15.1 18»).

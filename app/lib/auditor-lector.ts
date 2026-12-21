@@ -18,7 +18,7 @@ import { transcribirConVision } from '@/app/lib/lectura-vision';
 import * as P from '@/app/lib/auditor-lector-prompts';
 import { limpiarProveedorPropio } from '@/app/lib/auditor-complementos-core';
 import { monedaDeTexto } from '@/app/lib/moneda-texto';
-import { MAX_TEXTO_IA, preciosAusentes, turnoDeRevision } from '@/app/lib/lectura-verificar';
+import { textoParaLector, preciosAusentes, turnoDeRevision } from '@/app/lib/lectura-verificar';
 
 export type ModoLector = 'completo' | 'comercial';
 // Kimi en todo el Auditor (26-oct-2026). NO usar K2.6 sin razonar (kimi_rapido): probado 06-nov-2026 contra 8 cotizaciones ya
@@ -149,7 +149,7 @@ type ParamsLector = { messages: Array<{ role: string; content: string }>; temper
 async function llamarLector(texto: string, nombre: string, modo: ModoLector, esWeb = false): Promise<{ salida: SalidaLector; motor: string }> {
   const system = promptSistema(modo, esWeb);
   const combinado = texto.includes(MARCA_OCR_COMBINADO);
-  const user = `${esWeb ? 'PÁGINA WEB' : 'DOCUMENTO'}: ${nombre}\n\n${combinado ? NOTA_OCR_COMBINADO + '\n\n' : ''}${esWeb ? 'TEXTO CAPTURADO DE LA PÁGINA' : 'TEXTO TRANSCRITO DEL DOCUMENTO'}:\n${texto.slice(0, MAX_TEXTO_IA)}`;
+  const user = `${esWeb ? 'PÁGINA WEB' : 'DOCUMENTO'}: ${nombre}\n\n${combinado ? NOTA_OCR_COMBINADO + '\n\n' : ''}${esWeb ? 'TEXTO CAPTURADO DE LA PÁGINA' : 'TEXTO TRANSCRITO DEL DOCUMENTO'}:\n${textoParaLector(texto)}`;
   const params: ParamsLector = {
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     temperature: 0, stream: false, max_tokens: 12_000, response_format: { type: 'json_object' },
@@ -245,7 +245,7 @@ export async function leerYGuardarDocumento(params: {
       const [propias] = await pool.query(`SELECT e.rut, e.razon_social FROM empresas e JOIN negocios n ON n.cliente_id = e.cliente_id WHERE n.id = ?`, [negocioId]) as any;
       limpiarProveedorPropio(salida, propias as any[]);
     } catch { /* sin tabla de empresas: se guarda tal cual */ }
-    const guardada: ExtraccionGuardada = { modo, salida, texto: texto.slice(0, MAX_TEXTO_IA), metodoTexto: metodo, tiposCambio: await tiposCambioDeLaLectura(salida) };
+    const guardada: ExtraccionGuardada = { modo, salida, texto: textoParaLector(texto), metodoTexto: metodo, tiposCambio: await tiposCambioDeLaLectura(salida) };
     const [ins] = await pool.query(
       `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, opcion_id, respaldo_id, modo, extraccion_json, motor, creado_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -274,7 +274,7 @@ export async function leerYGuardarPaginaWeb(params: {
   try {
     if (!texto || texto.trim().length < 80) throw new Error('la página no entregó texto legible (¿bloquea navegadores automáticos o pide iniciar sesión?)');
     const { salida, motor } = await llamarLector(texto, `${titulo || url} (${url})`, modo, true);
-    const guardada: ExtraccionGuardada = { modo, salida, texto: texto.slice(0, MAX_TEXTO_IA), metodoTexto: 'captura-web' };
+    const guardada: ExtraccionGuardada = { modo, salida, texto: textoParaLector(texto), metodoTexto: 'captura-web' };
     const [ins] = await pool.query(
       `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, opcion_id, respaldo_id, modo, extraccion_json, motor, creado_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

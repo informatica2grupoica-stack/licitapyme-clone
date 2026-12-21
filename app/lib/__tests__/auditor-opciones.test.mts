@@ -3,8 +3,9 @@
 // bloqueo (V1, V2, V3, V4 con R1/R2, V6, V7). Correr con: npx tsx --test app/lib/__tests__/auditor-opciones.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { factorSegunLinea, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
+import { factorSegunLinea, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
 import type { LineaCosteo } from '../auditor-compras-core';
+import { textoParaLector, MAX_TEXTO_IA } from '../lectura-verificar';
 import type { SalidaLector } from '../auditor-lector';
 
 const linea = (o: Partial<LineaCosteo> = {}): LineaCosteo => ({
@@ -613,4 +614,18 @@ test('V1: marca y modelo escritos a mano levantan el bloqueo cuando el respaldo 
   const v1 = (opcion: any) => { const v = verificarOpcion({ linea: l, lineasProyecto: [l], producto: p, documento: null, proveedor: null, opcion, hoyISO: '2026-12-17' }); return { bloquea: v.bloqueos.some(b => b.codigo === 'V1'), avisa: v.alertas.some(a => a.codigo === 'V1') }; };
   assert.deepEqual(v1({ marca: 'ProSalon', modelo: 'SP-21' }), { bloquea: true, avisa: false });
   assert.deepEqual(v1({ marca: 'ProSalon', modelo: 'SP-21', declarada: true }), { bloquea: false, avisa: true });
+});
+
+test('IVA: «Los precios incluyen IVA» vale como incluido (COT-30919)', () => {
+  assert.equal(ivaConfiable('incluido', 'Los precios incluyen IVA.'), 'incluido');
+  assert.equal(ivaConfiable('incluido', 'Los precios no incluyen IVA.'), 'no_declarado');
+});
+
+test('Lector: la tabla de especificaciones que queda después del corte igual va (manual VENU360)', () => {
+  const manual = 'Specifications ........ 122\n' + 'x'.repeat(60_000) + '\nSpecifications\nA/D Converter: 24-bit\n';
+  const t = textoParaLector(manual);
+  assert.ok(t.includes('24-bit'));
+  assert.ok(t.length <= MAX_TEXTO_IA + 12_100);
+  assert.equal(textoParaLector('corto'), 'corto');
+  assert.equal(textoParaLector('y'.repeat(50_000)).length, MAX_TEXTO_IA);
 });
