@@ -674,34 +674,44 @@ function DocumentosGrid({
   return (
     <div
       onDragEnd={handleDragEnd}
-      className="space-y-3"
+      className="@container space-y-3"
     >
-      <div className={v2 ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 items-start gap-x-4 md:grid-cols-2'}>
-        {cajasVisibles.map((caja) => (
-          <div key={caja.key} className="min-w-0">
-            <CajaDroppable
-              caja={caja}
-              codigoDecoded={codigoDecoded}
-              docs={grupos[caja.key] || []}
-              isDragOver={dragOver === caja.key}
-              isDraggingActive={isDraggingActive}
-              draggingDoc={draggingDoc}
-              onDragStart={handleDragStart}
-              onDragOver={handleDragOver}
-              onDragEnter={handleDragEnter}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              onView={onView}
-              onOpenIA={onOpenIA}
-              onUpload={handleUpload}
-              onDelete={handleDelete}
-              onSepararAnexo={onSepararAnexo ? handleSepararAnexo : undefined}
-              subiendo={subiendo}
-              urlsEnAuditor={urlsEnAuditor}
-            />
-          </div>
-        ))}
-      </div>
+      {(() => {
+        const pintar = (caja: CajaConfig) => (
+        <div key={caja.key} className="min-w-0">
+          <CajaDroppable
+            caja={caja}
+            codigoDecoded={codigoDecoded}
+            docs={grupos[caja.key] || []}
+            isDragOver={dragOver === caja.key}
+            isDraggingActive={isDraggingActive}
+            draggingDoc={draggingDoc}
+            onDragStart={handleDragStart}
+            onDragOver={handleDragOver}
+            onDragEnter={handleDragEnter}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+            onView={onView}
+            onOpenIA={onOpenIA}
+            onUpload={handleUpload}
+            onDelete={handleDelete}
+            onSepararAnexo={onSepararAnexo ? handleSepararAnexo : undefined}
+            subiendo={subiendo}
+            urlsEnAuditor={urlsEnAuditor}
+          />
+        </div>
+        );
+        if (!v2) return <div className="grid grid-cols-1 items-start gap-x-4 md:grid-cols-2">{cajasVisibles.map(pintar)}</div>;
+        const llenas = cajasVisibles.filter(c => (grupos[c.key]?.length || 0) > 0);
+        const vacias = cajasVisibles.filter(c => !(grupos[c.key]?.length));
+        return (<>
+          {llenas.length > 0 && <div className="grid grid-cols-1 items-stretch gap-3 @3xl:grid-cols-2 @6xl:grid-cols-3 [&>div]:h-full [&>div>div]:h-full">{llenas.map(pintar)}</div>}
+          {vacias.length > 0 && (<div>
+            <p className="mb-2 text-xs text-tinta-2 dark:text-slate-400">Sin archivos · arrastra aquí un documento o usa el botón de subir de cada caja</p>
+            <div className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @6xl:grid-cols-3">{vacias.map(pintar)}</div>
+          </div>)}
+        </>);
+      })()}
 
       {errorSubida && (
         <div className="flex items-center gap-2 px-4 py-2.5 bg-red-50 border border-red-200 rounded-xl text-[13px] text-red-700 dark:bg-red-950/40 dark:border-red-900 dark:text-red-300">
@@ -1237,36 +1247,45 @@ function DocumentosPropiosGrid({ docs, codigoDecoded, onView, onRefrescar, urlsE
           <p className="mt-1 text-[13px] text-tinta-2 dark:text-slate-400">Sube los que presentarás a Mercado Público, o arrástralos desde tu computador.</p>
         </div>
       ) : (
-        <div className={v2 ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 items-start gap-x-4 md:grid-cols-2'}>
-          {cajas.map(key => (
-            <CajaPropiaDroppable
-              key={key}
-              cajaKey={key}
-              label={key === CAJA_SIN_CLASIFICAR ? 'Sin clasificar' : key}
-              docs={grupos[key] || []}
-              isDragOver={dragOver === key}
-              isDraggingActive={!!draggingDoc}
-              draggingDoc={draggingDoc}
-              onDragStart={handleDragStart}
-              onDragOver={handleDragOver}
-              onDragEnter={handleDragEnter}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              onView={(doc) => onView({ nombre: doc.nombre, url: urlDe(doc) })}
-              onDownloadClick={(doc) => registrarVerDocumento(codigoDecoded, doc.nombre, 'Descargó')}
-              onReemplazar={(doc) => { docReemplazarRef.current = doc; fileRef.current?.click(); }}
-              onRenombrarClick={(doc) => { setEditando(doc.nombre); setValorNombre(doc.nombre); }}
-              onEliminar={eliminar}
-              editando={editando}
-              valorNombre={valorNombre}
-              onGuardarNombre={guardarNombre}
-              onCancelarEdicion={() => setEditando(null)}
-              onChangeValorNombre={setValorNombre}
-              ocupado={ocupado}
-              urlsEnAuditor={urlsEnAuditor}
-            />
-          ))}
-        </div>
+        (() => {
+          const pintar = (key: string) => (
+            <div key={key} className="min-w-0">
+              <CajaPropiaDroppable
+                key={key}
+                cajaKey={key}
+                label={key === CAJA_SIN_CLASIFICAR ? 'Sin clasificar' : key}
+                docs={grupos[key] || []}
+                isDragOver={dragOver === key}
+                isDraggingActive={!!draggingDoc}
+                draggingDoc={draggingDoc}
+                onDragStart={handleDragStart}
+                onDragOver={handleDragOver}
+                onDragEnter={handleDragEnter}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                onView={(doc) => onView({ nombre: doc.nombre, url: urlDe(doc) })}
+                onDownloadClick={(doc) => registrarVerDocumento(codigoDecoded, doc.nombre, 'Descargó')}
+                onReemplazar={(doc) => { docReemplazarRef.current = doc; fileRef.current?.click(); }}
+                onRenombrarClick={(doc) => { setEditando(doc.nombre); setValorNombre(doc.nombre); }}
+                onEliminar={eliminar}
+                editando={editando}
+                valorNombre={valorNombre}
+                onGuardarNombre={guardarNombre}
+                onCancelarEdicion={() => setEditando(null)}
+                onChangeValorNombre={setValorNombre}
+                ocupado={ocupado}
+                urlsEnAuditor={urlsEnAuditor}
+              />
+              </div>
+          );
+          if (!v2) return <div className="grid grid-cols-1 items-start gap-x-4 md:grid-cols-2">{cajas.map(pintar)}</div>;
+          const llenas = cajas.filter(k => (grupos[k]?.length || 0) > 0);
+          const vacias = cajas.filter(k => !(grupos[k]?.length));
+          return (<div className="@container space-y-3">
+            {llenas.length > 0 && <div className="grid grid-cols-1 items-stretch gap-3 @3xl:grid-cols-2 @6xl:grid-cols-3 [&>div]:h-full [&>div>div]:h-full">{llenas.map(pintar)}</div>}
+            {vacias.length > 0 && <div className="grid grid-cols-1 gap-3 @3xl:grid-cols-2 @6xl:grid-cols-3">{vacias.map(pintar)}</div>}
+          </div>);
+        })()
       )}
     </div>
   );

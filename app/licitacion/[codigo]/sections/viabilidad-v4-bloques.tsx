@@ -5,6 +5,7 @@
 // Solo presentación: los datos y las reglas siguen viniendo del informe.
 
 import { useId, useMemo, useState } from 'react';
+import { useUxV2 } from '@/app/negocios/[id]/uxV2';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { IconAlertTriangle as AlertTriangle, IconBan as Ban, IconCompass as Compass, IconChevronDown as ChevronDown, IconCheck as Check, IconClock as Clock, IconTrophy as Trophy, IconX as X, IconArrowRight as ArrowRight, IconBulb as Bulb, IconWallet as Wallet, IconGavel as Gavel, IconTrendingUp as TrendingUp, IconTrendingDown as TrendingDown, IconEqual as Equal, IconPackage as Package, IconClipboardCheck as ClipboardCheck, IconSearch as Search, IconPencil as Pencil, IconScale as Scale, IconTarget as Target, IconListCheck as ListChecks, IconHelpCircle as HelpCircle } from '@tabler/icons-react';
 import { useContador } from '@/app/lib/use-contador';
@@ -701,6 +702,7 @@ const TARJETA_ADM = 'rounded-2xl border border-slate-200/75 bg-white shadow-xs d
 export function AdmisibilidadV4({ informe }: { informe: any }) {
   const [abiertos, setAbiertos] = useState<Set<number>>(new Set());
   const [marcados, setMarcados] = useState<Set<number>>(new Set());
+  const v2 = useUxV2();   // variante ?ux=v2: los requisitos van en tabla (todo a la vista), no en tarjetas que se abren
   const adm = informe.requisitos_admisibilidad || {};
   const pres = informe.presupuesto || {};
   const requisitos: any[] = Array.isArray(adm.requisitos) ? adm.requisitos : [];
@@ -723,10 +725,39 @@ export function AdmisibilidadV4({ informe }: { informe: any }) {
           {requisitos.length > 0 && (
             <div className="flex items-center gap-4 text-[13px]">
               <span className="tabular-nums text-slate-500" title="Las marcas son de apoyo: no se guardan">{marcados.size} de {requisitos.length} revisados</span>
-              <button type="button" onClick={() => setAbiertos(todos ? new Set() : new Set(requisitos.map((_, k) => k)))} className="font-medium text-marca hover:text-marca-fuerte">{todos ? 'Cerrar todos' : 'Abrir todos'}</button>
+              {!v2 && <button type="button" onClick={() => setAbiertos(todos ? new Set() : new Set(requisitos.map((_, k) => k)))} className="font-medium text-marca hover:text-marca-fuerte">{todos ? 'Cerrar todos' : 'Abrir todos'}</button>}
             </div>
           )}
         </div>
+        {v2 ? (
+          <div className="overflow-hidden rounded-xl border border-linea bg-white dark:border-slate-800 dark:bg-slate-900">
+            <div className="hidden gap-x-4 border-b border-linea bg-slate-50 px-4 py-2 text-xs font-medium text-tinta-2 @3xl:grid @3xl:grid-cols-[1.75rem_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] dark:border-slate-800 dark:bg-slate-800/50">
+              <span /><span>Requisito</span><span>Cuánto</span><span>Cuándo</span><span>Cómo</span><span>Si no se cumple</span>
+            </div>
+            <ul className="divide-y divide-linea dark:divide-slate-800">
+              {requisitos.map((r: any, k: number) => {
+                const ok = marcados.has(k);
+                const col = (rot: string, x: any) => (
+                  <div className="min-w-0 text-[13.5px] leading-relaxed text-slate-700 dark:text-slate-300"><span className="text-xs text-slate-500 @3xl:hidden">{rot}: </span>{x ? mayus(String(x)) : <span className="text-tinta-3">—</span>}</div>
+                );
+                return (
+                  <li key={k} className={`grid grid-cols-[1.75rem_minmax(0,1fr)] items-start gap-x-4 gap-y-1.5 px-4 py-3 @3xl:grid-cols-[1.75rem_minmax(0,2.2fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] ${ok ? 'bg-slate-50/70 dark:bg-slate-800/30' : ''}`}>
+                    <button type="button" role="checkbox" aria-checked={ok} aria-label={`Marcar requisito ${k + 1} como revisado`} onClick={() => alternar(setMarcados, k)}
+                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${ok ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-300 dark:border-slate-600'}`}>{ok && <Check size={14} />}</button>
+                    <div className="min-w-0">
+                      <p className={`text-[14.5px] font-medium leading-relaxed ${ok ? 'text-slate-400' : 'text-tinta dark:text-slate-100'}`}><span className="mr-1.5 tabular-nums text-slate-400">{k + 1}.</span>{oracion(r.que)}</p>
+                      {r.cita && <div className="mt-1"><Cita cita={r.cita} /></div>}
+                    </div>
+                    <div className="col-start-2 grid min-w-0 gap-1.5 @3xl:col-span-4 @3xl:col-start-3 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)] @3xl:gap-x-4">
+                      {col('Cuánto', r.cuanto)}{col('Cuándo', r.cuando)}{col('Cómo', r.como)}
+                      <div className="min-w-0 text-[13.5px] leading-relaxed text-rose-700 dark:text-rose-300"><span className="text-xs text-slate-500 @3xl:hidden">Si no se cumple: </span>{r.consecuencia ? mayus(r.consecuencia) : <span className="text-tinta-3">—</span>}</div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : (
         <ul className="grid grid-cols-1 items-start gap-3 @3xl:grid-cols-2">
           {requisitos.map((r: any, k: number) => {
             const abierto = abiertos.has(k);
@@ -753,6 +784,7 @@ export function AdmisibilidadV4({ informe }: { informe: any }) {
             );
           })}
         </ul>
+        )}
       </section>
 
       <GrupoAdm titulo="Visita y muestras">

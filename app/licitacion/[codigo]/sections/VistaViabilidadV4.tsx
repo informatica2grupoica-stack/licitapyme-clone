@@ -21,6 +21,7 @@ import { motion } from 'framer-motion';
 import { PanelValidador, HintOjo } from './viabilidad-ui-comun';
 import { AdmisibilidadV4, CriteriosEvaluacionV4, GanarV4, PlazosV4, PreparacionV4, ProductosV4 } from './viabilidad-v4-bloques';
 import { AvisosNivel, HeroPro, PresupuestoLineas } from './VistaViabilidadPro';
+import { TabsV2, useUxV2 } from '@/app/negocios/[id]/uxV2';
 
 // ─── Confirmación de datos dudosos (recalcula el nivel en el servidor, sin IA) ───────────────
 function DatosDudosos({ codigo, score, adjudicacion, onCambio }: { codigo: string; score: any; adjudicacion: any; onCambio: (score: any, adj: any) => void }) {
@@ -96,6 +97,7 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
     { id: 'plazos', label: 'Plazos y multa', titulo: '¿Cuándo entregamos y qué arriesgamos?', guia: 'Hitos, plazo de entrega y multas.' },
     { id: 'preparacion', label: 'Preparar', titulo: 'Preparar la oferta', guia: 'Lo que hay que juntar antes de postular.' },
   ] as const;
+  const v2 = useUxV2();   // variante ?ux=v2: los pasos se ven como pestañas con borde (las mismas del resto de la pantalla)
   const actual = pasos.findIndex(p => p.id === tab);
   const paso = pasos[actual];
   const barra = useRef<HTMLDivElement>(null);
@@ -109,7 +111,14 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
     <div className="@container space-y-3">
       {/* Los pasos salen de la cabecera, justo bajo los 4 datos. */}
       <HeroPro informe={informe} onVer={ir} pestanas={(
-        <div ref={barra} role="tablist" className="flex overflow-x-auto border-t border-slate-200/75 px-3 dark:border-slate-800">
+        v2 ? (
+          <div ref={barra} className="border-t border-slate-200/75 px-4 pt-3 dark:border-slate-800">
+            <TabsV2 aria="Pasos de la viabilidad" valor={tab as string} onCambio={k => ir(k as typeof tab)} items={pasos.map((p, k) => ({
+              key: p.id as string, label: `${k + 1} · ${p.label}`,
+              count: p.id === 'admisibilidad' ? (nAdm || null) : p.id === 'productos' ? (items.length || null) : null,
+            }))} />
+          </div>
+        ) : <div ref={barra} role="tablist" className="flex overflow-x-auto border-t border-slate-200/75 px-3 dark:border-slate-800">
           {pasos.map((p, k) => {
             const on = tab === p.id;
             return (
