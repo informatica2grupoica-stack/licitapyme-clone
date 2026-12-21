@@ -4,6 +4,7 @@
 //   GET ?proyecto=1    → documentos del proyecto que se pueden traer como fichas (los que sube Compras).
 //   POST multipart     → { file }: sube UNA ficha y la rutea sola (producto + proveedor). El cliente las sube de a una (con progreso).
 //   POST json          → { accion: 'procesar_url', url, nombre } | 'asignar' | 'proveedor' | 'comparar'
+import { estadoLecturaProyecto, iniciarLecturaProyecto } from '@/app/lib/compras-lectura-proyecto';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
@@ -31,6 +32,9 @@ const NO_ES_FICHA = /anexo|comprobante|cotiz|presupuesto|proforma|factura|\bfact
 const PARECE_FICHA = /ficha|datasheet|data.?sheet|especificaci|cat[aá]logo|catalogo|manual|\bspec|brochure|hoja.t[eé]cnica|^\d{1,2}[_\- ]\D/i;
 export const parecefichaPorNombre = (nombre: string) => !NO_ES_FICHA.test(nombre) && PARECE_FICHA.test(nombre);
 
+/** Un producto (`productoCompraId`) o varios a la vez (`productoCompraIds`, acciones masivas). */
+const idsDe = (body: any): number[] => (Array.isArray(body.productoCompraIds) ? body.productoCompraIds : [body.productoCompraId]).map(Number).filter((n: number) => Number.isFinite(n) && n > 0).slice(0, 500);
+
 type Params = { params: Promise<{ negocioId: string }> };
 
 async function contexto(request: NextRequest, params: Params['params'], lectura = false) {
@@ -49,6 +53,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   const c = await contexto(request, params, true);
   if ('error' in c) return c.error;
   try {
+    if (request.nextUrl.searchParams.get('lectura')) return NextResponse.json({ success: true, lectura: estadoLecturaProyecto(c.id) });
     if (request.nextUrl.searchParams.get('proyecto')) {
       const [rows] = await pool.query(
         `SELECT documento_nombre AS nombre, documento_url_local AS url FROM documentos_cache
@@ -123,14 +128,18 @@ async function __POST(request: NextRequest, { params }: Params) {
         // Qué se exige del producto antes de mandar a aprobar: ficha técnica o especificación a mano. `tipo` vacío = vuelve a la sugerencia.
         const tipo = normalizarExigencia(body.tipo);
         if (body.tipo && !tipo) return NextResponse.json({ error: 'Tipo de exigencia inválido.' }, { status: 400 });
-        await fijarExigenciaFicha(c.id, Number(body.productoCompraId), tipo, c.actor);
+        for (const id of idsDe(body)) await fijarExigenciaFicha(c.id, id, tipo, c.actor);
         return NextResponse.json({ success: true });
       }
       case 'cumple_generico': {
         // Producto genérico: una persona dice «cumple» sí/no (null = quitar la respuesta).
         const cumple = body.cumple === true ? true : body.cumple === false ? false : null;
-        await confirmarCumpleGenerico(c.id, Number(body.productoCompraId), cumple, c.actor);
+        for (const id of idsDe(body)) await confirmarCumpleGenerico(c.id, id, cumple, c.actor);
         return NextResponse.json({ success: true });
+      }
+      case 'leer_proyecto': {
+        // Lee en el servidor todo lo que falta (cotizaciones y documentos del proyecto), asigna y compara. Responde al instante; el avance se consulta con ?lectura=1.
+        return NextResponse.json({ success: true, lectura: iniciarLecturaProyecto(c.id, c.codigo, c.actor) });
       }
       case 'quitar_modelo': {
         await quitarOpcionDeCompras(c.id, Number(body.opcionId));

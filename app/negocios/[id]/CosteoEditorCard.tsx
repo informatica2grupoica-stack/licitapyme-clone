@@ -1601,6 +1601,8 @@ export function CosteoEditorCard({
     validacion: cruce, incompleto: avisosIntegridad.some(a => a.nivel === 'incompleto'),
     huella: huellaCosteo(estado, controlDoc.documentos), confirmacion: controlDoc.confirmacion,
   });
+  // El control solo avisa (regla del dueño, 21-dic-2026): rojo/ámbar si hay diferencias o falta verificar, nunca bloquea.
+  const avisa = control.estado === 'diferencias' || control.estado === 'por_confirmar';
 
   // Segunda lectura: un modelo mira las páginas escaneadas de las bases. Solo avisa; no cambia el costeo.
   const revisarImagen = async () => {
@@ -1775,7 +1777,7 @@ export function CosteoEditorCard({
         </div>
       )}
       {/* Una sola línea: el detalle, la revisión de la imagen y la confirmación viven en un modal (pantallas chicas). */}
-      <div role={control.permitido ? 'status' : 'alert'} className={`mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 text-[12px] leading-snug ${control.permitido ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : control.estado === 'diferencias' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
+      <div role={avisa ? 'alert' : 'status'} className={`mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 text-[12px] leading-snug ${!avisa ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : control.estado === 'diferencias' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
         <p className="min-w-0 flex-1 font-bold truncate" title={control.estado === 'confirmado' ? undefined : validacion.titulo}>
           {control.estado === 'confirmado'
             ? `Confirmado por ${controlDoc.confirmacion?.por ?? 'una persona'}${controlDoc.confirmacion?.en ? ` el ${controlDoc.confirmacion.en}` : ''}${controlDoc.confirmacion?.nota ? `: ${controlDoc.confirmacion.nota}` : ''}`
@@ -1784,7 +1786,7 @@ export function CosteoEditorCard({
         </p>
         <button type="button" onClick={() => setVerDetalleControl(true)}
           className="shrink-0 rounded border border-current bg-white px-2 py-0.5 font-semibold">
-          {control.permitido ? 'Ver control' : 'Ver detalle y confirmar'}
+          {avisa ? 'Ver detalle' : 'Ver control'}
         </button>
       </div>
       {verDetalleControl && typeof document !== 'undefined' && createPortal(
@@ -1809,16 +1811,16 @@ export function CosteoEditorCard({
                   {leyendoImagen ? 'Mirando el PDF…' : controlDoc.lecturaImagen ? 'Volver a revisar la imagen del PDF' : 'Revisar contra la imagen del PDF'}
                 </button>
               )}
-              {!control.permitido && !congelado && (
+              {avisa && !congelado && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-red-700">No se puede exportar ni enviar a aprobar.</span>
+                  <span className="text-zinc-600">Es solo un aviso: no bloquea exportar ni enviar a aprobar.</span>
                   {control.estado === 'diferencias' && (
                     <input value={notaConfirmacion} onChange={e => setNotaConfirmacion(e.target.value)} aria-label="Por qué el costeo está bien"
                       placeholder="Si está bien así, escribe por qué" className="min-w-[220px] flex-1 rounded border border-red-300 bg-white px-2 py-1 text-zinc-800" />
                   )}
                   <button type="button" onClick={confirmarCosteo} disabled={confirmando || (control.estado === 'diferencias' && notaConfirmacion.trim().length < 10)}
                     className="rounded border border-zinc-300 bg-white px-2 py-1 font-semibold disabled:opacity-40">
-                    {confirmando ? 'Confirmando…' : 'Lo comparé con las bases: confirmar'}
+                    {confirmando ? 'Confirmando…' : 'Lo comparé con las bases: dejar constancia'}
                   </button>
                 </div>
               )}
@@ -1927,8 +1929,8 @@ export function CosteoEditorCard({
           </button>
           {esAdmin && <button
             onClick={exportarExcel}
-            disabled={exportando || !control.permitido}
-            title={!control.permitido ? 'El costeo no está verificado: revisa el aviso de arriba' : "Descarga este costeo en el mismo Excel que el costeo automático (plantilla, hojas por línea, resumen y AUDITORIA), con lo que está en pantalla aunque no esté guardado"}
+            disabled={exportando}
+            title={"Descarga este costeo en el mismo Excel que el costeo automático (plantilla, hojas por línea, resumen y AUDITORIA), con lo que está en pantalla aunque no esté guardado"}
             className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11.5px] font-semibold text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 rounded-lg border border-zinc-200 transition-colors disabled:opacity-50"
           >
             {exportando ? <Loader2 size={12} className="animate-spin" /> : <Download size={12} />}

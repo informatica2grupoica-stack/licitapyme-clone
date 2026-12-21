@@ -3,6 +3,16 @@
 Pantalla principal: `/compras/[negocioId]` (`ComprasChrome.tsx`). Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-21 · Acciones masivas en Fichas técnicas (sin commit)
+
+Al marcar productos aparece una barra: **Sí cumple / No cumple / Quitar respuesta** (solo aplica a genéricos; los de ficha obligatoria se dejan igual y se avisa cuántos), **Marcar genérico / Exigir ficha**, **Comparar con las bases**, crear incidencias. «No cumple» pide confirmación. «Marcar todos» marca solo los que se ven (según filtro o búsqueda). La ruta acepta `productoCompraIds` (hasta 500) en `exigencia` y `cumple_generico`. En productos específicos sin ficha, «No tengo la ficha: completarla a mano» pasa a botón principal. Visto en local (barra con 141 marcados); no se pulsaron las acciones masivas. Pendiente: «Máquina de electrofusión» aparece como genérica, la heurística es floja con maquinaria.
+
+## 2026-12-21 · «Leer todo el proyecto» (Fichas técnicas) (sin commit)
+
+**Problema (negocio 1356, 141 productos):** solo 6 cumplían, 34 con ficha sin comparar, 97 sin ficha. Causas: nada leía solo (había que marcar a mano en «Traer del proyecto», que solo ofrece PDF/PNG/JPG y esconde nombres con «cotiz/anexo»), la cola de lectura vivía en el navegador, las cotizaciones con datos técnicos pasaban por un filtro de texto, y nadie comparaba tras asignar.
+**Hecho:** botón «Leer todo el proyecto» → `compras-lectura-proyecto.ts` corre en el SERVIDOR (2 en paralelo): lee las cotizaciones del negocio sin el filtro por texto (`fichasDesdeCotizacion forzar`) y los documentos del proyecto (PDF, imagen, Word, Excel, texto; salvo bases/anexos/comprobantes/garantías…), asigna, y después compara contra las bases los productos con ficha sin comparar (tope 80). Avance en pantalla (`?lectura=1`, cada 3 s) con resumen final y errores. Lo ya leído no se relee. La IA que ubica la línea recibe ahora hasta 520 caracteres del detalle de la línea (antes 260).
+**Límite conocido:** el avance vive en la memoria del proceso: si el servidor se reinicia hay que volver a pulsar (retoma lo que falta). Probado en local sobre la 1356 (lee, asigna, muestra avance). Sin migración.
+
 ## 2026-12-21 · Fichas técnicas: «Fichas subidas» y «Por asignar» compactas (sin commit)
 
 **Pedido del dueño:** las fichas se veían muy grandes y asignarlas era tedioso (50 filas iguales de «PERFECO · COT PETROFLEX»).
@@ -2244,3 +2254,6 @@ Pedido del dueño: él edita las zonas; lo que faltaba era poder eliminar fleter
 - La API devolvió el id de RanSun; el freno de `crearProveedorObuma` lo detectó. Con RUT genérico hay que crear a mano en la web de Obuma. Pendiente: crear «Shenzhen Pantai Precision Instruments Co., Ltd.» y que Licitank deje de ofrecer el botón de crear para extranjeros.
 - Resuelto el mismo día: Pantai creado en la web de Obuma (id 205562, con contacto, correo, cuenta y SWIFT en observación); copia de producción actualizada. Programado `obuma-web-proveedor.ts`: los extranjeros se crean desde Licitank por el formulario web (`proveedor-nuevo_cl1.php?rut=Extranjero`, usa `OBUMA_WEB_RUT/CLAVE`). tsc y 91 pruebas ok; el botón de Licitank SIN probar de punta a punta (probar con el próximo extranjero, fuera de modo pruebas), sin commit ni desplegar. Multiempresa: el acceso web es el de ICA.
 - 2026-12-14: Pantai quedó 4 veces en Obuma (205562-205565). Buena: 205562 (OC 4152). Las otras 3 quedaron inactivas (Obuma no ofrece eliminar proveedores en la web). Causa no confirmada: las copias aparecieron 1-2 min después del primer guardado; posible reenvío de la página proveedor-nuevo-ok.php (no recargarla).
+
+## 2026-12-21 — Admin salta el bloqueo de ficha al mandar a aprobar
+Pedido del dueño (1356): un admin puede mandar a aprobar aunque falte ficha/especificación o haya validaciones pendientes (sin pedir motivo). Queda anotado en `detalle.validacionesPendientes` de la compuerta. Aplica a `proponerAprobacionCompra` y `enviarCotizacionAAprobacion` (parámetro `esAdmin`). Siguen pidiendo motivo: exceso de presupuesto y margen bajo el mínimo. La ficha obligatoria sigue sin excepción para no-admin. Sin commit ni desplegar; tsc ok.

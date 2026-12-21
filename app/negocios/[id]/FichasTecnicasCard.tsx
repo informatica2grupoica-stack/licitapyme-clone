@@ -26,7 +26,7 @@ const hora = (f: string | null) => f ? f.replace('T', ' ').slice(0, 16).split(' 
 
 type EstadoCola = 'esperando' | 'leyendo' | 'listo' | 'error';
 interface ItemCola { id: number; nombre: string; estado: EstadoCola; resultado?: ResultadoRuteo; error?: string; file?: File; url?: string }
-type FiltroFichas = 'conFicha' | 'cumplen' | 'noCumplen' | 'faltan';
+type FiltroFichas = 'conFicha' | 'sinFicha' | 'cumplen' | 'noCumplen' | 'faltan';
 interface DocProyecto { nombre: string; url: string; yaLeido: boolean; parece: boolean }
 
 const FORMATOS = /\.(pdf|png|jpe?g|webp|docx?|xlsx?|txt|md|csv|tsv)$/i;
@@ -102,6 +102,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   const [marcados, setMarcados] = useState<Set<number>>(new Set());
   const [busqueda, setBusqueda] = useState('');
   const [filtro, setFiltro] = useState<FiltroFichas | null>(null);   // cuadro del resumen pinchado: la lista muestra solo esos productos
+  const confirmar = useConfirm();
   const { recargar: recargarCompras } = useCompras();   // las incidencias nacen como tareas: se refresca la lista de tareas
 
   const cargar = useCallback(async () => {
@@ -113,6 +114,31 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
     finally { setCargando(false); }
   }, [negocioId]);
   useEffect(() => { cargar(); }, [cargar]);
+  // «Leer todo el proyecto»: lo hace el servidor; aquí solo se muestra el avance (cada 3 s mientras está activo) y se recarga al terminar.
+  const [lectura, setLectura] = useState<LecturaProyecto | null>(null);
+  const lecturaActiva = lectura?.fase === 'leyendo' || lectura?.fase === 'comparando';
+  const toastRef = useRef(toast); toastRef.current = toast;   // el toast cambia en cada render: sin esto el intervalo se reiniciaba antes de disparar
+  useEffect(() => {
+    fetch(`/api/compras/${negocioId}/fichas?lectura=1`).then(r => r.json()).then(d => { if (d.success) setLectura(d.lectura); }).catch(() => {});
+  }, [negocioId]);
+  useEffect(() => {
+    if (!lecturaActiva) return;
+    const t = setInterval(async () => {
+      try {
+        const d = await fetch(`/api/compras/${negocioId}/fichas?lectura=1`).then(r => r.json());
+        if (d.success) { setLectura(d.lectura); if (d.lectura.fase === 'lista') { toastRef.current.success('Lectura del proyecto terminada'); void cargar(); } else void cargar(); }
+      } catch { /* se reintenta en 3 s */ }
+    }, 3000);
+    return () => clearInterval(t);
+  }, [lecturaActiva, negocioId, cargar]);
+  const leerTodoElProyecto = async () => {
+    try {
+      const r = await fetch(`/api/compras/${negocioId}/fichas`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ accion: 'leer_proyecto' }) });
+      const d = await r.json();
+      if (!r.ok || !d.success) throw new Error(d.error || 'No se pudo iniciar');
+      setLectura(d.lectura);
+    } catch (e: any) { toast.error('No se pudo iniciar la lectura', e.message); }
+  };
   // Un cambio hecho desde la matriz de precios (complementar, comparar…) también se ve aquí.
   useEffect(() => {
     const h = () => { cargar(); };
@@ -271,6 +297,38 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
     try { await post({ accion: 'cumple_generico', productoCompraId: p.productoId, cumple }); toast.success(cumple === true ? 'Marcado como «cumple»' : cumple === false ? 'Marcado como «no cumple»' : 'Respuesta quitada'); await cargar(); }
     catch (e: any) { toast.error('No se pudo guardar', e.message); }
   };
+  // ── Acciones masivas sobre los productos marcados ──────────────────────────────────────────────
+  const [masivo, setMasivo] = useState(false);
+  const masivoCumple = async (cumple: boolean | null) => {
+    const marcadosP = (panel?.productos || []).filter(p => marcados.has(p.productoId));
+    const genericos = marcadosP.filter(p => p.exigencia.tipo === 'ESPECIFICACION');
+    const omitidos = marcadosP.length - genericos.length;
+    if (genericos.length === 0) { toast.error('Ninguno es genérico', 'El Sí/No cumple solo vale para productos genéricos. Cámbialos a «genérico» o sube su ficha.'); return; }
+    if (cumple === false && !(await confirmar({ titulo: `¿Marcar ${genericos.length} producto(s) como «no cumple»?`, mensaje: 'No podrán mandarse a aprobar hasta que cambies la respuesta.', confirmarLabel: 'Marcar no cumple', peligro: true }))) return;
+    setMasivo(true);
+    try {
+      await post({ accion: 'cumple_generico', productoCompraIds: genericos.map(p => p.productoId), cumple });
+      toast.success(cumple === true ? `${genericos.length} marcados como «cumple»` : cumple === false ? `${genericos.length} marcados como «no cumple»` : 'Respuestas quitadas', omitidos ? `${omitidos} con ficha obligatoria se dejaron igual.` : undefined);
+      await cargar();
+    } catch (e: any) { toast.error('No se pudo aplicar', e.message); }
+    setMasivo(false);
+  };
+  const masivoExigencia = async (tipo: 'FICHA' | 'ESPECIFICACION') => {
+    const ids = (panel?.productos || []).filter(p => marcados.has(p.productoId) && p.exigencia.tipo !== tipo).map(p => p.productoId);
+    if (!ids.length) { toast.success('Ya estaban así'); return; }
+    setMasivo(true);
+    try { await post({ accion: 'exigencia', productoCompraIds: ids, tipo }); toast.success(`${ids.length} producto(s) ahora: ${tipo === 'FICHA' ? 'ficha obligatoria' : 'genérico'}`); await cargar(); }
+    catch (e: any) { toast.error('No se pudo aplicar', e.message); }
+    setMasivo(false);
+  };
+  const masivoComparar = async () => {
+    const lista = (panel?.productos || []).filter(p => marcados.has(p.productoId) && p.opciones.some(o => o.fichas.length > 0));
+    if (!lista.length) { toast.error('Ninguno tiene ficha', 'Solo se comparan los productos que ya tienen ficha asignada.'); return; }
+    setMasivo(true);
+    for (const p of lista) await comparar(p, true);
+    await cargar(); setMasivo(false);
+    toast.success('Comparación terminada', `${lista.length} producto(s) comparados contra las bases.`);
+  };
   const complementar = async (o: OpcionFichaDTO, n: number, resultado: 'CUMPLE' | 'NO_CUMPLE' | null, dato: string, fuente: string, adjunto: AdjuntoComplemento) => {
     try { await enviarComplemento(negocioId, { opcionId: o.opcionId, n, resultado, dato, fuente, adjunto }); toast.success(resultado ? 'Complemento guardado' : 'Complemento quitado'); await cargar(); }
     catch (e: any) { toast.error('No se pudo guardar el complemento', e.message); throw e; }
@@ -308,7 +366,6 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
     try { await post({ accion: 'olvidar_documento', extraccionId }); await cargar(); } catch (e: any) { toast.error('No se pudo quitar de la lista', e.message); }
   };
   // Documentos donde ninguna ficha tiene producto sugerido: se quitan de la lista de una vez, con confirmación.
-  const confirmar = useConfirm();
   const descartarSinCoincidencia = async (docs: Array<{ extraccionId: number; documento: string; fichas: number }>) => {
     const ok = await confirmar({
       titulo: `¿Descartar ${docs.length} documento(s) sin coincidencia?`,
@@ -405,6 +462,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   };
   const grupos: Record<FiltroFichas, ProductoFichasDTO[]> = {
     conFicha,
+    sinFicha: panel.productos.filter(p => !conFicha.includes(p)),
     cumplen: conFicha.filter(p => estadoProducto(p) === 'CUMPLE'),
     noCumplen: conFicha.filter(p => estadoProducto(p) === 'NO_CUMPLE'),
     faltan: panel.productos.filter(p => !!p.faltaParaAprobar),
@@ -430,6 +488,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
             <div className="flex items-center gap-2 flex-wrap">
               <Boton variante="primario" onClick={() => inputRef.current?.click()} disabled={procesando} data-testid="fichas-subir" icono={<Upload size={15} />}>Subir fichas</Boton>
               <Boton onClick={() => setPegando({ nombre: '', texto: '' })} disabled={procesando} data-testid="fichas-pegar" icono={<Doc size={15} />}>Pegar texto</Boton>
+              <Boton onClick={leerTodoElProyecto} disabled={procesando || lecturaActiva} data-testid="fichas-leer-todo" icono={lecturaActiva ? <Loader2 size={15} className="animate-spin" /> : <FolderPlus size={15} />}>{lecturaActiva ? 'Leyendo el proyecto…' : 'Leer todo el proyecto'}</Boton>
               <Boton onClick={abrirProyecto} disabled={procesando} data-testid="fichas-proyecto" icono={<FolderPlus size={15} />}>Traer del proyecto</Boton>
             </div>
             <input ref={inputRef} type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.md,.csv,.tsv" className="hidden"
@@ -485,6 +544,8 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
         </div>
       )}
 
+      {lectura && lectura.fase !== 'inactiva' && <AvanceLectura l={lectura} />}
+
       {/* Documentos subidos: ver y descargar todos */}
       {subidas.length > 0 && <FichasSubidas subidas={subidas} onVer={setVisor} onDescargarTodas={descargarTodas} onEliminar={puedeOperar && !procesando ? setPorEliminar : undefined} />}
 
@@ -529,10 +590,11 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
       <div>
         <p className="text-[11px] font-medium text-marca">Paso 2 · Revisa y compara con las bases</p>
         <div className="@container my-2.5" data-testid="fichas-resumen">
-          <div className="grid grid-cols-1 @xl:grid-cols-4 gap-3">
+          <div className="grid grid-cols-1 @xl:grid-cols-5 gap-3">
             {([
               { id: 'faltan', rotulo: 'Falta para mandar a aprobar', de: panel.productos.length, color: AMBAR },
               { id: 'conFicha', rotulo: 'Productos con ficha', de: panel.productos.length, color: GRIS },
+              { id: 'sinFicha', rotulo: 'Productos sin ficha', de: panel.productos.length, color: AMBAR },
               { id: 'cumplen', rotulo: 'Cumplen las bases', de: null, color: VERDE },
               { id: 'noCumplen', rotulo: 'No cumplen', de: null, color: ROJO },
             ] as const).map(k => {
@@ -559,11 +621,21 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
         {puedeOperar && panel.productos.length > 0 && (
           <div className="flex items-center gap-3 flex-wrap mb-2 text-[12.5px]" data-testid="fichas-seleccion">
             <label className="inline-flex items-center gap-1.5 text-zinc-600 cursor-pointer">
-              <input type="checkbox" className="w-4 h-4 accent-amber-600" checked={marcados.size === panel.productos.length} onChange={e => setMarcados(e.target.checked ? new Set(panel.productos.map(x => x.productoId)) : new Set())} /> Marcar todos
+              <input type="checkbox" className="w-4 h-4 accent-amber-600" checked={productosVisibles.length > 0 && productosVisibles.every(x => marcados.has(x.productoId))} onChange={e => setMarcados(e.target.checked ? new Set([...marcados, ...productosVisibles.map(x => x.productoId)]) : new Set([...marcados].filter(id => !productosVisibles.some(x => x.productoId === id))))} /> {filtro || busqueda.trim() ? `Marcar los ${productosVisibles.length} que se ven` : 'Marcar todos'}
             </label>
             {marcados.size > 0 && (
               <>
                 <span className="text-zinc-500">{marcados.size} marcado(s)</span>
+                <span className="inline-flex items-center gap-1.5 flex-wrap" data-testid="fichas-masivo">
+                  <Boton tamano="sm" variante="primario" disabled={masivo} onClick={() => void masivoCumple(true)} data-testid="masivo-cumple-si">Sí cumple</Boton>
+                  <Boton tamano="sm" disabled={masivo} onClick={() => void masivoCumple(false)} data-testid="masivo-cumple-no">No cumple</Boton>
+                  <Boton tamano="sm" variante="fantasma" disabled={masivo} onClick={() => void masivoCumple(null)}>Quitar respuesta</Boton>
+                  <span aria-hidden className="w-px h-5 bg-linea mx-0.5" />
+                  <Boton tamano="sm" disabled={masivo} onClick={() => void masivoExigencia('ESPECIFICACION')} data-testid="masivo-generico">Marcar genérico</Boton>
+                  <Boton tamano="sm" disabled={masivo} onClick={() => void masivoExigencia('FICHA')} data-testid="masivo-ficha">Exigir ficha</Boton>
+                  <Boton tamano="sm" disabled={masivo} onClick={() => void masivoComparar()} data-testid="masivo-comparar" icono={masivo ? <Loader2 size={13} className="animate-spin" /> : undefined}>Comparar con las bases</Boton>
+                  <span aria-hidden className="w-px h-5 bg-linea mx-0.5" />
+                </span>
                 <Boton tamano="sm" onClick={() => setIncidenciaDe(panel.productos.filter(x => marcados.has(x.productoId)))} data-testid="fichas-incidencia-varios" icono={<Alerta size={14} />}>Crear incidencias de los marcados</Boton>
                 <button type="button" onClick={() => setMarcados(new Set())} className="font-semibold text-zinc-500 hover:text-zinc-800">Quitar marcas</button>
               </>
@@ -653,9 +725,9 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
                           icono={subiendoA === p.productoId ? <Loader2 size={13} className="animate-spin" /> : <Upload size={14} />}>{conFichas.length > 0 ? 'Subir otra ficha' : 'Subir ficha'}</Boton>
                       )}
                       {puedeOperar && (
-                        <Boton tamano="sm" onClick={() => setManual({ p, marca: '', modelo: '', texto: '', valores: p.requisitosBase.map(() => '') })} disabled={subiendoA === p.productoId} data-testid={`ficha-manual-${p.productoId}`}
+                        <Boton tamano="sm" variante={p.exigencia.tipo === 'FICHA' && conFichas.length === 0 ? 'primario' : 'secundario'} onClick={() => setManual({ p, marca: '', modelo: '', texto: '', valores: p.requisitosBase.map(() => '') })} disabled={subiendoA === p.productoId} data-testid={`ficha-manual-${p.productoId}`}
                           title="Si no tienes la ficha del proveedor, escribe tú las características del producto: se guardan como su ficha y se comparan con las bases."
-                          icono={<Doc size={14} />}>{p.exigencia.tipo === 'ESPECIFICACION' ? 'Escribir especificación' : 'Completar a mano'}</Boton>
+                          icono={<Doc size={14} />}>{p.exigencia.tipo === 'ESPECIFICACION' ? 'Escribir especificación' : conFichas.length === 0 ? 'No tengo la ficha: completarla a mano' : 'Completar a mano'}</Boton>
                       )}
                       {puedeOperar && (
                         <Boton tamano="sm" variante="fantasma" onClick={() => setIncidenciaDe([p])} data-testid={`ficha-incidencia-${p.productoId}`}
@@ -854,6 +926,40 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
         </div>
       )}
     </div>
+  );
+}
+
+interface LecturaProyecto {
+  fase: 'inactiva' | 'leyendo' | 'comparando' | 'lista'; total: number; hechos: number; actual: string | null;
+  asignadas: number; porAsignar: number; soloPrecio: number; yaLeidas: number; comparar: { total: number; hechos: number };
+  errores: Array<{ nombre: string; error: string }>;
+}
+
+/** Avance (y resumen final) de «Leer todo el proyecto». */
+function AvanceLectura({ l }: { l: LecturaProyecto }) {
+  const activa = l.fase === 'leyendo' || l.fase === 'comparando';
+  const pct = l.fase === 'leyendo' ? (l.total ? Math.round(100 * l.hechos / l.total) : 0) : l.fase === 'comparando' ? (l.comparar.total ? Math.round(100 * l.comparar.hechos / l.comparar.total) : 100) : 100;
+  const [verErrores, setVerErrores] = useState(false);
+  return (
+    <section className="rounded-xl border border-linea bg-white shadow-tarjeta px-4 py-3 space-y-2 dark:bg-slate-900 dark:border-slate-800" data-testid="fichas-avance-lectura">
+      <div className="flex items-center gap-2 flex-wrap">
+        <h3 className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-100">
+          {l.fase === 'leyendo' ? `Leyendo el proyecto · ${l.hechos} de ${l.total}` : l.fase === 'comparando' ? `Comparando con las bases · ${l.comparar.hechos} de ${l.comparar.total}` : 'Lectura del proyecto terminada'}
+        </h3>
+        {activa && <Loader2 size={14} className="animate-spin text-slate-400" />}
+      </div>
+      <div className="h-1.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden"><div className="h-full bg-marca transition-all duration-300" style={{ width: `${pct}%` }} /></div>
+      {activa && l.actual && <p className="text-xs text-tinta-2 dark:text-slate-400 truncate">{l.actual}</p>}
+      <p className="text-xs text-tinta-2 dark:text-slate-400">
+        {l.asignadas} asignadas a su producto · {l.porAsignar} por asignar (te las pregunto abajo) · {l.soloPrecio} sirven solo para el precio{l.yaLeidas ? ` · ${l.yaLeidas} ya estaban leídas` : ''}
+        {l.errores.length > 0 && <> · <button type="button" className="font-medium text-rose-700 hover:underline" onClick={() => setVerErrores(v => !v)}>{l.errores.length} con problema</button></>}
+      </p>
+      {verErrores && (
+        <ul className="text-xs text-tinta-2 dark:text-slate-400 space-y-0.5 max-h-40 overflow-y-auto">
+          {l.errores.map((e, i) => <li key={i} className="truncate" title={e.error}><span className="font-medium text-tinta dark:text-slate-200">{e.nombre}</span> — {e.error}</li>)}
+        </ul>
+      )}
+    </section>
   );
 }
 

@@ -23,7 +23,7 @@ REGLAS:
 Responde SOLO un JSON: {"productos":[{"idx":0,"linea":5,"confianza":"alta","motivo":"frase corta"}]} con un elemento por producto (idx = el número que te di; linea = el número de la línea o null).`;
 
 export function construirUsuarioSugerir(productos: ProductoParaSugerir[], lineas: LineaParaSugerir[]): string {
-  const l = lineas.map(x => `LÍNEA ${x.item}: ${x.detalle.replace(/\s+/g, ' ').slice(0, 260)} | cantidad ${x.cantidad ?? '?'}${x.costoNeto ? ` | costeo neto unit. ~$${Math.round(x.costoNeto)}` : ''}`).join('\n');
+  const l = lineas.map(x => `LÍNEA ${x.item}: ${x.detalle.replace(/\s+/g, ' ').slice(0, 520)} | cantidad ${x.cantidad ?? '?'}${x.costoNeto ? ` | costeo neto unit. ~$${Math.round(x.costoNeto)}` : ''}`).join('\n');
   const p = productos.map(x => `PRODUCTO idx=${x.idx}: ${x.nombre} | proveedor ${x.proveedor || '?'} | cantidad cotizada ${x.cantidad ?? '?'}${x.precioNeto ? ` | precio neto unit. ~$${Math.round(x.precioNeto)}` : ''}`).join('\n');
   return `(A) LÍNEAS DE LA LICITACIÓN\n${l}\n\n(B) PRODUCTOS COTIZADOS SIN LÍNEA\n${p}`;
 }

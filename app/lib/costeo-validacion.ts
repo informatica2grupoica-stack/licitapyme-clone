@@ -314,7 +314,9 @@ export interface Confirmacion { huella: string; por: string | null; en: string |
 export type EstadoControl = 'verificado' | 'confirmado' | 'diferencias' | 'por_confirmar';
 
 export function controlDeCosteo(p: { validacion: ResultadoValidacion; incompleto: boolean; huella: string; confirmacion: Confirmacion | null }): { estado: EstadoControl; permitido: boolean } {
+  // REGLA del dueño (21-dic-2026): el control solo AVISA, nunca bloquea exportar ni enviar a aprobar. `permitido` queda
+  // siempre en true; el estado sigue diciendo si hay diferencias para que la pantalla alerte.
   if (p.confirmacion?.huella === p.huella) return { estado: 'confirmado', permitido: true };
-  if (p.incompleto || p.validacion.estado === 'diferencias') return { estado: 'diferencias', permitido: false };
-  return p.validacion.estado === 'cuadra' ? { estado: 'verificado', permitido: true } : { estado: 'por_confirmar', permitido: false };
+  if (p.incompleto || p.validacion.estado === 'diferencias') return { estado: 'diferencias', permitido: true };
+  return p.validacion.estado === 'cuadra' ? { estado: 'verificado', permitido: true } : { estado: 'por_confirmar', permitido: true };
 }

@@ -93,7 +93,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     const body = await request.json();
     const tipos = leerTipos(body);
     if (!tipos.length) return NextResponse.json({ error: 'Tipo de compuerta inválido.' }, { status: 400 });
-    await proponerAprobaciones(id, tipos, body.motivo || null, userId, nombre);
+    await proponerAprobaciones(id, tipos, body.motivo || null, userId, nombre, rol === 'admin');
 
     const aprobaciones = await obtenerAprobaciones(id);
     return NextResponse.json({ success: true, ...aprobaciones });

@@ -220,6 +220,9 @@ async function jobPurga() { await loop('purga', '/api/cron/purga', { maxPasadas:
 // Casi siempre vacía (no gasta nada); cuando hay una, cada pasada trabaja ~4 min y guarda el avance.
 async function jobEvaluarEmpresas() { await loop('evaluar empresas (RUT)', '/api/cron/evaluar-empresas', { maxPasadas: 1 }); }
 async function jobWhatsappCola() { await loop('whatsapp cola', '/api/cron/whatsapp-cola', { maxPasadas: 1 }); }
+// Cola de fichas técnicas del Auditor (migration-230): retoma lo que quedó a medias. Es trabajo que pidió una persona (no automatización
+// de fondo), por eso corre aunque la automatización esté pausada. Casi siempre vacía: no gasta nada.
+async function jobAuditorColaFichas() { await loop('auditor cola de fichas', '/api/cron/auditor-cola-fichas', { maxPasadas: 3, ignorarPausa: true }); }
 
 // ── Programación (hora Chile) ───────────────────────────────────────────────────
 const opts = { timezone: TZ };
@@ -255,6 +258,7 @@ cron.schedule('*/20 * * * *',   () => sinSolapar('compras-asignacion', jobCompra
 cron.schedule('20 3 * * *',     () => sinSolapar('purga', jobPurga), opts);  // 03:20 todos los días
 cron.schedule('*/5 * * * *',    () => sinSolapar('evaluar-empresas', jobEvaluarEmpresas), opts); // cada 5 min: cola de evaluación por RUT
 cron.schedule('*/5 * * * *',    () => sinSolapar('whatsapp-cola', jobWhatsappCola), opts); // cada 5 min: reintenta avisos de WhatsApp pendientes
+cron.schedule('*/2 * * * *',    () => sinSolapar('auditor-cola-fichas', jobAuditorColaFichas), opts); // cada 2 min: cola de fichas del Auditor
 
 console.log(`[scheduler] 🚀 iniciado — base=${BASE} TZ=${TZ} pausada=${PAUSADA} — ${ahora()}`);
 console.log('[scheduler] agenda: intake 0 */4 · enriquecer 30 */4 · prefiltro 0 1-23/4 · viabilidad 30 1-23/4 · viabilidad-perfil 35 1-23/4 · docs-negocios 0 */2 · ganada/perdida (estados-asignadas+postuladas) */30 · aperturas 10 * (cada hora) · ofertas+preguntas 15 * (cada hora) · órdenes de compra 40 7 · compras Obuma 45 7 (1×/día) · compras-asignación */20 (fallback 3h hábiles)');

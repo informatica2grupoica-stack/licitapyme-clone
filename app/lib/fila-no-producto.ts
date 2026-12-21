@@ -194,7 +194,7 @@ const RE_VOCABULARIO_DE_BASES =
 // para no tocar un producto que use la palabra. NO se filtran los rótulos de sección «A) PRESUPUESTO…» / «B) PRESUPUESTO…»:
 // el costeo los usa de corte para «Separar por sección» (costeo-editor-fusion.ts) y se descuentan al contar ítems.
 const RE_ROTULO_PLANILLA =
-  /^(descripci[óo]n|detalle|[íi]tem|unidad|cantidad|marca|p\.?\s*unitario|total)$|^presupuesto\s+total\b|^(nombre\s+y\s+)?firma\b.{0,40}\b(oferente|representante|proveedor|u\.?t\.?p)/i;
+  /^(descripci[óo]n|detalle|[íi]tem|unidad|cantidad|marca|p\.?\s*unitario|total)$|^(calidad|apoderado|miembros?|integrantes?|representante)(\s+(de\s+la\s+)?u\.?t\.?p\.?)?$|^presupuesto\s+total\b|^(nombre\s+y\s+)?firma\b.{0,40}\b(oferente|representante|proveedor|u\.?t\.?p)/i;
 
 export function esFilaNoProducto(descripcion: string): boolean {
   const d = (descripcion || '').trim();

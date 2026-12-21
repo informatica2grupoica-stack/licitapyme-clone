@@ -51,7 +51,7 @@ export async function panelPorCotizacion(negocioId: number) {
 export type PanelPorCotizacion = Awaited<ReturnType<typeof panelPorCotizacion>>;
 
 /** El encargado manda los productos de UNA cotización a aprobación: avisa al jefe de ventas con el margen proyectado. */
-export async function enviarCotizacionAAprobacion(negocioId: number, cotizacionId: number, actorId: number, actorNombre: string | null): Promise<void> {
+export async function enviarCotizacionAAprobacion(negocioId: number, cotizacionId: number, actorId: number, actorNombre: string | null, esAdmin = false): Promise<void> {
   const p = await panelPorCotizacion(negocioId);
   const t = p.tarjetas.find(x => !x.yaCreada && x.cotizacion?.id === cotizacionId);
   if (!t?.cotizacion) throw new Error('Esa cotización no tiene productos pendientes en la compra elegida.');
@@ -59,7 +59,7 @@ export async function enviarCotizacionAAprobacion(negocioId: number, cotizacionI
   // Ficha técnica o especificación a mano de los productos de esta cotización (pedido del dueño, 21-dic-2026).
   const { bloqueosDeFicha, textoBloqueosDeFicha } = await import('@/app/lib/compras-fichas');
   const sinFicha = await bloqueosDeFicha(negocioId, productos);
-  if (sinFicha.length) throw new Error(textoBloqueosDeFicha(sinFicha));
+  if (sinFicha.length && !esAdmin) throw new Error(textoBloqueosDeFicha(sinFicha));
   const m = p.margen.margenPct;
   const resumen = `cotización ${t.cotizacion.numero} de ${t.proveedorNombre} (${productos.length} producto${productos.length === 1 ? '' : 's'}, ${pesos(t.subtotal)} neto)`;
   const actor = { id: actorId, nombre: actorNombre };

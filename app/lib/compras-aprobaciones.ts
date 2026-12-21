@@ -151,14 +151,15 @@ export async function validacionesPendientesCompra(negocioId: number): Promise<s
 }
 
 export async function proponerAprobacionCompra(
-  negocioId: number, actorId: number, actorNombre: string | null, motivoSiExcedePresupuesto: string | null = null, avisar = true,
+  negocioId: number, actorId: number, actorNombre: string | null, motivoSiExcedePresupuesto: string | null = null, avisar = true, esAdmin = false,
 ): Promise<void> {
   const escenario = await obtenerEscenarioElegido(negocioId);
   if (!escenario) throw new Error('Primero hay que elegir un escenario de compra (spec §8.10.4).');
-  // Ficha técnica o especificación a mano de cada producto: sin ella no se puede mandar a aprobar (pedido del dueño, 21-dic-2026). Sin excepción.
+  // Ficha técnica o especificación a mano de cada producto: sin ella no se puede mandar a aprobar (pedido del dueño, 21-dic-2026).
+  // Excepción (21-dic-2026): un admin puede enviar igual; lo que faltaba queda anotado en el detalle para quien aprueba.
   const { bloqueosDeFicha, textoBloqueosDeFicha } = await import('@/app/lib/compras-fichas');
   const sinFicha = await bloqueosDeFicha(negocioId);
-  if (sinFicha.length) throw new Error(textoBloqueosDeFicha(sinFicha));
+  if (sinFicha.length && !esAdmin) throw new Error(textoBloqueosDeFicha(sinFicha));
   const presupuesto = await calcularPresupuestoCompra(negocioId);
   if (presupuesto.excede && !motivoSiExcedePresupuesto?.trim()) {
     const fmt = (n: number) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
@@ -170,11 +171,13 @@ export async function proponerAprobacionCompra(
   // QA 13-nov: se aprobaba la compra con las validaciones técnica/cotización/costeo sin hacer. Ahora se puede proponer igual,
   // pero con motivo, y la lista viaja en el detalle para que quien aprueba la vea.
   const validacionesPendientes = await validacionesPendientesCompra(negocioId);
-  if (validacionesPendientes.length && (motivoSiExcedePresupuesto || '').trim().length < 10)
+  if (validacionesPendientes.length && !esAdmin && (motivoSiExcedePresupuesto || '').trim().length < 10)
     throw new Error(`Faltan validaciones: ${validacionesPendientes.join(', ')}. Hazlas antes o explica en el motivo por qué se propone igual (mínimo 10 caracteres).`);
   const ahora = ahoraChileSQL();
   const detalle = {
-    validacionesPendientes,
+    validacionesPendientes: esAdmin && sinFicha.length
+      ? [...validacionesPendientes, `ficha técnica o especificación faltante en ${sinFicha.length} producto${sinFicha.length === 1 ? '' : 's'} (enviado por un admin)`]
+      : validacionesPendientes,
     escenarioTipo: escenario.tipo, costoTotal: Number(escenario.costo_total),
     diasEstimados: escenario.dias_estimados, viajesEstimados: escenario.viajes_estimados,
     presupuestoOriginal: presupuesto.presupuestoOriginal, excedePresupuestoPct: presupuesto.excedePct,
@@ -465,12 +468,12 @@ async function enVarias(
 }
 
 export async function proponerAprobaciones(
-  negocioId: number, tipos: TipoAprobacion[], motivo: string | null, actorId: number, actorNombre: string | null,
+  negocioId: number, tipos: TipoAprobacion[], motivo: string | null, actorId: number, actorNombre: string | null, esAdmin = false,
 ): Promise<void> {
   const juntas = tipos.length > 1;
   let margen: MargenCalculado | null = null;
   await enVarias(tipos, async t => {
-    if (t === 'COMPRA') await proponerAprobacionCompra(negocioId, actorId, actorNombre, motivo, !juntas);
+    if (t === 'COMPRA') await proponerAprobacionCompra(negocioId, actorId, actorNombre, motivo, !juntas, esAdmin);
     else margen = await proponerAprobacionMargen(negocioId, motivo, actorId, actorNombre, !juntas);
   }, async hechas => {
     if (!juntas) return;

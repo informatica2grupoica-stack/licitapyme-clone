@@ -43,7 +43,7 @@ async function __POST(request: NextRequest, { params }: Params) {
       return NextResponse.json({ error: 'Solo el encargado de Compras puede mandar a aprobar.' }, { status: 403 });
     const cotizacionId = Number((await request.json()).cotizacionId);
     if (!Number.isInteger(cotizacionId) || cotizacionId <= 0) return NextResponse.json({ error: 'Cotización inválida.' }, { status: 400 });
-    await enviarCotizacionAAprobacion(id, cotizacionId, userId, nombre);
+    await enviarCotizacionAAprobacion(id, cotizacionId, userId, nombre, request.headers.get('x-user-rol') === 'admin');
     return NextResponse.json({ success: true });
   } catch (error: any) {
     console.error('[compras/aprobaciones/cotizaciones][POST]', String(error));

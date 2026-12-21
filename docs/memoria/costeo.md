@@ -3,6 +3,16 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-21 — REGLA del dueño: el control del costeo SOLO AVISA, nunca bloquea (sin commit ni desplegar)
+- Todo es real: ítems, cantidades y unidades salen de los documentos, solo ítems (nada de rótulos de formularios). El control contra los documentos es una verificación que alerta; no debe impedir exportar ni enviar a aprobar.
+- `controlDeCosteo` devuelve `permitido: true` siempre; el `estado` (diferencias / por_confirmar) sigue pintando el aviso rojo/ámbar. El botón «confirmar» pasó a «dejar constancia» (opcional). Exportar Excel ya no se deshabilita.
+- Falso aviso 1994: la tabla de integrantes de la UTP (Calidad / Apoderado UTP / Miembro UTP) se leía como productos; ahora son rótulos no-producto. Pendiente (ofrecido, sin respuesta): que el control compare solo contra el anexo económico/bases con columna de cantidad.
+
+## 2026-12-21 — 1994: la matriz de cumplimiento se leía como 4 productos más (sin commit ni desplegar)
+- Síntoma: el costeo de 1274565-23-LE26 mostraba 8 filas; las últimas 4 («Sistema de amplificación integrado…», «Configuración acústica…», «Una entrada independiente…», «Mecanismos de fijación…») son requisitos del Anexo 9, no productos. La viabilidad traía bien los 4 reales (anexo económico de 4 ítems).
+- Causa: el lector de último recurso (`parsearItemizadoPdf`) leyó la matriz «N° | Requisito | Cumple | Valor | Pág.» con cantidad = n° + 1 (2,3,4,5); con los 4 reales llegó a 8 y pasó el piso. `cantidadEsElCorrelativo` no actuaba por tener menos de 6 filas.
+- Arreglo: con 4 o 5 filas, el segmento se descarta si TODAS las cantidades calzan exacto con el correlativo (o correlativo+1). Sin planilla, manda la lectura del modelo (4 ítems). Prueba de regresión en planilla-costeo-parser.test.mts. Falta desplegar y re-analizar el 1994.
+
 ## 2026-12-21 — Lista igualada al anexo: la lectura de la IA y sus unidades ya no cuentan (sin commit ni desplegar)
 - Tras el 2.º re-análisis el control seguía rojo con 17 avisos «IA»: `p3.lectura_modelo` guardaba la lista cruda del modelo (168 ítems, con las bases técnicas mezcladas) y se comparaba contra el costeo. Ahora, si la lista se igualó al anexo económico (`alineadoAlAnexo`), `lectura_modelo` queda vacía y no se copian las unidades del modelo (`conUnidadDelModelo`); el control compara directo contra el documento. Tercer re-análisis del 1912 (14:44): «Validado: 102 de 102», Exportar Excel habilitado. Cambios en `viabilidad-ia.ts` y `cv/viabilidad-ia.ts`.
 - Ojo: el re-análisis cambia de una corrida a otra los «requisitos que pueden dejar fuera» (15, 7, 16 en tres corridas del 1912): la IA no es determinista en esa parte.

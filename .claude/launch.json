@@ -6,6 +6,12 @@
       "runtimeExecutable": "npm",
       "runtimeArgs": ["run", "dev"],
       "autoPort": true
+    },
+    {
+      "name": "dev-bd-local",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["scripts/dev-bd-local.mjs", "3010"],
+      "port": 3010
     }
   ]
 }

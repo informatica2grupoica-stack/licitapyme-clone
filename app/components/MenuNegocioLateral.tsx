@@ -6,6 +6,7 @@
 'use client';
 
 import Link from 'next/link';
+import { TabsV2, useUxV2 } from '@/app/negocios/[id]/uxV2';
 import { useEffect, useId, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { IconArrowLeft as ArrowLeft, IconCheck as Check, IconCalculator as Calculator, IconLock as Lock } from '@tabler/icons-react';
@@ -148,6 +149,8 @@ export interface TabItemNegocio { key: string; label: string; count?: number | n
 export function SeccionTabs({ items, activo, onSelect }: { items: TabItemNegocio[]; activo: string; onSelect: (key: string) => void }) {
   // Subrayado teal que se desliza a la pestaña activa (skill licitank-ui).
   const id = useId();
+  const v2 = useUxV2();   // variante ?ux=v2: pestañas con forma de pestaña (lengüetas)
+  if (v2) return <div className="mb-4"><TabsV2 aria="Secciones" items={items.map(it => ({ key: it.key, label: it.label, count: it.count }))} valor={activo} onCambio={onSelect} /></div>;
   return (
     <div role="tablist" className="seccion-tabs flex gap-6 mb-5 border-b border-linea dark:border-slate-800 overflow-x-auto overflow-y-hidden [scrollbar-width:none] max-sm:!px-4 max-sm:!gap-5">
       {items.map(it => {

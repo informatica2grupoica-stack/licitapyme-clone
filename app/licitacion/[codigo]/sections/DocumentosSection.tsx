@@ -17,6 +17,7 @@ import { useSession } from '@/app/lib/session-context';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { useToast } from '@/app/components/ui/toast';
 import { registrarVerDocumento } from '@/app/lib/actividad-cliente';
+import { useUxV2 } from '@/app/negocios/[id]/uxV2';
 
 // Documento de la licitación con los campos que solo existen en documentos_cache (no en la
 // API de MP): categoria (caja donde vive) y origen_manual (lo subió el usuario a mano
@@ -83,7 +84,7 @@ const CAJA_ESTADO = (isDragOver: boolean, punteada: boolean) => isDragOver
   ? 'border-marca ring-2 ring-marca/20 bg-marca-suave/50 dark:bg-teal-950/30'
   : punteada ? 'border-dashed border-slate-300 dark:border-slate-600' : 'border-linea dark:border-slate-800';
 const ACCION = 'p-1.5 rounded-md text-slate-400 hover:text-tinta hover:bg-slate-100 transition-colors dark:hover:bg-slate-700 dark:hover:text-slate-100 disabled:opacity-50';
-const ACCIONES_VISIBLES = 'flex items-center gap-0.5 flex-shrink-0 max-sm:basis-full max-sm:justify-end lg:opacity-0 lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity';
+const ACCIONES_VISIBLES = 'flex items-center gap-0.5 flex-shrink-0 max-sm:basis-full max-sm:justify-end lg:opacity-70 lg:group-hover:opacity-100 focus-within:opacity-100 transition-opacity';
 
 function EncabezadoCaja({ label, cantidad, children }: { label: string; cantidad: number; children?: React.ReactNode }) {
   return (
@@ -192,6 +193,7 @@ function DocItem({
   // checklist_comercial_documentos de este negocio (ver urlsEnAuditor en el componente padre).
   estadoAuditor?: EstadoAuditor;
 }) {
+  const v2 = useUxV2();
   // Borrable si su categoría es de las nuestras (generadas por la app) O si el usuario lo
   // subió a mano directamente en una caja oficial (origen_manual) — en ese caso la caja
   // puede ser "Bases Administrativas" y aun así debe poder eliminarlo, a diferencia de un
@@ -203,7 +205,7 @@ function DocItem({
     <div
       draggable
       onDragStart={(e) => onDragStart(e, doc)}
-      className={`group flex flex-wrap sm:flex-nowrap items-center gap-3 px-2.5 py-2.5 rounded-xl cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
+      className={`group flex flex-wrap sm:flex-nowrap items-center gap-3 ${v2 ? 'border-t border-linea px-4 py-2.5 first:border-t-0 rounded-none dark:border-slate-800' : 'px-2.5 py-2.5 rounded-xl'} cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
     >
       <IconoArchivo nombre={doc.nombre} />
       <div className="min-w-0 flex-1">
@@ -277,6 +279,7 @@ function CajaDroppable({
 }) {
   const isDraggingHere = draggingDoc && docs.some(d => d.nombre === draggingDoc.nombre);
   const subiendoAqui = subiendo === caja.key;
+  const v2 = useUxV2();   // variante ?ux=v2: una caja vacía es solo su encabezado (sigue aceptando archivos arrastrados)
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -313,7 +316,7 @@ function CajaDroppable({
         </button>
       </EncabezadoCaja>
 
-      <div className="p-1.5">
+      <div className={v2 ? (docs.length === 0 ? 'hidden' : 'p-0') : 'p-1.5'}>
         {docs.map((doc) => (
           <DocItem
             key={doc.nombre}
@@ -335,7 +338,7 @@ function CajaDroppable({
             <span className="text-xs font-medium text-marca">Soltar aquí</span>
           </div>
         )}
-        {docs.length === 0 && !isDragOver && (
+        {docs.length === 0 && !isDragOver && !v2 && (
           <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400 dark:border-slate-700">Arrastra un documento aquí o usa el botón de subir</p>
         )}
       </div>
@@ -369,6 +372,7 @@ function DocumentosGrid({
   // URLs ya enviadas al Auditor Técnico de este negocio — ver urlsEnAuditor en DocumentosSection.
   urlsEnAuditor: Map<string, EstadoAuditor>;
 }) {
+  const v2 = useUxV2();
   // Agrupa los documentos por su categoría real (sin pre-crear cajas vacías).
   const buildGrupos = (docs: DocLicitacion[]) => {
     const g: Record<string, DocLicitacion[]> = { SIN_CATEGORIA: [] };
@@ -672,7 +676,7 @@ function DocumentosGrid({
       onDragEnd={handleDragEnd}
       className="space-y-3"
     >
-      <div className="grid grid-cols-1 items-start gap-x-4 md:grid-cols-2">
+      <div className={v2 ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 items-start gap-x-4 md:grid-cols-2'}>
         {cajasVisibles.map((caja) => (
           <div key={caja.key} className="min-w-0">
             <CajaDroppable
@@ -834,13 +838,14 @@ function DocPropioItem({
   // Propios, y es justo el que de verdad se manda al Auditor.
   estadoAuditor?: EstadoAuditor;
 }) {
+  const v2 = useUxV2();
   const urlDe = (doc as any).url_local || (doc as any).url;
   const subido = textoSubidoPor(doc.subido_por_nombre, doc.subido_at);
   return (
     <div
       draggable={!isEditing}
       onDragStart={(e) => onDragStart(e, doc)}
-      className={`group flex flex-wrap sm:flex-nowrap items-center gap-3 px-2.5 py-2.5 rounded-xl cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
+      className={`group flex flex-wrap sm:flex-nowrap items-center gap-3 ${v2 ? 'border-t border-linea px-4 py-2.5 first:border-t-0 rounded-none dark:border-slate-800' : 'px-2.5 py-2.5 rounded-xl'} cursor-grab active:cursor-grabbing select-none transition-colors duration-150 hover:bg-slate-50 dark:hover:bg-slate-800/60 ${isDragging ? 'opacity-40' : ''}`}
     >
       <IconoArchivo nombre={doc.nombre} />
       <div className="min-w-0 flex-1">
@@ -913,6 +918,7 @@ function CajaPropiaDroppable({
   ocupado: string | null;
   urlsEnAuditor: Map<string, EstadoAuditor>;
 }) {
+  const v2 = useUxV2();
   const isDraggingHere = draggingDoc && docs.some(d => d.nombre === draggingDoc.nombre);
   return (
     <div
@@ -923,7 +929,7 @@ function CajaPropiaDroppable({
       onDrop={(e) => onDrop(e, cajaKey)}
     >
       <EncabezadoCaja label={label} cantidad={docs.length} />
-      <div className="p-1.5">
+      <div className={v2 ? (docs.length === 0 ? 'hidden' : 'p-0') : 'p-1.5'}>
         {docs.map(doc => (
           <DocPropioItem
             key={doc.nombre}
@@ -949,7 +955,7 @@ function CajaPropiaDroppable({
             <span className="text-xs font-medium text-marca">Soltar aquí</span>
           </div>
         )}
-        {docs.length === 0 && !isDragOver && (
+        {docs.length === 0 && !isDragOver && !v2 && (
           <p className="rounded-xl border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400 dark:border-slate-700">Arrastra un documento aquí</p>
         )}
       </div>
@@ -970,6 +976,7 @@ function DocumentosPropiosGrid({ docs, codigoDecoded, onView, onRefrescar, urlsE
   onRefrescar: () => void;
   urlsEnAuditor: Map<string, EstadoAuditor>;
 }) {
+  const v2 = useUxV2();
   const confirmar = useConfirm();
   const toast = useToast();
 
@@ -1230,7 +1237,7 @@ function DocumentosPropiosGrid({ docs, codigoDecoded, onView, onRefrescar, urlsE
           <p className="mt-1 text-[13px] text-tinta-2 dark:text-slate-400">Sube los que presentarás a Mercado Público, o arrástralos desde tu computador.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-x-4 md:grid-cols-2">
+        <div className={v2 ? 'grid grid-cols-1 gap-3' : 'grid grid-cols-1 items-start gap-x-4 md:grid-cols-2'}>
           {cajas.map(key => (
             <CajaPropiaDroppable
               key={key}

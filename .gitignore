@@ -70,3 +70,6 @@ scripts/scratch/
 /scripts/banco-costeos/datos/
 /scripts/banco-lectura/datos/
 .next-docker
+
+# servidor de desarrollo aparte con la base local (scripts/dev-bd-local.mjs)
+.next-bd-local

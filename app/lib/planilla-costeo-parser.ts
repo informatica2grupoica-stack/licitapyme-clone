@@ -1162,6 +1162,12 @@ function mismaPalabra(a: string, b: string): boolean {
 // mientras exista desactiva el GATE DE COTIZACIÓN, que confía en que haya cantidades reales.
 function cantidadEsElCorrelativo(seg: ItemPlanilla[]): boolean {
   const conAmbos = seg.filter(i => i.numero != null && i.cantidad != null);
+  // Matriz de cumplimiento corta (1274565-23-LE26, 21-dic-2026): "N° | Requisito | Cumple | Valor | Pág." pegó
+  // 4 requisitos como productos con cantidad = n° + 1 (2, 3, 4, 5) y con el anexo económico de 4 ítems llegaron a 8.
+  // Con 4 o 5 filas solo vale si TODAS calzan exacto con el correlativo; con 6 o más rige la regla de abajo.
+  if (conAmbos.length >= 4 && conAmbos.length < 6) {
+    return [0, 1].some(desfase => conAmbos.every(i => i.cantidad === (i.numero as number) + desfase));
+  }
   if (conAmbos.length < 6) return false; // muy pocas filas: no se distingue patrón de coincidencia
   // Las filas que NO calzan con el correlativo valen 1 en el caso real: son el REINICIO de la
   // sub-tabla siguiente (el anexo trae una ficha por equipo, cada una renumerando desde 1). Por

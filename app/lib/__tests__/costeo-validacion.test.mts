@@ -63,10 +63,10 @@ test('estados: sin verificar no sale; la firma vale mientras no cambien filas ni
   const v = validarCosteo(e, []);
   const huella = huellaCosteo(e, ['a.pdf']);
   const conf = { huella, por: 'Ana', en: null, nota: null };
-  assert.deepEqual(controlDeCosteo({ validacion: v, incompleto: false, huella, confirmacion: null }), { estado: 'por_confirmar', permitido: false });
+  assert.deepEqual(controlDeCosteo({ validacion: v, incompleto: false, huella, confirmacion: null }), { estado: 'por_confirmar', permitido: true });
   assert.deepEqual(controlDeCosteo({ validacion: v, incompleto: false, huella, confirmacion: conf }), { estado: 'confirmado', permitido: true });
   assert.equal(controlDeCosteo({ validacion: validarCosteo(e, fuentes), incompleto: false, huella, confirmacion: null }).estado, 'verificado');
-  assert.equal(controlDeCosteo({ validacion: validarCosteo(e, fuentes), incompleto: true, huella, confirmacion: null }).permitido, false);
+  assert.equal(controlDeCosteo({ validacion: validarCosteo(e, fuentes), incompleto: true, huella, confirmacion: null }).permitido, true); // solo avisa, nunca bloquea
   assert.notEqual(huellaCosteo(estado([1, 'Pupitre unipersonal', 421]), ['a.pdf']), huellaCosteo(estado([1, 'Pupitre unipersonal', 420]), ['a.pdf']));
   assert.notEqual(huellaCosteo(e, ['a.pdf', 'aclaracion.pdf']), huella);
 });
@@ -211,4 +211,15 @@ test('la marca tras « - » en el documento no hace distinto el nombre (1430525-
   const items = [{ linea: null, nombre: 'Siding metal 1.6x38x380 cm avellana - Coimsa', cantidad: 30 }, ...['A', 'B', 'C'].map((x, i) => ({ linea: null, nombre: 'Producto ' + x + ' largo', cantidad: i + 2 }))];
   const v = validarCosteo(estado([1, 'Siding metal 1.6x38x380 cm avellana', 30], ...['A', 'B', 'C'].map((x, i) => [1, 'Producto ' + x + ' largo', i + 2] as [number, string, number])), [{ documento: 'd', items }]);
   assert.equal(v.nombreDistinto.length, 0);
+});
+
+// Caso real 1274565-23-LE26 (21-dic-2026): la tabla de integrantes de la UTP («N° | Razón social | RUT | Calidad»
+// con «1 Apoderado UTP, 2 Miembro UTP, 3 Miembro UTP») salía como productos «Calidad», «Apoderado UTP», «Miembro UTP»
+// y el control gritaba «FALTA» de cosas que no se cotizan.
+test('fuentesDeDocumentos: la tabla de integrantes de la UTP no son productos', () => {
+  const texto = ['FORMATO N° 5-B', 'ACUERDO UNIÓN TEMPORAL DE PROVEEDORES', 'N°', 'Razón social', 'RUT', 'Calidad',
+    '1', 'Apoderado UTP', '2', 'Miembro UTP', '3', 'Miembro UTP'].join('\n');
+  const f = fuentesDeDocumentos([{ nombre: 'Formato 5-B - Acuerdo Unión Temporal.docx', categoria: 'ANEXOS_ADMINISTRATIVOS', texto }]);
+  const nombres = f.flatMap(x => x.items.map(i => i.nombre));
+  assert.ok(!nombres.some(n => /calidad|apoderado|miembro/i.test(n)), `no debe leer integrantes como productos: ${nombres.join(', ')}`);
 });

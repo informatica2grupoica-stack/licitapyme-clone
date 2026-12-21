@@ -999,7 +999,7 @@ export type ResultadoFicha =
   | { estado: 'error'; error: string };
 
 /** El Lector lee UNA sola vez cada documento. */
-async function leerFicha(negocioId: number, url: string, nombre: string): Promise<{ error: string } | { extraccionId: number; productos: ProductoNormalizado[] }> {
+export async function leerFicha(negocioId: number, url: string, nombre: string): Promise<{ error: string } | { extraccionId: number; productos: ProductoNormalizado[] }> {
   const [previas] = await pool.query(`SELECT id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL AND modo = 'completo' ORDER BY id DESC LIMIT 1`, [negocioId, url]) as any;
   let extraccionId: number;
   if ((previas as any[]).length) extraccionId = (previas as any[])[0].id;

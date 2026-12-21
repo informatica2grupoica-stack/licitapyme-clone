@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { AppLayout }  from '@/app/components/AppLayout';
 import { useToast }   from '@/app/components/ui/toast';
 import { Banner } from '@/app/components/ui/Banner';
+import { Modal } from '@/app/components/ui/Modal';
 import { useCambiosAjenos } from '@/app/lib/use-cambios-ajenos';
 import { useSession, tieneModulo } from '@/app/lib/session-context';
 import { ModuloBloqueadoPanel } from '@/app/components/ModuloBloqueadoPanel';
@@ -36,6 +37,7 @@ import { ComentariosSection } from '@/app/licitacion/[codigo]/sections/Comentari
 import { esUrlAnalizable } from '@/app/licitacion/[codigo]/utils';
 import { Oportunidad } from '@/app/types/search.types';
 import { ResumenNegocio } from './ResumenNegocio';
+import { HeaderNegocioV2, UxV2Ctx, useUxV2 } from './uxV2';
 import { FechasNegocio } from './FechasNegocio';
 import { GestionAside } from './GestionAside';
 import { MenuNegocioLateral, construirNavSeccionesNegocio, useFlujoNegocio, SeccionTabs } from '@/app/components/MenuNegocioLateral';
@@ -241,6 +243,7 @@ function PipelineBadge({ estadoId }: { estadoId: string | null }) {
 
 // ── Sección Ítems ──────────────────────────────────────────────────────────────
 function SeccionItems({ licitacion, analisisIA, productos }: { licitacion: LicitacionRaw | null; analisisIA?: AnalisisIA | null; productos?: any[] }) {
+  const v2 = useUxV2();
   const itemsMP  = licitacion?.Items || [];
   const itemsIA  = analisisIA?.especificacionesTecnicas ?? [];
   // Solo esperamos si NO hay nada que mostrar todavía (ni API ni IA).
@@ -296,6 +299,22 @@ function SeccionItems({ licitacion, analisisIA, productos }: { licitacion: Licit
                   const detalle = detalleDe(i);
                   const suma = detalle.reduce((t, p) => t + (Number(p.cantidad) || 0), 0);
                   const difiere = Number(item.Cantidad) > 1 && suma !== Number(item.Cantidad);
+                  const textoResumen = `${detalle.length} productos · suman ${suma} unidades${difiere ? `, Mercado Público dice ${item.Cantidad}: revisa las bases` : ''}`;
+                  if (v2) return (
+                    <details className="group mt-1.5 sm:ml-11">
+                      <summary className={`flex cursor-pointer select-none items-center gap-1.5 text-xs ${difiere ? 'font-medium text-alerta' : 'text-tinta-2 dark:text-slate-400'}`}>
+                        <span aria-hidden className="inline-block text-[10px] transition-transform group-open:rotate-90">▶</span>{textoResumen}
+                      </summary>
+                      <ul className="mt-1 divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                        {detalle.map((p, k) => (
+                          <li key={k} className="flex items-start gap-3 py-2">
+                            <span className="min-w-0 flex-1 break-words text-[13px] leading-snug text-slate-700 dark:text-slate-300">{p.descripcion}</span>
+                            <span className="w-20 shrink-0 text-right text-[14px] font-semibold tabular-nums text-tinta sm:w-28 dark:text-slate-100">{p.cantidad}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  );
                   return (
                     <div className="mt-2 sm:ml-11">
                       <ul className="divide-y divide-slate-100 border-t border-slate-100 dark:divide-slate-800 dark:border-slate-800">
@@ -509,6 +528,8 @@ function DetalleContent() {
   const { id }   = useParams<{ id: string }>();
   const router   = useRouter();
   const searchParams = useSearchParams();
+  // Prueba visual local (?ux=v2): un solo shell, cabecera compacta y pestañas horizontales. Sin él, la pantalla es la de siempre.
+  const uxV2 = searchParams.get('ux') === 'v2';
   const { usuario } = useSession();
   const toast    = useToast();
   const isAdmin  = usuario?.rol === 'admin';
@@ -790,7 +811,10 @@ function DetalleContent() {
   // Este bloque va ANTES del guard de loading/error (aunque `negocio` pueda ser null acá) porque
   // useFlujoNegocio es un hook: llamarlo después de un `return` condicional violaría las reglas de
   // hooks (se llamarían menos hooks mientras carga que una vez cargado el negocio).
-  const infoComercialLista = tieneInformacionComercial(negocio?.estado_pipeline);
+  // Variante ?ux=v2: Costeo y Auditor recién existen desde «En proceso» (en «Asignado» no se muestran); Resultado solo al ganar o perder.
+  const estadoNorm = normalizarEstado(negocio?.estado_pipeline);
+  const infoComercialLista = tieneInformacionComercial(negocio?.estado_pipeline) && !(uxV2 && estadoNorm === 'ASIGNADO');
+  const mostrarResultadoV2 = ['ADJUDICADA', 'PERDIDA', 'REVOCADA', 'DESIERTA'].includes(estadoNorm);
   const hayCosteo = conCosteo && (isAdmin || !!usuario?.permisos?.costeo_editor || !!usuario?.permisos?.costeo_ver) && infoComercialLista;
   const hayAuditorTecnico = conAuditor && (isAdmin || !!usuario?.permisos?.auditor_tecnico) && infoComercialLista;
   // Costeo en un negocio DESCARTADO (19-oct-2026, pedido explícito): el admin lo sigue viendo en todo el
@@ -816,6 +840,30 @@ function DetalleContent() {
   // (antes de eso no hay nada real que mostrar ahí). Fechas, Criterios y Comentarios ya no son
   // ítems propios del menú: son pestañas DENTRO de "Resumen" (ver más abajo, sección de render).
   const hayResultado = tieneResultado(negocio?.estado_pipeline);
+  // Al pasar a «En proceso» se suma el Auditor: queda marcado y avisa que hay que trabajar costeo y auditor (variante ?ux=v2).
+  const auditorNuevo = uxV2 && normalizarEstado(negocio?.estado_pipeline) === 'EN_PROCESO' && (hayAuditorCompra || hayAuditorTecnico || hayCosteo);
+  // Al pasar a «En proceso»: mensaje al centro de la pantalla y la pestaña Auditor resaltada hasta que se abra.
+  const [avisoAuditor, setAvisoAuditor] = useState(false);
+  const [auditorVisto, setAuditorVisto] = useState(true);
+  const estadoPrevioRef = useRef<string | null>(null);
+  const claveVisto = negocio?.id != null ? `auditor_visto_${negocio.id}` : null;
+  useEffect(() => {
+    if (!negocio?.estado_pipeline) return;   // aún cargando: normalizarEstado(undefined) daría «Asignado» y simularía un cambio
+    const prev = estadoPrevioRef.current;
+    estadoPrevioRef.current = estadoNorm || null;
+    if (!uxV2 || !claveVisto) return;
+    if (prev && prev !== 'EN_PROCESO' && estadoNorm === 'EN_PROCESO') {
+      try { localStorage.removeItem(claveVisto); } catch {}
+      setAuditorVisto(false); setAvisoAuditor(true);
+    } else if (estadoNorm === 'EN_PROCESO') {
+      try { setAuditorVisto(localStorage.getItem(claveVisto) === '1'); } catch { setAuditorVisto(true); }
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [estadoNorm, uxV2, claveVisto, negocio?.estado_pipeline]);
+  const enAuditor = seccion === 'comercial' || seccion === 'auditor_compra' || seccion === 'costeo' || seccion === 'prepostulacion' || seccion === 'auditor_anexos';
+  useEffect(() => {
+    if (enAuditor && claveVisto && !auditorVisto) { try { localStorage.setItem(claveVisto, '1'); } catch {} setAuditorVisto(true); }
+  }, [enAuditor, claveVisto, auditorVisto]);
   const NAV_SECTIONS = construirNavSeccionesNegocio({
     documentosCount: documentos.length,
     hayResultado,
@@ -823,7 +871,7 @@ function DetalleContent() {
     hayCosteo,
     hayAuditorTecnico,
     auditorCount: comercialPorAprobar,
-    auditorAlerta: comercialPorAprobar > 0,
+    auditorAlerta: comercialPorAprobar > 0 || auditorNuevo,
     hayGanado,
     puedeVerAuditorCompra,
     hayPostulacion: isAdmin && hayPrePostulacion, // Postulación: solo admin (05-oct-2026, pedido explícito)
@@ -838,7 +886,7 @@ function DetalleContent() {
   // sección pedida sea 'comercial' (deep-links de /aprobaciones).
   // El ítem «Auditor» del menú abre la sección de compra si existe; si no, cae en la que el usuario pueda ver.
   const primeraTabAuditor: 'auditor_compra' | 'comercial' = hayAuditorCompra ? 'auditor_compra' : 'comercial';
-  const grupoActivo: Seccion = (seccion === 'fechas' || seccion === 'criterios' || seccion === 'comentarios') ? 'resumen'
+  const grupoActivo: Seccion = (seccion === 'fechas' || seccion === 'criterios' || seccion === 'comentarios' || (uxV2 && (seccion === 'items' || seccion === 'preguntas'))) ? 'resumen'
     : seccion === 'competencia' || seccion === 'documentos_competencia' ? 'resultado'
     : seccion === 'postulacion' || seccion === 'resumen_auditor' ? 'postulacion'
     : seccion === 'auditor_compra' || seccion === 'costeo' || seccion === 'prepostulacion' || seccion === 'auditor_anexos' ? 'comercial'
@@ -899,10 +947,11 @@ function DetalleContent() {
       { label: 'Negocios', href: '/negocios' },
       { label: negocio.licitacion_codigo },
     ]}>
+      <UxV2Ctx.Provider value={uxV2}>
       <div className="flex h-full overflow-hidden">
 
         {/* ── LEFT NAV — menú único compartido con /licitacion/[codigo] ── */}
-        <MenuNegocioLateral
+        {!uxV2 && <MenuNegocioLateral
           items={NAV_SECTIONS.map(x => ({ ...x }))}
           activa={grupoActivo}
           onSelect={k => setSeccion(k === 'comercial' ? primeraTabAuditor : k as Seccion)}
@@ -910,21 +959,52 @@ function DetalleContent() {
           cargandoContadores={loadingLic}
           visitados={visitados}
           accesoRapido={hayCosteo || verCosteoDescartado ? { label: 'Costeo', onClick: () => flot.abrir(negocio.id, negocio.licitacion_codigo) } : undefined}
-        />
+        />}
 
         {/* ── MAIN CONTENT ───────────────────────────────────────────────── */}
         <div className="flex-1 overflow-y-auto min-w-0">
           {/* Sin max-w: cada módulo ocupa todo el ancho disponible entre los dos sidebars (pedido
               del usuario, 28-sep-2026) — el propio grid/flex de cada sección se encarga de
               reacomodarse en pantallas chicas, así que no rompe el responsive. */}
-          <div key={refrescoKey} className="negocio-ejecutivo p-5 sm:p-7 w-full">
+          {uxV2 && (
+            <HeaderNegocioV2
+              codigo={negocio.licitacion_codigo} nombre={negocio.licitacion_nombre} organismo={negocio.licitacion_organismo}
+              tipo={tipo} tipoColor={tipoColor}
+              estadoMp={negocio.licitacion_estado ? estadoEfectivoNombre(negocio.licitacion_estado, negocio.licitacion_cierre) : null}
+              estadoPipeline={negocio.estado_pipeline} cierre={negocio.licitacion_cierre} responsable={negocio.usuario_nombre}
+              nivel={viabIA?.score?.nivel} cargando={loadingLic}
+              tabs={['resumen', 'documentos', 'viabilidad', 'comercial', 'postulacion', 'resultado'].map(k => NAV_SECTIONS.find(s => s.key === k)).filter((s): s is NonNullable<typeof s> => !!s && (s.key !== 'resultado' || mostrarResultadoV2)).map(s => ({ destacada: s.key === 'comercial' && auditorNuevo && !auditorVisto, key: s.key, label: s.label, count: s.count, alerta: s.alerta, variante: s.variante, disabled: s.disabled, bloqueado: s.bloqueado }))}
+              activa={grupoActivo}
+              onSelect={k => setSeccion(k === 'comercial' ? primeraTabAuditor : k as Seccion)}
+              onVerViabilidad={() => setSeccion('viabilidad')}
+              onCosteo={hayCosteo || verCosteoDescartado ? () => flot.abrir(negocio.id, negocio.licitacion_codigo) : undefined}
+              extras={<InsigniaReadjudicada negocioId={negocio.id} />}
+              gestion={
+                <GestionAside
+                  variante="barra"
+                  negocio={negocio}
+                  onNegocioChange={patch => setNegocio(prev => prev ? { ...prev, ...patch } : prev)}
+                  viabIA={viabIA}
+                  isAdmin={isAdmin}
+                  fechaPublicacion={licitacion?.FechaPublicacion}
+                  documentosCount={documentos.length}
+                  mpUrl={mpUrl}
+                  onDocumentosRefrescar={() => fetchDocumentos(negocio.licitacion_codigo)}
+                  onEliminado={() => router.push('/negocios')}
+                  onIrAViabilidad={() => setSeccion('viabilidad')}
+                  onIrADocumentos={() => setSeccion('documentos')}
+                />
+              }
+            />
+          )}
+          <div key={refrescoKey} className={`negocio-ejecutivo w-full ${uxV2 ? 'p-4' : 'p-5 sm:p-7'}`}>
             {vivo.hay && (
               <div className="mb-4">
                 <Banner variante="warning" accion={{ label: 'Actualizar', onClick: actualizarTodo }}>Otra persona hizo cambios en este negocio. Actualiza para ver lo último.</Banner>
               </div>
             )}
             {/* Encabezado (skill licitank-ui): código y estados como texto con punto, título grande. */}
-            <header className="@container mb-4">
+            {!uxV2 && <header className="@container mb-4">
               <Link href="/negocios" className="lg:hidden mb-3 inline-flex items-center gap-1 text-[13px] text-tinta-2 hover:text-tinta">
                 <ArrowLeft size={14} /> Volver
               </Link>
@@ -975,11 +1055,20 @@ function DetalleContent() {
               )}
               {seccion !== 'viabilidad' && viabIA?.score?.nivel && <KpisClave informe={viabIA} portada />}
               </div>
-            </header>
+            </header>}
+            {/* v2: el veredicto y los 4 datos clave salen UNA vez, en Resumen; ya no se repiten bajo cada pestaña. */}
+            {uxV2 && seccion === 'resumen' && viabIA?.score?.nivel && (
+              <div className="mb-4 overflow-hidden rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-900">
+                <FranjaNivel score={viabIA.score} onVer={() => setSeccion('viabilidad')}>
+                  {oportunidad && <ReclamosOrganismo cantidad={oportunidad.reclamos_12m} />}
+                </FranjaNivel>
+                <KpisClave informe={viabIA} portada />
+              </div>
+            )}
 
             {/* Barra de gestión (2026-11-09): antes era la columna derecha; ahora va arriba y queda
                 fija al bajar. Estado, responsable, cierre, historial (panel lateral) y más acciones. */}
-            <div className="sm:sticky top-0 z-20 -mx-1 px-1 pt-1 pb-3 mb-3 bg-slate-50/95 dark:bg-slate-950/95">
+            {!uxV2 && <div className="sm:sticky top-0 z-20 -mx-1 px-1 pt-1 pb-3 mb-3 bg-slate-50/95 dark:bg-slate-950/95">
               <GestionAside
                 variante="barra"
                 negocio={negocio}
@@ -994,16 +1083,16 @@ function DetalleContent() {
                 onIrAViabilidad={() => setSeccion('viabilidad')}
                 onIrADocumentos={() => setSeccion('documentos')}
               />
-            </div>
+            </div>}
 
             {/* Pestañas en celular (en escritorio está el menú lateral) */}
-            {(hayCosteo || verCosteoDescartado) && (
+            {!uxV2 && (hayCosteo || verCosteoDescartado) && (
               <button onClick={() => flot.abrir(negocio.id, negocio.licitacion_codigo)}
                 className="lg:hidden mb-3 inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-[13px] font-medium text-tinta bg-white border border-linea shadow-tarjeta dark:bg-slate-900 dark:text-slate-100 dark:border-slate-700">
                 <Calculator size={15} className="text-slate-500" /> Costeo
               </button>
             )}
-            <div className="flex gap-1 mb-5 lg:hidden overflow-x-auto pb-1 -mx-1 px-1">
+            {!uxV2 && <div className="flex gap-1 mb-5 lg:hidden overflow-x-auto pb-1 -mx-1 px-1">
               {NAV_SECTIONS.map(s => s.disabled ? (
                 <span
                   key={s.key}
@@ -1026,7 +1115,7 @@ function DetalleContent() {
                   {s.count != null && s.count > 0 && <span className="text-xs font-semibold tabular-nums opacity-70">{s.count}</span>}
                 </button>
               ))}
-            </div>
+            </div>}
 
             {/* SELECTOR DE LÍNEAS A OFERTAR — solo en Viabilidad y plegable (la franja resume el estado y
                 se despliega a pedido). La decisión la consumen el Auditor Técnico, el costeo y el Motor
@@ -1054,7 +1143,7 @@ function DetalleContent() {
             {/* Resumen agrupa Resumen/Fechas/Criterios/Comentarios en pestañas internas (línea de
                 avance del negocio: primero el resumen, luego cuándo pasa cada hito, luego con qué
                 se evalúa, y la conversación del equipo sobre esta licitación). */}
-            {(seccion === 'resumen' || seccion === 'fechas' || seccion === 'criterios' || seccion === 'comentarios') && (
+            {(seccion === 'resumen' || seccion === 'fechas' || seccion === 'criterios' || seccion === 'comentarios' || (uxV2 && (seccion === 'items' || seccion === 'preguntas'))) && (
               <>
                 <SeccionTabs
                   items={[
@@ -1062,6 +1151,8 @@ function DetalleContent() {
                     { key: 'fechas', label: 'Fechas', count: licitacion ? Object.entries(licitacion).filter(([k, v]) => k.startsWith('Fecha') && v).length : null },
                     { key: 'criterios', label: 'Criterios', count: (oportunidad?.criterios_evaluacion?.length || viabIA?.criterios_evaluacion?.criterios?.length || analisisIA?.criteriosEvaluacion?.length) },
                     { key: 'comentarios', label: 'Comentarios' },
+                    ...(uxV2 ? [{ key: 'items', label: 'Líneas', count: analisisIA?.especificacionesTecnicas?.length || licitacion?.Items?.length }] : []),
+                    ...(uxV2 && conIA ? [{ key: 'preguntas', label: 'Preguntas' }] : []),
                   ]}
                   activo={seccion}
                   onSelect={k => setSeccion(k as Seccion)}
@@ -1183,7 +1274,7 @@ function DetalleContent() {
                   {tab === 'auditor_compra' && hayAuditorCompra && (
                     <AuditorOpcionesPanel negocioId={negocio.id} licitacionCodigo={negocio.licitacion_codigo} puedeAprobar={isAdmin || !!usuario?.permisos?.aprobar_comercial || !!usuario?.permisos?.auditor_aprobar}
                       onIrAPrePostulacion={hayPrePostulacion ? () => setSeccion('prepostulacion') : undefined}
-                      puedeERP={tieneModulo(usuario, 'compras')} />
+                      puedeERP={tieneModulo(usuario, 'compras')} uxV2={uxV2} />
                   )}
                   {tab === 'prepostulacion' && hayPrePostulacion && (
                     <PrePostulacionPanel negocioId={negocio.id} empresaId={negocio.empresa_id} onIrAlAuditor={() => setSeccion('auditor_compra')}
@@ -1217,6 +1308,12 @@ function DetalleContent() {
         </div>
 
       </div>
+      <Modal open={avisoAuditor} onClose={() => setAvisoAuditor(false)} size="sm" title="Se agregó el Auditor" subtitle="La licitación pasó a «En proceso»"
+        footer={<div className="flex justify-end gap-2"><button onClick={() => setAvisoAuditor(false)} className="rounded-lg border border-linea px-3 py-1.5 text-sm font-medium text-tinta hover:bg-slate-50">Después</button><button onClick={() => { setAvisoAuditor(false); setSeccion(primeraTabAuditor); }} className="rounded-lg bg-marca px-3 py-1.5 text-sm font-semibold text-white hover:bg-marca-fuerte">Ir al Auditor</button></div>}>
+        <p className="text-sm text-tinta">Ahora hay que trabajar el <b>costeo</b> y el <b>auditor</b>.</p>
+        <p className="mt-2 text-sm text-tinta-2">En el Auditor subes las cotizaciones y las fichas técnicas de cada ítem, y el sistema revisa si cumplen con lo que piden las bases.</p>
+      </Modal>
+      </UxV2Ctx.Provider>
     </AppLayout>
   );
 }

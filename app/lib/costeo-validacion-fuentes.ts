@@ -6,7 +6,7 @@ import { esFilaNoProducto } from '@/app/lib/fila-no-producto';
 
 export interface DocumentoTexto { nombre: string; categoria?: string | null; texto: string }
 
-const RE_NO_PRODUCTO = /d[ií]as?\s+(h[aá]biles|corridos)|^(monto|total|sub\s?total|iva\b|plazo|puntaje|f\.?n\.?d\.?r)/i;
+const RE_NO_PRODUCTO = /d[ií]as?\s+(h[aá]biles|corridos)|^(monto|total|sub\s?total|iva\b|plazo|puntaje|f\.?n\.?d\.?r|calidad$|(apoderado|miembros?|integrantes?)(\s+utp)?$)/i;
 const RE_LINEA = /^(?:#+\s*)?(?:\*\*)?\s*L[IÍ]NEA\s*(?:N\s*[°ºo.]*\s*)?0*(\d{1,3})\b/i;
 const RE_COL_UNIDAD = /^(unidad|u\.?\s?m(edida)?\.?$|u\/m|medida)/i;
 const RE_ENTERO = /^\d{1,3}(?:\.\d{3})+$|^\d{1,6}$/;

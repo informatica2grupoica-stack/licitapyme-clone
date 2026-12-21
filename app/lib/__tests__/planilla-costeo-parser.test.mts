@@ -1009,3 +1009,20 @@ test('parsearPlanillaCosteo: hojas «LÍNEA N» que parten en 1 son líneas aunq
   const r = parsearPlanillaCosteo([{ nombre: 'Anexo_detalle.xlsx', texto: [...hoja(1, 12), ...hoja(2, 3)].join('\n'), metodo: 'excel' }]);
   assert.deepEqual([r?.lineas, r?.items.filter(i => i.linea === 2).length], [[1, 2], 3]);
 });
+
+// Caso real 1274565-23-LE26 (21-dic-2026, equipamiento de sonido): el anexo económico trae 4 ítems y la
+// matriz de cumplimiento (N° | Requisito | Cumple | Valor | Pág.) quedó leída como 4 productos más con
+// cantidad = n° + 1 (2, 3, 4, 5). Con los 4 reales sumaban 8, pasaban el piso y el costeo mostraba
+// "Sistema de amplificación integrado…" como producto. Sin planilla, manda la lectura del modelo (4 ítems).
+test('parsearPlanillaCosteo: matriz de cumplimiento corta no se lee como productos (regresión 1274565-23-LE26)', () => {
+  const economico = ['Anexo N° 4', 'Oferta económica',
+    ...[['Módulos de altavoz activo tipo Line Array', 6], ['Subwoofers activos dobles de 18 pulgadas', 2],
+      ['Procesador digital de señal para sistemas de audio', 1], ['Estructuras de suspensión y montaje tipo Fly Bar', 2]]
+      .flatMap(([d, c], i) => [String(i + 1), String(d), String(c)])];
+  const matriz = ['Anexo N° 9', 'Matriz de cumplimiento técnico', 'N°', 'Requisito mínimo o funcional', 'Cumple (SI / NO)', 'Valor ofertado', 'Pág. ficha',
+    '1', 'Sistema de amplificación integrado de tecnología Clase D.', '2', 'Configuración acústica de dos vías.',
+    '3', 'Una entrada independiente para micrófono de medición RTA.', '4', 'Mecanismos de fijación y bloqueo mediante pasadores.', '5'];
+  const r = parsearPlanillaCosteo([{ nombre: 'Anexos_Oferente.docx', categoria: 'ANEXOS_OFERENTE', texto: [...economico, ...matriz].join('\n'), metodo: 'docx' }]);
+  assert.ok(!r || r.items.every(i => !/amplificaci[oó]n integrado|Configuraci[oó]n ac[uú]stica|Una entrada independiente|Mecanismos de fijaci/i.test(i.descripcion)),
+    'los requisitos de la matriz no pueden entrar como productos');
+});

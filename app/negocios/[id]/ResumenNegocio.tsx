@@ -18,6 +18,7 @@ import { FichaMPBases } from '@/app/components/FichaMPBases';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { EASE_LK, NORMAL } from '@/app/components/ui/kit/movimiento';
 import { RecorridoNegocio } from './RecorridoNegocio';
+import { TabsV2, useUxV2 } from './uxV2';
 
 // Estilo del sistema de diseño (skill licitank-ui): tarjeta con borde fino, sombra suave, esquinas xl.
 const CAJA = 'bg-white border border-linea rounded-xl shadow-tarjeta dark:bg-slate-900 dark:border-slate-800';
@@ -37,6 +38,20 @@ function Aparece({ i = 0, children, alto }: { i?: number; children: React.ReactN
 }
 
 // ── Contenedores ──
+// Variante ?ux=v2: las bases y el recorrido (bloques largos) comparten un solo recuadro con dos pestañas, en vez de dos acordeones.
+function BasesYRecorrido({ codigo, negocioId }: { codigo: string; negocioId: number }) {
+  const [vista, setVista] = useState<'bases' | 'recorrido'>('bases');
+  return (
+    <section className={`${CAJA} !rounded-2xl p-5`}>
+      <TabsV2 aria="Bases y recorrido" valor={vista} onCambio={setVista} items={[
+        { key: 'bases' as const, label: 'Bases de la licitación', sub: 'antecedentes, requisitos, garantías y cláusulas' },
+        { key: 'recorrido' as const, label: 'Recorrido del negocio', sub: 'quién hizo qué y cuándo' },
+      ]} />
+      <div className="mt-4">{vista === 'bases' ? <FichaMPBases codigo={codigo} /> : <RecorridoNegocio negocioId={negocioId} />}</div>
+    </section>
+  );
+}
+
 function Panel({ i, icono, titulo, derecha, children }: { i: number; icono: React.ReactNode; titulo: string; derecha?: React.ReactNode; children: React.ReactNode }) {
   return (
     <Aparece i={i}>
@@ -266,6 +281,7 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
   onIrViabilidad?: () => void;
   analisisIA?: AnalisisIA | null;
 }) {
+  const v2 = useUxV2();
   const car = oportunidad?.caracteristicas;
   const tipoLabel = oportunidad?.tipo_licitacion ? (TIPO_LICITACION_MAP[oportunidad.tipo_licitacion] || oportunidad.tipo_licitacion) : null;
   const monedaLabel = oportunidad?.moneda ? (MONEDA_LABEL_MAP[oportunidad.moneda] || oportunidad.moneda) : null;
@@ -306,6 +322,21 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
 
   // Con análisis v4 todo va en UNA hoja: secciones seguidas separadas por una línea, sin columna lateral.
   const hoja = !!d?.nv;
+  const panelDescripcion = (
+    <Panel i={4} icono={<FileText size={16} />} titulo="Descripción">
+      {descripcion
+        ? <p className="text-sm text-tinta-2 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">{descripcion}</p>
+        : <p className="text-[13px] text-slate-400">Sin descripción disponible.</p>}
+      {negocio.etiquetas?.length > 0 && (
+        <div className="mt-4 pt-4 border-t border-linea/80 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2">
+          <span className="flex items-center gap-1.5 text-[11px] text-slate-500"><Tag size={13} />Líneas de negocio</span>
+          {negocio.etiquetas.map((et: any) => (
+            <span key={et.id} className="text-[13px] font-medium text-tinta dark:text-slate-200"><Estado color={et.color}>{et.nombre}</Estado></span>
+          ))}
+        </div>
+      )}
+    </Panel>
+  );
   return (
     <div className={hoja ? `${CAJA} !rounded-2xl min-w-0 divide-y divide-linea dark:divide-slate-800 [&_section]:!rounded-none [&_section]:!border-0 [&_section]:!bg-transparent [&_section]:!shadow-none` : 'space-y-4'}>
       {d?.nv ? (
@@ -372,30 +403,26 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
         </div>
       )}
 
+      {v2 ? (
+        <div className="space-y-4">
+          {panelDescripcion}
+          {negocio.licitacion_codigo && <BasesYRecorrido codigo={negocio.licitacion_codigo} negocioId={negocio.id} />}
+        </div>
+      ) : (<>
       {/* Izquierda lo que se lee (descripción y bases); derecha el recorrido, que es una columna larga y angosta. */}
       <div className={hoja ? 'min-w-0 divide-y divide-linea dark:divide-slate-800' : 'grid grid-cols-1 lg:grid-cols-3 gap-4 items-start'}>
         <div className={hoja ? 'min-w-0 divide-y divide-linea dark:divide-slate-800' : 'lg:col-span-2 space-y-4 min-w-0'}>
-          <Panel i={4} icono={<FileText size={16} />} titulo="Descripción">
-            {descripcion
-              ? <p className="text-sm text-tinta-2 dark:text-slate-300 leading-relaxed whitespace-pre-wrap">{descripcion}</p>
-              : <p className="text-[13px] text-slate-400">Sin descripción disponible.</p>}
-            {negocio.etiquetas?.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-linea/80 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2">
-                <span className="flex items-center gap-1.5 text-[11px] text-slate-500"><Tag size={13} />Líneas de negocio</span>
-                {negocio.etiquetas.map((et: any) => (
-                  <span key={et.id} className="text-[13px] font-medium text-tinta dark:text-slate-200"><Estado color={et.color}>{et.nombre}</Estado></span>
-                ))}
-              </div>
-            )}
-          </Panel>
+          {panelDescripcion}
           {/* Contenido de las bases (ficha oficial de MP): plazos, antecedentes, requisitos, criterios, garantías, cláusulas */}
           {negocio.licitacion_codigo && <FichaMPBases codigo={negocio.licitacion_codigo} />}
         </div>
         <div className={hoja ? 'min-w-0' : 'min-w-0 lg:sticky lg:top-4'}><RecorridoNegocio negocioId={negocio.id} /></div>
       </div>
 
+      </>)}
+
       {/* Columnas que se rellenan solas (sin los huecos que dejaba la grilla con paneles de distinto alto). */}
-      <div className={hoja ? 'divide-y divide-linea dark:divide-slate-800' : `${CAJA} !rounded-2xl divide-y divide-linea/70 dark:divide-slate-800 [&_section]:!border-0 [&_section]:!bg-transparent [&_section]:!shadow-none`}>
+      <div className={v2 ? 'grid grid-cols-1 items-start gap-4 @3xl:grid-cols-2' : hoja ? 'divide-y divide-linea dark:divide-slate-800' : `${CAJA} !rounded-2xl divide-y divide-linea/70 dark:divide-slate-800 [&_section]:!border-0 [&_section]:!bg-transparent [&_section]:!shadow-none`}>
         <Panel i={5} icono={<Building2 size={16} />} titulo="Información general">
           <Campos items={[
             ['Organismo', negocio.licitacion_organismo],

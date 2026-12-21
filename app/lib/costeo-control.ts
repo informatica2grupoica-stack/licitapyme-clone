@@ -67,7 +67,7 @@ export async function controlDelNegocio(n: NegocioControl, estado: EstadoCosteoE
 /** Mensaje de bloqueo, o null si el costeo puede salir. */
 export async function bloqueoDeCosteo(n: NegocioControl, estado: EstadoCosteoEditor, accion: string): Promise<string | null> {
   const c = await controlDelNegocio(n, estado);
-  if (c.permitido) return null;
+  if (c.permitido) return null; // hoy siempre: el control solo avisa (regla del dueño, 21-dic-2026)
   return c.estado === 'diferencias'
     ? `No se puede ${accion}: el costeo tiene diferencias con los documentos. Corrígelas, o confirma en el costeo por qué está bien.`
     : `No se puede ${accion}: el costeo no está verificado. Compáralo con las bases y confírmalo en la pestaña Costeo.`;
