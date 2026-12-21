@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { porUnidadDePieza } from '../auditor-piezas';
 import assert from 'node:assert/strict';
 import { sugerenciasDeComplementos, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, limpiarProveedorPropio, instalacionDe, envioDe } from '../auditor-complementos-core';
 
@@ -94,4 +95,10 @@ test('sin IVA declarado en alguna de las dos: no se suma a ciegas', () => {
   assert.ok('error' in (sugerenciaDeOtraCotizacion(accesorios('no_declarado'), 77, 0, 'neto', 1) as any));
   assert.ok('error' in (sugerenciaDeOtraCotizacion(accesorios('neto'), 77, 0, 'no_declarado', 1) as any));
   assert.ok('error' in (sugerenciaDeOtraCotizacion(accesorios('neto'), 77, 5, 'neto', 1) as any));
+});
+
+test('lista de piezas: lo que suma por unidad es precio × cantidad comprada, repartido en las unidades del ítem', () => {
+  assert.equal(porUnidadDePieza(2_513, 4, 6), 1_675);      // 4 adaptadores para 6 altavoces
+  assert.equal(porUnidadDePieza(117_563, 6, 6), 117_563);  // uno por unidad: el precio completo
+  assert.equal(porUnidadDePieza(10_000, 1, 0), 10_000);    // ítem sin cantidad: no divide por cero
 });

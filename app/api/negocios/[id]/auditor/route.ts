@@ -19,7 +19,7 @@ import { contextoAuditor } from '@/app/lib/auditor-acceso';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
   firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
-  verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza,
+  verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza, sumarPiezas,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto,
 } from '@/app/lib/auditor-opciones';
 import { generarPosicionAuditor, ultimaPosicion } from '@/app/lib/auditor-posicion';
@@ -231,6 +231,12 @@ export async function POST(request: NextRequest, { params }: Params) {
       case 'unir_pieza': {
         // La opción `piezaId` pasa a ser una pieza (complemento) del conjunto de `opcionId`.
         const r = await unirOpcionComoPieza(negocio.id, negocio.licitacion_codigo, opcionId, Number(body.piezaId), actor);
+        return NextResponse.json({ success: true, ...r });
+      }
+      case 'sumar_piezas': {
+        // Varias piezas de una vez, cada una con la cantidad que se compra para el ítem (los montos los calcula el servidor).
+        const piezas = (Array.isArray(body.piezas) ? body.piezas : []).slice(0, 40).map((p: any) => ({ clave: String(p?.clave || ''), cantidad: Number(p?.cantidad) }));
+        const r = await sumarPiezas(negocio.id, negocio.licitacion_codigo, opcionId, piezas, actor);
         return NextResponse.json({ success: true, ...r });
       }
       case 'quitar_complemento': await quitarComplemento(negocio.id, opcionId, String(body.clave || ''), actor); break;

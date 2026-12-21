@@ -8,7 +8,8 @@ import { fetchSeguro } from '@/app/lib/url-segura';
 import pool from '@/app/lib/db';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { leerLineasOfertadas } from '@/app/lib/lineas-oferta';
-import { descuentoGlobalDe, sugerenciasDeComplementos, sugerenciaDeOtraCotizacion, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
+import { porUnidadDePieza } from '@/app/lib/auditor-piezas';
+import { descuentoGlobalDe, sugerenciasDeComplementos, sugerenciaDeOtraCotizacion, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, type PiezaParaSumar, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { lineasDelCosteo, precioNetoUnitario, type LineaCosteo, type MargenProyecto } from '@/app/lib/auditor-compras-core';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
@@ -73,6 +74,8 @@ export interface OpcionDTO {
   /** Productos y cargos de la MISMA cotización que se suman al costo por unidad (accesorios, instalación, envío). producto.precio ya los incluye; precioBase es el del producto solo. */
   complementos: ComplementoGuardado[];
   sugerenciasComplemento: SugerenciaComplemento[];
+  /** Todo lo que se le puede sumar de una vez (otras opciones del ítem, lo demás de su cotización y lo cotizado que no va en ningún ítem). */
+  piezas?: PiezaParaSumar[];
   precioBase: number | null;
 }
 export interface CorreccionCosto { precio: number | null; iva: 'incluido' | 'neto' | null; motivo: string; por: string; at: string; leido: { precio: number | null; iva: string } }
@@ -400,6 +403,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     // El Lector anotó como proveedor a la propia empresa (el destinatario de la cotización): se muestra vacío y se pide revisar quién cotiza.
     if (esPropiaEmpresa({ rut: d.rut, razon: d.proveedor }, propias)) { d.proveedor = null; d.rut = null; d.proveedorPropio = true; }
   }
+  for (const l of lineasDTO) for (const o of l.opciones) o.piezas = piezasParaSumar(o, l, documentos, cargadas);
   // Fichas técnicas subidas que hoy no respaldan ninguna opción (la lectura pidió elegir el producto, era de otro modelo, o se dejó de usar): se muestran para asignarlas.
   const fichasEnUso = new Set((reRows as any[]).filter(r => r.tipo === 'ficha_tecnica' && r.vigente
     && (opRows as any[]).some(o => o.id === r.opcion_id && o.estado !== 'descartada')).map(r => r.documento_url));
@@ -426,6 +430,65 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       bloqueadas: activas.filter(o => o.verificacion?.bloqueos.length).length,
     },
   };
+}
+
+/** Lista para «Sumar varias piezas»: los montos son los mismos que después calcula el servidor al sumarlas. */
+function piezasParaSumar(o: OpcionDTO, linea: LineaAuditorDTO, documentos: DocumentoCotizacionDTO[],
+  cargadas: Awaited<ReturnType<typeof extraccionesPorIds>>): PiezaParaSumar[] {
+  if (ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado) || o.producto?.precio == null) return [];
+  const q = linea.cantidad && linea.cantidad > 0 ? linea.cantidad : 1, iva = o.producto.iva;
+  const out: PiezaParaSumar[] = [];
+  for (const h of linea.opciones) {
+    if (h.id === o.id || ESTADOS_SIN_CAMBIO_DE_COSTO.includes(h.estado) || h.producto?.precio == null) continue;   // sin precio (solo ficha) no hay qué sumar
+    const neto = h.verificacion?.costoNetoUnitario ?? null;
+    out.push({ clave: `o:${h.id}`, nombre: [h.marca, h.modelo].filter(Boolean).join(' ') || h.producto?.nombre || `Opción ${h.id}`,
+      origen: h.proveedorRazonSocial || 'Otra opción del ítem', unitario: neto == null ? 0 : iva === 'incluido' ? neto * 1.19 : neto, cantidad: q,
+      bloqueo: neto != null && neto > 0 ? null : 'Confirma su precio o su IVA antes de sumarla.' });
+  }
+  // Lo de su cotización y lo de otras cotizaciones solo se puede sumar si la opción se apoya en una cotización leída.
+  const principal = o.respaldos.filter(r => r.vigente && r.tipo !== 'ficha_tecnica' && r.tipo !== 'link_web' && r.extraccionId != null && r.productoIdx != null)
+    .sort((a, b) => b.id - a.id)[0];
+  if (!principal) return out;
+  const pct = o.descuentoGlobal?.aplicado ? o.descuentoGlobal.pct : 0;
+  for (const s of o.sugerenciasComplemento) out.push({ clave: s.clave, nombre: s.nombre, origen: 'Misma cotización',
+    unitario: (s.montoDoc / (s.cantidadDoc || 1)) * (s.clave.startsWith('p:') ? 1 - pct / 100 : 1), cantidad: s.clave.startsWith('i:') ? q : s.cantidadDoc || 1, bloqueo: null });
+  for (const d of documentos) {
+    if (d.extraccionId == null || d.extraccionId === principal.extraccionId) continue;
+    const data = cargadas.get(d.extraccionId)?.data;
+    if (!data) continue;
+    for (const p of d.productos) {
+      if (p.filaId || p.complementoDe || p.precio == null) continue;
+      const c = sugerenciaDeOtraCotizacion(data, d.extraccionId, p.idx, iva, 1, d.proveedor || d.nombre);
+      const clave = `x:${d.extraccionId}:${p.idx}`, origen = d.proveedor || d.nombre;
+      if ('error' in c) out.push({ clave, nombre: p.nombre, origen, unitario: 0, cantidad: p.cantidad || 1, bloqueo: c.error });
+      else out.push({ clave, nombre: p.nombre, origen, unitario: c.porUnidad / (c.cantidadDoc || 1), cantidad: c.cantidadDoc || 1, bloqueo: null });
+    }
+  }
+  return out;
+}
+
+/** Suma de una vez las piezas marcadas, cada una con la cantidad que se compra para todo el ítem. Primero se revisan TODAS: si una no se puede, no se suma ninguna. */
+export async function sumarPiezas(negocioId: number, licitacionCodigo: string, opcionId: number,
+  piezas: Array<{ clave: string; cantidad: number }>, actor: Actor): Promise<{ sumadas: number }> {
+  const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
+  const linea = panel.lineas.find(l => l.opciones.some(o => o.id === opcionId));
+  const opcion = linea?.opciones.find(o => o.id === opcionId);
+  if (!linea || !opcion) throw new Error('Esa opción no está en este negocio.');
+  if (!piezas.length) throw new Error('Marca al menos una pieza.');
+  if (new Set(piezas.map(p => p.clave)).size !== piezas.length) throw new Error('Hay una pieza repetida.');
+  for (const p of piezas) {
+    const c = opcion.piezas?.find(x => x.clave === p.clave);
+    if (!c) throw new Error('Una de las piezas ya no está disponible: actualiza la pantalla.');
+    if (c.bloqueo) throw new Error(`«${c.nombre}»: ${c.bloqueo}`);
+    if (!(p.cantidad > 0)) throw new Error(`Escribe cuántas unidades de «${c.nombre}» se compran.`);
+  }
+  const unidadesItem = linea.cantidad && linea.cantidad > 0 ? linea.cantidad : 1;
+  for (const p of piezas) {
+    const reparto = { cantidad: p.cantidad, unidadesItem };
+    if (p.clave.startsWith('o:')) await unirOpcionComoPieza(negocioId, licitacionCodigo, opcionId, Number(p.clave.slice(2)), actor, reparto);
+    else await ponerComplemento(negocioId, opcionId, p.clave, actor, undefined, reparto);
+  }
+  return { sumadas: piezas.length };
 }
 
 function armarDocumentos(
@@ -1157,11 +1220,14 @@ export async function agregarFichaAOpcion(params: {
  *  queda no vigente y el evento dice quién lo quitó. Las comparaciones técnicas hechas con la ficha se retiran (ver retirarComparacionesConFicha). */
 // ── Complementos de una opción (26-oct-2026, caso 1414396-26-LP26 línea 7: horno + osmosis + enchufe + bandejas + instalación + envío) ──
 const ESTADOS_SIN_CAMBIO_DE_COSTO = ['descartada', 'definitiva', 'en_aprobacion', 'aprobada'];
+type Reparto = { cantidad: number; unidadesItem: number };
+const detalleDeReparto = (unitario: number, r: Reparto) =>
+  `${r.cantidad} × $${Math.round(unitario).toLocaleString('es-CL')}${r.unidadesItem > 1 ? `, repartido en ${r.unidadesItem} unidades` : ''}`;
 
 /** Suma a la opción un producto o cargo de la MISMA cotización que sostiene su costo (el monto lo calcula el servidor desde la extracción),
  *  o un cargo a mano (`manual`: nombre, monto y entre cuántas unidades se reparte, con motivo). */
 export async function ponerComplemento(negocioId: number, opcionId: number, clave: string, actor: Actor,
-  manual?: { nombre: string; monto: number; unidades: number; motivo: string }): Promise<{ nombre: string; porUnidad: number }> {
+  manual?: { nombre: string; monto: number; unidades: number; motivo: string }, reparto?: Reparto): Promise<{ nombre: string; porUnidad: number }> {
   const o = await opcionDe(negocioId, opcionId);
   if (ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado)) throw new Error('La opción ya está firmada, en aprobación, aprobada o descartada: quítale la firma (o restáurala) antes de cambiar su costo.');
   const at = ahoraChileSQL();
@@ -1197,7 +1263,8 @@ export async function ponerComplemento(negocioId: number, opcionId: number, clav
     if (!exX?.data || exX.negocioId !== negocioId) throw new Error('Esa cotización no está en este negocio.');
     const principal = normalizarExtraccion(ex.data).find(x => x.idx === Number(r.producto_idx));
     const corr = (await correccionesDeCosto(negocioId)).get(opcionId);
-    const unidades = principal?.cantidadCotizada && principal.cantidadCotizada > 0 ? principal.cantidadCotizada : 1;
+    // Con `reparto` se pide el total sin repartir: el reparto lo hace la cantidad que eligió la persona.
+    const unidades = !reparto && principal?.cantidadCotizada && principal.cantidadCotizada > 0 ? principal.cantidadCotizada : 1;
     const calc = sugerenciaDeOtraCotizacion(exX.data, exId, idxX, corr?.iva ?? principal?.iva, unidades, exX.data.salida.proveedor?.razon_social?.valor || exX.documentoNombre);
     if ('error' in calc) throw new Error(calc.error);
     s = calc; origen = { extraccionId: exId, idx: idxX };
@@ -1220,6 +1287,11 @@ export async function ponerComplemento(negocioId: number, opcionId: number, clav
       await evento(negocioId, otra.id, 'descartada', 'asistente', `Pasó a complemento de la opción #${opcionId} (${actor.nombre})`);
     }
   }
+  if (reparto) {
+    const unitario = (mx ? s.porUnidad : s.montoDoc) / (s.cantidadDoc || 1);
+    s = { ...s, montoDoc: Math.round(unitario * reparto.cantidad), cantidadDoc: reparto.cantidad,
+      porUnidad: porUnidadDePieza(unitario, reparto.cantidad, reparto.unidadesItem), detalle: detalleDeReparto(unitario, reparto) + (mx ? ' · otra cotización' : '') };
+  }
   await evento(negocioId, opcionId, 'complemento', 'asistente', JSON.stringify({ accion: 'poner', ...s, por: actor.nombre, at }));
   return { nombre: s.nombre, porUnidad: s.porUnidad };
 }
@@ -1240,7 +1312,7 @@ export async function quitarComplemento(negocioId: number, opcionId: number, cla
  *  NO es una competencia entre opciones. La opción `piezaId` pasa a ser un complemento de la opción `principalId` (su costo neto por unidad se
  *  suma al de la principal, en la base de IVA de esta) y queda descartada con su motivo. Todo lo demás (costo verificado, margen, firma, anexos)
  *  sigue usando el complemento, que ya existía. «Quitar» el complemento devuelve la pieza a la línea como opción propia. */
-export async function unirOpcionComoPieza(negocioId: number, licitacionCodigo: string, principalId: number, piezaId: number, actor: Actor): Promise<{ nombre: string; porUnidad: number }> {
+export async function unirOpcionComoPieza(negocioId: number, licitacionCodigo: string, principalId: number, piezaId: number, actor: Actor, reparto?: Reparto): Promise<{ nombre: string; porUnidad: number }> {
   if (principalId === piezaId) throw new Error('Elige otra opción del ítem como pieza.');
   const [p, q] = [await opcionDe(negocioId, principalId), await opcionDe(negocioId, piezaId)];
   if (p.fila_id !== q.fila_id) throw new Error('La pieza y la opción principal tienen que ser del mismo ítem.');
@@ -1252,13 +1324,14 @@ export async function unirOpcionComoPieza(negocioId: number, licitacionCodigo: s
   const neto = dq?.verificacion?.costoNetoUnitario;
   if (!dp?.producto || dp.producto.precio == null) throw new Error('La opción principal todavía no tiene un precio legible: sube su cotización o ingresa el precio antes de sumarle piezas.');
   if (neto == null || !(neto > 0)) throw new Error('La pieza no tiene un precio verificado: corrige su precio o su IVA antes de sumarla.');
-  const porUnidad = Math.round(dp.producto.iva === 'incluido' ? neto * 1.19 : neto);   // el complemento comparte la base de IVA de la principal
+  const unitario = dp.producto.iva === 'incluido' ? neto * 1.19 : neto;   // el complemento comparte la base de IVA de la principal
+  const porUnidad = reparto ? porUnidadDePieza(unitario, reparto.cantidad, reparto.unidadesItem) : Math.round(unitario);
   const nombre = ([q.marca, q.modelo].filter(Boolean).join(' ') || dq?.producto?.nombre || 'Pieza').slice(0, 160);
   const urlPieza = dq?.respaldos.find(r => r.url)?.url || '';
   const motivo = `pieza del conjunto, opción #${piezaId}${urlPieza ? ` (${hostDe(urlPieza)})` : ''}`;
   const at = ahoraChileSQL();
   await evento(negocioId, principalId, 'complemento', 'asistente', JSON.stringify({ accion: 'poner', clave: `o:${piezaId}`, tipo: 'manual', nombre,
-    montoDoc: porUnidad, cantidadDoc: null, porUnidad, detalle: `$${Math.round(neto).toLocaleString('es-CL')} neto · ${motivo}`, por: actor.nombre, at }));
+    montoDoc: porUnidad, cantidadDoc: reparto?.cantidad ?? null, porUnidad, detalle: `${reparto ? detalleDeReparto(unitario, reparto) : `$${Math.round(neto).toLocaleString('es-CL')} neto`} · ${motivo}`, por: actor.nombre, at }));
   // La comparación técnica guardada era solo con los documentos de la principal: ya no vale (ahora cuentan también los de la pieza) y se rehace.
   await pool.query(`DELETE FROM auditor_verificacion_tecnica WHERE opcion_id = ?`, [principalId]);
   const razon = `Es una pieza del conjunto de la opción #${principalId} (se suma a su costo, no compite).`;

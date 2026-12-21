@@ -11,6 +11,7 @@ import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { resumenLicitacion, type LineaParaResumen } from '@/app/lib/auditor-resumen-licitacion';
 import { motivoFichaNoLista } from '@/app/lib/auditor-ficha-propia-core';
+import { porUnidadDePieza } from '@/app/lib/auditor-piezas';
 import {
   IconLoader2 as Loader2, IconFileText as FileText, IconScan as Escanear, IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight, IconAlertTriangle as Alerta, IconCircleCheck as Check, IconExternalLink as ExternalLink,
@@ -2528,14 +2529,17 @@ function BuscarFichaLink({ negocioId, opcionId, ocupado, onTraer }: { negocioId:
 
 /** Lo que suma la cotización a UNA opción (26-oct-2026, horno Unox de 1414396-26-LP26): el producto solo, los complementos ya sumados (accesorios,
  *  instalación, envío) con «quitar», lo que la misma cotización trae y aún no se suma, y un cargo a mano. El servidor calcula los montos. */
-function ComplementosOpcion({ o, editable, ocupado, onAccion, hermanas = [] }: { o: OpcionDTO; editable: boolean; ocupado: boolean;
-  onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void; hermanas?: OpcionDTO[] }) {
+function ComplementosOpcion({ o, editable, ocupado, onAccion, unidades, costeo }: { o: OpcionDTO; editable: boolean; ocupado: boolean;
+  onAccion: (opcionId: number, accion: string, extra?: Record<string, unknown>, ok?: string) => void; unidades: number; costeo: number | null }) {
+  const [elegidas, setElegidas] = useState<Record<string, string> | null>(null);   // clave → cantidad; null = lista cerrada
   const [manual, setManual] = useState<{ nombre: string; monto: string; unidades: string; motivo: string } | null>(null);
-  const comps = o.complementos ?? [], sug = o.sugerenciasComplemento ?? [];
-  if (!comps.length && !sug.length && !editable) return null;
-  if (!comps.length && !sug.length && !o.producto) return null;
-  const etiquetaHermana = (h: OpcionDTO) => [h.marca, h.modelo].filter(Boolean).join(' ') || h.producto?.nombre || `Opción ${h.id}`;
+  const comps = o.complementos ?? [], piezas = o.piezas ?? [];
+  if (!comps.length && !piezas.length && (!editable || !o.producto)) return null;
+  const marcadas = piezas.filter(p => elegidas?.[p.clave] != null);
+  const extra = marcadas.reduce((s, p) => s + porUnidadDePieza(p.unitario, Number(elegidas?.[p.clave]) || 0, unidades), 0);
   const total = (o.precioBase ?? 0) + comps.reduce((s, c) => s + c.porUnidad, 0);
+  const iva = o.producto?.iva;
+  const difCosteo = costeo && (iva === 'incluido' || iva === 'neto') ? Math.round((iva === 'incluido' ? (total + extra) / 1.19 : total + extra) - costeo) : null;
   const montoManual = Number((manual?.monto || '').replace(/\./g, '').replace(',', '.'));
   return (
     <div data-no-pdf className="mt-3 rounded-lg border border-zinc-200 px-3 py-2.5">
@@ -2558,33 +2562,64 @@ function ComplementosOpcion({ o, editable, ocupado, onAccion, hermanas = [] }: {
           <li className="flex items-baseline justify-between gap-3 pt-1 border-t border-zinc-100 font-semibold"><span className="text-slate-800">Total por unidad</span><span className="tabular-nums text-slate-900">{fmtCLP(total)}</span></li>
         )}
       </ul>
-      {editable && sug.length > 0 && (
-        <div className="mt-2">
-          <p className="text-xs text-slate-500">La misma cotización también trae:</p>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {sug.map(s => (
-              <button key={s.clave} disabled={ocupado} title={s.detalle}
-                onClick={() => onAccion(o.id, 'poner_complemento', { clave: s.clave }, `Sumado: ${s.nombre}`)}
-                className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2 py-1 text-xs text-teal-800 hover:bg-teal-50 disabled:opacity-50">
-                ＋ {s.nombre.length > 38 ? s.nombre.slice(0, 36) + '…' : s.nombre} <b className="tabular-nums">{fmtCLP(s.porUnidad)}</b>
-              </button>
-            ))}
-          </div>
-        </div>
+      {editable && piezas.length > 0 && (
+        <button onClick={() => setElegidas({})} disabled={ocupado}
+          className="mt-2 flex h-8 w-full items-center justify-center rounded-lg border border-linea bg-white text-[13px] font-medium text-marca hover:bg-slate-50 disabled:opacity-50">
+          Sumar varias piezas ({piezas.length})
+        </button>
       )}
-      {editable && hermanas.length > 0 && o.producto?.precio != null && (
-        <div className="mt-2">
-          <p className="text-xs text-slate-500">¿Este ítem se arma con varias piezas (no son alternativas)? Suma la pieza a esta opción:</p>
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            {hermanas.map(h => (
-              <button key={h.id} disabled={ocupado} title="Su costo se suma al de esta opción y deja de competir en el ítem. «Quitar» la devuelve."
-                onClick={() => onAccion(o.id, 'unir_pieza', { piezaId: h.id }, `Pieza sumada: ${etiquetaHermana(h)}`)}
-                className="inline-flex items-center gap-1 rounded-md border border-teal-200 bg-white px-2 py-1 text-xs text-teal-800 hover:bg-teal-50 disabled:opacity-50">
-                ＋ {etiquetaHermana(h).slice(0, 36)} <b className="tabular-nums">{fmtCLP(h.verificacion?.costoNetoUnitario ?? null)}</b>
-              </button>
-            ))}
-          </div>
-        </div>
+      {elegidas && (
+        <Modal open onClose={() => setElegidas(null)} size="md" title="Sumar piezas a esta opción"
+          subtitle={`Marca lo que va en el ítem y cuántas se compran en total (el ítem son ${unidades}).`}
+          footer={
+            <div className="flex w-full flex-wrap items-center justify-between gap-3">
+              <p className="text-[13px] text-tinta-2">
+                Total por unidad <b className="text-[15px] tabular-nums text-tinta">{fmtCLP(total + extra)}</b>
+                <span className="block text-xs tabular-nums">Ítem completo {fmtCLP((total + extra) * unidades)}
+                  {difCosteo != null && <span className={difCosteo > 0 ? 'text-urgente' : 'text-exito'}> · {difCosteo === 0 ? 'igual al costeo' : `${fmtCLP(Math.abs(difCosteo))} ${difCosteo > 0 ? 'sobre' : 'bajo'} el costeo por unidad`}</span>}
+                </span>
+              </p>
+              <div className="flex gap-2">
+                <button onClick={() => setElegidas(null)} className="h-9 rounded-lg border border-linea px-3 text-[13px] font-medium text-tinta">Cancelar</button>
+                <button disabled={ocupado || !marcadas.length || marcadas.some(p => !(Number(elegidas[p.clave]) > 0))}
+                  onClick={() => { onAccion(o.id, 'sumar_piezas', { piezas: marcadas.map(p => ({ clave: p.clave, cantidad: Number(elegidas[p.clave]) })) }, marcadas.length === 1 ? 'Pieza sumada' : `${marcadas.length} piezas sumadas`); setElegidas(null); }}
+                  className="h-9 rounded-lg bg-marca px-3 text-[13px] font-semibold text-white hover:bg-marca-fuerte disabled:opacity-40">
+                  {marcadas.length > 1 ? `Sumar ${marcadas.length} piezas` : 'Sumar pieza'}
+                </button>
+              </div>
+            </div>
+          }>
+          <ul className="divide-y divide-linea px-5 py-1">
+            {piezas.map(p => {
+              const marcada = elegidas[p.clave] != null;
+              const marcar = () => { const n = { ...elegidas }; if (marcada) delete n[p.clave]; else n[p.clave] = String(p.cantidad); setElegidas(n); };
+              return (
+                <li key={p.clave} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
+                  <label className={`flex min-w-0 flex-1 basis-56 items-start gap-2.5 ${p.bloqueo ? 'opacity-70' : 'cursor-pointer'}`}>
+                    <input type="checkbox" checked={marcada} disabled={!!p.bloqueo} onChange={marcar} className="mt-0.5 h-4 w-4 accent-teal-700" />
+                    <span className="min-w-0">
+                      <span className="block text-[13px] font-medium text-tinta">{p.nombre}</span>
+                      <span className="block text-xs text-tinta-2">{p.origen}{p.bloqueo ? '' : ` · ${fmtCLP(Math.round(p.unitario))} c/u`}</span>
+                      {p.bloqueo && <span className="block text-xs text-alerta">{p.bloqueo}</span>}
+                    </span>
+                  </label>
+                  {marcada && (
+                    <div className="flex items-center gap-3 pl-6">
+                      <label className="flex items-center gap-1.5 text-xs text-tinta-2">Cantidad
+                        <input value={elegidas[p.clave]} inputMode="numeric" onChange={e => setElegidas({ ...elegidas, [p.clave]: e.target.value.replace(/[^\d]/g, '') })}
+                          className="h-8 w-16 rounded-lg border border-linea px-2 text-right text-[13px] tabular-nums" />
+                      </label>
+                      <span className="w-28 text-right text-[13px] tabular-nums text-tinta">
+                        +{fmtCLP(porUnidadDePieza(p.unitario, Number(elegidas[p.clave]) || 0, unidades))}
+                        <span className="block text-xs text-tinta-3">por unidad</span>
+                      </span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </Modal>
       )}
       {editable && (manual === null
         ? <button onClick={() => setManual({ nombre: '', monto: '', unidades: '1', motivo: '' })} className="mt-2 text-xs font-medium text-teal-700 hover:underline">＋ Otro cargo (no está en la cotización)…</button>
@@ -3202,7 +3237,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
                   })()}
                   <ConversionMoneda p={o.producto} plano />
                   <ComplementosOpcion o={o} editable={editable(o) && o.estado !== 'definitiva'} ocupado={ocupado === o.id} onAccion={onAccion}
-                    hermanas={tarjetasTodas.filter(x => x.id !== o.id && x.estado !== 'descartada' && x.estado !== 'definitiva' && x.verificacion?.costoNetoUnitario != null)} />
+                    unidades={linea.cantidad && linea.cantidad > 0 ? linea.cantidad : 1} costeo={linea.costeadoNeto} />
                   <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
                     <div>
                       <dt className={rotulo}>Técnico</dt>

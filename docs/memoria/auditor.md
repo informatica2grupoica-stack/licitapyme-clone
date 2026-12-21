@@ -615,3 +615,16 @@ en producción requiere el OK del dueño) y desplegar el arreglo.
 - Prueba: 2 cotizaciones de 30 ítems, 2 de un ítem y 2 fichas: 118 de 119 asignaciones bien. Falló «Mueble colgante de cocina» (Beauty Home, ítem 1.11) que cayó en el 2.2 lavapelo sin aviso: compartía solo «mueble» y la cantidad y el precio le sumaban hasta el umbral.
 - Arreglo en `puntuar` (`auditor-opciones-core.ts`): cantidad y precio solo suman si el nombre ya se parece (puntaje >= 0.5). Ese producto queda en «Productos sin ítem» para la IA/asignación manual.
 - Revisado: el modelo «200» venía de la cotización de prueba (decía «Aqua-Pro 200», SKU LV-AQ200), no era error del sistema. El flete de $148.000 sí se leyó: queda como sugerencia «Envío» por ítem (repartido por unidades) y en las notas; no se suma solo. Ojo: se ofrece repetido en los 30 ítems, y aceptarlo en todos lo contaría 30 veces. Sin desplegar.
+
+## 2026-12-21 — «Sumar varias piezas» en la opción (1274565-23-LE26)
+Pedido del dueño: cargar varias cotizaciones en un ítem, elegir más de una y ver el total; lo de sumar una por una era enredado.
+- Hecho: en la tarjeta de la opción, botón «Sumar varias piezas» → ventana con casillas (otras opciones del ítem, lo demás de su
+  cotización y lo cotizado que no va en ningún ítem), cantidad que se compra **para todo el ítem** y total por unidad y del ítem contra
+  el costeo. Lo que no se puede sumar (sin IVA declarado, sin precio) aparece con el motivo. Acción `sumar_piezas` (`sumarPiezas`,
+  `auditor-opciones.ts`): revisa todas antes de sumar. Reemplaza los botones «＋» sueltos; «Otro cargo» y «quitar» siguen igual.
+- Regla: lo que suma por unidad = precio × cantidad ÷ unidades del ítem. Por defecto, otra opción del ítem = una por unidad; lo de una
+  cotización = la cantidad cotizada.
+- Visto en local a 1366 px (claro): ventana, casillas, cantidad y totales correctos, sin apretar «Sumar» (no se probó guardar).
+  La función de reparto vive en `auditor-piezas.ts` sin imports: desde un núcleo con dependencias arrastraba la BD al navegador.
+- Pendiente: sin ver celular ni modo oscuro; sin commit ni despliegue. La COT-30919 (Tecnomas) se leyó sin IVA
+  declarado aunque dice «Los precios incluyen IVA»: revisar el Lector.

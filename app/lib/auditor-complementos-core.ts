@@ -121,6 +121,10 @@ export function plegarComplementos(eventos: Array<{ accion: string; clave: strin
   return [...m.values()];
 }
 
+/** Una pieza que se puede sumar a la opción, para la lista con casillas. `unitario` = precio de UNA pieza en la base de IVA de la principal;
+ *  `cantidad` = cuántas se proponen para TODO el ítem; `bloqueo` = por qué todavía no se puede sumar. */
+export interface PiezaParaSumar { clave: string; nombre: string; origen: string; unitario: number; cantidad: number; bloqueo: string | null }
+
 export const sumaPorUnidad = (cs: ComplementoGuardado[]) => cs.reduce((s, c) => s + (Number(c.porUnidad) || 0), 0);
 
 // ── El proveedor anotado es la PROPIA empresa ─────────────────────────────────────────────────────
