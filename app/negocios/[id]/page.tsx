@@ -529,7 +529,7 @@ function DetalleContent() {
   const router   = useRouter();
   const searchParams = useSearchParams();
   // Prueba visual local (?ux=v2): un solo shell, cabecera compacta y pestañas horizontales. Sin él, la pantalla es la de siempre.
-  const uxV2 = searchParams.get('ux') === 'v2';
+  const uxV2 = searchParams.get('ux') !== 'v1';   // diseño nuevo por defecto (2026-12-21, pedido del dueño); `?ux=v1` vuelve al anterior
   const { usuario } = useSession();
   const toast    = useToast();
   const isAdmin  = usuario?.rol === 'admin';
