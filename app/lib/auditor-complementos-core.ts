@@ -85,6 +85,32 @@ export function sugerenciasDeComplementos(data: { salida: SalidaLector; texto: s
   return out.filter(s => !ya.has(s.clave)).map(s => ({ ...s, porUnidad: r0(s.porUnidad) }));
 }
 
+/** Un producto de OTRA cotización del mismo ítem (accesorios que se compran a otro proveedor) como complemento de la opción principal.
+ *  Clave `x:<extracción>:<idx>`. El monto sale de esa extracción (nunca de la pantalla) y se pasa a la base de IVA de la principal, que es en la
+ *  que se guardan todos los complementos. `unidades` = unidades de la principal en SU cotización (lo cotizado se reparte entre ellas, igual que
+ *  en los complementos de la misma cotización). Devuelve `error` si no se puede calcular con seguridad (sin IVA declarado, precio ambiguo…). */
+export function sugerenciaDeOtraCotizacion(
+  data: { salida: SalidaLector; texto: string; metodoTexto?: string }, extraccionId: number, idx: number,
+  ivaPrincipal: 'incluido' | 'neto' | string | null | undefined, unidades: number, proveedor?: string | null,
+): SugerenciaComplemento | { error: string } {
+  const p = normalizarExtraccion(data as any).find(x => x.idx === idx);
+  if (!p) return { error: 'Ese producto no está en la cotización.' };
+  if (p.precio == null || p.precioAmbiguo) return { error: `«${p.nombre}» no tiene un precio claro: corrígelo antes de sumarlo.` };
+  if (ivaPrincipal !== 'incluido' && ivaPrincipal !== 'neto') return { error: 'La opción principal no tiene el IVA declarado: confírmalo con «Corregir precio o IVA» antes de sumarle productos de otra cotización.' };
+  if (p.iva !== 'incluido' && p.iva !== 'neto') return { error: `«${p.nombre}» no dice si su precio incluye IVA: confírmalo con el proveedor (no se suma a ciegas).` };
+  const u = unidades > 0 ? unidades : 1;
+  const cant = p.esCargo ? 1 : (p.cantidadCotizada && p.cantidadCotizada > 0 ? p.cantidadCotizada : 1);
+  const inst = p.esCargo ? null : instalacionDe(data.salida, idx);
+  const total = (p.precio + (inst ?? 0)) * cant;
+  const enBasePrincipal = p.iva === ivaPrincipal ? total : p.iva === 'incluido' ? total / 1.19 : total * 1.19;
+  const conIva = p.iva === 'incluido' ? 'con IVA' : '+ IVA';
+  return {
+    clave: `x:${extraccionId}:${idx}`, tipo: p.esCargo ? 'envio' : 'producto', nombre: p.nombre, montoDoc: Math.round(total), cantidadDoc: p.esCargo ? null : cant,
+    porUnidad: r0(enBasePrincipal / u),
+    detalle: `Otra cotización${proveedor ? ` (${proveedor})` : ''}: ${cant > 1 ? `${cant} × ` : ''}${fmt(p.precio)} ${conIva}${inst ? ` + instalación ${fmt(inst)}${cant > 1 ? ' c/u' : ''}` : ''}${u > 1 ? `, repartido en ${u} unidades` : ''}`,
+  };
+}
+
 /** Pliega los eventos `complemento` de una opción (en orden): «poner» agrega o reemplaza por clave, «quitar» la saca. */
 export function plegarComplementos(eventos: Array<{ accion: string; clave: string; [k: string]: unknown }>): ComplementoGuardado[] {
   const m = new Map<string, ComplementoGuardado>();

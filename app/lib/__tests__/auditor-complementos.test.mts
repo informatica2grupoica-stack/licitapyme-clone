@@ -68,3 +68,30 @@ test('la propia empresa como «proveedor» se reconoce por RUT o razón social, 
   assert.match(s.observaciones.at(-1), /Revisa quién cotiza/);
   assert.equal(limpiarProveedorPropio(s, propias), false, 'ya limpio: no cambia de nuevo');
 });
+
+// ── Productos de OTRA cotización (accesorios de otro proveedor) ──
+import { sugerenciaDeOtraCotizacion } from '../auditor-complementos-core';
+const accesorios = (iva: string, cant = 2): any => ({
+  salida: { proveedor: { razon_social: { valor: 'Rigging Sur', cita: '' } }, productos: [
+    { producto: { tipo: 'Fly bar', modelo: 'FB-2' }, comercial: { iva, iva_texto_literal: iva === 'neto' ? 'precios neto + IVA' : iva === 'incluido' ? 'IVA incluido' : '', precios: [{ valor: '$100.000', condicion: 'actual' }], condiciones_generales: [{ texto: `cantidad cotizada: ${cant}` }] } },
+  ] }, texto: '',
+});
+
+test('otra cotización con la misma base de IVA: total ÷ unidades de la principal', () => {
+  const s: any = sugerenciaDeOtraCotizacion(accesorios('neto'), 77, 0, 'neto', 2, 'Rigging Sur');
+  assert.equal(s.clave, 'x:77:0');
+  assert.equal(s.porUnidad, 100_000);   // 2 × 100.000 repartido en 2 unidades
+});
+
+test('otra cotización NETO sumada a una principal CON IVA: se pasa a la base de la principal', () => {
+  const s: any = sugerenciaDeOtraCotizacion(accesorios('neto', 1), 77, 0, 'incluido', 1);
+  assert.equal(s.porUnidad, 119_000);
+  const t: any = sugerenciaDeOtraCotizacion(accesorios('incluido', 1), 77, 0, 'neto', 1);
+  assert.equal(t.porUnidad, 84_034);    // 100.000 / 1,19
+});
+
+test('sin IVA declarado en alguna de las dos: no se suma a ciegas', () => {
+  assert.ok('error' in (sugerenciaDeOtraCotizacion(accesorios('no_declarado'), 77, 0, 'neto', 1) as any));
+  assert.ok('error' in (sugerenciaDeOtraCotizacion(accesorios('neto'), 77, 0, 'no_declarado', 1) as any));
+  assert.ok('error' in (sugerenciaDeOtraCotizacion(accesorios('neto'), 77, 5, 'neto', 1) as any));
+});

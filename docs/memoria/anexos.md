@@ -4,6 +4,11 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-21 — Todos los perfiles pueden generar anexos (permiso `anexos`)
+- Pedido del dueño. Perfiles de partida Analista, Consulta y Externo ahora traen `anexos` (app/lib/equipo-permisos.ts); Administrador y Gestor ya lo tenían.
+- Usuarios que ya existen: docs/migration-231-anexos-todos-los-perfiles.sql (agrega `anexos` a todo no-admin). PENDIENTE: correrla en local y en producción; sin commit ni desplegar.
+- Externo con anexos usa la clave de IA de Grupo ICA: revisar si se quiere mantener.
+
 ## 2026-12-18 (5) — Negocio 1945: borradores separados por anexo y cargados en sus casillas; un re-análisis borró 4 casillas (PENDIENTE)
 - Se cortaron los 2 borradores en 5 PDF (uno por hoja), se subieron a Documentos y se cargaron con «Traer desde Documentos». Quedan «Por aprobar».
 - Al re-analizar la viabilidad (17:33) desaparecieron las casillas vírgenes de Formulario 1, Formulario 2, Anexo 3 y Anexo 4; el informe nuevo igual las lista en `requisitos_admisibilidad.documentos_solicitados`. Causa: el informe redactó los títulos con otras palabras (slug distinto); la creación descarta los «repetidos» y la poda (`podarFilasObsoletas`) borra las viejas. Arreglado 2026-12-21: la poda no borra una casilla de anexo vieja que coincide por número/núcleo con un título del informe (`anexoSigueVigente`, prueba `checklist-comercial-poda-anexos.test.mts`); sin commit ni deploy. Se recrearon como puntos manuales (salen «Informativo», no «Admisibilidad»).

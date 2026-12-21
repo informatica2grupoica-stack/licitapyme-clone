@@ -358,13 +358,16 @@ export function puntuar(prod: ProductoNormalizado, linea: LineaCosteo): { puntaj
   if (tk.some(k => tl.includes(k))) { puntaje += 0.5; motivos.push('modelo/SKU coincide'); }
   // Pieza de repuesto vs herramienta completa (solo uno de los dos es pieza): no son la misma línea.
   if (esPieza(palabras(prod.tipo || prod.nombre)) !== esPieza(palabras(linea.detalle.split(/\s[-–—]\s/)[0] || ''))) { puntaje -= 0.5; motivos.push('uno es pieza/repuesto y el otro la herramienta completa'); }
+  // Cantidad y precio solo SUMAN si ya hay parecido de nombre: sin él, «Mueble colgante de cocina» (1 palabra común: «mueble») cruzaba el umbral
+  // con la sola ayuda de la cantidad 2 y un precio del mismo orden, y caía en «Mueble lavapelo» sin aviso (QA producción 2026-12-21).
+  const hayParecidoDeNombre = puntaje >= 0.5;
   // Cantidad cotizada = cantidad de la línea.
-  if (prod.cantidadCotizada != null && linea.cantidad != null && prod.cantidadCotizada === linea.cantidad) { puntaje += 0.2; motivos.push(`cantidad ${linea.cantidad}`); }
+  if (hayParecidoDeNombre && prod.cantidadCotizada != null && linea.cantidad != null && prod.cantidadCotizada === linea.cantidad) { puntaje += 0.2; motivos.push(`cantidad ${linea.cantidad}`); }
   // Precio en el mismo orden de magnitud que lo costeado.
   const neto = prod.precio != null ? precioNetoUnitario({ precio: prod.precio, iva: prod.iva, moneda: prod.moneda, factor_unidades: factorSegunLinea(prod.unidadesPorEmpaque, linea.detalle) }).neto : null;
   if (neto != null && linea.costoEstimadoNeto) {
     const r = neto / linea.costoEstimadoNeto;
-    if (r > 0.4 && r < 2.5) { puntaje += 0.15; motivos.push('precio en el orden de lo costeado'); }
+    if (r > 0.4 && r < 2.5 && hayParecidoDeNombre) { puntaje += 0.15; motivos.push('precio en el orden de lo costeado'); }
     else if (r < 0.1 || r > 10) { puntaje -= 0.3; motivos.push('precio fuera de orden de magnitud'); }
   }
   return { puntaje: Math.round(puntaje * 100) / 100, motivos };

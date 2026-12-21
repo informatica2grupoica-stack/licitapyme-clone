@@ -703,6 +703,13 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     finally { await cargar(true); }
   };
 
+  const sumarComoComplemento = async (d: DocumentoCotizacionDTO, productoIdx: number, opcionId: string) => {
+    if (!opcionId || d.extraccionId == null) return;
+    try { await post(negocioId, { accion: 'poner_complemento', opcionId: Number(opcionId), clave: `x:${d.extraccionId}:${productoIdx}` }); toast.success('Producto sumado como complemento'); }
+    catch (e: any) { toast.error('No se pudo sumar', e.message); }
+    finally { await cargar(true); }
+  };
+
   const sugerirLineasIA = async () => {
     setSugiriendo(true);
     try {
@@ -734,6 +741,10 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   // Varias filas del costeo pueden compartir el número de ítem (caso real 2427-98-LE26: tomógrafo y notebook, ambos «#1»): se numeran 1.1, 1.2…
   const etiquetaItem = etiquetasDeItem(panel?.lineas || []);
   const lineasSinAsignar = (panel?.lineas || []).map(l => ({ id: l.filaId, label: `Ítem ${etiquetaItem.get(l.filaId)} · ${l.detalle.slice(0, 48)}` }));
+  // Opciones a las que se les puede sumar un producto de OTRA cotización (accesorios de otro proveedor): con precio y sin firmar.
+  const principalesParaComplemento = (panel?.lineas || []).flatMap(l => l.opciones
+    .filter(o => !['descartada', 'definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado) && o.producto?.precio != null)
+    .map(o => ({ id: o.id, label: `Ítem ${etiquetaItem.get(l.filaId)} · ${([o.marca, o.modelo].filter(Boolean).join(' ') || o.producto?.nombre || 'opción').slice(0, 40)}` })));
 
   if (cargando) {
     return <div className="bg-white dark:bg-slate-900 rounded-2xl border border-linea shadow-tarjeta p-10 flex items-center justify-center gap-2 text-slate-500"><Loader2 size={18} className="animate-spin" /> Cargando Auditor…</div>;
@@ -1300,6 +1311,13 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                         <option value="">Asignar al ítem…</option>
                         {lineasSinAsignar.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
                       </select>
+                      {principalesParaComplemento.length > 0 && (
+                        <select data-no-pdf defaultValue="" onChange={e => sumarComoComplemento(d, p.idx, e.target.value)} title="Es un accesorio que va junto a un producto cotizado: su costo se suma al de esa opción (no compite)"
+                          className="text-[12.5px] border border-teal-300 rounded-md px-1.5 py-0.5 bg-white text-zinc-700">
+                          <option value="">＋ Sumar como complemento de…</option>
+                          {principalesParaComplemento.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                        </select>
+                      )}
                       <button data-no-pdf onClick={() => ignorarProducto(d, p.idx, true)} title="Es un producto cotizado de más (accesorio, otra capacidad…): sale de esta lista"
                         className="text-xs text-slate-600 hover:text-red-600 underline">No va en ningún ítem</button>
                     </div>
@@ -1341,6 +1359,12 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                       <option value="">Asignar igual a un ítem…</option>
                       {lineasSinAsignar.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
                     </select>
+                    {principalesParaComplemento.length > 0 && (
+                      <select data-no-pdf defaultValue="" onChange={e => sumarComoComplemento(d, p.idx, e.target.value)} className="text-xs border border-teal-200 rounded-md px-1.5 py-0.5 bg-white">
+                        <option value="">＋ Sumar como complemento de…</option>
+                        {principalesParaComplemento.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                      </select>
+                    )}
                     {p.noCorresponde!.por !== 'la IA' && <button data-no-pdf onClick={() => ignorarProducto(d, p.idx, false)} className="text-xs underline hover:text-zinc-800">deshacer</button>}
                   </li>
                 ))}

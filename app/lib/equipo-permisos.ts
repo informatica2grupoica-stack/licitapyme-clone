@@ -66,9 +66,9 @@ export interface Perfil { id: string; nombre: string; descripcion: string; rol: 
 export const PERFILES: Perfil[] = [
   { id: 'admin',    nombre: 'Administrador', rol: 'admin',   permisos: 'todos', descripcion: 'Ve y administra todo lo contratado, y maneja a las personas del equipo.' },
   { id: 'gestor',   nombre: 'Gestor',        rol: 'usuario', permisos: 'todos', descripcion: 'Trabaja con todo lo contratado y ve los negocios de todo el equipo. No administra personas.' },
-  { id: 'analista', nombre: 'Analista',      rol: 'usuario', permisos: ['acceso_radar', 'comentar_viabilidad', 'exportar', 'chat_licitacion'], descripcion: 'Busca y analiza licitaciones. Solo ve los negocios que tiene asignados.' },
-  { id: 'consulta', nombre: 'Consulta',      rol: 'usuario', permisos: ['acceso_radar', 'ver_otros_negocios', 'costeo_ver', 'chat_licitacion'], descripcion: 'Mira todo, no modifica nada importante.' },
-  { id: 'externo',  nombre: 'Externo',       rol: 'externo', permisos: [], descripcion: 'Persona de afuera: solo ve las licitaciones que le asignes.' },
+  { id: 'analista', nombre: 'Analista',      rol: 'usuario', permisos: ['acceso_radar', 'comentar_viabilidad', 'exportar', 'chat_licitacion', 'anexos'], descripcion: 'Busca y analiza licitaciones. Solo ve los negocios que tiene asignados.' },
+  { id: 'consulta', nombre: 'Consulta',      rol: 'usuario', permisos: ['acceso_radar', 'ver_otros_negocios', 'costeo_ver', 'chat_licitacion', 'anexos'], descripcion: 'Mira todo, no modifica nada importante.' },
+  { id: 'externo',  nombre: 'Externo',       rol: 'externo', permisos: ['anexos'], descripcion: 'Persona de afuera: solo ve las licitaciones que le asignes.' },
 ];
 
 export function perfilPorId(id: unknown): Perfil | null {

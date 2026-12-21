@@ -23,6 +23,15 @@ interface Info {
   pedido: Pedido | null; generacion: Generacion | null; borradores: { nombre: string; url: string }[];
 }
 
+function AvisoSinEmpresa() {
+  return (
+    <p role="status" className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+      <IconAlertTriangle size={14} stroke={1.75} aria-hidden />
+      Para usar este botón primero elige la empresa que postula en la ficha del negocio.
+    </p>
+  );
+}
+
 const ESTADO_GENERACION = {
   EN_CURSO: { color: '#d97706', texto: 'Generando anexos…' },
   HECHO: { color: '#059669', texto: 'Anexos generados' },
@@ -77,6 +86,7 @@ function GenerarAnexos({ negocioId, info, onGeneracion }: { negocioId: number; i
           className="min-w-0 flex-1 h-9 rounded-lg border border-linea bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-marca/60 dark:bg-slate-900 dark:border-slate-700" />
         <Boton variante="secundario" tamano="sm" onClick={generar} disabled={ocupado || andando || !info.tieneEmpresa}>Generar con Claude</Boton>
       </div>
+      {!info.tieneEmpresa && <AvisoSinEmpresa />}
     </div>
   );
 }
@@ -131,6 +141,7 @@ function PedirAnexos({ negocioId, info, onPedido, copiar }: { negocioId: number;
             className="min-w-0 flex-1 h-9 rounded-lg border border-linea bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-marca/60 dark:bg-slate-900 dark:border-slate-700" />
           <Boton variante="secundario" tamano="sm" onClick={pedir} disabled={ocupado || !info.tieneEmpresa}>Pedir anexos</Boton>
         </div>
+        {!info.tieneEmpresa && <AvisoSinEmpresa />}
       )}
     </div>
   );

@@ -8,7 +8,7 @@ import { fetchSeguro } from '@/app/lib/url-segura';
 import pool from '@/app/lib/db';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { leerLineasOfertadas } from '@/app/lib/lineas-oferta';
-import { descuentoGlobalDe, sugerenciasDeComplementos, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
+import { descuentoGlobalDe, sugerenciasDeComplementos, sugerenciaDeOtraCotizacion, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { lineasDelCosteo, precioNetoUnitario, type LineaCosteo, type MargenProyecto } from '@/app/lib/auditor-compras-core';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
@@ -292,6 +292,8 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     const producto: ProductoNormalizado | null = productoBase && productoBase.precio != null && comps.length
       ? { ...productoBase, precio: Math.round(productoBase.precio + sumaPorUnidad(comps)) }
       : productoBase;
+    if (o.estado !== 'descartada') for (const c of comps) { const m = /^x:(\d+):(\d+)$/.exec(c.clave);   // producto de OTRA cotización sumado a esta opción
+      if (m) usadosComoComplemento.set(`${m[1]}:${m[2]}`, { opcionId: o.id, filaId: o.fila_id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || productoBase?.nombre || 'la opción' }); }
     if (sostiene?.extraccion_id != null && o.estado !== 'descartada') for (const c of comps) if (c.clave.startsWith('p:'))
       usadosComoComplemento.set(`${sostiene.extraccion_id}:${c.clave.slice(2)}`, { opcionId: o.id, filaId: o.fila_id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || productoBase?.nombre || 'la opción' });
     const sugerenciasComplemento = data && sostiene?.producto_idx != null && sostiene.tipo !== 'link_web' && !['descartada', 'en_aprobacion', 'aprobada'].includes(o.estado)
@@ -1172,15 +1174,33 @@ export async function ponerComplemento(negocioId: number, opcionId: number, clav
   if (!ex?.data) throw new Error('No se pudo leer la cotización de esta opción.');
   const [evs] = await pool.query(`SELECT detalle FROM auditor_evento WHERE opcion_id = ? AND tipo = 'complemento' ORDER BY id`, [opcionId]) as any;
   const ya = new Set(plegarComplementos((evs as any[]).map(e => { try { return JSON.parse(e.detalle || '{}'); } catch { return {}; } })).map(c => c.clave));
-  const s = sugerenciasDeComplementos(ex.data, Number(r.producto_idx), ya).find(x => x.clave === clave);
+  // «x:<extracción>:<idx>» = un producto de OTRA cotización (accesorios de otro proveedor): el monto sale de esa extracción, en la base de IVA de la principal.
+  const mx = /^x:(\d+):(\d+)$/.exec(clave);
+  let s: SugerenciaComplemento | undefined;
+  let origen: { extraccionId: number; idx: number } = { extraccionId: Number(r.extraccion_id), idx: Number(clave.slice(2)) };
+  if (mx) {
+    if (ya.has(clave)) throw new Error('Ese complemento ya está sumado a la opción.');
+    const exId = Number(mx[1]), idxX = Number(mx[2]);
+    if (exId === Number(r.extraccion_id)) throw new Error('Ese producto es de la misma cotización de la opción: súmalo desde «La misma cotización también trae».');
+    const exX = await extraccionPorId(exId);
+    if (!exX?.data || exX.negocioId !== negocioId) throw new Error('Esa cotización no está en este negocio.');
+    const principal = normalizarExtraccion(ex.data).find(x => x.idx === Number(r.producto_idx));
+    const corr = (await correccionesDeCosto(negocioId)).get(opcionId);
+    const unidades = principal?.cantidadCotizada && principal.cantidadCotizada > 0 ? principal.cantidadCotizada : 1;
+    const calc = sugerenciaDeOtraCotizacion(exX.data, exId, idxX, corr?.iva ?? principal?.iva, unidades, exX.data.salida.proveedor?.razon_social?.valor || exX.documentoNombre);
+    if ('error' in calc) throw new Error(calc.error);
+    s = calc; origen = { extraccionId: exId, idx: idxX };
+  } else {
+    s = sugerenciasDeComplementos(ex.data, Number(r.producto_idx), ya).find(x => x.clave === clave);
+  }
   if (!s) throw new Error(ya.has(clave) ? 'Ese complemento ya está sumado a la opción.' : 'Ese producto o cargo no está en la cotización de esta opción.');
-  if (clave.startsWith('p:')) {
+  if (clave.startsWith('p:') || mx) {
     // Ese producto ya puede ser una OPCIÓN viva (al leer la cotización, el emparejador o la IA lo pusieron a competir en la línea): no puede
     // además sumarse, se contaría dos veces. Si está en la MISMA línea y sin firmar, se descarta solo (con su motivo); si no, se pide hacerlo a mano.
     const [otras] = await pool.query(
       `SELECT o.id, o.fila_id, o.estado FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id
         WHERE r.extraccion_id = ? AND r.producto_idx = ? AND r.vigente = 1 AND o.estado <> 'descartada' AND o.id <> ?`,
-      [r.extraccion_id, Number(clave.slice(2)), opcionId]) as any;
+      [origen.extraccionId, origen.idx, opcionId]) as any;
     for (const otra of otras as any[]) {
       if (otra.fila_id !== o.fila_id || ['definitiva', 'en_aprobacion', 'aprobada'].includes(otra.estado))
         throw new Error(`«${s.nombre}» ya es una opción propia ${otra.fila_id !== o.fila_id ? 'en otro ítem' : 'firmada'}: descártala primero (si no, se contaría dos veces).`);
