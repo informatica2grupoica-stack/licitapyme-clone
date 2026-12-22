@@ -56,3 +56,19 @@ export function precioRebajado<T extends string | number | null | undefined>(val
   }
   return valor;
 }
+
+/** Una respuesta de IA tiene tope de largo: una cotización larga llega cortada y el reparador de JSON la hacía pasar por completa
+ *  (22-dic-2026, 2422-194-LE26: 40 de 90 productos de un Excel, sin aviso). Mientras venga cortada se piden los productos que siguen.
+ *  El último de cada tanda cortada se descarta (puede venir a medias) y se vuelve a pedir. Si no se logra completar, lanza: nunca devuelve una lista a medias. */
+export async function completarProductos<T>(primera: { productos: T[]; cortada: boolean }, pedirDesde: (leidos: T[]) => Promise<{ productos: T[]; cortada: boolean }>, maxTandas = 12): Promise<T[]> {
+  let leidos = primera.cortada ? primera.productos.slice(0, -1) : primera.productos;
+  let cortada = primera.cortada;
+  for (let i = 0; cortada; i++) {
+    const t = i < maxTandas && leidos.length ? await pedirDesde(leidos) : { productos: [] as T[], cortada: true };
+    const nuevos = t.cortada ? t.productos.slice(0, -1) : t.productos;
+    if (t.cortada && !nuevos.length) throw new Error(`el documento trae más productos de los que se alcanzaron a leer (${leidos.length} leídos). Divídelo en archivos más cortos`);
+    leidos = [...leidos, ...nuevos];
+    cortada = t.cortada;
+  }
+  return leidos;
+}

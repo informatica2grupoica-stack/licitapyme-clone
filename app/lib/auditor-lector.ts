@@ -12,13 +12,13 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'lector');
-import { parseJsonIA, sacarCaracteresSueltos } from '@/app/lib/json-ia';
+import { parseJsonIA, parseJsonIAConTraza, sacarCaracteresSueltos } from '@/app/lib/json-ia';
 import { transcribirArchivo, leidoDeImagen, tipoDeArchivo, MARCA_OCR_COMBINADO } from '@/app/lib/lectura-archivo';
 import { transcribirConVision } from '@/app/lib/lectura-vision';
 import * as P from '@/app/lib/auditor-lector-prompts';
 import { limpiarProveedorPropio } from '@/app/lib/auditor-complementos-core';
 import { monedaDeTexto } from '@/app/lib/moneda-texto';
-import { textoParaLector, preciosAusentes, turnoDeRevision } from '@/app/lib/lectura-verificar';
+import { textoParaLector, preciosAusentes, turnoDeRevision, completarProductos } from '@/app/lib/lectura-verificar';
 
 export type ModoLector = 'completo' | 'comercial';
 // Kimi en todo el Auditor (26-oct-2026). NO usar K2.6 sin razonar (kimi_rapido): probado 06-nov-2026 contra 8 cotizaciones ya
@@ -192,10 +192,22 @@ async function llamarLector(texto: string, nombre: string, modo: ModoLector, esW
     if (ausentes.length) salida.observaciones = [...(salida.observaciones || []), `Revisar precio: ${ausentes.join(', ')} no aparece escrito en el documento.`];
     return salida;
   };
+  const interpretar = (completion: any): { parsed: SalidaLector | null; cortada: boolean } => {
+    const contenido = String(completion.choices?.[0]?.message?.content ?? '');
+    const suelto = sacarCaracteresSueltos<SalidaLector>(contenido);
+    const { valor, reparado } = suelto ? { valor: suelto, reparado: false } : parseJsonIAConTraza<SalidaLector>(contenido);
+    return { parsed: valor, cortada: reparado || completion.choices?.[0]?.finish_reason === 'length' };
+  };
   for (let intento = 1; intento <= 2; intento++) {
     const completion: any = await pedir(params);
     const contenido = String(completion.choices?.[0]?.message?.content ?? '');
-    const parsed = parseJsonIA<SalidaLector>(contenido) ?? sacarCaracteresSueltos<SalidaLector>(contenido);
+    const { parsed, cortada } = interpretar(completion);
+    if (parsed && cortada && modo === 'comercial' && !esWeb && (parsed.productos?.length ?? 0) > 1) parsed.productos = await completarProductos({ productos: parsed.productos!, cortada }, async leidos => {
+      const ult = leidos[leidos.length - 1];
+      const c: any = await pedir({ ...params, messages: [...params.messages, { role: 'user', content: `Tu respuesta anterior se cortó por largo. Ya tengo los primeros ${leidos.length} productos del documento, en orden; el último que tengo es «${[ult.producto?.tipo, ult.producto?.marca, ult.producto?.modelo, ult.producto?.sku_proveedor].filter(Boolean).join(' ')}» a ${ult.comercial?.precios?.[0]?.valor ?? 'sin precio'}. Responde SOLO {"productos":[…]} con los que vienen DESPUÉS de ese, en el mismo orden y formato, sin repetir ninguno. Si no queda ninguno: {"productos":[]}.` }] });
+      const sig = interpretar(c);
+      return { productos: sig.parsed?.productos ?? [], cortada: sig.cortada || !sig.parsed };
+    });
     if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) return { salida: await verificar(parsed, contenido), motor };
     ultimo = `finish=${completion.choices?.[0]?.finish_reason} largo=${contenido.length}`;
     console.warn(`[auditor-lector] intento ${intento}: respuesta no interpretable (${ultimo})`);

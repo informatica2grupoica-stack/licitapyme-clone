@@ -3,6 +3,14 @@
 Pantalla: ítem «Auditor» del negocio, `AuditorOpcionesPanel.tsx`. Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 (mañana) — Cotizaciones largas se leían a medias y metros contra rollos (2422-194-LE26, producción; arreglo sin commit ni desplegar)
+Prueba de uso con 237 ítems y 12 cotizaciones de PRUEBA en 7 formatos (PDF, PDF escaneado, foto, WEBP, Word, Excel, CSV, TXT).
+- **Lectura cortada en silencio (grave):** la respuesta de la IA tiene tope de largo; al pasarlo, `parseJsonIA` reparaba el JSON y se guardaba como completo. Excel de 90 productos → 40; Word de 84 → 41, sin aviso. Ahora se piden «los que siguen» hasta completar (`completarProductos`, lectura-verificar.ts; usado en `llamarLector` solo para cotizaciones) y, si no se logra, la cotización queda con error.
+- **Metros contra rollos (grave):** las bases piden 1.380 metros de cable y se cotizan 14 rollos de 100 m: el precio del rollo quedaba como precio del metro («los proveedores salen $110.672.039 más caros»). `medidaPorEnvase` (auditor-opciones-core.ts) divide SOLO si la cuenta cuadra (unidades cotizadas = las justas para cubrir lo pedido) y deja aviso.
+- **Servidor congelado 2-5 s en cada refresco del Auditor:** `normalizarExtraccion` se recalculaba por cada opción (90 productos × 90 opciones, dos veces). Ahora se guarda por extracción. En la prueba el login llegó a tardar 9,8 s y hubo errores 502. Con más de 100 ítems, correr comparaciones masivas fuera de horario hasta desplegar y volver a medir.
+- **Verificado:** los mismos dos archivos leídos en local con el código nuevo: 90 de 90 y 84 de 84 (con GLM, porque Kimi pasó su tope de 90 s; 4-5 min cada uno). Tests del proyecto sin fallas. NO probado en producción.
+- **Pendiente:** cotizaciones antiguas de más de ~40 productos pueden estar a medias en producción: hay que «Volver a leer». Filas idénticas (mismo producto en dos ítems) se leen como una sola. «Subir cotizaciones» queda bloqueado mientras compara (113 ítems ≈ más de 20 min). Una ficha con otro código que la cotización (tienda vs fabricante), misma marca y sin modelo, queda «Sin asignar» (`coincidenciaIdentidad` da «distinto»).
+
 ## 2026-12-22 (madrugada) — Tercera pasada, en vivo en Chrome (negocio 2036 de la copia local, 1274285-66-L126; sin commit ni desplegar)
 - La revisión de precios con IA ya no bloquea «Aprobar» (antes ~8 min más con el botón apagado): corre aparte y se salta lo aprobado o descartado. Bajo «Siguiente paso» una línea dice qué se está haciendo (leyendo / comparando / revisando precios N de M).
 - «ERGO ERGO»: un modelo que solo repite la marca no cuenta como modelo al reconocer la ficha (`coincidenciaIdentidad`).

@@ -51,7 +51,7 @@ export function HeaderNegocioV2({
   const sem = nivel ? SEMAFORO[nivel] : null;
   const iniciales = (responsable || '?').split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase();
   return (
-    <div data-ux-v2-header className="sticky top-0 z-30 border-b border-linea bg-white dark:border-slate-800 dark:bg-slate-900">
+    <div data-ux-v2-header className="sticky top-0 z-30 bg-white shadow-[0_4px_12px_-4px_rgba(15,23,42,0.18)] dark:bg-slate-900">
       <div className="flex items-center gap-3 px-4 py-2">
         <Link href="/negocios" title="Volver a Negocios" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-linea text-tinta-2 hover:bg-slate-50 hover:text-tinta dark:border-slate-700 dark:text-slate-300"><IconArrowLeft size={16} stroke={1.75} /></Link>
         <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 font-mono text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">{codigo}</span>
@@ -84,18 +84,18 @@ export function HeaderNegocioV2({
           </span>
         </div>
       </div>
-      <nav role="tablist" aria-label="Secciones del negocio" className="flex items-end gap-1 overflow-x-auto px-3 pt-1 [scrollbar-width:none]">
+      <nav role="tablist" aria-label="Secciones del negocio" className="flex items-end gap-1 overflow-x-auto border-b-2 border-marca px-3 pt-1 [scrollbar-width:none]">
         {tabs.map(t => {
           const on = activa === t.key;
           const compra = t.variante === 'compra';
           return (
             <button key={t.key} role="tab" aria-selected={on} disabled={t.disabled} onClick={() => onSelect(t.key)}
-              className={`${claseTabV2(on)} ${t.bloqueado ? 'opacity-50' : ''} ${t.destacada ? '!border-amber-400 !bg-amber-100 !text-amber-950 font-semibold' : ''}`}>
-              <span aria-hidden className="flex text-slate-400">{ICONO_TAB[t.key]}</span>{t.label}
-              {t.destacada && <span className="text-xs font-semibold text-amber-800">Nuevo</span>}
+              className={`${claseTabPrincipal(on)} ${t.bloqueado ? 'opacity-50' : ''} ${t.destacada && !on ? '!bg-amber-100 !text-amber-950 font-semibold' : ''}`}>
+              <span aria-hidden className={`flex ${on ? 'text-white' : 'text-slate-400'}`}>{ICONO_TAB[t.key]}</span>{t.label}
+              {t.destacada && <span className={`text-xs font-semibold ${on ? 'text-white' : 'text-amber-800 dark:text-amber-800'}`}>Nuevo</span>}
               {t.alerta && !t.destacada && !(t.count != null && t.count > 0) && <span aria-hidden title="Requiere trabajo" className="h-1.5 w-1.5 rounded-full bg-red-600" />}
               {t.count != null && t.count > 0 && (
-                <span className={`text-xs font-semibold tabular-nums ${t.alerta ? 'text-red-600' : on ? 'text-teal-700' : 'text-slate-500'}`}>{t.alerta && <span aria-hidden className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-red-600 align-middle" />}{t.count}</span>
+                <span className={`text-xs font-semibold tabular-nums ${on ? 'text-white' : t.alerta ? 'text-red-600' : 'text-slate-500'}`}>{t.alerta && <span aria-hidden className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-red-600 align-middle" />}{t.count}</span>
               )}
             </button>
           );
@@ -122,6 +122,12 @@ export function Plegable({ activo, titulo, nota, children, className = '', abier
     </details>
   );
 }
+
+// Pestañas PRINCIPALES del negocio (cabecera fija): la activa va en teal sólido, para que al bajar no se confundan con las
+// lengüetas blancas de cada sección (dueño, 22-dic-2026).
+const claseTabPrincipal = (on: boolean) => `flex shrink-0 items-center gap-2 rounded-t-lg px-3.5 py-2.5 text-[15px] sm:px-5 whitespace-nowrap transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-marca/60 ${on
+  ? 'bg-marca font-semibold text-white'
+  : 'font-medium text-slate-700 hover:bg-slate-100 hover:text-tinta dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'}`;
 
 // Pestañas con FORMA de pestaña (estilo «lifted tabs» de DaisyUI): cada una es una lengüeta con borde; la activa es blanca,
 // tiene borde más marcado y sombra suave arriba (sin línea de color) y se une al contenido; las demás son grises. Una sola definición para todo el Auditor.

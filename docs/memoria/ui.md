@@ -2,6 +2,11 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 — Paso actual y pestañas principales del negocio más marcados (pedido del dueño; sin aprobar, sin commit)
+- `GuiaNegocio.tsx`: «Vamos en el paso N de 6: X» y cada paso en su casilla: actual en teal sólido, hechos con visto bueno en teal claro, pendientes en gris.
+- `uxV2.tsx`: las pestañas de la cabecera fija (Resumen, Documentos, Viabilidad…) llevan la activa en teal sólido, línea teal y sombra abajo; las de adentro siguen como lengüetas blancas. Regla: los dos niveles de pestañas no se deben ver iguales, porque al bajar quedan pegados.
+- Visto con datos inventados a 1366 (claro y oscuro) y 375 (oscuro); sin ver en un negocio real (faltaba iniciar sesión).
+
 ## 2026-12-22 (madrugada) — Guía del negocio y chat (sin commit ni desplegar)
 - Sin informe de viabilidad la guía ya no pregunta «¿Vamos con esta licitación?» (pasar a «En proceso» está bloqueado hasta tenerlo): en Viabilidad queda solo «Analizar».
 - El chat flotante no cabía en pantallas bajas (~640 px): el encabezado y el botón de cerrar quedaban fuera, y tapaba «Guardar» del costeo. Ahora se ajusta al alto; sigue tapando lo que tiene debajo mientras está abierto.

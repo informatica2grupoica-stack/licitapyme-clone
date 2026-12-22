@@ -3,7 +3,7 @@
 // bloqueo (V1, V2, V3, V4 con R1/R2, V6, V7). Correr con: npx tsx --test app/lib/__tests__/auditor-opciones.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizarExtraccion, factorSegunLinea, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
+import { normalizarExtraccion, factorSegunLinea, medidaPorEnvase, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
 import type { LineaCosteo } from '../auditor-compras-core';
 import { textoParaLector, MAX_TEXTO_IA } from '../lectura-verificar';
 import type { SalidaLector } from '../auditor-lector';
@@ -650,4 +650,17 @@ test('el monto del IVA del pie nunca es el precio del producto (cotización de u
     { valor: '$1.679', condicion: 'actual', detalle_condicion: 'precio unitario neto' }, { valor: '$13.432', condicion: 'actual', detalle_condicion: 'total línea (8 unidades)' },
     { valor: '$2.552', condicion, detalle_condicion: iva }, { valor: '$15.984', condicion: 'actual', detalle_condicion: 'total' }]), 1679, iva);
   assert.equal(con([{ valor: '$1.000', condicion: 'actual', detalle_condicion: 'transferencia' }, { valor: '$1.190', condicion: 'actual', detalle_condicion: 'IVA incluido' }]), 1190, '«IVA incluido» sigue siendo un precio');
+});
+
+test('línea por metros cotizada en rollos o cajas: el precio se lleva al metro (2422-194-LE26)', () => {
+  const l = linea({ detalle: 'Cable eléctrico Fase 14 AWG', unidad: 'Metros lineales', cantidad: 1380, costoRegistradoNeto: 409, costoEstimadoNeto: 409 });
+  const rollo = prod({ nombre: 'Cable THHN plus 100 m 14AWG rojo Cocesa', precio: 47_990, iva: 'incluido', cantidadCotizada: 14 });
+  assert.equal(medidaPorEnvase(rollo, l), 100);
+  const r = verificarOpcion({ ...entrada(rollo), linea: l, lineasProyecto: [l] });
+  assert.ok(Math.abs(r.costoNetoUnitario! - 403) <= 1, String(r.costoNetoUnitario));
+  assert.equal(medidaPorEnvase(prod({ nombre: 'Cerámica piso 30x30 cm 2.34 m2', cantidadCotizada: 14 }), linea({ unidad: 'Metros cuadrados', cantidad: 32.5 })), 2.34);
+  assert.equal(medidaPorEnvase(prod({ nombre: 'Piso Flotante 8 mm', unidadPrecio: 'caja 1.99 m2', cantidadCotizada: 28 }), linea({ unidad: 'Metros cuadrados', cantidad: 55 })), 1.99);
+  // Cotizado por metro, o la cuenta no cuadra, o la línea no va por metros: no se toca.
+  assert.equal(medidaPorEnvase(prod({ nombre: 'Cable 14 AWG rollo 100 m', cantidadCotizada: 1380 }), l), null);
+  assert.equal(medidaPorEnvase(prod({ nombre: 'Tubo PVC 110 mm x 3 m', cantidadCotizada: 2 }), linea({ unidad: 'Unidad', cantidad: 6 })), null);
 });

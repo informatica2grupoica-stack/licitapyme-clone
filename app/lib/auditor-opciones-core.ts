@@ -246,6 +246,20 @@ export function factorSegunLinea(n: number | null | undefined, detalleLinea: str
   return pideEmpaque || pidePar ? null : n;
 }
 
+/** La línea se pide por metros (o m²) y el proveedor cotiza rollos o cajas enteras: «1380 metros de cable» contra «14 × rollo 100 m». Sin esto el precio
+ *  del rollo se tomaba como precio del metro ($55 millones de más en una línea, 2422-194-LE26). Devuelve cuántos metros trae cada rollo o caja, y SOLO
+ *  cuando la cuenta cuadra: las unidades cotizadas son justo las que hacen falta para cubrir lo pedido. */
+export function medidaPorEnvase(p: Pick<ProductoNormalizado, 'nombre' | 'contenidoEmpaque' | 'unidadPrecio' | 'cantidadCotizada'>, linea: Pick<LineaCosteo, 'unidad' | 'cantidad'>): number | null {
+  const unidad = /^\s*(m2|m²|mt2|mts2|metros?\s+cuadrados?)/i.test(linea.unidad) ? '(?:m2|m²|mt2|mts2)' : /^\s*(m|mt|mts|ml|metros?(\s+lineal(es)?)?)\.?\s*$/i.test(linea.unidad) ? '(?:m|mt|mts|metros?)' : null;
+  if (!unidad || !linea.cantidad || !p.cantidadCotizada) return null;
+  const texto = `${p.nombre} ${p.contenidoEmpaque} ${p.unidadPrecio}`;
+  for (const m of texto.matchAll(new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*${unidad}(?![\\w²])`, 'gi'))) {
+    const n = Number(m[1].replace(',', '.'));
+    if (n > 1 && Math.ceil(linea.cantidad / n) === p.cantidadCotizada) return n;
+  }
+  return null;
+}
+
 /**
  * REGLA ÚNICA DE IVA (decisión CA, 1-oct-2026). Es la ÚNICA: el comparador técnico v3.0 (Paso 3 del prompt) y el verificador de costo (V3) se rigen por esto,
  * porque el costo sale del código con la extracción del Lector, no del modelo.
@@ -314,8 +328,13 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
 }
 
 /** Igual que normalizarProductos, sabiendo si la extracción viene de la captura de un link (ahí el IVA sin declarar se asume incluido). */
+// El panel lo pide una vez por OPCIÓN: con una cotización de 90 productos eran 180 lecturas completas y el servidor se congelaba 2-5 s en cada
+// refresco (2422-194-LE26, 22-dic-2026). Se calcula una vez por extracción; se entregan copias para que nadie altere lo guardado.
+const normalizadas = new WeakMap<object, ProductoNormalizado[]>();
 export function normalizarExtraccion(d: { salida: SalidaLector; texto: string; metodoTexto?: string; tiposCambio?: Record<string, { valor: number; fecha: string }> }): ProductoNormalizado[] {
-  return normalizarProductos(d.salida, d.texto, d.metodoTexto === 'captura-web', d.tiposCambio);
+  let r = normalizadas.get(d);
+  if (!r) normalizadas.set(d, r = normalizarProductos(d.salida, d.texto, d.metodoTexto === 'captura-web', d.tiposCambio));
+  return r.map(p => ({ ...p }));
 }
 
 // ── Emparejar producto de la cotización ↔ línea del costeo ──────────────────────────────────────
@@ -565,14 +584,17 @@ export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
   if (p.moq != null && linea.cantidad != null && p.moq > linea.cantidad) {
     bloqueos.push({ codigo: 'V2', mensaje: `El proveedor exige un mínimo de compra de ${p.moq} y la licitación pide ${linea.cantidad}.`, salida: 'Confirma con el proveedor si vende la cantidad pedida o busca otra opción.', accion: 'pedir_proveedor' });
   }
-  if (p.cantidadCotizada != null && linea.cantidad != null && p.cantidadCotizada !== linea.cantidad) {
+  const medida = medidaPorEnvase(p, linea);
+  if (p.cantidadCotizada != null && linea.cantidad != null && p.cantidadCotizada !== linea.cantidad && !medida) {
     alertas.push({ codigo: 'V2', nivel: p.cantidadCotizada < linea.cantidad ? 'rojo' : 'amarillo',
       mensaje: `La cotización es por ${p.cantidadCotizada} unidades y la licitación pide ${linea.cantidad}: el precio unitario puede cambiar con otra cantidad.`, accion: 'pedir_proveedor' });
   }
   const pareceEmpaque = /(caja|pack|pack\.|docena|set|kit|rollo|bolsa|display)/i.test(p.contenidoEmpaque + ' ' + p.unidadPrecio);
   const lineaPideConjunto = /\b(set|kit|juego|conjunto|surtido)\b/i.test(linea.detalle || '');
-  const factorEmpaque = factorSegunLinea(p.unidadesPorEmpaque, linea.detalle);
-  if (factorEmpaque && factorEmpaque > 1 && p.precio != null) {
+  const factorEmpaque = medida ?? factorSegunLinea(p.unidadesPorEmpaque, linea.detalle);
+  if (medida && p.precio != null) {
+    alertas.push({ codigo: 'V2', nivel: 'amarillo', mensaje: `Cotizado por envase de ${medida.toLocaleString('es-CL')} y las bases piden ${linea.cantidad!.toLocaleString('es-CL')} ${linea.unidad}: el precio ($${p.precio.toLocaleString('es-CL')}) se dividió por ${medida.toLocaleString('es-CL')}. Hay que comprar ${p.cantidadCotizada} enteros.`, accion: 'revisar' });
+  } else if (factorEmpaque && factorEmpaque > 1 && p.precio != null) {
     alertas.push({ codigo: 'V2', nivel: 'amarillo', mensaje: `El precio del respaldo ($${p.precio.toLocaleString('es-CL')}) se dividió por ${factorEmpaque} unidades del empaque «${(p.contenidoEmpaque || p.unidadPrecio).trim()}». Confirma que la licitación pide la unidad suelta.`, accion: 'revisar' });
   }
   if (pareceEmpaque && !lineaPideConjunto && !(p.unidadesPorEmpaque && p.unidadesPorEmpaque >= 1)) {

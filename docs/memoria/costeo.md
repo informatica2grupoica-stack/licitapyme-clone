@@ -3,6 +3,12 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 (mañana) — Costeo con precios web de Santiago (2422-194-LE26, guardado en producción)
+- 214 de 237 ítems con precio de tienda (Sodimac, Easy, Construplaza, Casa Musa, Prodalam, Dartel; todos tratados como IVA incluido); 23 «Por cotizar» porque nada en la web cumple. Costo neto $23.483.805 contra presupuesto neto $27.899.160.
+- **El 20 % de margen no cabe** a precio de tienda: el máximo es 15,8 % sin contar los 23 que faltan ni el flete. Quedó en 15,2 % para no pasar el presupuesto.
+- Links de Sodimac: algunos productos no abren por `/product/<código>/` (mandan a la portada); sirve `/search?Ntt=<código>`.
+- **Pendiente:** ficha técnica desde el link (`costeo-ficha-producto.ts`): en Easy, Construplaza, Casa Musa, Prodalam y Dartel sale sin especificaciones aunque la tienda las publica (VTEX: `/api/catalog_system/pub/products/search/<ruta>`; Easy: `__NEXT_DATA__`).
+
 ## 2026-12-22 — Costeo con precios web y re-análisis sin duplicados (1274285-66-L126, sin commit ni desplegar)
 - Re-analizar la viabilidad agregaba 31 filas repetidas a un costeo ya valorizado (el nombre nuevo traía la medida). `paresPorPosicion` (costeo-editor-fusion.ts) reconoce la misma lista en el mismo orden; solo actúa si calzan TODAS las filas.
 - Control: 131 avisos falsos por nombres con medida de la tabla técnica (`conMedidas`) y por m² ≠ m2. Queda «85 de 85».
