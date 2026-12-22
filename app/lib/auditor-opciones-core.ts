@@ -692,6 +692,19 @@ export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
 export type CoincidenciaProducto = 'coincide' | 'distinto' | 'sin_dato';
 const idNorm = (v: string | null | undefined) => (v || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
 const mismoOContiene = (a: string, b: string) => a === b || (Math.min(a.length, b.length) >= 3 && (a.includes(b) || b.includes(a)));
+/** Mismo código aunque uno venga con una palabra delante («SKU 85278», «Cód. 216679», «Easy 1211443» = «1211443»): palabra completa, nunca un trozo del número. */
+const mismoCodigo = (a: string | null | undefined, b: string | null | undefined): boolean => {
+  const na = idNorm(a), nb = idNorm(b);
+  const trae = (texto: string | null | undefined, codigo: string) => codigo.length >= 4 && /\d/.test(codigo) && (texto || '').split(/[\s:°º]+/).some(t => idNorm(t) === codigo);
+  return !!na && !!nb && (na === nb || trae(a, nb) || trae(b, na));
+};
+/** ¿El producto de una cotización nueva es el de una opción del MISMO proveedor? Sin modelo solo queda la marca: ahí dos códigos distintos son dos
+ *  productos (2422-194-LE26: una pileta entró como «respaldo nuevo» de la vee Hoffens del ítem y le puso su precio). */
+export function mismoProductoDelProveedor(prod: { marca?: string | null; modelo?: string | null; sku?: string | null }, o: { marca?: string | null; modelo?: string | null; sku?: string | null }): boolean {
+  const igual = (a?: string | null, b?: string | null) => (a || '').toLowerCase() === (b || '').toLowerCase();
+  return (!!prod.modelo && !!o.modelo && igual(prod.modelo, o.modelo)) || (!!prod.sku && !!o.sku && igual(prod.sku, o.sku))
+    || (!prod.modelo && !o.modelo && igual(prod.marca, o.marca) && !(prod.sku && o.sku && !mismoCodigo(prod.sku, o.sku)));
+}
 
 export function coincidenciaIdentidad(
   opcion: { marca?: string | null; modelo?: string | null; sku?: string | null },
@@ -711,7 +724,7 @@ export function coincidenciaIdentidad(
   // El mismo código leído en un documento como «modelo» y en otro como «SKU» (ficha en texto vs foto de la etiqueta): es el mismo producto si la marca no choca.
   // Va ANTES de comparar modelos: una foto puede leer «FPS 50+» como modelo y dejar el código real (DS-F50-1L) en el SKU.
   const cruce = [oModelo, oSku].filter(x => x.length >= 4).some(x => [fModelo, fSku].includes(x));
-  if (cruce) return 'coincide';
+  if (cruce || mismoCodigo(opcion.sku, ficha.sku)) return 'coincide';
   if (oModelo && fModelo) return mismoOContiene(oModelo, fModelo) ? 'coincide' : 'distinto';
   if (oSku && fSku) return oSku === fSku ? 'coincide' : 'distinto';
   return 'sin_dato';
@@ -766,7 +779,10 @@ export function destinoDeFicha(
   opciones: Array<{ id: number; filaId: string; marca?: string | null; modelo?: string | null; sku?: string | null }>,
   filaSugerida?: string | null,
 ): DestinoFicha {
-  const calzan = opciones.filter(o => productos.some(p => coincidenciaIdentidad(o, p) === 'coincide'));
+  let calzan = opciones.filter(o => productos.some(p => coincidenciaIdentidad(o, p) === 'coincide'));
+  // Misma marca y medida en varios ítems («Vinilit 40mm Gris» en la abrazadera y en la copla): decide el código, si apunta a uno solo.
+  const porCodigo = calzan.filter(o => productos.some(p => mismoCodigo(o.sku, p.sku)));
+  if (new Set(porCodigo.map(o => o.filaId)).size === 1) calzan = porCodigo;
   if (calzan.length) {
     return new Set(calzan.map(o => o.filaId)).size === 1 ? { opcionIds: calzan.map(o => o.id) }
       : { motivo: 'El modelo calza con opciones de varios ítems.' };

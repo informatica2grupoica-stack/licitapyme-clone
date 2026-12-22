@@ -33,7 +33,7 @@ import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
 import {
-  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
+  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
   type ProductoNormalizado, type ResultadoVerificacion, type Emparejamiento,
 } from '@/app/lib/auditor-opciones-core';
 
@@ -565,10 +565,7 @@ async function crearOpcionDesdeProducto(params: {
     `SELECT id, estado, marca, modelo, sku_proveedor, proveedor_rut, proveedor_razon_social FROM auditor_opcion WHERE negocio_id = ? AND fila_id = ? AND estado <> 'descartada'`, [negocioId, filaId]) as any;
   const coincide = (existentes as any[]).filter(o => {
     const mismoProveedor = (rut && o.proveedor_rut && rut === o.proveedor_rut) || (razon && o.proveedor_razon_social && razon.toLowerCase() === String(o.proveedor_razon_social).toLowerCase());
-    const mismoProducto = (prod.modelo && o.modelo && prod.modelo.toLowerCase() === String(o.modelo).toLowerCase())
-      || (prod.sku && o.sku_proveedor && prod.sku.toLowerCase() === String(o.sku_proveedor).toLowerCase())
-      || (!prod.modelo && !o.modelo && (prod.marca || '').toLowerCase() === String(o.marca || '').toLowerCase());
-    return mismoProveedor && mismoProducto;
+    return mismoProveedor && mismoProductoDelProveedor(prod, { marca: o.marca, modelo: o.modelo, sku: o.sku_proveedor });
   });
   // Dos productos DISTINTOS del mismo documento nunca son la misma opción (1090-17-LE26: «Azadón con mango de 2 LBS» y «… 2 1/2 LBS» de una misma captura,
   // sin marca ni modelo, se tomaban por uno solo: asignar el segundo a la línea no hacía nada y seguía en «Productos sin línea»).
