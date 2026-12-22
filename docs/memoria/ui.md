@@ -215,6 +215,11 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
   archivos viejos (opcional).
 - Resaltado del «ojo» de citas en PDF escaneado (sin capa de texto).
 
+## 2026-12-22 — La barra «Gestión» del negocio se queda como la dejaste (pedido del dueño; sin aprobar; código en el commit e38db725)
+- `negocios/[id]/page.tsx`: abierta o cerrada se recuerda por navegador (`localStorage` `negocio_gestion_abierta`), al recargar y en cualquier negocio. Si la abre la guía del siguiente paso, no se recuerda. La primera vez parte cerrada.
+- Visto con un negocio inventado a 1211 claro (abrir, cambiar de negocio, bajar, cerrar) y 375 claro; sin ver con datos reales (túnel cerrado) ni en oscuro.
+- Pendiente: a 375 px la barra abierta ocupa ~357 px fijos (media pantalla) y la fila de «Gestión» se sale 17 px.
+
 ## 2026-12-22 — Paso actual y pestañas principales del negocio más marcados (pedido del dueño; sin aprobar, sin commit)
 - `GuiaNegocio.tsx`: «Vamos en el paso N de 6: X» y cada paso en su casilla: actual en teal sólido, hechos con visto bueno en teal claro, pendientes en gris.
 - `uxV2.tsx`: las pestañas de la cabecera fija (Resumen, Documentos, Viabilidad…) llevan la activa en teal sólido, línea teal y sombra abajo; las de adentro siguen como lengüetas blancas. Regla: los dos niveles de pestañas no se deben ver iguales, porque al bajar quedan pegados.
