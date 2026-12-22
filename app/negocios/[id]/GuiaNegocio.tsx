@@ -89,7 +89,9 @@ export function GuiaNegocio({ negocioId, etapa, viabilidadVista, refresco, puede
             </>}
             <Boton variante="fantasma" onClick={() => saltar(revision.clave)}>Saltar paso</Boton>
           </div>
-        ) : puedeIr(paso.destino)
+        ) : paso.destino === 'gestion'
+          ? <p className="text-[13px] font-medium text-tinta dark:text-slate-100">Decídelo arriba, con «En proceso» o «Descartar».</p>
+          : puedeIr(paso.destino)
           ? <Boton variante="primario" onClick={() => onIr(paso.destino)}>{paso.boton}<IconArrowRight size={16} stroke={1.75} /></Boton>
           : <p className="text-[13px] text-tinta-2 dark:text-slate-400">Lo hace otra persona de tu equipo: tu usuario no tiene ese permiso.</p>}
       </div>

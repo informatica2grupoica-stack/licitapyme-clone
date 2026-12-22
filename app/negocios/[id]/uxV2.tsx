@@ -5,7 +5,7 @@
 
 import Link from 'next/link';
 import { createContext, useContext } from 'react';
-import { IconArrowLeft, IconCalculator, IconChevronDown, IconSettings2, IconLayoutDashboard, IconFiles, IconListDetails, IconTargetArrow, IconTrophy, IconMessageQuestion, IconChecklist, IconSend } from '@tabler/icons-react';
+import { IconArrowLeft, IconCalculator, IconChevronDown, IconLayoutDashboard, IconFiles, IconListDetails, IconTargetArrow, IconTrophy, IconMessageQuestion, IconChecklist, IconSend } from '@tabler/icons-react';
 import { Boton } from '@/app/components/ui/kit/Boton';
 
 // Las pantallas internas (Resumen, Documentos, Líneas…) leen aquí si están en la variante v2, sin pasar props por todos lados.
@@ -38,19 +38,21 @@ function fechaCorta(iso: string | null): string {
   return d.toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-// Una sola barra por negocio: ID, título, semáforo, cierre, responsable y 2 acciones; debajo, las pestañas.
+// Una sola barra por negocio: ID, título, semáforo, cierre, responsable y Costeo; debajo, las pestañas. Eso queda fijo al bajar.
+// La barra de gestión va siempre desplegada, sin botón, y NO queda fija: se va con la página (dueño, 22-dic-2026).
 export function HeaderNegocioV2({
   codigo, nombre, organismo, tipo, tipoColor, estadoMp, estadoPipeline, cierre, responsable, nivel,
-  tabs, activa, onSelect, onVerViabilidad, onCosteo, extras, gestion, gestionAbierta, onGestion, cargando,
+  tabs, activa, onSelect, onVerViabilidad, onCosteo, extras, gestion, cargando,
 }: {
   codigo: string; nombre: string; organismo?: string | null; tipo?: string | null; tipoColor?: string | null;
   estadoMp?: string | null; estadoPipeline?: string | null; cierre: string | null; responsable?: string | null; nivel?: string | null;
   tabs: TabV2[]; activa: string; onSelect: (key: string) => void; onVerViabilidad: () => void; onCosteo?: () => void;
-  extras?: React.ReactNode; gestion: React.ReactNode; gestionAbierta: boolean; onGestion: (abierta: boolean) => void; cargando?: boolean;
+  extras?: React.ReactNode; gestion: React.ReactNode; cargando?: boolean;
 }) {
   const sem = nivel ? SEMAFORO[nivel] : null;
   const iniciales = (responsable || '?').split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase();
   return (
+    <>
     <div data-ux-v2-header className="sticky top-0 z-30 bg-white shadow-[0_4px_12px_-4px_rgba(15,23,42,0.18)] dark:bg-slate-900">
       <div className="flex items-center gap-3 px-4 py-2">
         <Link href="/negocios" title="Volver a Negocios" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-linea text-tinta-2 hover:bg-slate-50 hover:text-tinta dark:border-slate-700 dark:text-slate-300"><IconArrowLeft size={16} stroke={1.75} /></Link>
@@ -58,9 +60,6 @@ export function HeaderNegocioV2({
         <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-tight tracking-tight text-tinta dark:text-slate-50" title={nombre}>{nombre || 'Sin nombre'}</h1>
         <div className="flex shrink-0 items-center gap-2">
           {onCosteo && <Boton tamano="sm" variante="secundario" onClick={onCosteo} icono={<IconCalculator size={16} stroke={1.75} className="text-slate-400" />}>Costeo</Boton>}
-          <Boton tamano="sm" variante="fantasma" onClick={() => onGestion(!gestionAbierta)} aria-expanded={gestionAbierta} icono={<IconSettings2 size={16} stroke={1.75} className="text-slate-400" />}>
-            Gestión<IconChevronDown size={14} className={`text-slate-400 transition-transform ${gestionAbierta ? 'rotate-180' : ''}`} />
-          </Boton>
         </div>
       </div>
       <div className="flex items-center gap-4 px-4 pb-1.5 text-xs text-slate-600 dark:text-slate-400">
@@ -101,8 +100,9 @@ export function HeaderNegocioV2({
           );
         })}
       </nav>
-      {gestionAbierta && <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-950">{gestion}</div>}
     </div>
+    <div className="relative z-20 px-4 pt-4">{gestion}</div>
+    </>
   );
 }
 

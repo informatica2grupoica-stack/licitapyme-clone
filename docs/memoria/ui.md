@@ -215,10 +215,12 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
   archivos viejos (opcional).
 - Resaltado del «ojo» de citas en PDF escaneado (sin capa de texto).
 
-## 2026-12-22 — La barra «Gestión» del negocio se queda como la dejaste (pedido del dueño; sin aprobar; código en el commit e38db725)
-- `negocios/[id]/page.tsx`: abierta o cerrada se recuerda por navegador (`localStorage` `negocio_gestion_abierta`), al recargar y en cualquier negocio. Si la abre la guía del siguiente paso, no se recuerda. La primera vez parte cerrada.
-- Visto con un negocio inventado a 1211 claro (abrir, cambiar de negocio, bajar, cerrar) y 375 claro; sin ver con datos reales (túnel cerrado) ni en oscuro.
-- Pendiente: a 375 px la barra abierta ocupa ~357 px fijos (media pantalla) y la fila de «Gestión» se sale 17 px.
+## 2026-12-22 — La barra de gestión del negocio va siempre desplegada, pero NO fija (pedido del dueño)
+- **Regla del dueño:** Estado, Responsable, Cierre, Fechas e Historial se ven siempre al entrar, sin botón que los esconda o los haga aparecer. Al bajar se van con la página (dejarla pegada arriba quita espacio: rechazado). Solo quedan fijos el título y las pestañas.
+- `uxV2.tsx` y `page.tsx`: fuera el botón «Gestión» y su memoria en el navegador (commit e38db725). `GuiaNegocio.tsx`: el botón «Decidir» solo abría esa barra; ahora dice «Decídelo arriba, con «En proceso» o «Descartar»».
+- Cierre, estado y responsable se repiten a propósito en el renglón del título: son los que quedan a la vista al bajar.
+- Visto en local con un negocio inventado («Asignado», 1500 claro): arriba, al bajar, al volver y con el menú de Estado abierto. Sin ver en oscuro ni en celular.
+- **Decisión del dueño (2026-12-22): por ahora solo web de escritorio; todo lo de celular se ve después, junto.**
 
 ## 2026-12-22 — Paso actual y pestañas principales del negocio más marcados (pedido del dueño; sin aprobar, sin commit)
 - `GuiaNegocio.tsx`: «Vamos en el paso N de 6: X» y cada paso en su casilla: actual en teal sólido, hechos con visto bueno en teal claro, pendientes en gris.

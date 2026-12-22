@@ -848,9 +848,6 @@ function DetalleContent() {
   // Al pasar a «En proceso»: mensaje al centro de la pantalla y la pestaña Auditor resaltada hasta que se abra.
   const [avisoAuditor, setAvisoAuditor] = useState(false);
   const [auditorVisto, setAuditorVisto] = useState(true);
-  // La barra de Gestión se queda como la persona la dejó (abierta o cerrada), al recargar y en cualquier negocio.
-  const [gestionAbierta, setGestionAbierta] = useState(() => { try { return localStorage.getItem('negocio_gestion_abierta') === '1'; } catch { return false; } });
-  const alternarGestion = (abierta: boolean) => { setGestionAbierta(abierta); try { localStorage.setItem('negocio_gestion_abierta', abierta ? '1' : '0'); } catch {} };
   const estadoPrevioRef = useRef<string | null>(null);
   const claveVisto = negocio?.id != null ? `auditor_visto_${negocio.id}` : null;
   useEffect(() => {
@@ -986,7 +983,6 @@ function DetalleContent() {
               onVerViabilidad={() => setSeccion('viabilidad')}
               onCosteo={hayCosteo || verCosteoDescartado ? () => flot.abrir(negocio.id, negocio.licitacion_codigo) : undefined}
               extras={<InsigniaReadjudicada negocioId={negocio.id} />}
-              gestionAbierta={gestionAbierta} onGestion={alternarGestion}
               gestion={
                 <GestionAside
                   variante="barra"
@@ -1026,7 +1022,7 @@ function DetalleContent() {
                 puedeIr={d => d === 'costeo' ? hayCosteo : d === 'auditor' ? hayAuditorCompra || hayAuditorTecnico : d === 'anexos' ? hayPrePostulacion : d === 'postulacion' ? isAdmin && hayPrePostulacion : true}
                 onIr={d => {
                   if (d === 'costeo') flot.abrir(negocio.id, negocio.licitacion_codigo);
-                  else if (d === 'gestion') setGestionAbierta(true);
+                  else if (d === 'gestion') return;   // se decide en la barra de gestión, siempre a la vista
                   else setSeccion(d === 'auditor' ? primeraTabAuditor : d === 'anexos' ? 'prepostulacion' : d);
                 }} />
             )}
