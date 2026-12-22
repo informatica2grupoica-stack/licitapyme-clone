@@ -5,7 +5,7 @@
 // 4 escenarios de compra (el de "Más rápido" como principal). Es un SUGERIDOR: nunca excluye un
 // proveedor por incumplimiento técnico, solo lo clasifica.
 import { netoDesdeBruto } from '@/app/lib/compras-cotizacion-lectura';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { Select } from '@/app/components/ui/Select';
@@ -81,12 +81,12 @@ const fmtCLP = (n: number | null) => n == null ? '—' : new Intl.NumberFormat('
 
 type PasoCotizacion = 'subir' | 'comparar' | 'elegir';
 
-function PasosCotizacion({ vista, onElegir, cotizaciones, paraNegociar, elegida }: {
-  vista: PasoCotizacion; onElegir: (v: PasoCotizacion) => void; cotizaciones: number; paraNegociar: number; elegida: boolean;
+function PasosCotizacion({ vista, onElegir, cotizaciones, paraNegociar, comparado, elegida }: {
+  vista: PasoCotizacion; onElegir: (v: PasoCotizacion) => void; cotizaciones: number; paraNegociar: number; comparado: boolean; elegida: boolean;
 }) {
   const pasos: Array<{ k: PasoCotizacion; n: number; titulo: string; pregunta: string; chip: string; ok: boolean }> = [
     { k: 'subir', n: 1, titulo: 'Sube las cotizaciones', pregunta: 'Los precios que mandaron tus proveedores', chip: cotizaciones ? `${cotizaciones} recibida${cotizaciones === 1 ? '' : 's'}` : 'Ninguna todavía', ok: cotizaciones > 0 },
-    { k: 'comparar', n: 2, titulo: 'Compara los precios', pregunta: 'Mira quién es más barato', chip: paraNegociar ? `${paraNegociar} para negociar` : 'Ver cuadro', ok: false },
+    { k: 'comparar', n: 2, titulo: 'Compara los precios', pregunta: 'Mira quién es más barato', chip: comparado ? 'Comparados' : paraNegociar ? `${paraNegociar} para negociar` : 'Ver cuadro', ok: comparado },
     { k: 'elegir', n: 3, titulo: 'Elige a quién comprar', pregunta: 'Define tu compra y pídela a aprobación', chip: elegida ? 'Ya elegida' : 'Sin elegir', ok: elegida },
   ];
   return (
@@ -252,7 +252,8 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
   // por negocio, así todos los del negocio ven las mismas marcas. No toca aprobaciones, SKU ni OC. Se restauran solo las marcas que siguen
   // valiendo (la cotización todavía cubre ese producto). Si no hay borrador en la base se usa el que quedó en este navegador (una sola vez).
   const borradorKey = `compras-borrador-compra:${negocioId}`;
-  const borradorListo = useRef(false);
+  const borradorPedido = useRef(false);
+  const borradorListo = useRef(false);   // true recién cuando se LEYÓ: guardar antes pisaba el borrador del equipo con la compra elegida (727202-72-LP26, servidor lento)
   const cotizacionesRef = useRef(cotizaciones);
   cotizacionesRef.current = cotizaciones;
   const compraRef = useRef(compra);
@@ -268,21 +269,28 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
   }, []);
   const json = (o: Record<number, number>) => JSON.stringify(Object.fromEntries(Object.entries(o).sort(([a], [b]) => Number(a) - Number(b))));
   useEffect(() => {
-    if (borradorListo.current || cotizaciones.length === 0) return;
-    borradorListo.current = true;
+    if (borradorPedido.current || cotizaciones.length === 0) return;
+    borradorPedido.current = true;
     (async () => {
       try {
         const d = await (await fetch(`/api/compras/${negocioId}/borrador-compra`)).json();
-        let sel: Record<number, number> = d?.success ? soloVigentes(d.seleccion || {}) : {};
-        if (d?.success) { borradorRemotoAt.current = d.at ?? null; borradorRemotoJson.current = json(sel); }
+        if (!d?.success) throw new Error('sin leer');
+        let sel: Record<number, number> = soloVigentes(d.seleccion || {});
+        borradorRemotoAt.current = d.at ?? null; borradorRemotoJson.current = json(sel);
+        borradorListo.current = true;
         if (Object.keys(sel).length === 0) {
           try { sel = soloVigentes(JSON.parse(localStorage.getItem(borradorKey) || '{}')); } catch { /* sin borrador local */ }
         }
         try { localStorage.removeItem(borradorKey); } catch { /* sin almacenamiento */ }
         // Se SUMA a lo que ya hay (la compra elegida pudo llegar antes): un borrador incompleto no debe borrar productos ya elegidos
         // (387-55-LE26, 12-nov-2026: borrador con 14 de 21 dejaba 7 productos comprados como «Sin elegir»).
-        if (Object.keys(sel).length > 0) { setCompra(prev => ({ ...prev, ...sel })); compraIniciada.current = true; }
-      } catch { /* sin borrador guardado: se usa la compra elegida, si hay */ }
+        setCompra(prev => ({ ...prev, ...sel }));   // también con el borrador vacío: así se guarda lo marcado mientras se leía
+        if (Object.keys(sel).length > 0) compraIniciada.current = true;
+      } catch {
+        // No se pudo leer: se muestra la compra elegida, no se guarda nada y se vuelve a leer en 5 s (la copia de la lista dispara este efecto).
+        borradorPedido.current = false;
+        setTimeout(() => setCotizaciones(c => [...c]), 5000);
+      }
     })();
   }, [cotizaciones, borradorKey, negocioId, soloVigentes]);
   // Guarda mis cambios (con una pequeña espera para no guardar en cada clic).
@@ -823,18 +831,22 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
   };
 
   // Evalúa (sin guardar) la compra que se va armando: costo, flete, plazo, viajes y avisos. Con una pequeña espera para no consultar en cada clic.
+  // Solo si cambió algo de verdad: las cotizaciones se recargan cada 8 s mientras falte un dictamen y, aunque llegaran iguales, se recalculaba.
+  const datosCompra = useMemo(() => JSON.stringify([cotizaciones, productos]), [cotizaciones, productos]);
+  const marcasCompra = json(compra);
   useEffect(() => {
-    if (Object.keys(compra).length === 0) { setEvaluacion(null); return; }
+    if (marcasCompra === '{}') { setEvaluacion(null); setEvaluando(false); return; }
+    let vigente = true;   // una respuesta atrasada no pisa a la más nueva
     setEvaluando(true);
     const t = setTimeout(async () => {
       try {
-        const r = await fetch(`/api/compras/${negocioId}/escenarios`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seleccion: compra }) });
+        const r = await fetch(`/api/compras/${negocioId}/escenarios`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seleccion: JSON.parse(marcasCompra) }) });
         const d = await r.json();
-        if (d.success) setEvaluacion({ combinacion: d.combinacion, faltan: d.faltan || [], sinOferta: d.sinOferta || [], errores: d.errores || [] });
-      } catch { /* sin evaluación: se reintenta con el próximo cambio */ } finally { setEvaluando(false); }
+        if (vigente && d.success) setEvaluacion({ combinacion: d.combinacion, faltan: d.faltan || [], sinOferta: d.sinOferta || [], errores: d.errores || [] });
+      } catch { /* sin evaluación: se reintenta con el próximo cambio */ } finally { if (vigente) setEvaluando(false); }
     }, 250);
-    return () => clearTimeout(t);
-  }, [compra, negocioId, cotizaciones]);
+    return () => { vigente = false; clearTimeout(t); };
+  }, [marcasCompra, negocioId, datosCompra]);
 
   // Un clic en el precio de un proveedor = «este producto se lo compro a él» (otro clic en el mismo, lo quita).
   const elegirCelda = (productoId: number, cotizacionId: number) =>
@@ -857,7 +869,8 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
   return (
     <div className="space-y-3">
       {soloLectura && <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900"><b>Solo lectura.</b> Tu perfil (Auditor de Compras) entra desde la aprobación de la compra; aquí no sube ni modifica cotizaciones ni fichas. Lo hace el encargado o el coencargado del negocio.</div>}
-      <PasosCotizacion vista={vista} onElegir={setVista} cotizaciones={cotizaciones.length} paraNegociar={negociacion.length} elegida={!!elegidaComb} />
+      <PasosCotizacion vista={vista} onElegir={setVista} cotizaciones={cotizaciones.length} paraNegociar={negociacion.length}
+        comparado={!!elegidaComb || (productos.length > 0 && productos.every(p => compra[p.id] != null))} elegida={!!elegidaComb} />
       <div className={vista === 'subir' ? 'space-y-3' : 'hidden'}>
       {(() => {
         const vigentes = productos.filter(p => p.subestado !== 'RENUNCIADO' && p.subestado !== 'NO_ADJUDICADA');

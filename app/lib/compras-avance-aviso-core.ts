@@ -26,7 +26,7 @@ export function categoriaDeAvance(metodo: string, rutaRel: string, cuerpo: Recor
       if (partes.length === 1 && m === 'POST') return 'cotizacion';
       if (partes.length === 2 && m === 'DELETE') return 'cotizacion';
       return null;
-    case 'escenarios': return m === 'POST' || m === 'PATCH' ? 'escenario' : null;
+    case 'escenarios': return m === 'PATCH' ? 'escenario' : null;   // POST solo calcula, no elige
     case 'aprobaciones': return 'aprobacion';
     case 'sku': return partes[2] === 'verificar-obuma' ? null : 'sku';
     case 'orden-compra-obuma': return partes[1] === 'proveedor' ? null : 'oc';

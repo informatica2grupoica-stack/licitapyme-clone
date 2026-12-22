@@ -170,6 +170,22 @@ Se quitó el texto automático en `emitirOrdenCompra` (`compras-oc-obuma.ts`) y 
 **Regla (dueño):** el sistema no pone nada en la observación; si queda vacía, la OC sale sin observación. El código de la licitación sigue en la referencia, que es lo que la enlaza.
 **Verificado:** tsc. No se emitió una OC real en Obuma ni se vio en pantalla.
 
+## 2026-12-22 · 727202-72-LP26 (1356): «Tu compra» sin cuadro, «Calculando…» y marcas que se pierden (arreglado, sin commit ni desplegar)
+
+**Causas y reglas:**
+- **Sin cuadro:** la tuerca 692 ($0, incluida en el perno) solo está en la cotización #371 de DICRAN y el perno pasó a la #617. Regla: «va incluido» vale si al mismo PROVEEDOR se le compra algo con precio, aunque sea con otra cotización (`incluidosSinSuProducto`, `compras-precio-vs-costeo.ts`).
+- **«Calculando…»:** `por-decidir` ocupaba el servidor ~8 s leyendo los mismos textos por cada línea × producto. Ahora se recuerda lo leído (`compras-cotizacion-emparejar.ts`; lo devuelto se comparte, no modificarlo). Medido: 7,3 s → 0,6 s, mismos 23 casos. La pantalla recalcula solo si cambian las marcas, las cotizaciones o los productos.
+- **Marcas perdidas:** `AuditorComprasCard` guardaba la compra elegida encima del borrador compartido ANTES de leerlo, si la lectura tardaba. Regla: no se guarda nada hasta haber leído el borrador; si la lectura falla, se reintenta cada 5 s.
+- **Avisos falsos:** `POST escenarios` solo calcula y va SIN bitácora ni aviso; elegir es `PATCH`. Quedan los antiguos (7.102 registros y 4.256 avisos al medirlo): no se borraron.
+- **«Compara los precios»** nunca se marcaba hecho (venía fijo en no). Ahora: hecho si hay compra elegida o si todos los productos tienen proveedor.
+**Verificado:** tsc, 950 pruebas de Compras y Auditor, y pantalla local con las escrituras bloqueadas (borrador lento y con falla: cuadro de $103.605.360, sin guardados antes de leer).
+**Estado del negocio:** cotizado y elegido 146/146; COMPRA y MARGEN PENDIENTES (Alexis deshizo la aprobación el 22-dic 15:51); 6 OC emitidas, 82 productos COMPRADO y 64 sin OC.
+**Pendiente:**
+- A las 16:11 el borrador de Carolina (12:34) quedó reemplazado por la compra elegida, con la sesión de Alexis en producción; calza con esa falla. Se perdieron 15 productos de DICRAN marcados en la #617 (2 % más barata, −$124.189): 685-691, 715, 727, 746, 748, 798, 815, 816, 818. NO se restauró: volver a marcarlos tras desplegar. La OC 4166 ya salió con precios de la #617.
+- La base llegó al tope de 100 conexiones durante la revisión (con un servidor local también conectado). Revisar aparte.
+- Lentos sin tocar: `actividad` (1,8 s), `escenarios` GET (4,6 MB).
+**Multiempresa:** reglas comunes, sin datos de empresa en el código.
+
 ## 2026-12-22 · OC 4169 (727202-72-LP26, negocio 1356): «Sincronizar con Obuma ahora» no actualizaba la OC emitida (arreglado, sin commit ni desplegar)
 
 **Causa:** hay dos copias de la OC. El botón del Comparativo renovaba `obuma_compras`, pero no `compras_orden_compra_obuma` (lo que emitió Licitank). La 4169 se modificó desde Licitank con cantidad 1000 en tres líneas (neto $4.127 millones) y se corrigió en Obuma juntando repetidos (717+740, 722+753, 711+783): 20 líneas, $25.179.705. Al usar «Actualizar desde Obuma» (11:35), 740, 753 y 783 volvieron a «Pendiente» y se podían comprar dos veces.

@@ -40,7 +40,7 @@ import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { parsearDiasDeTexto } from '@/app/lib/numeros';
 import { auditarCotizacionEnSegundoPlano, rutValido } from '@/app/lib/compras-auditoria-cotizacion';
 import { netoDesdeBruto, precioONull, conDescuento } from '@/app/lib/compras-cotizacion-lectura';
-import { vaIncluidoEnOtro, CONCEPTO_DESPACHO } from '@/app/lib/compras-precio-vs-costeo';
+import { vaIncluidoEnOtro, incluidosSinSuProducto, CONCEPTO_DESPACHO } from '@/app/lib/compras-precio-vs-costeo';
 import { adicionalesDesdeIA, cotizacionEsPorUnidad, baseDeCotizacionPorUnidad, faltantesDesdeIA, incluidosDesdeIA, citaVerificada, baseAlReleer } from '@/app/lib/compras-adicionales-ia';
 import { recomendarCombinaciones, type EtiquetaRecomendada } from '@/app/lib/compras-recomendaciones';
 import { esSubestadoFuera } from '@/app/lib/compras-no-adjudicadas';
@@ -1366,8 +1366,7 @@ export async function enumerarCombinaciones(negocioId: number): Promise<Resultad
   const recorrer = (i: number) => {
     if (i === cubiertos.length) {
       // «Va incluido» solo vale si el proveedor también vende, en esta misma combinación, algún producto con precio (el que lo contiene).
-      const ok = elegidos.every(e => !vaIncluidoEnOtro(e) || elegidos.some(o => o !== e && o.cotizacionId === e.cotizacionId && !vaIncluidoEnOtro(o)));
-      if (ok) todas.push(armarCombinacion(cubiertos, elegidos, cotizaciones));
+      if (incluidosSinSuProducto(elegidos).length === 0) todas.push(armarCombinacion(cubiertos, elegidos, cotizaciones));
       return;
     }
     for (const c of listas[i]) { elegidos[i] = c; recorrer(i + 1); }
@@ -1434,11 +1433,9 @@ export async function evaluarSeleccion(negocioId: number, seleccion: Record<numb
     if (!cand) { errores.push(`La cotización #${cotId} ya no cubre «${p.descripcion.slice(0, 50)}».`); continue; }
     elegidosProd.push(p); elegidos.push(cand);
   }
-  for (const e of elegidos) {
-    if (vaIncluidoEnOtro(e) && !elegidos.some(o => o !== e && o.cotizacionId === e.cotizacionId && !vaIncluidoEnOtro(o))) {
-      const p = elegidosProd[elegidos.indexOf(e)];
-      errores.push(`«${p.descripcion.slice(0, 50)}» va incluido en el precio de otro producto de ${e.proveedor}: para elegirlo, ese otro producto también tiene que comprarse a ${e.proveedor}.`);
-    }
+  for (const e of incluidosSinSuProducto(elegidos)) {
+    const p = elegidosProd[elegidos.indexOf(e)];
+    errores.push(`«${p.descripcion.slice(0, 50)}» va incluido en el precio de otro producto de ${e.proveedor}: para elegirlo, ese otro producto también tiene que comprarse a ${e.proveedor}.`);
   }
   if (elegidos.length === 0 || errores.length > 0) return { combinacion: null, faltan, sinOferta, errores };
   const comb = armarCombinacion(elegidosProd, elegidos, cotizaciones);

@@ -57,7 +57,8 @@ function leerSeleccion(raw: unknown): Record<number, number> {
 }
 
 // POST {seleccion} — arma la compra que se va eligiendo en la matriz y devuelve su costo, plazo, viajes y avisos (sin guardar nada).
-async function __POST(request: NextRequest, { params }: Params) {
+// Va SIN bitácora: solo calcula. Con ella, cada «Calculando…» quedaba como «Eligió el escenario» y avisaba a los otros encargados.
+export async function POST(request: NextRequest, { params }: Params) {
   const { id: userId, rol } = getUser(request);
   if (!userId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   const { negocioId } = await params;
@@ -99,5 +100,4 @@ async function __PATCH(request: NextRequest, { params }: Params) {
   }
 }
 
-export const POST = conBitacoraCompras(__POST, 'POST');
 export const PATCH = conBitacoraCompras(__PATCH, 'PATCH');

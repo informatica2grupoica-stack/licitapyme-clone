@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lineasDesdeTabla, precioPorUnidadDeProducto, conversionDesdeTexto } from '../compras-cotizacion-lineas';
 import { adicionalesDesdeIA, baseDeCotizacionPorUnidad, cotizacionEsPorUnidad, baseAlReleer } from '../compras-adicionales-ia';
-import { vaIncluidoEnOtro, precioEfectivo, descuentoDelPrecio, CONCEPTO_DESPACHO } from '../compras-precio-vs-costeo';
+import { vaIncluidoEnOtro, incluidosSinSuProducto, precioEfectivo, descuentoDelPrecio, CONCEPTO_DESPACHO } from '../compras-precio-vs-costeo';
 
 // ── 3789-30-LE26 (negocio 1089), Sinergia Trade #319, 16-nov-2026 ─────────────────────────────────────────────────────────────────────
 // 30 «Set Instrumental de Podología». La cotización trae las piezas de los 30 sets (150 alicates, 90 pinzas…) y 5 % de descuento al final:
@@ -126,4 +126,13 @@ test('volver a leer no cambia la base cuando las piezas las puso una persona', (
   assert.equal(baseAlReleer(84953, 0, false), 84953);     // sin piezas de una persona: manda la lectura nueva
   assert.equal(baseAlReleer(84953, null, true), 84953);   // no había precio: se usa el leído
   assert.equal(baseAlReleer(84953, undefined, true), 84953);
+});
+
+test('727202-72-LP26: la tuerca incluida en el perno vale aunque el perno esté en la cotización más nueva del mismo proveedor', () => {
+  const tuerca = { proveedor: 'DICRAN', cotizacionId: 371, precioBase: 0, precioUnitario: 0 };
+  const perno = { proveedor: 'DICRAN', cotizacionId: 617, precioBase: 735, precioUnitario: 735 };
+  const ajeno = { proveedor: 'INGAP', cotizacionId: 360, precioBase: 900, precioUnitario: 900 };
+  assert.deepEqual(incluidosSinSuProducto([tuerca, perno, ajeno]), []);
+  assert.deepEqual(incluidosSinSuProducto([tuerca, ajeno]), [tuerca]);                    // a DICRAN no se le compra nada con precio
+  assert.deepEqual(incluidosSinSuProducto([tuerca, { ...tuerca }]).length, 2);            // dos incluidos no se sostienen entre sí
 });

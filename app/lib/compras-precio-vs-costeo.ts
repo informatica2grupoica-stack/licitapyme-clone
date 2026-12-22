@@ -64,6 +64,11 @@ export const totalAdicionales = (ads: AdicionalCotizacion[]): number =>
 export const vaIncluidoEnOtro = (it: { precioBase?: number | null; precioUnitario: number | null }): boolean =>
   it.precioBase === 0 && !((it.precioUnitario ?? 0) > 0);
 
+/** Elecciones «va incluido en otro» que quedaron solas: a ese PROVEEDOR no se le compra nada con precio. Se mira el proveedor y no la cotización:
+ *  al renovar su cotización, el perno pasó a la nueva y la tuerca incluida quedó en la anterior (727202-72-LP26, DICRAN). */
+export const incluidosSinSuProducto = <T extends { proveedor: string; precioBase?: number | null; precioUnitario: number | null }>(elegidos: T[]): T[] =>
+  elegidos.filter(e => vaIncluidoEnOtro(e) && !elegidos.some(o => o.proveedor === e.proveedor && !vaIncluidoEnOtro(o)));
+
 /** El despacho que la cotización cobra aparte (lo reparte `cargarFleteAProductos`) no lleva el descuento de los productos. */
 export const CONCEPTO_DESPACHO = 'Despacho del proveedor';
 

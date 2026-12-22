@@ -14,7 +14,8 @@ test('cargar, leer con IA o eliminar una cotización avisa; asignar productos o 
 });
 
 test('elegir compra, aprobar, SKU, OC y estado avisan; verificar SKU y buscar OC no', () => {
-  assert.equal(categoriaDeAvance('POST', 'escenarios', {}), 'escenario');
+  assert.equal(categoriaDeAvance('PATCH', 'escenarios', { tipo: 'SELECCION' }), 'escenario');
+  assert.equal(categoriaDeAvance('POST', 'escenarios', { seleccion: { 1: 2 } }), null);   // solo calcula («Calculando…»): no elige nada
   assert.equal(categoriaDeAvance('PATCH', 'aprobaciones', { decision: 'RECHAZAR' }), 'aprobacion');
   assert.equal(categoriaDeAvance('POST', 'sku', {}), 'sku');
   assert.equal(categoriaDeAvance('POST', 'sku/5/verificar-obuma', {}), null);

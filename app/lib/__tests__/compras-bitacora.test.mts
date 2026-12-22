@@ -11,6 +11,8 @@ test('describe en español lo que hizo la persona', () => {
   assert.equal(d('POST', '/api/compras/1191/fichas', { accion: 'complementar' }), 'Complementó un dato técnico de una ficha');
   assert.equal(d('POST', '/api/compras/1191/asignar', { coencargadoIds: [3] }), 'Cambió los otros encargados del negocio');
   assert.equal(d('POST', '/api/compras/1191/asignar', { encargadoId: 3 }), 'Asignó o cambió al encargado principal');
+  assert.equal(d('PATCH', '/api/compras/1191/escenarios', { tipo: 'SELECCION' }), 'Armó la compra a mano (proveedor por producto)');
+  assert.equal(d('PATCH', '/api/compras/1191/escenarios', { tipo: 'MAS_RAPIDO' }), 'Eligió el escenario de compra');
   assert.equal(d('POST', '/api/compras/1191/gastos', {}), 'Agregó un gasto extra');
   assert.match(d('PUT', '/api/compras/1191/algo-nuevo', {}), /Modificó «algo-nuevo»/);
 });

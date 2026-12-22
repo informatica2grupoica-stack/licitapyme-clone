@@ -848,7 +848,9 @@ function DetalleContent() {
   // Al pasar a «En proceso»: mensaje al centro de la pantalla y la pestaña Auditor resaltada hasta que se abra.
   const [avisoAuditor, setAvisoAuditor] = useState(false);
   const [auditorVisto, setAuditorVisto] = useState(true);
-  const [gestionAbierta, setGestionAbierta] = useState(false);
+  // La barra de Gestión se queda como la persona la dejó (abierta o cerrada), al recargar y en cualquier negocio.
+  const [gestionAbierta, setGestionAbierta] = useState(() => { try { return localStorage.getItem('negocio_gestion_abierta') === '1'; } catch { return false; } });
+  const alternarGestion = (abierta: boolean) => { setGestionAbierta(abierta); try { localStorage.setItem('negocio_gestion_abierta', abierta ? '1' : '0'); } catch {} };
   const estadoPrevioRef = useRef<string | null>(null);
   const claveVisto = negocio?.id != null ? `auditor_visto_${negocio.id}` : null;
   useEffect(() => {
@@ -984,7 +986,7 @@ function DetalleContent() {
               onVerViabilidad={() => setSeccion('viabilidad')}
               onCosteo={hayCosteo || verCosteoDescartado ? () => flot.abrir(negocio.id, negocio.licitacion_codigo) : undefined}
               extras={<InsigniaReadjudicada negocioId={negocio.id} />}
-              gestionAbierta={gestionAbierta} onGestion={setGestionAbierta}
+              gestionAbierta={gestionAbierta} onGestion={alternarGestion}
               gestion={
                 <GestionAside
                   variante="barra"

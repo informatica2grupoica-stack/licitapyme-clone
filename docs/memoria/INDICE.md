@@ -16,7 +16,7 @@ la entrada más nueva → «Reglas de entradas archivadas» → `historial/` y `
 - [Costeo](costeo.md) — 2026-12-21: el control del costeo solo avisa, nunca bloquea; ni productos de menos ni de más.
 - [Auditor](auditor.md) — 2026-12-22: listas largas y Auditor lento corregidos; los prompts se editan en el `.md` y se generan.
 - [Anexos](anexos.md) — 2026-12-22: filas con el mismo nombre ya no repiten precio. Además: skill `motor-anexos`.
-- [Compras](compras.md) — 2026-12-22: sincronizar la OC emitida; 2026-12-21: ficha obligatoria para aprobar; relevo SKU y OC.
+- [Compras](compras.md) — 2026-12-22: borrador que se pisaba y «Calculando…»; sincronizar la OC emitida; 2026-12-21: ficha obligatoria para aprobar; relevo SKU y OC.
 - [API de Obuma](obuma-api.md) — cupo de 1.500 llamadas al día por método; `docs/obuma/GUIA-API.md` es la referencia.
 - [Bancos](bancos.md) — «Buscar pagos» con Security funciona; BancoEstado bloquea robots: no rodearlo.
 - [Postuladas, adjudicación y alertas](postuladas-alertas.md) — PDF oficial de la OC automático; actas y alertas de ganada.

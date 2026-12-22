@@ -16,10 +16,24 @@ import type { LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 
 // ─── Texto normalizado ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 const sinTildes = (s: string) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+/** Recuerda lo ya leído de cada texto: comparar 800 líneas con 146 productos leía los mismos textos cientos de miles de veces y dejaba el servidor
+ *  8 s sin atender a nadie (727202-72-LP26). Lo devuelto se comparte: no modificarlo. */
+const recordar = <T>(leer: (texto: string) => T, tope = 5000) => {
+  const vistos = new Map<string, T>();
+  return (texto: string): T => {
+    const k = String(texto ?? '');
+    const ya = vistos.get(k);
+    if (ya !== undefined) return ya;
+    if (vistos.size >= tope) vistos.clear();
+    const v = leer(k); vistos.set(k, v);
+    return v;
+  };
+};
 const PALABRAS_VACIAS = new Set(['con', 'para', 'del', 'las', 'los', 'una', 'uno', 'por', 'sin', 'que', 'tipo', 'modelo', 'marca', 'incluye', 'solo', 'entrega', 'unidad', 'unidades', 'set', 'kit']);
 /** Raíz burda (singular, sin tildes) para que «coplas» y «copla», «codos» y «codo» se junten. */
 const raiz = (t: string) => (t.length >= 5 && t.endsWith('es') ? t.slice(0, -2) : t.length >= 4 && t.endsWith('s') ? t.slice(0, -1) : t);
-export function palabrasClave(s: string): Set<string> {
+export const palabrasClave = recordar(leerPalabrasClave);
+function leerPalabrasClave(s: string): Set<string> {
   // Los nombres que vienen de PDF o de bases mal copiadas traen palabras pegadas («CoplaHDPE», «de110mm»): se separan en el cambio de minúscula a
   // mayúscula y entre letras y números antes de pasar a minúsculas.
   const separado = String(s ?? '').replace(/([a-záéíóúñ])([A-ZÁÉÍÓÚÑ])/g, '$1 $2').replace(/([A-Za-z])(\d)/g, '$1 $2').replace(/(\d)([A-Za-z])/g, '$1 $2');
@@ -77,7 +91,8 @@ const sumar = (m: Map<ClaseMedida, Rango[]>, c: ClaseMedida, lo: number, hi = lo
 };
 
 const UNIDADES_NO_MODELO = /^(?:pn|dn|pe|pvc|hdpe|hz|kw|hp|kva|btu|mm|cm|rpm|bar|ah|v|w|kg|lt|lts|mts|mtr)\d*$/;
-export function atributosDe(textoOriginal: string): Atributos {
+export const atributosDe = recordar(leerAtributos);
+function leerAtributos(textoOriginal: string): Atributos {
   const medidas = new Map<ClaseMedida, Rango[]>();
   const t = sinTildes(textoOriginal).replace(/[”″“]/g, '"').replace(/×/g, 'x');
   let m: RegExpExecArray | null;
@@ -155,7 +170,8 @@ function rangosSeCruzan(a: Rango[], b: Rango[], clase: ClaseMedida): boolean {
 // 759-30-LE26: la línea «VISI-COOLER … VC-1000L» terminó en el visi-cooler de 290 L, en el refrigerador de 1000 L o sin asignar según la
 // subida, porque el código no leía la capacidad. Va aparte de las clases de medida: los litros también son unidad de venta.
 /** Capacidades que dice un texto: «1000 LITROS», «290 lt», «100LT» o dentro del código de modelo («VC-1000L»). Un caudal («10 lt/min») no. */
-export function capacidadesLitros(texto: string): number[] {
+export const capacidadesLitros = recordar(leerCapacidadesLitros);
+function leerCapacidadesLitros(texto: string): number[] {
   const t = sinTildes(texto);
   const out = new Set<number>();
   for (const x of t.matchAll(new RegExp(String.raw`(?<![\d.,])${N}\s*(?:lts?|litros?)(?![a-z])(?!\s*(?:\/|por\s|x\s*min))`, 'g'))) out.add(num(x[1]));
