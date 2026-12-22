@@ -2,6 +2,13 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 — Kimi primero en toda la viabilidad: K2.6, luego K3, después GLM (sin commit ni desplegar)
+- **Decisión del dueño:** queda más saldo en Kimi (US$91 el 22-dic). Orden: K2.6 sin razonar → K3 (si K2.6 falla o responde mal) → GLM → Gemini. **El OCR sigue en GLM-OCR.** Reemplaza «viabilidad = GLM» del 25-nov.
+- Dónde: `PROVEEDOR_VIABILIDAD` / `IA_VIABILIDAD` en `gemini.ts`; las usan las dos viabilidades (ICA y `cv`), el análisis automático (`llamarGemini`), juicio y riesgo, reglas aprendidas y el dictamen de empresas-cliente. `VIABILIDAD_PROVEEDOR=zai` vuelve a GLM primero. K3 va con razonamiento `low`.
+- **Tiempos propios de Kimi:** tarda en mandar el primer dato (3 s con 11k tokens, 15 s con 53k, 47 s con 137k). Con el corte de 45 s de GLM fallaban las 4 partes: ahora Kimi espera 120 s. Tope por parte 300 s (con 200 s se cortó la lista de productos).
+- Medido con bases reales, sin guardar: 1057898-103-LP26 (154k tokens por parte) y 2446-253-LE26 (48k). JSON completo en todas las partes. La grande cuesta ~US$0,70 con K2.6; K3 ~US$0,5-0,6 POR PARTE y 74-220 s.
+- PENDIENTE: correr un análisis completo desde la pantalla y comparar la calidad contra GLM. En el servidor K3 depende de `KIMI_MODELO=kimi-k3` (puesto el 4-dic); sin esa variable el segundo intento de K3 no existe.
+
 ## 2026-12-22 — Prueba de punta a punta con 3 licitaciones reales antes de desplegar (sin commit ni desplegar)
 - Pedido del dueño: descargar documentos, viabilidad y costeo de solo 3, sin avisos web ni móvil. Se corrió en el Docker local: 1057417-293-LE26 (3 líneas), 3017-112-L126 (7) y 2422-194-LE26 (1 línea, lista larga). 26 de 26 documentos leídos.
 - **Productos perdidos:** si el organismo repite un número por error («…4, 5, 4, 5, 6…»), la segunda fila se botaba por «repetida». 2422-194: 237, salían 235 (también en el informe del servidor). Medido en 3.034 documentos del servidor con tablas: cambian 11; además recuperan filas 2467-136, 3434-14 y 1057509-199.

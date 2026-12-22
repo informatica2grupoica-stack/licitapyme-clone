@@ -5,7 +5,7 @@
 //   · Lo PROPIO de cada empresa: su perfil (qué vende), el dictamen por licitación (cliente_viabilidad) y su cupo mensual de dictámenes.
 // LICITANK paga la IA: por eso cada empresa tiene un cupo (clientes.cupo_ia_mensual = dictámenes por mes; 0 = sin plan de viabilidad).
 import pool from '@/app/lib/db';
-import { crearChatIA, iaTextoConfigurada, MODELO_TEXTO } from '@/app/lib/gemini';
+import { crearChatIA, IA_VIABILIDAD, iaTextoConfigurada, MODELO_TEXTO } from '@/app/lib/gemini';
 import { conModuloIA, conUsuarioIA } from '@/app/lib/ia-uso';
 
 export interface PerfilCliente {
@@ -149,13 +149,14 @@ DOCUMENTOS OFICIALES LEÍDOS (${docs.length}):\n${textoDocs || '(aún no hay doc
 Devuelve este JSON: {"coincidencia_rubro":"SI|PARCIAL|NO","coincidencia_detalle":"1 frase: qué se compra vs qué vende la empresa","veredicto":"POSTULAR|EVALUAR|NO_POSTULAR","puntaje":0-100,"resumen":"2-3 frases","razones":["..."],"riesgos":["..."],"requisitos":["requisitos clave para postular"],"criterios_evaluacion":[{"criterio":"nombre del criterio de las bases","ponderacion":"p. ej. 40%","como_cumplir":"cómo obtener buen puntaje"}],"multas_y_garantias":"plazos, garantías, multas y vigencias relevantes","recomendacion":"qué hacer a continuación"}
 En criterios_evaluacion lista TODOS los criterios y ponderaciones que aparezcan en las bases (precio, plazo de entrega, experiencia, etc.); si no aparecen, deja la lista vacía.`;
 
-  let dictamen: Dictamen;
+  let dictamen: Dictamen, modelo = MODELO_TEXTO;
   try {
     const resp: any = await conUsuarioIA({ usuarioId: usuario.id, usuarioNombre: usuario.nombre, licitacion: codigo },
       () => conModuloIA('viabilidad', async () => crearChatIA({
         model: MODELO_TEXTO, temperature: 0.2,
         messages: [{ role: 'system', content: sistema }, { role: 'user', content: usuarioMsg }],
-      }, { soloGlm: true, deepSeekUltimoRecurso: true, timeoutMs: 120_000 }))());
+      }, { ...IA_VIABILIDAD, timeoutMs: 120_000 }))());
+    modelo = String(resp?.model || MODELO_TEXTO);
     const raw = extraerJSON(String(resp?.choices?.[0]?.message?.content ?? ''));
     const ver = ['POSTULAR', 'EVALUAR', 'NO_POSTULAR'].includes(raw.veredicto) ? raw.veredicto : 'EVALUAR';
     const arr = (v: unknown) => (Array.isArray(v) ? v.map(x => String(x)).slice(0, 12) : []);
@@ -180,6 +181,6 @@ En criterios_evaluacion lista TODOS los criterios y ponderaciones que aparezcan 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE veredicto = VALUES(veredicto), puntaje = VALUES(puntaje), dictamen = VALUES(dictamen), modelo = VALUES(modelo),
        docs_leidos = VALUES(docs_leidos), creado_por = VALUES(creado_por), created_at = CURRENT_TIMESTAMP`,
-    [clienteId, codigo, dictamen.veredicto, dictamen.puntaje, JSON.stringify(dictamen), MODELO_TEXTO, docs.length, usuario.id]);
+    [clienteId, codigo, dictamen.veredicto, dictamen.puntaje, JSON.stringify(dictamen), modelo, docs.length, usuario.id]);
   return { ok: true, dictamen: { ...dictamen, docsLeidos: docs.length } };
 }

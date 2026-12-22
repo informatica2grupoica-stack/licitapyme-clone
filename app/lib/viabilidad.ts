@@ -7,7 +7,7 @@
 // Reutiliza lo ya extraído en `analisis_ia_licitacion` (no vuelve a leer los PDFs).
 
 import pool from '@/app/lib/db';
-import { crearChatIA as crearChatIABase, iaTextoConfigurada, ViabilidadJuicioIA } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, IA_VIABILIDAD, iaTextoConfigurada, ViabilidadJuicioIA } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('viabilidad', crearChatIABase);
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -332,7 +332,7 @@ Devuelve EXACTAMENTE este JSON:
       temperature: 0.2,
       max_tokens: 1500,
       response_format: { type: 'json_object' },
-    });
+    }, IA_VIABILIDAD);
     const raw = completion.choices[0]?.message?.content || '';
     const parsed = parseJsonIA<any>(raw);
     if (!parsed) throw new Error('JSON de viabilidad IA ilegible');
@@ -544,7 +544,7 @@ Devuelve EXACTAMENTE este JSON:
     const completion = await crearChatIA({
       messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
       temperature: 0.2, max_tokens: 1800, response_format: { type: 'json_object' },
-    });
+    }, IA_VIABILIDAD);
     const raw = completion.choices[0]?.message?.content || '';
     const p = parseJsonIA<any>(raw);
     if (!p) throw new Error('JSON de riesgo comercial ilegible');

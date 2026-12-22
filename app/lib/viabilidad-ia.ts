@@ -27,7 +27,7 @@ import { descargarYExtraerTexto } from '@/app/lib/document-extraction';
 import { parseJsonIA, parseJsonIAConTraza } from '@/app/lib/json-ia';
 import { getMercadoPublicoClient } from '@/app/lib/mercado-publico';
 import { extractTipoFromCodigo } from '@/app/lib/tipos-licitacion';
-import { crearChatIA as crearChatIABase, IA_TEXT_PROVIDER, MODELO_TEXTO, conAcumuladorCostoIA, costoAcumuladoActual } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, PROVEEDOR_VIABILIDAD, MODELO_VIABILIDAD, IA_TEXT_PROVIDER, MODELO_TEXTO, conAcumuladorCostoIA, costoAcumuladoActual } from '@/app/lib/gemini';
 import { conModuloIA, conUsuarioIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('viabilidad', crearChatIABase);
 import { leerClausulaAdjudicacion } from '@/app/lib/clausulas-adjudicacion';
@@ -606,7 +606,7 @@ async function llamarAnalisisDividido(systemPrompt: string, userPrompt: string, 
           };
           const problemas = revisar(v, !!t.reparado);
           if (problemas.length && process.env.VIABILIDAD_ESCALAR_CALIDAD !== '0') {
-            const mayor = process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7';
+            const mayor = process.env.VIABILIDAD_MODELO_ESCALADO || (PROVEEDOR_VIABILIDAD === 'zai' ? 'glm-4.7' : 'kimi');
             console.warn(`[viabilidad-ia] grupo "${g.nombre}" con mala calidad (${problemas.join('; ')}) — se repite con ${mayor}.`);
             const t2: TrazaLlamada = {};
             try {
@@ -798,7 +798,7 @@ TU ÚNICA TAREA: listar los criterios de la tabla que REPARTE EL 100 % del punta
 Devuelve SOLO JSON válido: {"criterios":[{"nombre":"<nombre tal como aparece>","ponderacion_pct":<número del texto>,"tema":"","clase":"","forma_aplicacion":""}]}.`;
   const user = `Extrae los criterios y su ponderación de esta sección de bases:\n\n${seccionTexto}`;
   try {
-    const parsed = await llamarGlmJSON(sys, user, undefined, process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7');
+    const parsed = await llamarGlmJSON(sys, user, undefined, modeloLecturaPuntual());
     const arr = Array.isArray(parsed?.criterios) ? parsed.criterios : [];
     return arr
       .map((c: any) => ({ nombre: _str(c?.nombre).trim(), ponderacion_pct: Number(c?.ponderacion_pct), tema: _str(c?.tema), clase: _str(c?.clase), forma_aplicacion: _str(c?.forma_aplicacion) }))
@@ -815,7 +815,7 @@ Devuelve SOLO JSON válido: {"criterios":[{"nombre":"<nombre tal como aparece>",
 async function extraerProductosPorLineaIA(docsTexto: string, lineas: number[]): Promise<ProductoLeido[]> {
   try {
     const parsed = await llamarGlmJSON(PROMPT_PRODUCTOS_POR_LINEA, `La licitación tiene estas líneas: ${lineas.join(', ')}.
-${docsTexto}`, undefined, process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7');
+${docsTexto}`, undefined, modeloLecturaPuntual());
     return (Array.isArray(parsed?.productos) ? parsed.productos : []).map((x: any) => ({
       linea: Number(String(x?.linea ?? '').match(/\d+/)?.[0]), nombre: _str(x?.nombre).trim(),
       cantidad: _num(x?.cantidad), frase: _str(x?.frase),
@@ -848,6 +848,9 @@ ${docsTexto}`, undefined, process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7');
 // él. Con un prompt de este tamaño no es una apuesta: el propio código ya sabe que los modelos
 // livianos fallan ahí. Configurable por si el umbral resulta muy agresivo/laxo en la práctica.
 const UMBRAL_PROMPT_GRANDE_CHARS = Math.max(50_000, Number(process.env.VIABILIDAD_UMBRAL_PROMPT_GRANDE) || 200_000);
+
+// Lecturas puntuales que con GLM van directo al modelo mayor; con Kimi van al principal.
+const modeloLecturaPuntual = () => PROVEEDOR_VIABILIDAD === 'zai' ? process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7' : undefined;
 
 async function llamarGlmJSON(systemPrompt: string, userPrompt: string, traza?: TrazaLlamada, modeloPreferido?: string): Promise<any> {
   const MAX_INTENTOS_JSON = 2; // 1 reintento si el modelo respondió pero el JSON salió roto
@@ -898,6 +901,7 @@ async function llamarGlmJSON(systemPrompt: string, userPrompt: string, traza?: T
         // VIABILIDAD_MAX_TOKENS cuando el modelo lo soporte y el informe se esté cortando.
         max_tokens: Math.max(8_000, Number(process.env.VIABILIDAD_MAX_TOKENS) || 32_000),
         response_format: { type: 'json_object' },
+        _esfuerzoKimi: 'low', // K3 razonando en 'high' no alcanza a responder con bases largas (22-dic-2026)
       }, {
         timeoutMs: timeoutMsRespaldoGlm,
         // 13-ago-2026 (pedido del usuario, medido en vivo con 1211839-58-LE26: flashx colgado
@@ -916,7 +920,7 @@ async function llamarGlmJSON(systemPrompt: string, userPrompt: string, traza?: T
         // VIABILIDAD_STREAM_IDLE_MS (45s) se pasa al siguiente eslabón. Topes totales por eslabón:
         // primario 330s, respaldos 240s (siempre acotados por deadlineMs).
         streamIdleMs: Math.max(20_000, Number(process.env.VIABILIDAD_STREAM_IDLE_MS) || 45_000),
-        streamCapMsPrimario: Math.max(120_000, Number(process.env.VIABILIDAD_STREAM_CAP_MS_PRIMARIO) || 200_000),
+        streamCapMsPrimario: Math.max(120_000, Number(process.env.VIABILIDAD_STREAM_CAP_MS_PRIMARIO) || (PROVEEDOR_VIABILIDAD === 'zai' ? 200_000 : 300_000)),
         streamCapMs: Math.max(90_000, Number(process.env.VIABILIDAD_STREAM_CAP_MS) || 300_000),
         soloGlm: true,
         // 25-nov-2026 (pedido del dueño): GLM barato→caro sin glm-5.2 → Kimi → Gemini; sin DeepSeek. Manda sobre los dos flags de abajo.
@@ -944,7 +948,7 @@ async function llamarGlmJSON(systemPrompt: string, userPrompt: string, traza?: T
         // respaldos les quedaban ~150s: glm-5 murió por presupuesto y DeepSeek/Gemini NUNCA se probaron.
         // Primario 150s + hasta 4 respaldos de 240s caben en 1080s; el tope del job (route.ts) queda 120s encima.
         deadlineMs: Math.max(180_000, Number(process.env.VIABILIDAD_LLM_DEADLINE_MS) || 1_080_000),
-        ...(modeloPreferido ? { modeloPreferido } : {}),
+        ...(modeloPreferido && modeloPreferido !== 'kimi' ? { modeloPreferido } : { proveedorPreferido: modeloPreferido || PROVEEDOR_VIABILIDAD }),
       });
     } catch (e: any) {
       // La CADENA completa (primario + los 2 respaldos GLM) ya se agotó dentro de crearChatIA —
@@ -982,9 +986,9 @@ async function llamarGlmJSON(systemPrompt: string, userPrompt: string, traza?: T
     // hacía que un análisis resuelto por DeepSeek apareciera como "GLM glm-4.7-flashx", con
     // el costo calculado a tarifa GLM — engañoso justo cuando se está diagnosticando lentitud.
     const modeloReal = String(completion.model || MODELO_TEXTO);
-    const esPrimario = modeloReal === MODELO_TEXTO;
+    const esPrimario = modeloReal === MODELO_VIABILIDAD;
     console.log(
-      `[viabilidad-ia] 💰 ${modeloReal}${esPrimario ? '' : ' (RESPALDO)'} · ${segs}s · in=${inTok}${cacheStr} out=${outTok} tot=${totTok} tok · finish=${finish} · ~$${costo.toFixed(4)} USD${esPrimario ? '' : ' [costo a tarifa GLM, aprox.]'} (intento ${intento})`,
+      `[viabilidad-ia] 💰 ${modeloReal}${esPrimario ? '' : ' (RESPALDO)'} · ${segs}s · in=${inTok}${cacheStr} out=${outTok} tot=${totTok} tok · finish=${finish} · ~$${costo.toFixed(4)} USD${/^glm/.test(modeloReal) ? '' : ' [costo a tarifa GLM; el real está en la línea [ia]]'} (intento ${intento})`,
     );
     dbg(`llamarGlmJSON: respuesta finish=${finish} · usage=${JSON.stringify(completion.usage ?? {})}`);
     const txt = String(completion.choices?.[0]?.message?.content ?? '');
@@ -2070,7 +2074,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       const r = await completarMontosPorLinea({
         lineas: manifiesto.map(m => m.linea), porLinea, totalBruto: _num(pres.bruto), exento: exentoPres,
         textos: fuentes.map(d => d.texto || ''),
-        pedir: (s, u) => llamarGlmJSON(s, u, undefined, process.env.VIABILIDAD_MODELO_ESCALADO || 'glm-4.7'),
+        pedir: (s, u) => llamarGlmJSON(s, u, undefined, modeloLecturaPuntual()),
       });
       if (r.releido) {
         porLinea = r.porLinea;

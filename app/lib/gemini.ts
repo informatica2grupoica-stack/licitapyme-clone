@@ -457,6 +457,9 @@ async function completarStreaming(cfg: ProveedorTexto, params: any, sdkOpts: any
   }
 }
 
+// Kimi no manda nada mientras lee la entrada: 47 s con 137k tokens (medido el 22-dic-2026). Con los 45 s de GLM se cortaba siempre.
+const KIMI_IDLE_MIN_MS = 120_000;
+
 // Llama a UN proveedor con reintentos ante transitorios (backoff). Saldo agotado (1113) y
 // errores permanentes (400/401/403) NO se reintentan: se propagan para que el caller decida.
 async function intentarProveedor(cfg: ProveedorTexto, params: any, reqOpts: any, respaldo: boolean): Promise<any> {
@@ -468,7 +471,7 @@ async function intentarProveedor(cfg: ProveedorTexto, params: any, reqOpts: any,
     try {
       const t0 = Date.now();
       const r = idleMs
-        ? await completarStreaming(cfg, params, sdkOpts, idleMs, capMs)
+        ? await completarStreaming(cfg, params, sdkOpts, cfg.kimi ? Math.max(idleMs, KIMI_IDLE_MIN_MS) : idleMs, capMs)
         : await clienteProveedor(cfg).chat.completions.create(cuerpoPara(cfg, params), reqOpts);
       logTelemetriaIA(cfg.model, Date.now() - t0, (r as any).usage, respaldo);
       if (!(r as any).model) (r as any).model = cfg.model;
@@ -587,11 +590,18 @@ export function cfgViabilidadRespaldos(activo: ProveedorTexto, chars = 0): Prove
     if (chain.some((c) => c.keyEnv === cfg.keyEnv && c.model === cfg.model)) return;
     chain.push(cfg);
   };
+  if (activo.keyEnv === 'KIMI_API_KEY') add(PROVEEDORES_TEXTO.kimi); // 22-dic-2026: si parte Kimi K2.6, K3 va segundo, antes de los GLM
   add(PROVEEDORES_TEXTO.zai); add(PROVEEDORES_TEXTO.zai_alt2); add(PROVEEDORES_TEXTO.zai_alt); add(PROVEEDORES_TEXTO.zai_glm5);
   add(PROVEEDORES_TEXTO.kimi);
   if (geminiTextoHabilitado()) add(PROVEEDORES_TEXTO.gemini);
   return chain;
 }
+
+// Quién parte en TODA la viabilidad (22-dic-2026, pedido del dueño: queda más saldo en Kimi): Kimi K2.6 sin razonar → Kimi K3 →
+// GLM → Gemini. VIABILIDAD_PROVEEDOR=zai vuelve a GLM primero. El OCR no pasa por aquí: sigue en GLM-OCR.
+export const PROVEEDOR_VIABILIDAD = process.env.VIABILIDAD_PROVEEDOR?.trim() || 'kimi_rapido';
+export const MODELO_VIABILIDAD = (PROVEEDORES_TEXTO[PROVEEDOR_VIABILIDAD] ?? PROVEEDORES_TEXTO.zai).model;
+export const IA_VIABILIDAD = { proveedorPreferido: PROVEEDOR_VIABILIDAD, cadenaViabilidad: true };
 
 export async function crearChatIA(params: any, opts: { timeoutMs?: number; timeoutMsPrimario?: number; sinRespaldo?: boolean; soloGlm?: boolean; cadenaViabilidad?: boolean;modeloPreferido?: string; proveedorPreferido?: string; deepSeekUltimoRecurso?: boolean; geminiUltimoRecurso?: boolean; deadlineMs?: number; streamIdleMs?: number; streamCapMsPrimario?: number; streamCapMs?: number; respaldoUnico?: string } = {}) {
   // Multiempresa: una empresa-cliente que ya gastó su tope mensual de IA no sigue gastando (Grupo ICA no tiene tope).
@@ -950,7 +960,7 @@ async function llamarGemini(systemPrompt: string, userPrompt: string, maxTokens 
         stream: false,
         max_tokens: maxTokens,
         response_format: { type: 'json_object' },
-      });
+      }, { ...IA_VIABILIDAD, timeoutMs: 180_000 });
 
       const texto = completion.choices[0]?.message?.content ?? '';
       const razon = completion.choices[0]?.finish_reason;

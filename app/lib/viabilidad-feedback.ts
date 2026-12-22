@@ -8,7 +8,7 @@
 // que un mal aprendizaje se revierte sin tocar el prompt base.
 
 import pool from '@/app/lib/db';
-import { crearChatIA as crearChatIABase, iaTextoConfigurada } from '@/app/lib/gemini';
+import { crearChatIA as crearChatIABase, IA_VIABILIDAD, iaTextoConfigurada } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('viabilidad', crearChatIABase);
 
@@ -147,7 +147,7 @@ Explicación de CA: ${limpio}
 Devuelve {"regla": "..."} con UNA sola regla general.`,
         },
       ],
-    });
+    }, IA_VIABILIDAD);
     const txt = completion.choices[0]?.message?.content ?? '';
     const ini = txt.indexOf('{'); const fin = txt.lastIndexOf('}');
     const obj = JSON.parse(ini !== -1 ? txt.slice(ini, fin + 1) : txt);
@@ -203,7 +203,7 @@ ${limpio}
 Devuelve {"regla": "..."} con UNA sola regla general de lectura.`,
         },
       ],
-    });
+    }, IA_VIABILIDAD);
     const txt = completion.choices[0]?.message?.content ?? '';
     const ini = txt.indexOf('{'); const fin = txt.lastIndexOf('}');
     const obj = JSON.parse(ini !== -1 ? txt.slice(ini, fin + 1) : txt);
