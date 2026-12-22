@@ -179,10 +179,10 @@ Se quitó el texto automático en `emitirOrdenCompra` (`compras-oc-obuma.ts`) y 
 - **Avisos falsos:** `POST escenarios` solo calcula y va SIN bitácora ni aviso; elegir es `PATCH`. Quedan los antiguos (7.102 registros y 4.256 avisos al medirlo): no se borraron.
 - **«Compara los precios»** nunca se marcaba hecho (venía fijo en no). Ahora: hecho si hay compra elegida o si todos los productos tienen proveedor.
 **Verificado:** tsc, 950 pruebas de Compras y Auditor, y pantalla local con las escrituras bloqueadas (borrador lento y con falla: cuadro de $103.605.360, sin guardados antes de leer).
-**Estado del negocio:** cotizado y elegido 146/146; COMPRA y MARGEN PENDIENTES (Alexis deshizo la aprobación el 22-dic 15:51); 6 OC emitidas, 82 productos COMPRADO y 64 sin OC.
+**Estado del negocio:** cotizado y elegido 146/146; COMPRA y MARGEN APROBADAS otra vez por Alexis el 22-dic 16:19, por $103.729.693 (la había deshecho a las 15:51); 6 OC emitidas, 82 productos COMPRADO y 64 sin OC.
 **Pendiente:**
-- A las 16:11 el borrador de Carolina (12:34) quedó reemplazado por la compra elegida, con la sesión de Alexis en producción; calza con esa falla. Se perdieron 15 productos de DICRAN marcados en la #617 (2 % más barata, −$124.189): 685-691, 715, 727, 746, 748, 798, 815, 816, 818. NO se restauró: volver a marcarlos tras desplegar. La OC 4166 ya salió con precios de la #617.
-- La base llegó al tope de 100 conexiones durante la revisión (con un servidor local también conectado). Revisar aparte.
+- A las 16:11 el borrador de Carolina (12:34) quedó reemplazado por la compra elegida, con la sesión de Alexis en producción; calza con esa falla. Se perdieron 15 productos de DICRAN marcados en la #617 (2 % más barata, −$124.189): 685-691, 715, 727, 746, 748, 798, 815, 816, 818. NO se restauró, y la compra ya se aprobó con los precios de la #371: marcarlos y volver a elegir puede reabrir la aprobación (decide el dueño). La OC 4166 ya salió con precios de la #617.
+- Tope de 100 conexiones: causa y arreglo propuesto en `infra.md`.
 - Lentos sin tocar: `actividad` (1,8 s), `escenarios` GET (4,6 MB).
 **Multiempresa:** reglas comunes, sin datos de empresa en el código.
 

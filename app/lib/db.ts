@@ -51,7 +51,8 @@ function crearPool() {
 // hasta copar el `max_user_connections` de Bluehost (25 para TODO el usuario: dev local + VPS +
 // Vercel). Síntoma real observado el 2026-07-30: tras una sesión larga de edición, cualquier
 // script externo fallaba con ER_TOO_MANY_USER_CONNECTIONS y no se liberaba ninguna conexión.
-// En producción no ocurría porque el proceso no recarga módulos — por eso pasaba desapercibido.
+// En producción TAMBIÉN hace falta: la compilación trae varias copias de este módulo y cada una abría su grupo (22-dic-2026: 60 conexiones
+// con DB_POOL_LIMIT=30, hasta 90, y MySQL con tope 100).
 // LECTURAS CON REINTENTO. La base está lejos y de vez en cuando suelta una conexión del pool (ECONNRESET / PROTOCOL_CONNECTION_LOST):
 // la consulta siguiente falla UNA vez y la siguiente ya funciona. Varias pantallas (Compras) tragaban ese error y mostraban «nada aprobado /
 // sin escenario» o listas vacías (visto el 14-oct-2026, QA en vivo del 1110). Solo se reintentan SELECT/SHOW (idempotentes); un INSERT/UPDATE
@@ -78,7 +79,7 @@ function conReintentoDeLectura(p: mysql.Pool): mysql.Pool {
 
 const globalConPool = globalThis as unknown as { __mysqlPool?: mysql.Pool };
 const pool = conReintentoDeLectura(globalConPool.__mysqlPool ?? crearPool());
-if (process.env.NODE_ENV !== 'production') globalConPool.__mysqlPool = pool;
+globalConPool.__mysqlPool = pool;
 
 // Probar conexión
 export async function testConnection() {
