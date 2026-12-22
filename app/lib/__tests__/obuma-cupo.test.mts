@@ -75,3 +75,20 @@ test('la pantalla salta la OC sin movimiento solo si sus líneas se leyeron hace
   assert.equal(ocSinMovimiento(oc, fila(2 * dia)), true);   // el cron no cambia
   assert.equal(ocSinMovimiento(oc, { items_json: '[]', proveedor_rut: '1-9', raw_json: JSON.stringify(oc) }, dia), false);   // fila antigua: se relee una vez
 });
+
+test('el bloqueo real llega como texto plano (no JSON) y también corta', async () => {
+  let llamadas = 0;
+  const pedir = async () => { llamadas++; return 'Error 005... Bloqueo por exceder limite de consultas diario para el metodo : y'; };
+  await leerConCupo('/prueba.texto.json', '', pedir);
+  await assert.rejects(() => leerConCupo('/prueba.texto.json', '', pedir), /limite de consultas diario/);
+  assert.equal(llamadas, 1);
+});
+
+test('la pasada de cada 5 minutos no relee una facturada sin documento, pero sí lo cambiado o a medias', async () => {
+  const { ocYaLeida } = await import('@/app/lib/obuma-compras');
+  const oc: any = { compra_oc_estado: 'FACTURADA', compra_oc_total: '100', compra_oc_facturada_tipo_dcto: '914#1' };
+  assert.equal(ocYaLeida(oc, { raw_json: JSON.stringify(oc) }), true);
+  assert.equal(ocYaLeida({ ...oc, compra_oc_total: '200' }, { raw_json: JSON.stringify(oc) }), false);
+  assert.equal(ocYaLeida(oc, { raw_json: JSON.stringify({ ...oc, lectura_incompleta: 1 }) }), false);
+  assert.equal(ocYaLeida(oc, undefined), false);
+});

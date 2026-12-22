@@ -195,7 +195,9 @@ async function jobOrdenesCompra() { await loop('órdenes de compra', '/api/cron/
 async function jobEspejoObuma() { await loop('espejo Obuma', '/api/cron/obuma-espejo', { maxPasadas: 1 }); }
 // Aviso «cayó una factura»: 1 llamada a Obuma por pasada (comprasDte.list); correo solo si hay alguna nueva.
 async function jobFacturasRecibidas() { await loop('facturas recibidas', '/api/cron/facturas-recibidas', { maxPasadas: 1 }); }
-async function jobComprasObuma() { await loop('compras Obuma', '/api/cron/obuma-compras', { maxPasadas: 1, body: { paginas: 5 } }); }
+async function jobComprasObuma() { await loop('compras Obuma', '/api/cron/obuma-compras', { maxPasadas: 1, body: { paginas: 1 } }); }
+// OC hechas directo en Obuma: cada 5 min en horario de trabajo (1 listado; líneas solo de las nuevas o cambiadas).
+async function jobObumaRapido() { await loop('OC Obuma (rápido)', '/api/cron/obuma-compras', { maxPasadas: 1, body: { rapido: true } }); }
 
 // Guías de despacho hechas en Obuma → a su negocio (o a «Guías sin licitación»). Pocas llamadas: PDF/XML solo de lo nuevo.
 async function jobGuiasObuma() { await loop('guías Obuma', '/api/cron/guias-obuma', { maxPasadas: 1 }); }
@@ -247,6 +249,7 @@ cron.schedule('35 1-23/4 * * *', jobViabilidadPerfil, opts); // 01:35,05:35,... 
 cron.schedule('40 7 * * *',     jobOrdenesCompra, opts);
 // 07:45: justo después de las OC de MP, mismo criterio de horario.
 cron.schedule('45 7 * * *',     jobComprasObuma, opts);
+cron.schedule('*/5 7-19 * * *', () => sinSolapar('obuma-rapido', jobObumaRapido), opts); // cada 5 min, 07:00 a 19:55
 cron.schedule('55 7 * * *',     () => sinSolapar('espejo-obuma', jobEspejoObuma), opts);
 cron.schedule('*/15 7-22 * * *', () => sinSolapar('facturas-recibidas', jobFacturasRecibidas), opts); // cada 15 min, de 07:00 a 22:45
 cron.schedule('20 8-20 * * 1-6', () => sinSolapar('guias-obuma', jobGuiasObuma), opts); // cada hora, lunes a sábado de 08:20 a 20:20

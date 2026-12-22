@@ -7,6 +7,7 @@
 // Puro (sin base de datos ni red) para poder probarlo entero. Reutiliza las reglas de costo que ya usa el
 // Auditor de Compras del módulo Compras (auditor-compras-core.ts): normalización neto/IVA, margen del
 // proyecto con R1/R2, tokens de modelo. Spec: docs/ESPECIFICACION_AUDITOR_v1.md §5 y §8.
+import { diceIvaIncluido, diceIvaNeto } from './iva-frases';
 import {
   PARAMS, precioNetoUnitario, margenProyecto, mesesEntre, tokensDeProducto, costoRutaB,
   type LineaCosteo, type Veredicto, type Bloqueo, type Alerta, type MargenProyecto, numerosDelTexto,
@@ -112,9 +113,8 @@ const ES_CARGO = /\b(despacho|flete|env[ií]o|transporte|instalaci[oó]n|shippin
  *  que copió lo dice de verdad; si no, queda no_declarado y la opción pide confirmarlo con el proveedor
  *  (Prompt 5 v2.0: "PROHIBIDO suponer si un precio incluye IVA"). */
 export function ivaConfiable(iva: string | undefined, frase: string | undefined): 'incluido' | 'neto' | 'no_declarado' {
-  const f = (frase || '').toLowerCase();
-  if (iva === 'incluido' && /incluid|(?<!no\s)incluyen?\s+(el\s+)?i\.?v\.?a|iva\s*incl|con\s*i\.?v\.?a|precio\s*final|total\s*con|bruto/.test(f)) return 'incluido';
-  if (iva === 'neto' && /neto|\+\s*i\.?v\.?a|m[aá]s\s*i\.?v\.?a|sin\s*i\.?v\.?a|afecto|exento|no\s*incluye/.test(f)) return 'neto';
+  if (iva === 'incluido' && diceIvaIncluido(frase || '')) return 'incluido';
+  if (iva === 'neto' && diceIvaNeto(frase || '')) return 'neto';
   return 'no_declarado';
 }
 

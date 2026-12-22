@@ -34,11 +34,9 @@ function fechaMySQL(v: unknown): string | null {
   return d.toISOString().slice(0, 19).replace('T', ' ');
 }
 
-// Cuántas páginas de comprasOc.list.json barrer (limit=100/página, ~3900 compras totales a
-// ago-2026 → 39 páginas cubre TODO el historial). La API entrega más reciente primero, así que un
-// barrido corto (ver `paginas` en sincronizarComprasObuma) alcanza para el cron diario: las compras
-// nuevas siempre están arriba.
-const LIMITE_POR_PAGINA = 100;
+// El cupo de Obuma se gasta por CONSULTA, no por fila: una página de 1000 trae meses de OC (nuevas y modificadas) en 1 llamada.
+// La API entrega más reciente primero; ~4.100 OC en total → 5 páginas cubren todo el historial.
+const LIMITE_POR_PAGINA = 1000;
 const PAUSA_MS = 300;   // Obuma no documenta un límite de tasa, pero se va con calma igual
 const dormir = (ms: number) => new Promise(r => setTimeout(r, ms));
 
@@ -96,8 +94,6 @@ function firmaOc(o: Record<string, unknown>): string {
   return CAMPOS_CHECKPOINT.map(k => String(o?.[k] ?? '').trim()).join('|');
 }
 
-const RELEER_LINEAS_MS = 24 * 3600_000;
-
 /** ¿La OC no tiene movimiento desde la última sincronización? (misma firma, con ítems, RUT y facturas ya resueltos).
  *  Con `maxEdadMs`, además la lectura guardada no puede ser más vieja que eso. */
 export function ocSinMovimiento(c: ObumaCompraOc, prev: any, maxEdadMs: number | null = null): boolean {
@@ -108,6 +104,13 @@ export function ocSinMovimiento(c: ObumaCompraOc, prev: any, maxEdadMs: number |
     if (maxEdadMs != null && !(Date.now() - Date.parse(foto.leida_at) < maxEdadMs)) return false;
     return !foto.lectura_incompleta && firmaOc(foto) === firmaOc(c as any);
   } catch { return false; }
+}
+
+/** Pasada de cada 5 minutos: basta con que el listado muestre lo mismo que ya se leyó. Lo que quedó a medias por un error se reintenta;
+ *  lo que Obuma no trae (una OC facturada sin documento) lo revisa la pasada diaria, no 150 veces al día. */
+export function ocYaLeida(c: ObumaCompraOc, prev: any): boolean {
+  if (!prev?.raw_json) return false;
+  try { const foto = JSON.parse(String(prev.raw_json)); return !foto.lectura_incompleta && firmaOc(foto) === firmaOc(c as any); } catch { return false; }
 }
 
 /** ¿A una OC ya enlazada le quitaron la licitación en Obuma? Solo si quedó SIN referencia y tampoco la nombran la observación ni el
@@ -224,7 +227,8 @@ async function codigosConCompraTerminada(): Promise<Set<string>> {
  * backfill inicial.
  */
 export async function sincronizarComprasObuma(
-  { paginas = 5, soloCodigo, pantalla = false }: { paginas?: number; soloCodigo?: string | string[]; pantalla?: boolean } = {},
+  // `desde` (AAAA-MM-DD, solo administrador): vuelve a leer líneas y facturas de las OC ingresadas desde esa fecha, hayan cambiado o no.
+  { paginas = 1, soloCodigo, pantalla = false, desde, rapido = false }: { paginas?: number; soloCodigo?: string | string[]; pantalla?: boolean; desde?: string; rapido?: boolean } = {},
 ): Promise<ResumenSyncObuma> {
   const resumen: ResumenSyncObuma = { paginasBarridas: 0, vistas: 0, candidatas: 0, nuevasOActualizadas: 0, codigos: [], omitidasPorCerradas: 0 };
   if (enModoPruebas()) { resumen.aviso = 'Modo pruebas: no se sincroniza con Obuma.'; return resumen; }
@@ -239,10 +243,11 @@ export async function sincronizarComprasObuma(
   // Facturas anuladas con nota de crédito: se revisan siempre (la NC llega después de la factura, aunque la OC ya no esté entre las últimas páginas).
   // Sin soloCodigo solo las de las licitaciones que siguen abiertas (así se evita bajar todo compras.list por nada).
   const revisarNotasDeCredito = async () => {
+    if (rapido) return;   // baja todas las facturas (~18 consultas): queda para las otras pasadas
     if (!soloCodigo) {
       if (Date.now() - ultimaRevisionNc < NC_CADA_MS) return;
       ultimaRevisionNc = Date.now();
-    } else if (pantalla && !(await tocaAhora(`nc:${[soloCodigo].flat().join(',')}`.slice(0, 100), NC_CADA_MS))) return;
+    } else if (!desde && !(await tocaAhora(`nc:${[soloCodigo].flat().join(',')}`.slice(0, 100), NC_CADA_MS))) return;
     try { for (const c of await marcarFacturasConNotaCredito(soloCodigo ?? codigos)) if (!resumen.codigos.includes(c)) resumen.codigos.push(c); }
     catch (err) { console.warn('[obuma-compras] no se pudieron revisar las notas de crédito:', String(err).slice(0, 150)); }
   };
@@ -278,7 +283,8 @@ export async function sincronizarComprasObuma(
   let errorDetalle: string | null = null;
   const ocSinLineas: string[] = [];
   const ocSinFacturas: string[] = [];
-  for (let page = 1; page <= paginas; page++) {
+  const ingreso = (c: ObumaCompraOc) => String(c.compra_oc_fecha_ingreso || '').slice(0, 10);
+  for (let page = 1; page <= (desde ? 10 : paginas); page++) {
     let lote: ObumaCompraOc[];
     try {
       const r = await listarComprasOc({ limit: LIMITE_POR_PAGINA, page });
@@ -297,6 +303,7 @@ export async function sincronizarComprasObuma(
       const cod = codigoDe(c);
       if (cod && (!soloCodigo || (Array.isArray(soloCodigo) ? soloCodigo.includes(cod) : cod === soloCodigo))) candidatas.push(c);   // soloCodigo: sincronizar YA una sola licitación (botón de la pantalla)
     }
+    if (desde && ingreso(lote[lote.length - 1]) < desde) break;
     await dormir(PAUSA_MS);
   }
   resumen.candidatas = candidatas.length;
@@ -376,11 +383,11 @@ export async function sincronizarComprasObuma(
   };
 
   for (const c of candidatas) {
-    // Solo el botón relee todo. El cron y la pantalla se saltan las OC sin movimiento; la pantalla además relee las de más de un día,
-    // porque un cambio solo en las líneas (SKU de la OC 4119) no mueve ningún campo del listado.
-    if (!soloCodigo || pantalla) {
+    // Las OC sin movimiento ya están en la base: no se vuelven a pedir. Un cambio solo en las líneas (SKU de la OC 4119) no mueve
+    // ningún campo del listado: para eso está `desde` (releer desde una fecha).
+    if (!desde || ingreso(c) < desde) {
       const [chk] = await pool.query(`SELECT items_json, facturas_json, proveedor_rut, raw_json FROM obuma_compras WHERE compra_oc_id = ? LIMIT 1`, [c.compra_oc_id]) as any;
-      if (ocSinMovimiento(c, (chk as any[])[0], pantalla ? RELEER_LINEAS_MS : null)) { resumen.sinMovimiento = (resumen.sinMovimiento ?? 0) + 1; continue; }
+      if (ocSinMovimiento(c, (chk as any[])[0]) || (rapido && ocYaLeida(c, (chk as any[])[0]))) { resumen.sinMovimiento = (resumen.sinMovimiento ?? 0) + 1; continue; }
     }
     const referencia = c.compra_oc_referencia || '';
     const licitacionCodigo = codigoDe(c);

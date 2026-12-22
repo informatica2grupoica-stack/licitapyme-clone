@@ -5,6 +5,18 @@
 ### 2026-12-21 (noche) — Medido sin llamar a Obuma (fetch falso, sin escribir en la base)
 Abrir la compra del negocio 1356: la lista de proveedores para OC pide 8 comprasOc.list (una por proveedor sin OC, en CADA recarga, sin caché), comparar/detectar SKU pide 9, y la sincronización al abrir hasta 5 más (freno 10 min). Los 8 son de `buscarOcRealSimilar`, casi redundante: solo avisa si la OC nombra esta licitación, y esas ya están en `obuma_compras`. OC 4171 (1928): con ella en la copia, la tarjeta la reconoce y «Crear OC» la rechaza (salvo confirmar compra adicional).
 
+### 2026-12-21 (noche) — Decisión del dueño e implementado: no volver a pedir lo que ya está en la base
+- El cupo se gasta por consulta, no por fila: la sincronización lee 1 página de 1000 OC (llega a mayo-2025) en vez de 5 de 100. No se usa cursor `id_dcto_desde`: costaría igual 1 consulta y no vería cambios en OC ya leídas.
+- Cron, pantalla y botón piden líneas y facturas SOLO de OC nuevas o cambiadas (se quitó la relectura diaria de líneas en pantalla). Notas de crédito: máximo cada 6 h.
+- Un cambio solo en líneas hecho a mano en Obuma no se ve solo: administrador usa «Releer desde» (Resumen comparativo) o «Actualizar desde Obuma» en la OC. Modificar una OC desde Licitank relee solo esa.
+- Aviso de duplicado: sale de `obuma_compras` (0 consultas); al emitir se sigue preguntando a Obuma. Bloqueo en texto plano: ya se detecta.
+- Pendiente: desplegar (app y scheduler), medir consumo real, anotar en el contador qué pantalla llama.
+
+### 2026-12-21 (noche) — Plan aprobado por etapas; etapa 1 hecha (OC y proyectos casi al instante)
+- Pedido del dueño: lo creado en Licitank va al instante; OC y proyectos de Obuma casi inmediato; facturas y notas de crédito 3 veces al día (08:00, 12:00, 17:00).
+- Etapa 1: scheduler cada 5 min 07-19 h (`rapido`: sin NC ni facturas de venta, no relee lo ya leído); botón «Traer de Obuma» en las OC; proyectos nuevos en vivo en el selector. Log `[obuma-consumo] método origen ruta` para medir.
+- Pendiente: desplegar y medir el 22-dic (`docker logs licitapyme | grep obuma-consumo`, `scripts/obuma-cupo.mts`). Etapa 2: SKU y proveedores desde la base. Etapa 3: facturas y NC a esas 3 horas. Correo a Obuma pidiendo webhook y más límite.
+
 ## 2026-12-21 — OC del negocio 1928 no se emitía: cupo de comprasOc.list agotado (diagnóstico, sin cambios de código)
 Log del servidor (20:23–20:26): «Error 005… Bloqueo por exceder limite de consultas diario : comprasOc.list»; la emisión no sale porque no puede revisar si la OC ya existe. El control de cupo NO detecta el bloqueo: Obuma responde texto que no es JSON y `obuma-cupo.ts` solo lo reconoce si es un string JSON (`bloqueado_at` queda vacío). El mayor consumo de comprasOc.list quedó como origen «otro» (1.058 de 1.275 llamadas del servidor; probable: el chequeo de duplicados al abrir la compra, `buscarOcRealSimilar`). Máximo que informó Obuma: 999 (límite informado 1.500). Ese día se crearon 149 SKU, 146 del negocio 1356 (23 proveedores): cada lectura de su compra puede pedir 1 comprasOc.list por proveedor sin OC. Crear SKU gasta productos.list (854), no comprasOc.list. Con el cupo agotado, la OC se creó a mano en la web de Obuma (OC 4171, $37.411.746 neto, «1278-28-LE26 PR-224»); Licitank la verá cuando sincronice. En la web, «Sin fecha entrega definida» hay que marcarlo con clic, o avisa «Falta Fecha Entrega». **Pendiente (falta OK del dueño):** detectar el bloqueo en texto y que ese chequeo use la copia de la BD.
 

@@ -27,7 +27,8 @@ export interface LineaCotizacion {
 /** "121.000,85" → 121000.85 · "2,551,206" → 2551206 · "$ 329.990" → 329990 · "1.80" → 1.8. null si no es un número. */
 export function numeroDeTexto(raw: unknown): number | null {
   if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
-  let s = String(raw ?? '').replace(/[^\d.,-]/g, '');
+  // «1'765.538» (apóstrofo de miles) y «4.990.-» (cierre chileno) son el mismo número que sin esos signos.
+  let s = String(raw ?? '').replace(/['’](?=\d{3})/g, '.').replace(/[^\d.,-]/g, '').replace(/[.,-]+$/, '');
   if (!s || !/\d/.test(s)) return null;
   const neg = s.startsWith('-'); s = s.replace(/-/g, '');
   const tienePunto = s.includes('.'), tieneComa = s.includes(',');
@@ -89,11 +90,26 @@ export function juntarMilesConEspacio(texto: string): string {
   return String(texto || '').replace(/(?<![\d.,])(\d{1,3})[ \t  ]+(\.\d{3})(?!\d)/g, '$1$2');
 }
 
+/** Montos que el PDF parte con espacios después del signo («$15.1 18», «$ 1 765 538»): todas las formas de juntar sus pedazos.
+ *  Solo sirven para COMPROBAR un precio ya leído; el texto del documento no se modifica. */
+function montosPartidos(texto: string): number[] {
+  const out: number[] = [];
+  for (const m of String(texto || '').matchAll(/\$[ \t\u00a0\u202f]*(\d[\d.,'’]*(?:[ \t\u00a0\u202f]+[.,]?\d[\d.,'’]*){1,3})/g)) {
+    let junto = '';
+    for (const pedazo of m[1].split(/\s+/)) {
+      junto += pedazo;
+      const n = numeroDeTexto(junto);
+      if (n != null) out.push(n);
+    }
+  }
+  return out;
+}
+
 /** ¿El número aparece en el documento (con tolerancia de redondeo de ±1 peso o ±0,5 %)? */
 export function numeroApareceEnTexto(n: number | null | undefined, texto: string): boolean {
   if (n == null || !Number.isFinite(n) || n <= 0) return false;
   const tol = Math.max(1, Math.abs(n) * 0.005);
-  return numerosDelTexto(texto).some(x => Math.abs(x - n) <= tol);
+  return numerosDelTexto(String(texto || '').replace(/['’](?=\d{3})/g, '.')).some(x => Math.abs(x - n) <= tol) || montosPartidos(texto).some(x => Math.abs(x - n) <= tol);
 }
 
 const cerca = (a: number, b: number, pct = 0.02) => Math.abs(a - b) <= Math.max(1, Math.abs(b) * pct);

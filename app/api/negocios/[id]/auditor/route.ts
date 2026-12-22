@@ -20,7 +20,7 @@ import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
   firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza, sumarPiezas,
-  esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto,
+  esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto, juntarPiezasDeItems,
 } from '@/app/lib/auditor-opciones';
 import { generarPosicionAuditor, ultimaPosicion } from '@/app/lib/auditor-posicion';
 import { generarFichaPropia, generarFichaPropiaDeLinea } from '@/app/lib/auditor-ficha-propia';
@@ -79,6 +79,7 @@ export async function POST(request: NextRequest, { params }: Params) {
           [await codigoDocsDeNegocio(negocio.id, negocio.licitacion_codigo), url]) as any;
         if (!(rows as any[]).length) return NextResponse.json({ error: 'Ese documento no es una cotización de esta licitación.' }, { status: 404 });
         const r = await leerDocumentoYCrearOpciones(negocio.id, url, (rows as any[])[0].documento_nombre, actor);
+        if (!r.error) await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
         return NextResponse.json({ ...r, success: !r.error });
       }
       case 'releer_documento': {
@@ -94,14 +95,17 @@ export async function POST(request: NextRequest, { params }: Params) {
       case 'emparejar_documento': {
         // Re-aplica el emparejamiento sobre una extracción YA leída (sin volver a llamar a la IA).
         const r = await crearOpcionesDesdeExtraccion(negocio.id, Number(body.extraccionId), actor);
+        await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
         return NextResponse.json({ success: true, ...r });
       }
       case 'asignar_producto': {
         const id = await asignarProductoALinea(negocio.id, Number(body.extraccionId), Number(body.productoIdx), String(body.filaId || ''), actor);
+        await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
         return NextResponse.json({ success: true, opcionId: id });
       }
       case 'sugerir_lineas': {
         const r = await sugerirLineasDelNegocio(negocio.id, actor);
+        await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
         return NextResponse.json({ success: true, ...r });
       }
       case 'ignorar_producto':

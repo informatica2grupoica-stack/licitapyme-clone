@@ -783,6 +783,9 @@ export function proyectosParaCruce(): Promise<ObumaProyectoExt[]> {
   return datos;
 }
 
+/** «Traer de Obuma»: la próxima lectura de proyectos y centros de costo va a Obuma, sin esperar los 5 min. */
+export function olvidarCacheProyectos() { cacheCentrosCosto = null; cacheProyectosCruce = null; }
+
 export async function buscarCentroCostoPorLicitacion(licitacionCodigo: string): Promise<{ id: string; nombre: string; relProyectoId: string | null } | null> {
   const todos = await centrosDeCostoCompleto();
   let activos = todos.filter(c => c.activo && c.nombre.includes(licitacionCodigo));

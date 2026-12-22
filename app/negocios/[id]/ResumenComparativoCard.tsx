@@ -9,6 +9,7 @@ import { DesgloseCostoObuma } from './DesgloseCostoObuma';
 import type { DesgloseCosto } from '@/app/lib/compras-desglose-costo-core';
 import { GastoExtraModal } from './GastoExtraModal';
 import { useToast } from '@/app/components/ui/toast';
+import { useSession } from '@/app/lib/session-context';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Esqueleto } from '@/app/components/ui/kit/Estructura';
@@ -77,13 +78,15 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
   const [agregandoGasto, setAgregandoGasto] = useState<{ categoria: string; descripcion?: string; monto?: number } | null>(null);   // null = cerrado
   const [sincronizando, setSincronizando] = useState(false);
   const toast = useToast();
+  const esAdmin = useSession().usuario?.rol === 'admin';
+  const [desde, setDesde] = useState('');
   const recargar = useCallback(() => setVersion(v => v + 1), []);
 
   // Corre YA la sincronización con Obuma (la misma del cron de las 07:45) y vuelve a armar el comparativo.
   const sincronizar = async () => {
     setSincronizando(true);
     try {
-      const r = await fetch(`/api/compras/${negocioId}/sincronizar-obuma`, { method: 'POST' }).then(x => x.json());
+      const r = await fetch(`/api/compras/${negocioId}/sincronizar-obuma${desde ? `?desde=${desde}` : ''}`, { method: 'POST' }).then(x => x.json());
       if (r.error) throw new Error(r.error);
       if (r.resumen?.aviso) toast.error('Obuma no se sincronizó completo', r.resumen.aviso);
       else toast.success('Obuma sincronizado', `${r.resumen?.candidatas ?? 0} compra(s) de Obuma cruzadas con licitaciones nuestras.`);
@@ -226,6 +229,13 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
           </p>
           <span className="flex items-center gap-2.5 text-[12px] text-tinta-3">
             Las OC y facturas de Obuma se copian una vez al día (07:45).
+            {esAdmin && (
+              <label className="flex items-center gap-1.5" title="Vuelve a leer las OC ingresadas desde esta fecha, aunque no parezcan cambiadas. Gasta más consultas. Vacío: solo lo nuevo o cambiado.">
+                Releer desde
+                <input type="date" value={desde} onChange={e => setDesde(e.target.value)} data-testid="sincronizar-obuma-desde"
+                  className="h-8 rounded-lg border border-linea bg-white px-2 text-[12px] text-tinta outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" />
+              </label>
+            )}
             <Boton tamano="sm" onClick={sincronizar} disabled={sincronizando} data-testid="sincronizar-obuma"
               icono={<Refrescar size={14} className={sincronizando ? 'animate-spin' : ''} />}>
               {sincronizando ? 'Sincronizando…' : 'Sincronizar con Obuma ahora'}

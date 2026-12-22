@@ -112,9 +112,14 @@ export async function leerConCupo(ruta: string, consulta: string, pedir: () => P
   if (motivo) throw new Error(`Obuma ${ruta}: ${motivo} (método ${metodo}).`);
 
   const texto = await pedir();
+  // Una línea por consulta real, con la ruta que la pidió: `docker logs licitapyme | grep obuma-consumo`.
+  if (process.env.NODE_ENV === 'production') {
+    const ruta = await import('next/headers').then(m => m.headers()).then(h => h.get('x-ruta')).catch(() => null);
+    console.log(`[obuma-consumo] ${metodo} ${o} ${ruta ?? '-'}`);
+  }
   let json: any = null;
   try { json = JSON.parse(texto); } catch { /* lo informa quien llama */ }
-  const bloqueado = /limite de consultas diario/i.test(typeof json === 'string' ? json : '');
+  const bloqueado = /limite de consultas diario/i.test(typeof json === 'string' ? json : json === null ? texto : '');   // el bloqueo real llega como texto plano, no JSON
   const num = (v: unknown) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v));
   await anotar(clienteId, metodo, o, num(json?.['endpoint-rate-limit-used']), num(json?.['endpoint-rate-limit']), bloqueado);
   // Solo se graban respuestas buenas: un error grabado se repetiría para siempre.

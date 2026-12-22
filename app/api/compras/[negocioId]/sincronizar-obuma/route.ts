@@ -1,11 +1,12 @@
 // app/api/compras/[negocioId]/sincronizar-obuma/route.ts
-// POST: corre YA la misma sincronización que el cron de las 07:45 (compras de Obuma ↔ licitaciones), pero solo
+// POST: corre YA la misma sincronización que el cron de las 07:45 (compras de Obuma ↔ licitaciones; solo lee lo nuevo o cambiado), pero solo
 // para la licitación de este negocio, para no esperar al día siguiente después de corregir algo en Obuma. Solo lee de Obuma y escribe en la copia local.
 import { conOrigenObuma } from '@/app/lib/obuma-cupo';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
+import { olvidarCacheProyectos } from '@/app/lib/obuma';
 import { sincronizarComprasObuma } from '@/app/lib/obuma-compras';
 import { sincronizarTrasCambioDeOc } from '@/app/lib/compras-oc-obuma';
 import { listarProyectosObuma } from '@/app/lib/compras-proyectos-obuma';
@@ -29,12 +30,16 @@ async function __POST(request: NextRequest, { params }: Params) {
     // `auto=1`: lo pidió una pantalla sola («Comparar» sin factura), no una persona: solo lo que cambió y respetando la reserva de cupo.
     const auto = request.nextUrl.searchParams.get('auto') === '1';
     const origen = auto ? 'pantalla' : 'boton';
-    const resumen = await conOrigenObuma(origen, () => sincronizarComprasObuma({ paginas: 5, soloCodigo: asignacion.licitacionCodigo, pantalla: auto }));
+    // `desde=AAAA-MM-DD`: solo el administrador; vuelve a leer líneas y facturas de las OC desde esa fecha (algo cambiado a mano en Obuma).
+    const pedida = request.nextUrl.searchParams.get('desde') ?? '';
+    const desde = rol === 'admin' && /^\d{4}-\d{2}-\d{2}$/.test(pedida) ? pedida : undefined;
+    olvidarCacheProyectos();
+    const resumen = await conOrigenObuma(origen, () => sincronizarComprasObuma({ soloCodigo: asignacion.licitacionCodigo, pantalla: auto, desde }));
     // Siempre, aunque no haya cambiado nada en Obuma: deja este negocio al día (Comprado, tarea de OC, folios del reparto, margen).
     await sincronizarTrasCambioDeOc(id);
     // El cuadre con el proyecto de Obuma lee una copia guardada (se renueva sola cada 30 min): si no se renueva aquí, tras corregir
     // algo en Obuma el Resumen seguía mostrando las OC viejas (2446-240-LE26, 26-nov-2026). Si Obuma falla, queda la copia anterior.
-    try { if (!auto) await conOrigenObuma('boton', () => listarProyectosObuma(true)); } catch (e) { console.warn('[compras/sincronizar-obuma] no se pudo renovar la copia de proyectos:', String(e).slice(0, 150)); }
+    try { if (!auto && (desde || resumen.nuevasOActualizadas > 0 || resumen.codigos.length > 0)) await conOrigenObuma('boton', () => listarProyectosObuma(true)); } catch (e) { console.warn('[compras/sincronizar-obuma] no se pudo renovar la copia de proyectos:', String(e).slice(0, 150)); }
     return NextResponse.json({ success: true, resumen });
   } catch (error: any) {
     console.error('[compras/sincronizar-obuma][POST]', String(error));

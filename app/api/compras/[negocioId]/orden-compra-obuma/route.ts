@@ -50,7 +50,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       // Espera como máximo 2,5 s (antes 15 s, y la pantalla quedaba cargando): si Obuma tarda, la sincronización sigue en segundo plano
       // y la próxima lectura ya trae lo nuevo.
       await Promise.race([
-        conOrigenObuma('pantalla', () => sincronizarComprasObuma({ paginas: 5, soloCodigo: asignacion.licitacionCodigo, pantalla: true })),
+        conOrigenObuma('pantalla', () => sincronizarComprasObuma({ soloCodigo: asignacion.licitacionCodigo, pantalla: true })),
         new Promise(r => setTimeout(r, 2_500)),
       ]).catch(e => console.warn('[compras/orden-compra-obuma] sync previo falló:', String(e).slice(0, 150)));
     }

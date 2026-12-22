@@ -195,6 +195,7 @@ export async function proxy(request: NextRequest) {
 
   // Inyectar datos del usuario en headers para que las API routes los lean
   const requestHeaders = new Headers(request.headers);
+  requestHeaders.set('x-ruta', request.nextUrl.pathname);   // para saber qué pantalla gasta consultas de Obuma
   requestHeaders.set('x-user-id',    String(usuario.id));
   requestHeaders.set('x-user-email', usuario.email);
   requestHeaders.set('x-user-rol',   usuario.rol);

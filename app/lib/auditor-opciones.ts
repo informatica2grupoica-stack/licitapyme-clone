@@ -28,6 +28,7 @@ import { ultimosMercados, opcionesConJustificacion, verificarMercadoOpcion, just
 import { evaluarMercado, aplicarEvaluacion, type ReferenciaMercado, type ReferenciaDescartada, type CompetidorMP, type FuenteComparador } from '@/app/lib/auditor-mercado-core';
 import type { PrecioMercadoPublico } from '@/app/lib/auditor-compras-core';
 import { sugerirLineas, type SugerenciaLinea } from '@/app/lib/auditor-sugerir-linea';
+import { clasificarConjunto } from '@/app/lib/auditor-conjunto';
 import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-ia';
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
@@ -1338,6 +1339,32 @@ export async function unirOpcionComoPieza(negocioId: number, licitacionCodigo: s
   await pool.query(`UPDATE auditor_opcion SET estado = 'descartada', motivo_descarte = ?, actualizado_at = ? WHERE id = ?`, [razon, at, piezaId]);
   await evento(negocioId, piezaId, 'descartada', 'asistente', `${razon} (${actor.nombre})`);
   return { nombre, porUnidad };
+}
+
+/** Junta solas las piezas de cada ítem con su equipo principal (ver auditor-conjunto.ts). No toca opciones firmadas o en aprobación,
+ *  piezas sin precio confirmado o sin cantidad cotizada, ni lo que alguien ya separó a mano. Un fallo aquí nunca bota la carga. */
+export async function juntarPiezasDeItems(negocioId: number, licitacionCodigo: string, actor: Actor): Promise<number> {
+  let juntadas = 0;
+  try {
+    const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
+    const [evs] = await pool.query(`SELECT detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'complemento'`, [negocioId]) as any;
+    const separadas = new Set((evs as any[]).map(e => { try { const d = JSON.parse(e.detalle); return d.accion === 'quitar' ? String(d.clave) : ''; } catch { return ''; } }));
+    for (const linea of panel.lineas) {
+      const vivas = linea.opciones.filter(o => !ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado) && o.producto?.precio != null && (o.verificacion?.costoNetoUnitario ?? 0) > 0);
+      if (vivas.length < 2) continue;
+      const conjunto = await clasificarConjunto(linea.detalle, vivas.map(o => ({ id: o.id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || o.producto!.nombre,
+        precioNeto: o.verificacion!.costoNetoUnitario!, proveedor: o.proveedorRazonSocial || '' })));
+      if (!conjunto) continue;
+      const unidadesItem = linea.cantidad && linea.cantidad > 0 ? linea.cantidad : 1;
+      for (const id of conjunto.piezas) {
+        const cantidad = vivas.find(o => o.id === id)!.producto!.cantidadCotizada;
+        if (separadas.has(`o:${id}`) || !cantidad) continue;
+        await unirOpcionComoPieza(negocioId, licitacionCodigo, conjunto.principalId, id, { ...actor, nombre: `${actor.nombre} (juntada sola)` }, { cantidad, unidadesItem });
+        juntadas++;
+      }
+    }
+  } catch (e) { console.warn('[auditor-opciones] juntar piezas:', e instanceof Error ? e.message : e); }
+  return juntadas;
 }
 
 export async function quitarFichaDeOpcion(negocioId: number, respaldoId: number, actor: Actor, motivo = ''): Promise<{ opcionId: number; filaId: string }> {

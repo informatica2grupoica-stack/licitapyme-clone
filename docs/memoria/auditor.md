@@ -638,3 +638,11 @@ Pedido del dueño: cargar varias cotizaciones en un ítem, elegir más de una y 
 - `ivaConfiable` (`auditor-opciones-core.ts`) no reconoce «incluyen IVA» (solo «incluid…»): deja `no_declarado` en COT-30919. Corregido.
 - El lector corta a 40.000 caracteres: en el manual VENU360 no llega a la tabla de especificaciones (pág. 124; revisada a mano, coincide). Corregido: `textoParaLector` agrega las especificaciones que quedan después del corte; los documentos ya leídos hay que releerlos.
 - Falso aviso «$15.118 no aparece escrito» (el PDF lo extrae como «$15.1 18»).
+- Frases de IVA: el diccionario está en `app/lib/iva-frases.ts` (pedido del dueño); una frase nueva se agrega ahí y en `iva-frases.test.mts`.
+- Montos de cotizaciones (pedido del dueño): formas con punto, coma, sin separador, «.-», apóstrofo y partidas por el PDF («$15.1 18») están como ejemplos en `app/lib/__tests__/montos-cotizacion.test.mts`; una forma nueva que se lea mal se agrega ahí primero. Sin deploy.
+
+## 2026-12-21 — Un ítem es UNA sola oferta: las piezas se juntan solas (regla del dueño)
+
+Todo lo que se sube para un ítem se trata como un conjunto: equipo principal + piezas (cables, adaptadores), con un costo y una comparación técnica (las fichas se complementan). `juntarPiezasDeItems` (auditor-opciones.ts) corre al leer/asignar cotizaciones y con «Sugerir líneas»; la IA clasifica (auditor-conjunto.ts).
+No junta nada si hay dos equipos (se elige), sin precio o cantidad cotizada, opciones firmadas/aprobadas, ni piezas que alguien separó con «quitar».
+Simulado sin guardar en 1274565-23-LE26 ítem 1: principal RCF HDL 6-A + 5 piezas. Sin deploy y sin ver en pantalla.

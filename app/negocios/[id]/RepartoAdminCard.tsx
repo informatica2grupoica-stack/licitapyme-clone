@@ -648,13 +648,34 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     const act = prev[claveDe(p)] ?? idsSel(p);
     return { ...prev, [claveDe(p)]: act.includes(id) ? act.filter(x => x !== id) : [...act, id] };
   });
+  const [trayendo, setTrayendo] = useState(false);
+  // Lo recién hecho directo en Obuma (proyecto u orden), sin esperar la pasada automática.
+  const traerDeObuma = async () => {
+    setTrayendo(true);
+    try {
+      const r = await fetch(`/api/compras/${negocioId}/sincronizar-obuma?auto=1`, { method: 'POST' }).then(x => x.json());
+      if (r.error) throw new Error(r.error);
+      const d = await fetch(`/api/compras/${negocioId}/proyecto-obuma?fresco=1`).then(x => x.json());
+      if (d.success) setProyectos(d.proyectos || []);
+      await cargar();
+      if (r.resumen?.aviso) toast.error('Obuma no se leyó completo', r.resumen.aviso);
+      else toast.success('Traído de Obuma', 'Proyectos y órdenes de compra al día.');
+    } catch (e: any) { toast.error('No se pudo traer de Obuma', e.message); }
+    finally { setTrayendo(false); }
+  };
+  const botonTraer = puedeOperar && (
+    <div className="flex justify-end">
+      <Boton tamano="sm" onClick={() => void traerDeObuma()} disabled={trayendo} data-testid="traer-de-obuma"
+        icono={trayendo ? <Loader2 size={14} className="animate-spin" /> : undefined}>{trayendo ? 'Trayendo…' : 'Traer de Obuma'}</Boton>
+    </div>
+  );
   // Tarjeta «Primero el proyecto de Obuma»: se ve desde el principio (también antes de aprobar la compra) y encima de las órdenes.
   const tarjetaProyecto = (
     <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3" data-testid="proyecto-obuma-primero">
       <p className="text-[13.5px] font-semibold text-amber-900">Primero el proyecto de Obuma</p>
       <p className="text-[12.5px] text-amber-900/80 mt-0.5">
         Toda compra de esta licitación va con su proyecto de Obuma (PR-…): así las órdenes, los gastos y las facturas quedan juntos desde el principio. Hasta vincularlo no se pueden emitir órdenes de compra.
-        Si todavía no existe, créalo en Obuma (desde aquí no se puede) y vuelve: la lista se actualiza sola.
+        Si todavía no existe, créalo en Obuma (desde aquí no se puede), vuelve y aprieta «Traer de Obuma».
       </p>
       {puedeOperar ? (
         <div className="mt-2.5 flex items-center gap-2 flex-wrap">
@@ -681,6 +702,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   );
   if (!visible) return parte === 'oc'
     ? <div className="space-y-3">
+      {botonTraer}
       {!proyectoOk && tarjetaProyecto}
       <div className="text-[13px] text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 flex items-center gap-3 flex-wrap">
         <span className="flex-1 min-w-[220px]"><b className="text-zinc-800">Aún no se pueden emitir órdenes de compra.</b> Primero el jefe de ventas debe aprobar la compra y el margen.</span>
@@ -695,6 +717,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     <div className="space-y-3">
       {ocDocAbierta && <OrdenCompraVisor negocioId={negocioId} folio={ocDocAbierta} onCerrar={() => setOcDocAbierta(null)} />}
       {facturaAbierta && <FacturaVisor negocioId={negocioId} dteId={facturaAbierta} onCerrar={() => setFacturaAbierta(null)} />}
+      {parte !== 'hitos' && botonTraer}
       {parte !== 'hitos' && !proyectoOk && tarjetaProyecto}
       {revisandoOc && <CompraAsistida negocioId={Number(negocioId)} puedeOperar={puedeOperar} inicial={revisandoOc} onCerrar={() => setRevisandoOc(null)} onCambio={() => { void cargar(); recargarCompartido(); }}
         oculta={x => esProveedorOcultado(x, ocultarProveedor) || (ocultarProductos.length > 0 && x.items.length > 0 && x.items.every(i => ocultarProductos.includes(i.productoId)))} />}

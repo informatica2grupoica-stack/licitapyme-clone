@@ -118,8 +118,14 @@ async function buscarOcRealSimilar(
     .slice(0, 15);
   if (palabrasClave.length === 0) return null;
 
-  const r = await listarComprasOc({ proveedor: proveedorObumaId, limit: 20 }).catch(() => null);
-  for (const oc of r?.data || []) {
+  // Desde la copia local (0 consultas a Obuma): solo interesan las OC que nombran ESTA licitación y esas ya están guardadas.
+  // Antes eran 1 comprasOc.list por proveedor en CADA recarga (8 en el negocio 1356). Al emitir, `revisarRepetida` sí pregunta a Obuma.
+  if (!licitacionCodigo) return null;
+  const [filas] = await pool.query(
+    `SELECT raw_json FROM obuma_compras WHERE proveedor_id = ? AND licitacion_codigo = ? ORDER BY fecha_ingreso DESC LIMIT 20`,
+    [proveedorObumaId, licitacionCodigo]) as any;
+  const ocs = (filas as any[]).flatMap(f => { try { return [JSON.parse(String(f.raw_json))]; } catch { return []; } });
+  for (const oc of ocs) {
     if (excluirOcIds.has(String(oc.compra_oc_id))) continue;   // una OC que emitió Licitank para este negocio no es duplicado de lo que falta
     if (/anulad/i.test(String(oc.compra_oc_estado || ''))) continue;   // una OC anulada no es duplicado (negocio 256: la 3810 anulada hacía saltar el aviso de la 3811)
     const texto = normalizar(`${oc.compra_oc_referencia || ''} ${oc.compra_oc_observacion || ''}`);
@@ -1014,6 +1020,17 @@ export async function leerOcParaModificar(negocioId: number, obumaCompraOcId: st
   };
 }
 
+/** Tras modificar una OC: marca SOLO esa en la copia local y la vuelve a leer (1 listado + sus líneas). Si Obuma no responde, la marca
+ *  queda y la relee la próxima sincronización. */
+async function releerOcEnCopia(obumaCompraOcId: string, licitacionCodigo: string | null): Promise<void> {
+  await pool.query(`UPDATE obuma_compras SET raw_json = JSON_SET(raw_json, '$.lectura_incompleta', 1) WHERE compra_oc_id = ?`, [obumaCompraOcId])
+    .catch(e => console.warn('[compras-oc] no se pudo marcar la OC para releer:', String(e).slice(0, 150)));
+  if (licitacionCodigo) await Promise.race([
+    sincronizarComprasObuma({ soloCodigo: licitacionCodigo, pantalla: true }),
+    new Promise(r => setTimeout(r, 8_000)),
+  ]).catch(e => console.warn('[compras-oc] no se pudo copiar la OC modificada:', String(e).slice(0, 150)));
+}
+
 /** Para OC modificadas DIRECTO en Obuma: lee la OC como está hoy allá y deja Licitank igual (líneas nuevas, quitadas, cantidades, precios,
  *  totales, estado de Comprado y margen). Las líneas que ya conocía conservan sus datos propios; las nuevas se agregan; las que ya no están se sacan. */
 export async function sincronizarOcDesdeObuma(
@@ -1052,6 +1069,7 @@ export async function sincronizarOcDesdeObuma(
   }
   // El producto cuya línea se borró en Obuma vuelve a «Pendiente» (si no está en otra OC), para poder corregir su SKU y agregarlo de nuevo.
   const quedan = new Set(items.map(it => Number(it.productoId)));
+  await releerOcEnCopia(obumaCompraOcId, await licitacionDeNegocio(negocioId));
   await sincronizarTrasCambioDeOc(negocioId, anteriores.map(it => Number(it.productoId)).filter(id => id > 0 && !quedan.has(id)));
   return { folio: oc.folio, total: totalClp, lineas: items.length, cambio };
 }
@@ -1113,6 +1131,7 @@ export async function modificarOrdenCompraNegocio(
     mensaje: `Se modificó la orden de compra ${oc.folio ?? oc.id} en Obuma (${fila.proveedor_nombre}): ${cambiosTexto.join('; ') || 'sin cambios de datos'}. Total ahora ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(totalClp)}${oc.internacional ? ' (equivalente en pesos)' : ''}.`,
     metadata: { negocio_id: negocioId, obuma_compra_oc_id: obumaCompraOcId, antes_total: r.antes.total, despues_total: oc.total },
   }).catch(() => {});
+  await releerOcEnCopia(obumaCompraOcId, licitacionCodigo);
   await sincronizarTrasCambioDeOc(negocioId);
   return { folio: oc.folio, total: totalClp, simulado: false };
 }
