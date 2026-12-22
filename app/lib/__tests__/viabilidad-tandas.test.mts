@@ -68,3 +68,16 @@ test('fusionar: un ítem sin línea no se triplica', () => {
   const r = fusionarTandasProductos(t.map(tanda => ({ tanda, valor: { productos: { items: [{ nombre: 'sin línea' }] } } })));
   assert.equal(r.items.length, 1);
 });
+
+test('fusión: el conteo de un tramo en el mapa no se toma como el total; otro número sí se conserva (1274285-66)', () => {
+  const [a, b] = tandasDeLineas(12);
+  const item = (n: number) => ({ linea: n, descripcion: `P${n}` });
+  const rango = (d: number, h: number) => Array.from({ length: h - d + 1 }, (_, i) => item(d + i));
+  const mapa = [{ documento: 'Bases', rol: 'espejo', n_items: 7 }, { documento: 'Anexo 5', rol: 'espejo', n_items: 11 }];
+  const r = fusionarTandasProductos([
+    { tanda: a, valor: { productos: { items: rango(1, 7), total_items: 7, mapa_items: mapa } } },
+    { tanda: b, valor: { productos: { items: rango(8, 12), total_items: 5 } } },
+  ]);
+  assert.equal(r.total_items, 12);
+  assert.deepEqual(r.mapa_items.map((m: { n_items: number }) => m.n_items), [0, 11]);
+});

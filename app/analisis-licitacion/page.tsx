@@ -479,7 +479,7 @@ export default function AnalisisLicitacionPage() {
               <span className="font-semibold text-slate-800">{perfilNombre}</span>
               <span>·</span>
               <span>
-                {stats.total} licitación{stats.total !== 1 ? 'es' : ''}
+                {stats.total} {stats.total !== 1 ? 'licitaciones' : 'licitación'}
                 {haySeleccion ? ` de ${selectores.totalBase}` : ' en total'}
               </span>
               {estadosSel.map(id => {

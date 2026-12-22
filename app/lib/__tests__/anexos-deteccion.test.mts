@@ -12,11 +12,11 @@ import {
 } from '../anexos-docx';
 import { analizarAnexo, detectarSecciones, detectarCandidatosCelda, detectarBlancosInline, indiceFilaEncabezado, extraerTablasCrudo, detectarCandidatosTabla, detectarTripletesFecha, detectarAlternativasExcluyentes, esEtiquetaDeCampo } from '../anexos-detectar';
 import { valorExisteEnFicha, campoCalzaConLaEtiqueta, type EmpresaCampos } from '../anexos-ia-motor';
-import { resolverDeterminista } from '../anexos-determinista';
+import { resolverDeterminista, campoDeBlancoInline } from '../anexos-determinista';
 import { tipoDeMontoDeOferta } from '../anexos-monto-oferta';
 import { resolverTablaPorOrden, resolverDescripcionDeItems } from '../anexos-tabla-por-orden';
 import { esCandidatoDePrecioUnitario, esPrecioUnitarioConIva } from '../anexos-precios-columnas';
-import { calcularTotalesAlPie, pareceFilaDePie, calcularTotalesPorSeccion, resolverTablaResumen, calcularTotalesPorLinea, celdasDeRellenoDelPie } from '../anexos-totales-seccion';
+import { calcularTotalesAlPie, pareceFilaDePie, calcularTotalesPorSeccion, resolverTablaResumen, calcularTotalesPorLinea, cantidadDeCelda, celdasDeRellenoDelPie } from '../anexos-totales-seccion';
 
 const NS = '<w:document xmlns:w="urn:w" xmlns:w14="urn:w14"><w:body>';
 const FIN = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>';
@@ -3092,4 +3092,35 @@ test('ficha de especificaciones: «1.2 | UNIDAD DENTAL (BRAQUET)» (numeración 
   const columnas = new Set(etiquetas.map(e => e.split(' — ').at(-1)));
   assert.deepEqual([...columnas].sort(), ['CATÁLOGO/ PÁGINA PROVEEDOR/ DATASHEET', 'CUMPLE SI/NO', 'OBSERVACIONES'], JSON.stringify(etiquetas));
   assert.ok(etiquetas.includes('Bandeja de instrumentos amplia — CUMPLE SI/NO'));
+});
+
+test('total por línea: «60 Mts.» es 60, «1.000» es mil, y la columna con IVA sale del neto (1274285-66-L126)', () => {
+  assert.deepEqual(['60 Mts.', '100', '1.000', '2,5 kg', '1 und.', '3 m2', '2 sacos (10 kg)'].map(cantidadDeCelda), [60, 100, 1000, 2.5, 1, 3, 2]);
+  assert.ok([cantidadDeCelda('10 cajas de 50'), cantidadDeCelda('')].every(Number.isNaN));
+  const w = [1000, 1000, 2000, 1500, 1500, 2000];
+  const xml = NS + tabla(
+    filaDxa(['N° Item', 'Cantidad', 'Insumo', 'Precio unitario', 'Precio total', 'precio total ofertado con IVA'].map((n, i) => celdaDxa(w[i], n))),
+    filaDxa(['1', '60 Mts.', 'Concertina', '', '', ''].map((n, i) => celdaDxa(w[i], n))),
+  ) + FIN;
+  const [t] = extraerTablasCrudo(normalizarParaIds(xml).xml);
+  const unit = t.filas[1].celdas[3].indiceGlobal;
+  assert.deepEqual(calcularTotalesPorLinea([t], i => (i === unit ? 1834 : null)).map(r => r.valor), ['110.040', '130.948']);
+});
+
+// 1274285-66-L126, ANEXO N°5: el cierre salía con la fecha dos veces y el nombre repetido.
+test('cierre «<Ciudad>, <día/mes/año>» + «<Nombre y firma> <Representante Legal…>»: cada dato una sola vez', () => {
+  const { xml } = normalizarParaIds(NS + p('&lt;Ciudad&gt;, &lt;día/mes/año&gt;') + p('') + p('')
+    + p('&lt;Nombre y firma&gt; &lt;Representante Legal o persona natural según corresponda&gt;') + p('') + p(''));
+  const parrafos = listarParrafos(xml);
+  assert.deepEqual(detectarCandidatosCelda(parrafos).map(c => c.etiqueta), [], 'el renglón vacío de abajo no es otra casilla');
+  const analisis = analizarAnexo(xml);
+  assert.deepEqual(analisis.blancosInline.map(b => campoDeBlancoInline(b)), ['licitacion_comuna', 'fecha_hoy', 'representante_nombre', 'representante_cargo']);
+});
+
+test('columna «N° Item» con numeración automática de Word: no se ofrece como casilla', () => {
+  const num = '<w:tc><w:tcPr><w:tcW w:w="1250" w:type="pct"/></w:tcPr><w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr></w:p></w:tc>';
+  const { xml } = normalizarParaIds(NS + tabla(fila('N° Item', 'Cantidad', 'Insumo', 'Precio unitario'),
+    ...['Pala', 'Rastrillo'].map(x => `<w:tr>${num}${celda('2')}${celda(x)}${celda('')}</w:tr>`)));
+  const filas = extraerTablasCrudo(xml)[0].filas;
+  for (const f of filas.slice(1)) { assert.equal(f.celdas[0].indiceGlobal, null); assert.notEqual(f.celdas[3].indiceGlobal, null); }
 });

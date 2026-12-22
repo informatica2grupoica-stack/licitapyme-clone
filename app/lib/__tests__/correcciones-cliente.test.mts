@@ -20,7 +20,8 @@ test('guardia: solo el costeo NUEVO toma el recargo de la empresa', () => {
 test('guardia: el radar de un cliente no muestra el prefiltro de ICA y Mi empresa no queda cargando', () => {
   const radar = readFileSync('app/radar/page.tsx', 'utf8');
   assert.match(radar, /const conPrefiltroIA = usuario\?\.clienteId === 1;/);
-  assert.match(radar, /\.filter\(g => conPrefiltroIA \|\| g\.key !== 'excluidas_pref'\)/);
+  assert.match(radar, /const conPref = conPrefiltroIA;/);
+  assert.match(radar, /\.filter\(g => conPref \|\| g\.key !== 'excluidas_pref'\)/);
   assert.match(readFileSync('app/components/ConfigurarEmpresa.tsx', 'utf8'), /if \(noAplica\) return null;/);
 });
 

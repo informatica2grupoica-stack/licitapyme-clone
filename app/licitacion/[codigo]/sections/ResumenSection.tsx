@@ -7,6 +7,7 @@ import { MONEDA_LABEL_MAP } from '@/app/types/mercado-publico.types';
 import { InfoCard, InfoRow, AlertBanner, SectionHeader, AnalisisIA, IABadge, formatCLP } from '../utils';
 import { Resaltar } from '@/app/components/Resaltar';
 import { FichaMPBases } from '@/app/components/FichaMPBases';
+import { estadoEfectivoNombre } from '@/app/lib/estado-mp';
 
 export function ResumenSection({ licitacion, tipoLabel, diasRestantes, analisisIA, analizandoIA, keywords = [] }: {
   licitacion: Oportunidad;
@@ -89,7 +90,7 @@ export function ResumenSection({ licitacion, tipoLabel, diasRestantes, analisisI
       <InfoCard title="Características de la licitación" icon={<Shield size={15} />}>
         <div className="divide-y divide-slate-50">
           <InfoRow label="Tipo de licitación"  value={tipoLabel} />
-          <InfoRow label="Estado"              value={licitacion.estado} />
+          <InfoRow label="Estado"              value={estadoEfectivoNombre(licitacion.estado, licitacion.fecha_cierre)} />
           <InfoRow label="Tipo convocatoria"
             value={licitacion.tipo_convocatoria || licitacion.caracteristicas?.tipo_convocatoria} />
           <InfoRow label="Moneda"

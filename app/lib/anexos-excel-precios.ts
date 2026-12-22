@@ -2,7 +2,7 @@
 // Motor de auto-relleno de precios para el anexo económico cuando viene como .xlsx del organismo
 // (formulario de oferta económica). Hermano de anexos-precios-ia.ts (el mismo problema para
 // .docx) — a propósito NO comparte código de I/O con él: cada formato tiene su propio motor,
-// solo se reusa lo que es PURO texto (esCandidatoDePrecioUnitario, matchearPreciosConIA).
+// solo se reusa lo que es PURO texto (esCandidatoDePrecioUnitario, matchearFilasDePrecio).
 //
 // Caso real que motiva esto (2446-249-LE26, "2-_FORMULARIO_OFERTA_ECONÓMICA.xlsx"): encabezado
 // N° | Producto | Cantidad | Valor Unitario Neto | Valor Total Neto, cantidad ya puesta por el
@@ -11,7 +11,8 @@
 // (no hay certeza de que la cantidad del anexo sea la del costeo), solo el precio unitario.
 import ExcelJS from 'exceljs';
 import { esCandidatoDePrecioUnitario } from '@/app/lib/anexos-precios-columnas';
-import { matchearPreciosConIA } from '@/app/lib/anexos-precios-ia';
+import { cantidadDeCelda } from '@/app/lib/anexos-totales-seccion';
+import { matchearFilasDePrecio } from '@/app/lib/anexos-precios-ia';
 import { resolverCamposSueltosConAuditor, type DatosAuditorAnexo } from '@/app/lib/anexos-auditor-fuente';
 import type { ItemCosteoPrecio } from '@/app/lib/motor-comercial';
 
@@ -62,7 +63,7 @@ export function numeroCelda(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-export interface FilaTablaExcel { fila: number; texto: string }
+export interface FilaTablaExcel { fila: number; texto: string; cantidad?: number }
 
 export interface TablaDetectada {
   hoja: string;
@@ -134,7 +135,8 @@ export function detectarTablaPrecios(ws: ExcelJS.Worksheet): TablaDetectada | nu
     }
     if (!textoProducto || esFinPorPalabraDePie) { filaFinTabla = r; break; }
 
-    filas.push({ fila: r, texto: textoProducto });
+    const cantidad = colCantidad ? cantidadDeCelda(textoCelda(ws.getCell(r, colCantidad).value)) : NaN;
+    filas.push({ fila: r, texto: textoProducto, ...(cantidad > 0 ? { cantidad } : {}) });
     filaFinTabla = r + 1;
   }
   if (!filas.length) return null;
@@ -252,7 +254,7 @@ export function escribirCamposSueltos(ws: ExcelJS.Worksheet, resueltos: CampoSue
 export interface CandidatoPrecio { fila: number; texto: string; itemDescripcion: string; precioUnitario: number }
 
 /**
- * Cruza cada fila de la tabla contra los ítems del costeo — reusa matchearPreciosConIA
+ * Cruza cada fila de la tabla contra los ítems del costeo — reusa matchearFilasDePrecio
  * (anexos-precios-ia.ts) TAL CUAL, sin tocarlo: mismo match exacto + guard de palabra compartida +
  * respaldo IA por lotes ya probado en producción para Word. Solo arma las etiquetas en el mismo
  * contrato "<texto> — <columna>" que esa función y esCandidatoDePrecioUnitario ya exigen, y mapea
@@ -261,14 +263,12 @@ export interface CandidatoPrecio { fila: number; texto: string; itemDescripcion:
 export async function matchearPreciosExcel(tabla: TablaDetectada, items: ItemCosteoPrecio[]): Promise<CandidatoPrecio[]> {
   if (!tabla.filas.length || !items.length) return [];
 
-  const porEtiqueta = new Map(tabla.filas.map(f => [`${f.texto} — ${tabla.encabezadoPrecio}`, f]));
-  const etiquetas = [...porEtiqueta.keys()];
-  const matches = await matchearPreciosConIA(etiquetas, items);
+  const matches = await matchearFilasDePrecio(tabla.filas.map(f => ({ etiqueta: `${f.texto} — ${tabla.encabezadoPrecio}`, cantidad: f.cantidad })), items);
 
   const out: CandidatoPrecio[] = [];
-  for (const m of matches) {
-    const fila = porEtiqueta.get(m.etiqueta);
-    if (!fila) continue;
+  for (const [i, m] of matches.entries()) {
+    const fila = tabla.filas[i];
+    if (!m) continue;
     out.push({ fila: fila.fila, texto: fila.texto, itemDescripcion: m.itemDescripcion, precioUnitario: m.precioUnitario });
   }
   return out;

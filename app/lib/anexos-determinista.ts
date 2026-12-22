@@ -305,9 +305,11 @@ export const DICCIONARIO: Entrada[] = [
     // representante ("quien representa a...") — sigue preguntando por la razón social, no por la
     // persona.
     /^razon social persona juridica o empresa a la que represente$/,
+    // «Razón social oferente, nombre persona natural o nombre UTP.» (1274285-66-L126, Anexo 5): los tres tipos de oferente en una casilla.
+    new RegExp(`^razon\\s+social${OFERENTE}\\s+nombre\\s+persona\\s+natural(?:\\s+o\\s+nombre\\s+(?:de\\s+la\\s+)?u\\s*t\\s*p)?$`),
   ] },
   { campo: 'rut', patrones: [
-    new RegExp(`^r\\s*u\\s*t${OFERENTE}$`),
+    new RegExp(`^r\\s*u\\s*t${OFERENTE}(?:\\s+persona\\s+juridica)?$`), // «RUT del oferente, persona jurídica, persona natural.»
     new RegExp(`^rol\\s+unico\\s+tributario${OFERENTE}$`),
     /^rut (?:de la )?(?:empresa|sociedad|entidad|razon social)$/,
     // "R.U.T. N°:" (1058086-43-LP26) — tras normalizar queda "r u t n°", con el signo de grado
@@ -1432,6 +1434,11 @@ export function campoDeBlancoInline(b: CandidatoInline): Campo | null {
     if (!RE_MARCADOR_YA_NOMBRA_SU_DATO.test(b.textoMarcador) && RE_ANTES_MARCADOR_ES_CEDULA_O_RUT.test(antesDelMarcador)) {
       return 'representante_rut';
     }
+    // Cierre «<Ciudad>, <día/mes/año>» (1274285-66-L126): es la localidad de firma, igual que «En ____, a 12 de agosto» → comuna del organismo.
+    const trasElMarcador = (b.parrafoCompleto ?? '').slice((b.posEnParrafo ?? 0) + (b.largo || 0));
+    if (/^\W*ciudad\W*$/i.test(b.textoMarcador) && !antesDelMarcador.replace(/[\s<]/g, '') && /^[>\s,]*<\s*d(?:[ií]a|d?)\s*[/\-.]\s*m/i.test(trasElMarcador)) return 'licitacion_comuna';
+    // «<Nombre y firma> <Representante Legal o persona natural…>»: el segundo dice en qué calidad firma, no pide el nombre otra vez.
+    if (/^\W*representante\s+legal\b/i.test(b.textoMarcador) && /<\s*nombre[^<>]*>\s*<?\s*$/i.test(antesDelMarcador)) return 'representante_cargo';
     const m = REGLAS_MARCADOR.find(r => r.re.test(b.textoMarcador!));
     if (m) return m.campo;
     // BUG REAL (medido en el barrido de 300 documentos reales, 2-sep-2026: "Nombre y firma" sin

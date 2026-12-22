@@ -186,7 +186,7 @@ export function SelectorLineasOferta({ negocioId, onGuardado }: {
           const detalle = [
             l.cantidad != null && `${l.cantidad}${l.unidad ? ` ${l.unidad}` : ''}`,
             monto(l.presupuesto),
-            l.caracteristicas > 0 && `${l.caracteristicas} especificación${l.caracteristicas === 1 ? '' : 'es'}`,
+            l.caracteristicas > 0 && `${l.caracteristicas} especificaci${l.caracteristicas === 1 ? 'ón' : 'ones'}`,
           ].filter(Boolean).join(' · ');
           return (
             <label

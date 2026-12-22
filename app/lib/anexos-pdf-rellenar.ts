@@ -510,13 +510,13 @@ function detectarRayas(l: Lienzo, zonasTabla: Array<{ y0: number; y1: number; x0
  * no una casilla de dato. Escribir el nombre del representante ahí lo pondría en el lugar de la
  * firma en un documento que se presenta a un organismo público.
  */
-function esRayaDeFirma(raya: Linea, lineas: LineaOcrPagina[]): boolean {
+export function esRayaDeFirma(raya: Linea, lineas: LineaOcrPagina[]): boolean {
   return lineas.some(linea => {
     const alto = Math.max(1, linea.y1 - linea.y0);
     if (linea.y0 < raya.y || linea.y0 > raya.y + alto * 2.2) return false;
     const solape = Math.min(linea.x1, raya.x1) - Math.max(linea.x0, raya.x0);
     if (solape <= 0) return false;
-    return /firma|firmado/i.test(linea.texto);
+    return /\bfirma\b|\bfirmado\b/i.test(linea.texto);
   });
 }
 

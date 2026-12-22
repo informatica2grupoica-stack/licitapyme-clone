@@ -38,6 +38,7 @@ import { esUrlAnalizable } from '@/app/licitacion/[codigo]/utils';
 import { Oportunidad } from '@/app/types/search.types';
 import { ResumenNegocio } from './ResumenNegocio';
 import { HeaderNegocioV2, UxV2Ctx, useUxV2 } from './uxV2';
+import { GuiaNegocio } from './GuiaNegocio';
 import { FechasNegocio } from './FechasNegocio';
 import { GestionAside } from './GestionAside';
 import { MenuNegocioLateral, construirNavSeccionesNegocio, useFlujoNegocio, SeccionTabs } from '@/app/components/MenuNegocioLateral';
@@ -845,6 +846,7 @@ function DetalleContent() {
   // Al pasar a «En proceso»: mensaje al centro de la pantalla y la pestaña Auditor resaltada hasta que se abra.
   const [avisoAuditor, setAvisoAuditor] = useState(false);
   const [auditorVisto, setAuditorVisto] = useState(true);
+  const [gestionAbierta, setGestionAbierta] = useState(false);
   const estadoPrevioRef = useRef<string | null>(null);
   const claveVisto = negocio?.id != null ? `auditor_visto_${negocio.id}` : null;
   useEffect(() => {
@@ -939,6 +941,7 @@ function DetalleContent() {
   const documentosAnalizables = documentos.filter(d => esUrlAnalizable(d.url_local || d.url));
 
   // "Información Comercial" (Costeo/Auditor Técnico), hayGanado/hayCompras, hayResultado,
+  const faltaInforme = conViabilidad && esICA && estadoNorm === 'ASIGNADO' && !viabIA;   // sin informe no se puede pasar a «En proceso»
   // NAV_SECTIONS, grupoActivo y visitados ya se calcularon ANTES del guard de loading/error
   // (useFlujoNegocio es un hook: ver el comentario ahí arriba).
 
@@ -979,6 +982,7 @@ function DetalleContent() {
               onVerViabilidad={() => setSeccion('viabilidad')}
               onCosteo={hayCosteo || verCosteoDescartado ? () => flot.abrir(negocio.id, negocio.licitacion_codigo) : undefined}
               extras={<InsigniaReadjudicada negocioId={negocio.id} />}
+              gestionAbierta={gestionAbierta} onGestion={setGestionAbierta}
               gestion={
                 <GestionAside
                   variante="barra"
@@ -1002,6 +1006,15 @@ function DetalleContent() {
               <div className="mb-4">
                 <Banner variante="warning" accion={{ label: 'Actualizar', onClick: actualizarTodo }}>Otra persona hizo cambios en este negocio. Actualiza para ver lo último.</Banner>
               </div>
+            )}
+            {uxV2 && seccion !== 'auditor_compra' && !(faltaInforme && seccion === 'viabilidad') && (  /* el Auditor y la viabilidad sin informe ya traen su propio paso */
+              <GuiaNegocio negocioId={negocio.id} etapa={estadoNorm} viabilidadVista={!faltaInforme && (!conViabilidad || visitados.has('viabilidad'))} refresco={seccion}
+                puedeIr={d => d === 'costeo' ? hayCosteo : d === 'auditor' ? hayAuditorCompra || hayAuditorTecnico : d === 'anexos' ? hayPrePostulacion : d === 'postulacion' ? isAdmin && hayPrePostulacion : true}
+                onIr={d => {
+                  if (d === 'costeo') flot.abrir(negocio.id, negocio.licitacion_codigo);
+                  else if (d === 'gestion') setGestionAbierta(true);
+                  else setSeccion(d === 'auditor' ? primeraTabAuditor : d === 'anexos' ? 'prepostulacion' : d);
+                }} />
             )}
             {/* Encabezado (skill licitank-ui): código y estados como texto con punto, título grande. */}
             {!uxV2 && <header className="@container mb-4">

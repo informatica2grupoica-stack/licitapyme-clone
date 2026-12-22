@@ -75,10 +75,12 @@ export function decodificarXml(s: string): string {
 // unitario» (`\bunitario\b`) no lo reconocía: el unitario quedaba vacío y el pie sin calcular. Solo se
 // agrega entre texto y texto: un salto al final o al principio no cambia lo que se lee, y los de
 // página/columna no son un espacio.
+// La tabulación (`<w:tab/>` sin atributos; con `w:val` es la DEFINICIÓN del tope) igual: celdas que separan así las palabras se leían
+// «Razónsocialonombrepersona» y la razón social quedaba en blanco (1274285-66-L126, Anexo 1).
 export function textoDeRuns(cuerpo: string): string {
   const piezas: string[] = [];
   let saltoPendiente = false;
-  for (const m of cuerpo.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>|<w:br\b(?![^>]*w:type="(?:page|column)")[^>]*\/>/g)) {
+  for (const m of cuerpo.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>|<w:br\b(?![^>]*w:type="(?:page|column)")[^>]*\/>|<w:tab\s*\/>/g)) {
     if (m[1] === undefined) { saltoPendiente = piezas.length > 0; continue; }
     if (saltoPendiente && m[1] !== '') {
       const previo = piezas[piezas.length - 1];

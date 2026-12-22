@@ -1177,7 +1177,13 @@ export function ProductosV4({ informe, codigo }: { informe: any; codigo: string 
         <div className="space-y-3">
           {conteo && conteo.cuadra === false && <p className="flex items-start gap-1.5 text-[13px] text-amber-900 bg-amber-50 rounded-xl px-4 py-3 dark:bg-amber-950/30 dark:text-amber-200"><AlertTriangle size={15} className="flex-shrink-0 mt-0.5 text-alerta" />El conteo no cuadra: {conteo.detalle}</p>}
 
-          {lineasNivel.length > 1 ? (
+          {lineasNivel.length > 12 ? (  /* con decenas de líneas los botones tapaban la lista de productos */
+            <select value={lineaSel} onChange={e => setLineaSel(e.target.value)} aria-label="Filtrar por línea"
+              className="h-10 w-full rounded-xl border border-linea bg-white px-3 text-[13.5px] text-tinta focus:outline-none focus:border-marca focus:ring-2 focus:ring-marca/15 @2xl:w-80 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100">
+              <option value="todas">Todas las líneas ({lineasNivel.length})</option>
+              {lineasNivel.map((l: any) => <option key={l.linea} value={l.linea}>{l.linea}{l.presupuesto_neto != null ? ` · ${fmt(l.presupuesto_neto)} neto` : ''}{l.viable ? '' : ' · no viable'}</option>)}
+            </select>
+          ) : lineasNivel.length > 1 ? (
             <div className="flex flex-wrap gap-1.5">
               <ChipLinea activa={lineaSel === 'todas'} onClick={() => setLineaSel('todas')}>Todas</ChipLinea>
               {lineasNivel.map((l: any) => (

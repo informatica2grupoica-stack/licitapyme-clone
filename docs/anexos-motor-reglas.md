@@ -355,7 +355,7 @@ espacios (`$602.771`), para que no se parta en una columna angosta. Una casilla 
 tiene otro pie; con neto y bruto explícitos, un «total» que no dice cuál es se deja vacío.
 
 **Localidad de firma**: `En ____ a 12 de agosto` → comuna del **ORGANISMO**, no de la empresa. Es el
-único caso donde se usa la comuna del organismo. Un marcador `<comuna>` o `<ciudad>` es del oferente.
+único caso donde se usa la comuna del organismo (también el cierre `<Ciudad>, <día/mes/año>`). Un marcador `<comuna>` o `<ciudad>` suelto es del oferente.
 
 **Bloque de un TERCERO** (institución, cliente, mandante, quien certifica, contratante, emisor del
 certificado, quien recibió el servicio): ninguna capa rellena ahí con datos nuestros.

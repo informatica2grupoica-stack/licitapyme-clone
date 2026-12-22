@@ -217,6 +217,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const [ocModificando, setOcModificando] = useState<{ obumaCompraOcId: string; folio: string | null; proveedor: string } | null>(null);
   const [ocSincronizando, setOcSincronizando] = useState<string | null>(null);
   const [ocAgregando, setOcAgregando] = useState<string | null>(null);
+  const [trayendo, setTrayendo] = useState(false);
   const sincronizarOc = async (ocId: string) => {
     setOcSincronizando(ocId);
     try {
@@ -648,7 +649,6 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
     const act = prev[claveDe(p)] ?? idsSel(p);
     return { ...prev, [claveDe(p)]: act.includes(id) ? act.filter(x => x !== id) : [...act, id] };
   });
-  const [trayendo, setTrayendo] = useState(false);
   // Lo recién hecho directo en Obuma (proyecto u orden), sin esperar la pasada automática.
   const traerDeObuma = async () => {
     setTrayendo(true);

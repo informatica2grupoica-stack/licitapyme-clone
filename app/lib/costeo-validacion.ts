@@ -9,7 +9,7 @@ export interface ItemDocumento { linea: number | null; nombre: string; cantidad:
 export interface CitaFila { nombre: string; linea: number | null; cantidad: number; documento: string | null; cita: string | null }
 export interface FuenteDocumento { documento: string; items: ItemDocumento[] }
 
-const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const norm = (s: string) => s.toLowerCase().replace(/²/g, '2').replace(/³/g, '3').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
 // Un «%» sin número delante es una fracción mal leída del PDF escaneado («GRAVILLA ¾» → «GRAVILLA %», 3477-112-LE26).
 const PCT_SUELTO = /(?<![\d.,]\s?)%/g;
@@ -183,6 +183,33 @@ function cruzar(filas: Fila[], fuente: FuenteDocumento) {
   return { fuente, itemDe, usados };
 }
 
+/** La lista más larga que DOS documentos distintos traen igual (8 de cada 10 productos, con la misma cantidad), o null. */
+export function listaCorroborada(fuentes: FuenteDocumento[]): { fuente: FuenteDocumento; otro: string } | null {
+  for (const a of fuentes.filter(f => f.items.length >= 3).sort((x, y) => y.items.length - x.items.length)) {
+    const filas: Fila[] = a.items.map(i => ({ detalle: i.nombre, cantidad: i.cantidad, unidad: '', linea: i.linea }));
+    const otro = fuentes.find(b => {
+      if (b.documento === a.documento) return false;
+      const c = cruzar(filas, b);
+      return [...c.itemDe].filter(([j, i]) => filas[j].cantidad === b.items[i].cantidad).length >= Math.max(filas.length, b.items.length) * 0.8;
+    });
+    if (otro) return { fuente: a, otro: otro.documento };
+  }
+  return null;
+}
+
+/** Listas de productos de otros documentos que esta lista no trae (menos de 2 de cada 10 en común): puede que también se pidan. */
+export function listasAparte(nombres: string[], fuentes: FuenteDocumento[]): FuenteDocumento[] {
+  const filas: Fila[] = nombres.map(n => ({ detalle: n, cantidad: 0, unidad: '', linea: null }));
+  const porDocumento = new Map<string, FuenteDocumento[]>();
+  for (const f of fuentes) porDocumento.set(f.documento, [...(porDocumento.get(f.documento) ?? []), f]);
+  return [...porDocumento.values()].flatMap(lecturas => {
+    // Si CUALQUIER lectura del documento calza con la lista, el documento ya está representado.
+    if (lecturas.some(f => cruzar(filas, f).usados.size >= f.items.length * 0.2)) return [];
+    const mejor = lecturas.filter(f => f.items.length >= 5).sort((a, b) => b.items.length - a.items.length)[0];
+    return mejor ? [mejor] : [];
+  });
+}
+
 export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumento[] | null | undefined, lecturaIA: ItemDocumento[] = [], lecturaImagen: ItemDocumento[] = []): ResultadoValidacion {
   const crudas: Fila[] = (estado.grupos || []).flatMap(g => (g.filas || []).map(f => ({ f, linea: f.lineaReal ?? g.linea ?? null })))
     .filter(x => x.f.detalle?.trim() && !x.f.esCostoAdicional && !x.f.agregadoPorCompras)
@@ -206,6 +233,19 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
   const fiable = (c: ReturnType<typeof cruzar>) => [...c.itemDe].filter(([j, i]) => filas[j].cantidad === c.fuente.items[i].cantidad).length >= c.itemDe.size * 0.8;
   const porDoc = [principal, ...buenas.slice(1).filter(c => c.fuente.documento !== principal.fuente.documento && fiable(c))
     .filter((c, k, l) => l.findIndex(o => o.fuente.documento === c.fuente.documento) === k)];
+  // ÍTEMS REPARTIDOS EN VARIOS DOCUMENTOS (2736-11-LE26: 114 materiales en el anexo 2 y 36 eléctricos en el anexo 1): las
+  // filas que ningún documento grande trae se buscan en los demás. Vale el que calza casi entero (8 de cada 10) y con sus cantidades.
+  const otros = (fuentes ?? []).filter(f => f.items.length >= 3 && !porDoc.some(p => p.fuente.documento === f.documento));
+  for (;;) {
+    const libres = filas.map((_, j) => j).filter(j => !porDoc.some(c => c.itemDe.has(j)));
+    if (libres.length < 3) break;
+    const mejor = otros.filter(f => !porDoc.some(p => p.fuente.documento === f.documento))
+      .map(f => { const c = cruzar(libres.map(j => filas[j]), f); return { ...c, itemDe: new Map([...c.itemDe].map(([k, i]) => [libres[k], i])) }; })
+      .filter(c => c.usados.size >= 3 && c.usados.size >= c.fuente.items.length * 0.8 && fiable(c))
+      .sort((a, b) => b.usados.size - a.usados.size)[0];
+    if (!mejor) break;
+    porDoc.push(mejor);
+  }
   const faltan = principal.fuente.items.filter((_, i) => !principal.usados.has(i));
   for (const c of porDoc.slice(1)) {
     if (c.usados.size < c.fuente.items.length * 0.8) continue; // no es la misma lista

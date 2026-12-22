@@ -12,6 +12,7 @@ import { parseJsonIA } from '@/app/lib/json-ia';
 import { MOTOR_KIMI_ESTRICTO } from '@/app/lib/auditor-tecnico';
 import { citaExiste } from '@/app/lib/auditor-compras-core';
 import { criticidadDe } from '@/app/lib/auditor-tecnico-v2-core';
+import { etiquetasDeItem } from '@/app/lib/auditor-etiquetas';
 import { requisitosDeLinea } from '@/app/lib/auditor-tecnico-v2';
 import { compartirEnVuelo } from '@/app/lib/en-vuelo';
 import { armarPanelAuditor, armarPanelAuditorCompartido, correrSegundaPasadaDeOpcion, type PanelAuditorDTO } from '@/app/lib/auditor-opciones';
@@ -156,7 +157,8 @@ export async function armarPrePostulacion(negocioId: number, licitacionCodigo: s
     };
   });
   const certificado = armarCertificado(paraCert);
-  const lineasSinRevisar = lineas.filter(l => !l.noOfertada && l.opcionAprobadaId != null && !l.revisada).map(l => l.item);
+  const etiqueta = etiquetasDeItem(panel.lineas);
+  const lineasSinRevisar = lineas.filter(l => !l.noOfertada && l.opcionAprobadaId != null && !l.revisada).map(l => etiqueta.get(l.filaId) ?? l.item);
   const candado = evaluarCandado({ avance: panel.avance, certificado, items, lineasSinRevisar });
   const vigentesCosto = items.filter(i => i.origen === 'costo_asociado' && itemVigente(i));
 

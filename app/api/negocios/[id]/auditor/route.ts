@@ -20,7 +20,7 @@ import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
   firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza, sumarPiezas,
-  esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto, juntarPiezasDeItems,
+  esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto, juntarPiezasDeItems, enFilaDelNegocio,
 } from '@/app/lib/auditor-opciones';
 import { generarPosicionAuditor, ultimaPosicion } from '@/app/lib/auditor-posicion';
 import { generarFichaPropia, generarFichaPropiaDeLinea } from '@/app/lib/auditor-ficha-propia';
@@ -79,7 +79,7 @@ export async function POST(request: NextRequest, { params }: Params) {
           [await codigoDocsDeNegocio(negocio.id, negocio.licitacion_codigo), url]) as any;
         if (!(rows as any[]).length) return NextResponse.json({ error: 'Ese documento no es una cotización de esta licitación.' }, { status: 404 });
         const r = await leerDocumentoYCrearOpciones(negocio.id, url, (rows as any[])[0].documento_nombre, actor);
-        if (!r.error) await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
+        if (!r.error) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));
         return NextResponse.json({ ...r, success: !r.error });
       }
       case 'releer_documento': {
@@ -90,6 +90,7 @@ export async function POST(request: NextRequest, { params }: Params) {
           [await codigoDocsDeNegocio(negocio.id, negocio.licitacion_codigo), url]) as any;
         if (!(rows as any[]).length) return NextResponse.json({ error: 'Ese documento no es una cotización de esta licitación.' }, { status: 404 });
         const r = await releerDocumento(negocio.id, url, (rows as any[])[0].documento_nombre, actor);
+        if (!r.error) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));   // igual que al leerla la primera vez
         return NextResponse.json({ ...r, success: !r.error });
       }
       case 'emparejar_documento': {

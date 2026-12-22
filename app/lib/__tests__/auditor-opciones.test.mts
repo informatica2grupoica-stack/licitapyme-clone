@@ -3,7 +3,7 @@
 // bloqueo (V1, V2, V3, V4 con R1/R2, V6, V7). Correr con: npx tsx --test app/lib/__tests__/auditor-opciones.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { factorSegunLinea, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
+import { normalizarExtraccion, factorSegunLinea, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
 import type { LineaCosteo } from '../auditor-compras-core';
 import { textoParaLector, MAX_TEXTO_IA } from '../lectura-verificar';
 import type { SalidaLector } from '../auditor-lector';
@@ -306,6 +306,11 @@ test('avance: una línea ofertada sin opción aprobada bloquea y dice cuál', ()
   assert.equal(evaluarAvance({ modalidad: 'por_linea', lineas: [{ filaId: 'a', item: 1, noOfertada: true, tieneAprobada: false }] }).puede, false);
 });
 
+test('avance: por línea nombra la LÍNEA (el ítem de todas es 1) y acorta los números seguidos', () => {
+  const lineas = [3, 45, 46, 47, 60].map((n, i) => ({ filaId: `f${n}`, item: 1, lineaReal: n, noOfertada: false, tieneAprobada: i === 0 }));
+  assert.match(evaluarAvance({ modalidad: 'por_linea', lineas }).mensaje, /sin opción aprobada: 45 a 47, 60\./);
+});
+
 test('Ruta B: proforma en USD FOB → costo = FOB × (dólar + $10) × 1,06 × 1,3, en neto (lo calcula el sistema)', () => {
   const l = linea({ cantidad: 1, precioVentaUnitario: 6_000_000, costoEstimadoNeto: 4_000_000, costoRegistradoNeto: 4_000_000 });
   const r = verificarOpcion({ ...entrada(prod({ precio: 2_000, moneda: 'USD', iva: 'no_declarado', incoterm: 'FOB' }),
@@ -334,6 +339,9 @@ test('coincidenciaIdentidad: ficha del mismo modelo, de otro modelo y sin datos'
   assert.equal(coincidenciaIdentidad({ marca: 'Epson', modelo: 'E24' }, { marca: 'BenQ', modelo: 'E24' }), 'distinto');
   assert.equal(coincidenciaIdentidad({ marca: 'Canon', modelo: 'T7' }, { marca: '', modelo: '', sku: '' }), 'sin_dato');
   assert.equal(coincidenciaIdentidad({}, { marca: 'Canon', modelo: 'T7' }), 'sin_dato');
+  // El Lector repitió la marca como modelo («ERGO ERGO»): no es un modelo distinto al de la ficha, es un dato que falta (1274285-66-L126, bodega).
+  assert.equal(coincidenciaIdentidad({ marca: 'ERGO', modelo: 'ERGO' }, { marca: 'ERGO', modelo: 'BM-213' }), 'sin_dato');
+  assert.equal(coincidenciaIdentidad({ marca: 'ERGO', modelo: 'ERGO' }, { marca: 'Keter', modelo: 'BM-213' }), 'distinto');
   assert.equal(coincidenciaIdentidad({ marca: 'Canon' }, { marca: 'Canon' }), 'sin_dato');
   assert.equal(coincidenciaIdentidad({ modelo: 'X1', sku: 'ABC-1' }, { modelo: '', sku: 'abc1' }), 'coincide');
 });
@@ -628,4 +636,18 @@ test('Lector: la tabla de especificaciones que queda después del corte igual va
   assert.ok(t.length <= MAX_TEXTO_IA + 12_100);
   assert.equal(textoParaLector('corto'), 'corto');
   assert.equal(textoParaLector('y'.repeat(50_000)).length, MAX_TEXTO_IA);
+});
+
+test('un número o una unidad en común no bastan para emparejar', () => {
+  const l = linea({ detalle: 'Maceteros plásticos cónicos 14 x 13 cm (Pack 80 unidades)', sku: '' });
+  const p = prod({ idx: 0, nombre: 'Puerta 80 cm', tipo: 'Puerta', marca: '', modelo: '80 cm', sku: '' });
+  assert.equal(emparejarProductos([p], [l]).asignaciones.length, 0);
+});
+
+test('el monto del IVA del pie nunca es el precio del producto (cotización de un solo producto, 22-dic-2026)', () => {
+  const con = (precios: any[]) => normalizarExtraccion({ salida: { productos: [{ producto: { tipo: 'Cartucho de gas' }, comercial: { precios, iva: 'neto', condiciones_generales: [{ texto: 'cantidad cotizada: 8' }] } }] } as any, texto: '' })[0].precio;
+  for (const iva of ['IVA 19%', 'IVA (19%)', 'Monto IVA', 'IVA', 'IVA 19%: $2.552']) for (const condicion of ['actual', 'otro']) assert.equal(con([
+    { valor: '$1.679', condicion: 'actual', detalle_condicion: 'precio unitario neto' }, { valor: '$13.432', condicion: 'actual', detalle_condicion: 'total línea (8 unidades)' },
+    { valor: '$2.552', condicion, detalle_condicion: iva }, { valor: '$15.984', condicion: 'actual', detalle_condicion: 'total' }]), 1679, iva);
+  assert.equal(con([{ valor: '$1.000', condicion: 'actual', detalle_condicion: 'transferencia' }, { valor: '$1.190', condicion: 'actual', detalle_condicion: 'IVA incluido' }]), 1190, '«IVA incluido» sigue siendo un precio');
 });

@@ -154,6 +154,9 @@ function totalGrupo(grp: GrupoEditor, general: number) {
 function costoGrupo(grp: GrupoEditor, general: number) {
   return grp.filas.reduce((s, f) => s + (f.agregadoPorCompras ? 0 : f.esCostoAdicional ? (f.costoAdicionalNeto ?? 0) : (calcularFormulas(f, margenDeFila(f, grp, general)).costoTotal ?? 0)), 0);
 }
+/** Productos de las hojas que no se ofertan. */
+const filasApagadas = (e: EstadoEditor | null | undefined) =>
+  (e?.grupos ?? []).filter(g => g.ofertamos === false).reduce((n, g) => n + g.filas.filter(f => f.detalle?.trim() && !f.esCostoAdicional && !f.agregadoPorCompras).length, 0);
 /** ¿Qué tope (presupuesto NETO) le corresponde a ESTA hoja? En la mayoría de las licitaciones el
  *  presupuesto se publica POR LÍNEA y el global es solo la suma, así que comparar una línea contra
  *  el global da una distancia inventada — caso real 1271359-92-LE26: la canasta 2 contra el global
@@ -1014,6 +1017,8 @@ export function CosteoEditorCard({
   // El servidor rechaza el guardado si en la BD hay una más nueva: otra pestaña o persona guardó.
   const [baseActualizadoAt, setBaseActualizadoAt] = useState<string | null | undefined>(estadoHeredado?.base);
   const [sinViabilidad, setSinViabilidad] = useState(false);
+  const [presupuestoRubros, setPresupuestoRubros] = useState<string | null>(null);
+  const [avisoSinIA, setAvisoSinIA] = useState<string | null>(null); // lista armada con código porque la viabilidad no la trajo
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
   // Perfil de Compras: el costeo viene bloqueado (congelado) salvo Costo REAL, Links y filas nuevas.
   const [modoCompras, setModoCompras] = useState(false);
@@ -1028,7 +1033,7 @@ export function CosteoEditorCard({
   const [grupoActivo, setGrupoActivo] = useState(0);
   // «Todas juntas»: una pestaña más que muestra las filas de todas las hojas en una sola planilla, separadas por un
   // rótulo con el nombre de cada hoja (A, B…). Solo es una VISTA: cada fila se sigue editando en su hoja.
-  const [vistaJunta, setVistaJunta] = useState(false);
+  const [vistaJunta, setVistaJunta] = useState<boolean | null>(null);   // null = nadie ha elegido vista
   // Filtros por columna (ver COLUMNAS_FILTRO). Atados al nombre de la hoja: al cambiar de hoja no aplican.
   const [autofiltro, setAutofiltro] = useState<{ hoja: string; filtros: Record<string, FiltroColumna>; orden: OrdenColumna | null; vista: VistaFiltrada } | null>(null);
   const [menuFiltro, setMenuFiltro] = useState<{ col: string; x: number; y: number } | null>(null);
@@ -1109,13 +1114,16 @@ export function CosteoEditorCard({
       setErrorCarga(null);
       if (d.migracionPendiente) { setMigracionPendiente(true); return; }
       setSinViabilidad(!!d.sinViabilidad);
+      setAvisoSinIA(d.avisoSinIA ?? null);
+      setPresupuestoRubros(d.presupuestoPorRubro ?? null);
       setCongelado(!!d.congelado);
       setModoCompras(!!d.modoCompras);
       setEsAdmin(!!d.esAdmin);
       setPuedeAgregar({ fila: !!d.puedeAgregar?.fila, gasto: !!d.puedeAgregar?.gasto, adicional: !!d.puedeAgregar?.adicional });
       setRegistro(Array.isArray(d.registro) ? d.registro : []);
       setAlertaCantidad(d.alertaCantidad ?? null);
-      setItemsEsperados(d.itemsEsperados ?? null);
+      // El servidor ya descontó las líneas apagadas al cargar; se guarda el total para descontar las que se apaguen aquí.
+      setItemsEsperados(d.itemsEsperados?.viabilidad ? { viabilidad: d.itemsEsperados.viabilidad + filasApagadas(d.estado) } : d.itemsEsperados ?? null);
       setIntegridad(d.integridad ?? null);
       if (d.control) setControlDoc(d.control);
       const pub =Number(d.presupuestoPublicado); // ojo: Number(null) es 0, no NaN
@@ -1371,7 +1379,7 @@ export function CosteoEditorCard({
       const d = await r.json().catch(() => ({}));
       if (!r.ok || !d.success) { toast.error(d.error || 'No se pudo generar la ficha técnica'); return; }
       const detalleExito = d.especificaciones > 0
-        ? `${d.especificaciones} especificación${d.especificaciones === 1 ? '' : 'es'}`
+        ? `${d.especificaciones} especificaci${d.especificaciones === 1 ? 'ón' : 'ones'}`
         : d.tieneDescripcionLibre ? 'descripción del proveedor (sin tabla de specs)' : '';
       toast.success(`Ficha generada — ${d.nombre}`, detalleExito || undefined);
     } catch (e: any) {
@@ -1592,7 +1600,7 @@ export function CosteoEditorCard({
   const grupos = estado.grupos;
   const margen = estado.margenVenta ?? MARGEN_VENTA_DEFECTO;
   // Regla del dueño (11-dic-2026): el costeo nunca queda con menos ítems que la lista de la viabilidad sin avisarlo.
-  const faltanItems = itemsFaltantes(estado, itemsEsperados);
+  const faltanItems = itemsFaltantes(estado, itemsEsperados?.viabilidad ? { viabilidad: itemsEsperados.viabilidad - filasApagadas(estado) } : itemsEsperados);
   const cruce = validarCosteo(estado, controlDoc.fuentes, controlDoc.lecturaIA, controlDoc.lecturaImagen ?? []);
   const validacion = resumenValidacion(cruce);
   // Si los documentos cuadran uno a uno, el «conteo declarado» por la IA ya no dice nada.
@@ -1648,7 +1656,9 @@ export function CosteoEditorCard({
   // En por_linea / por_categoria el campo de arriba edita SOLO la hoja abierta: el global movía a
   // todas las hojas que no tuvieran recargo propio, y la línea 1 cambiaba al ajustar la 2.
   // En «Todas juntas» el margen de arriba es el de todo el costeo, no el de una hoja.
-  const juntas = vistaJunta && grupos.length > 1;
+  // Un producto por línea (1274285-66-L126: 85 hojas de una fila): se abre en «Todas juntas», que es donde se puede trabajar.
+  const unaFilaPorHoja = grupos.length >= 8 && grupos.every(g => g.filas.length <= 1);
+  const juntas = (vistaJunta ?? unaFilaPorHoja) && grupos.length > 1;
   const porHoja = estado.modalidad !== 'suma_alzada' && grupos.length > 1 && !juntas;
   const giCabecera = Math.min(grupoActivo, grupos.length - 1);
   const grpCabecera = grupos[giCabecera];
@@ -1728,7 +1738,7 @@ export function CosteoEditorCard({
       key="juntas"
       ancho={ancho}
       comp={compJunto}
-      titulo={`Todas juntas · ${gruposOfertados.map(x => x.nombre).join(' + ')}`}
+      titulo={`Todas juntas · ${gruposOfertados.length > 6 ? `${gruposOfertados.length} líneas` : gruposOfertados.map(x => x.nombre).join(' + ')}`}
       fuente={presupuestoPublicado != null ? 'global' : null}
       presupuestoManual={null}
       apagada={false}
@@ -1761,7 +1771,8 @@ export function CosteoEditorCard({
 
   // Aviso de quién está en el costeo: solo aparece cuando hay alguien además de uno.
   const otrosEnCosteo = (presencia?.personas ?? []).filter(p => p.id !== presencia?.yo);
-  const guardoOtro = dirty && presencia != null && baseActualizadoAt !== undefined && presencia.actualizadoAt !== baseActualizadoAt;
+  // Solo si lo del servidor es MÁS NUEVO: el latido (cada 15 s) queda atrás tras guardar uno mismo y avisaba de «otra persona».
+  const guardoOtro = dirty && baseActualizadoAt !== undefined && (presencia?.actualizadoAt ?? '') > (baseActualizadoAt ?? '');
 
   // ── Cabecera + resumen (siempre visible, dentro o fuera de pantalla completa) ──────────────
   const Cabecera = (
@@ -1775,6 +1786,9 @@ export function CosteoEditorCard({
           )}
           <p>{guardoOtro ? `${presencia?.por || 'Otra persona'} guardó cambios. ` : ''}Al guardar se juntan los trabajos; si dos cambian la misma casilla, queda el último guardado y se avisa.</p>
         </div>
+      )}
+      {avisoSinIA && (
+        <p role="alert" className="mb-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] font-bold leading-snug text-amber-900">{avisoSinIA}</p>
       )}
       {/* Una sola línea: el detalle, la revisión de la imagen y la confirmación viven en un modal (pantallas chicas). */}
       <div role={avisa ? 'alert' : 'status'} className={`mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 text-[12px] leading-snug ${!avisa ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : control.estado === 'diferencias' ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900'}`}>
@@ -1995,6 +2009,7 @@ export function CosteoEditorCard({
         {gruposOfertados.length < grupos.length && (
           <span className="text-zinc-400">({grupos.length - gruposOfertados.length} línea(s) apagada(s), no cuentan)</span>
         )}
+        {presupuestoRubros && <span className="font-semibold text-amber-800">Las bases reparten el presupuesto: {presupuestoRubros} (con IVA). Revisa que cada parte quede bajo su tope.</span>}
       </div>
 
       {/* Todo ítem cotizado tiene que decir DE DÓNDE salió su precio. Se avisa acá, con nombre y
@@ -2227,7 +2242,7 @@ export function CosteoEditorCard({
               const celda = { border: `1px solid ${GRID_BORDE}`, height: 24 };
               const celdaFormula = { ...celda, background: bajoCosto ? '#fdeceb' : '#f8f9fb' };
               // «Todas juntas»: rótulo con el nombre de la hoja cada vez que cambia (A, B…), con su cantidad de ítems.
-              const rotuloHoja = juntas && (pos === 0 || filasVista[pos - 1].gi !== gi) ? (
+              const rotuloHoja = juntas && !unaFilaPorHoja && (pos === 0 || filasVista[pos - 1].gi !== gi) ? (
                 <tr key={`hoja-${gi}`}>
                   <td colSpan={21} className="px-2 py-1 text-[11.5px] font-semibold text-teal-800" style={{ border: `1px solid ${GRID_BORDE}`, background: '#e6f4f1' }}>
                     {hojaDeFila.nombre} <span className="font-normal text-teal-700/70">· {hojaDeFila.filas.length} ítem(s)</span>
@@ -2239,8 +2254,8 @@ export function CosteoEditorCard({
                 {rotuloHoja}
                 <tr className="group">
                   {/* Número de fila real; en azul mientras hay filtro, como Excel. */}
-                  <td className={`text-[11px] text-center ${af ? 'text-[#1a73e8]' : 'text-zinc-400'}`} style={{ ...celda, background: '#f3f2f1' }}>{fi + 2}</td>
-                  <td style={celda} className="text-[12px] text-center tabular-nums text-zinc-700" title={f.lineaReal != null ? `Línea ${f.lineaReal} de la licitación` : undefined}>{f.item}</td>
+                  <td className={`text-[11px] text-center ${af ? 'text-[#1a73e8]' : 'text-zinc-400'}`} style={{ ...celda, background: '#f3f2f1' }}>{(unaFilaPorHoja ? pos : fi) + 2}</td>
+                  <td style={celda} className="text-[12px] text-center tabular-nums text-zinc-700" title={f.lineaReal != null ? `Línea ${f.lineaReal} de la licitación` : undefined}>{unaFilaPorHoja ? f.lineaReal ?? f.item : f.item}</td>
                   <td style={celda} className="p-0">
                     <CeldaDetalle value={f.detalle} base={f.detalleBase} disabled={baseBloq}
                       onChange={(v, alEmpezar) => actualizarFila(f.id, { detalle: v, detalleBase: f.detalleBase == null ? (alEmpezar.trim() && !esAdic ? alEmpezar : null) : f.detalleBase.startsWith(v) ? v : f.detalleBase })}
@@ -2453,7 +2468,7 @@ export function CosteoEditorCard({
           ))}
           {/* Vista de todas las hojas a la vez (A + B): no mueve nada, solo las muestra juntas con un rótulo por hoja. */}
           <div
-            className={`flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer ${
+            className={`flex-shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] font-semibold transition-colors cursor-pointer ${unaFilaPorHoja ? 'order-first' : ''} ${
               juntas
                 ? 'bg-white text-teal-800 border border-b-0 border-[#c6c6c6] rounded-t-sm -mb-px'
                 : 'text-teal-700 hover:text-teal-900 hover:bg-white/60 rounded-t-sm'
@@ -2490,7 +2505,7 @@ export function CosteoEditorCard({
   if (modoFlotanteGlobal) {
     return createPortal(
       flot.modo === 'grande' ? (
-        <div className="fixed inset-0 z-[100] bg-zinc-100 flex flex-col">
+        <div className="hoja-costeo fixed inset-0 z-[100] bg-zinc-100 flex flex-col">
           {Cabecera}
           <div className="flex-1 min-h-0 p-2 flex flex-col gap-2">
             {/* La planilla toma todo el alto que sobra; el resumen queda fijo debajo. */}
@@ -2519,7 +2534,7 @@ export function CosteoEditorCard({
   // ahora es SIEMPRE el global de arriba (`abrirCosteoGrande` → modoFlotanteGlobal, modo 'grande').
   if (pantallaCompleta) {
     return createPortal(
-      <div className="fixed inset-0 z-[100] bg-zinc-100 flex flex-col">
+      <div className="hoja-costeo fixed inset-0 z-[100] bg-zinc-100 flex flex-col">
         {Cabecera}
         {/* LA PLANILLA ARRIBA, A TODO EL ANCHO, Y EL CUADRO COMPARATIVO DEBAJO (03-sep-2026).
             Antes el cuadro era una columna fija de 268 px al costado —imitando dónde vive en el

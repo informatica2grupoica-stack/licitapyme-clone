@@ -530,6 +530,22 @@
 .dark .text-pink-800:not([class*="dark:text-"]) { color: #f9a8d4; }
 .dark .text-pink-900:not([class*="dark:text-"]) { color: #f9a8d4; }
 
+/* Los mismos tonos suaves con transparencia (bg-teal-50/40…): sobre fondo oscuro quedaban grises y sin contraste. */
+.dark :is([class^="bg-teal-50/"], [class*=" bg-teal-50/"]):not([class*="dark:bg-"]) { background-color: rgba(20,184,166,.1); }
+.dark :is([class^="bg-amber-50/"], [class*=" bg-amber-50/"]):not([class*="dark:bg-"]) { background-color: rgba(245,158,11,.1); }
+.dark :is([class^="bg-emerald-50/"], [class*=" bg-emerald-50/"]):not([class*="dark:bg-"]) { background-color: rgba(16,185,129,.1); }
+.dark :is([class^="bg-red-50/"], [class*=" bg-red-50/"]):not([class*="dark:bg-"]) { background-color: rgba(239,68,68,.1); }
+.dark :is([class^="bg-zinc-50/"], [class*=" bg-zinc-50/"]):not([class*="dark:bg-"]) { background-color: var(--color-surface-3); }
+.dark :is([class^="text-amber-700/"], [class*=" text-amber-700/"], [class^="text-amber-800/"], [class*=" text-amber-800/"], [class^="text-amber-900/"], [class*=" text-amber-900/"]):not([class*="dark:text-"]) { color: #fcd34d; }
+.dark :is([class^="text-orange-700/"], [class*=" text-orange-700/"], [class^="text-orange-800/"], [class*=" text-orange-800/"], [class^="text-orange-900/"], [class*=" text-orange-900/"]):not([class*="dark:text-"]) { color: #fdba74; }
+.dark :is([class^="text-emerald-700/"], [class*=" text-emerald-700/"], [class^="text-emerald-800/"], [class*=" text-emerald-800/"], [class^="text-emerald-900/"], [class*=" text-emerald-900/"]):not([class*="dark:text-"]) { color: #6ee7b7; }
+.dark :is([class^="text-teal-700/"], [class*=" text-teal-700/"], [class^="text-teal-800/"], [class*=" text-teal-800/"], [class^="text-teal-900/"], [class*=" text-teal-900/"]):not([class*="dark:text-"]) { color: #5eead4; }
+.dark :is([class^="text-red-700/"], [class*=" text-red-700/"], [class^="text-red-800/"], [class*=" text-red-800/"], [class^="text-red-900/"], [class*=" text-red-900/"]):not([class*="dark:text-"]) { color: #fca5a5; }
+.dark [class~="bg-white/45"]:not([class*="dark:bg-"]) { background-color: rgba(255,255,255,.06); }
+/* Hoja del costeo: sus celdas llevan el color claro escrito en el estilo (como una planilla). En oscuro quedaba texto blanco
+   sobre blanco; se oscurecen por encima y conservan el tinte (rojo bajo costo, amarillo del tope). */
+.dark .hoja-costeo [style*="background"] { background-image: linear-gradient(rgba(16,18,23,.84), rgba(16,18,23,.84)) !important; }
+
 .dark [class~="bg-gray-50/70"]:not([class*="dark:bg-"]) { background-color: var(--color-surface-3); }
 .dark [class~="bg-slate-50/40"]:not([class*="dark:bg-"]) { background-color: var(--color-surface-3); }
 .dark [class~="bg-slate-50/50"]:not([class*="dark:bg-"]) { background-color: var(--color-surface-3); }

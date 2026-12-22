@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  lineasDelInforme, generarItemsDesdeViabilidad, filtrarPorLineasOfertadas, resumirChecklist,
+  lineasDelInforme, presupuestoPorRubro, generarItemsDesdeViabilidad, filtrarPorLineasOfertadas, resumirChecklist,
   estadoDeBloque, esAlertaDeCumplimiento, type ItemGenerado,
 } from '../checklist-comercial';
 import { lineasTecnicasDelInforme } from '../auditor-tecnico-core';
@@ -199,4 +199,16 @@ test('el resumen del Checklist no cuenta los anexos administrativos, pero sí su
   assert.equal(resumen.total, 3, 'una alerta administrativa + el precio + el plazo');
   assert.equal(resumen.porAprobar, 1, 'solo el precio: los anexos esperan en Pre-postulación');
   assert.equal(resumen.bloqueantesPendientes, 3);
+});
+
+test('1274285-66-L126: el presupuesto repartido por rubro no es el tope de las primeras líneas', () => {
+  const informe = (total: number) => ({
+    presupuesto: { bruto: total, por_linea: [{ cita: { frase: 'Ferretería $1.897.738' } }, { cita: { frase: 'Jardinería $4.110.994' } }] },
+    manifiesto_productos: [{ linea: 1, descripcion: 'Concertina', presupuesto_linea: 1897738 }, { linea: 2, descripcion: 'Perfil', presupuesto_linea: 4110994 }, { linea: 3, descripcion: 'Ángulo', presupuesto_linea: null }],
+  });
+  assert.deepEqual(lineasDelInforme(informe(6008732)).map(l => l.presupuestoLinea), [null, null, null]);
+  assert.equal(presupuestoPorRubro(informe(6008732)), 'Ferretería $1.897.738 · Jardinería $4.110.994');
+  // Falta el monto de la línea 3 y los otros dos no suman el total: siguen siendo topes de su línea.
+  assert.deepEqual(lineasDelInforme(informe(9000000)).map(l => l.presupuestoLinea), [1897738, 4110994, null]);
+  assert.equal(presupuestoPorRubro(informe(9000000)), null);
 });

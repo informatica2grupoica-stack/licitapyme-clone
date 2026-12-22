@@ -1,5 +1,11 @@
 # App móvil (Android primero, Expo)
 
+## 2026-12-22 — Las pruebas ya no mandan avisos a los teléfonos
+Caso real: el 21-dic en la noche llegaron al teléfono avisos «Ticket nuevo #36… de Tope <ip5@soporte-test.invalid>». Eran de `soporte-tickets.test.mts`, que corre contra el Docker local: esa base es copia de producción y traía los tokens reales en `push_tokens` (286 avisos generados para un solo usuario entre 22:59 y 00:16).
+Se cambió `app/lib/push.ts`: no envía nada si corre dentro de una prueba (`NODE_TEST_CONTEXT`) o si la base es `licitank_dev`. Además se vació `push_tokens` en la copia local; si se vuelve a sincronizar los tokens regresan, pero el corte los deja sin efecto.
+**Regla / decisión (dueño):** en las pruebas no se mandan alertas.
+**Verificado:** `push-pruebas.test.mts` (en prueba 0 envíos, base local 0, producción 1) y las 19 pruebas de soporte y captcha con un espía sobre `fetch`: 0 llamadas a Expo; tsc sin errores. NO verificado: un aviso real en producción después del cambio (sin desplegar).
+
 ## 2026-11-09 — Fase 0: proyecto creado y backend acepta Bearer
 Decisión del dueño: app móvil de LICITANK en **Expo (React Native) + TypeScript**, solo Android por ahora (iOS después con el mismo código). Vive en un repo aparte, `D:\licitank-mobile`; el backend sigue SOLO en este repo y la app consume su API. **Compras queda fuera**; solo se reconsidera una versión de solo lectura cuando la app esté estable.
 

@@ -334,7 +334,7 @@ export default function PuentePage() {
           titulo="Puente del radar"
           descripcion={licitaciones.length === 0
             ? 'Vacío. Empuja licitaciones desde el radar para repartirlas al equipo.'
-            : `${licitaciones.length} licitación${licitaciones.length !== 1 ? 'es' : ''} esperando dueño`}
+            : `${licitaciones.length} ${licitaciones.length !== 1 ? 'licitaciones' : 'licitación'} esperando dueño`}
           acciones={
             <>
               <Link href="/radar"

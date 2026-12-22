@@ -4,7 +4,7 @@
 'use client';
 
 import Link from 'next/link';
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext } from 'react';
 import { IconArrowLeft, IconCalculator, IconChevronDown, IconSettings2, IconLayoutDashboard, IconFiles, IconListDetails, IconTargetArrow, IconTrophy, IconMessageQuestion, IconChecklist, IconSend } from '@tabler/icons-react';
 import { Boton } from '@/app/components/ui/kit/Boton';
 
@@ -41,14 +41,13 @@ function fechaCorta(iso: string | null): string {
 // Una sola barra por negocio: ID, título, semáforo, cierre, responsable y 2 acciones; debajo, las pestañas.
 export function HeaderNegocioV2({
   codigo, nombre, organismo, tipo, tipoColor, estadoMp, estadoPipeline, cierre, responsable, nivel,
-  tabs, activa, onSelect, onVerViabilidad, onCosteo, extras, gestion, cargando,
+  tabs, activa, onSelect, onVerViabilidad, onCosteo, extras, gestion, gestionAbierta, onGestion, cargando,
 }: {
   codigo: string; nombre: string; organismo?: string | null; tipo?: string | null; tipoColor?: string | null;
   estadoMp?: string | null; estadoPipeline?: string | null; cierre: string | null; responsable?: string | null; nivel?: string | null;
   tabs: TabV2[]; activa: string; onSelect: (key: string) => void; onVerViabilidad: () => void; onCosteo?: () => void;
-  extras?: React.ReactNode; gestion: React.ReactNode; cargando?: boolean;
+  extras?: React.ReactNode; gestion: React.ReactNode; gestionAbierta: boolean; onGestion: (abierta: boolean) => void; cargando?: boolean;
 }) {
-  const [gestionAbierta, setGestionAbierta] = useState(false);
   const sem = nivel ? SEMAFORO[nivel] : null;
   const iniciales = (responsable || '?').split(/\s+/).map(p => p[0]).slice(0, 2).join('').toUpperCase();
   return (
@@ -59,7 +58,7 @@ export function HeaderNegocioV2({
         <h1 className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-tight tracking-tight text-tinta dark:text-slate-50" title={nombre}>{nombre || 'Sin nombre'}</h1>
         <div className="flex shrink-0 items-center gap-2">
           {onCosteo && <Boton tamano="sm" variante="secundario" onClick={onCosteo} icono={<IconCalculator size={16} stroke={1.75} className="text-slate-400" />}>Costeo</Boton>}
-          <Boton tamano="sm" variante="fantasma" onClick={() => setGestionAbierta(v => !v)} aria-expanded={gestionAbierta} icono={<IconSettings2 size={16} stroke={1.75} className="text-slate-400" />}>
+          <Boton tamano="sm" variante="fantasma" onClick={() => onGestion(!gestionAbierta)} aria-expanded={gestionAbierta} icono={<IconSettings2 size={16} stroke={1.75} className="text-slate-400" />}>
             Gestión<IconChevronDown size={14} className={`text-slate-400 transition-transform ${gestionAbierta ? 'rotate-180' : ''}`} />
           </Boton>
         </div>

@@ -541,7 +541,7 @@ export function InformacionComercialSection({ negocioId, licitacionCodigo, empre
 
       {modalidad?.dudosa && !sinViabilidad && (
         <Banner variante="warning">
-          La modalidad no quedó determinada en el informe ({modalidad.tipo || 'sin dato'}). Antes de cargar precios,
+          La modalidad no quedó confirmada en el informe{modalidad.tipo ? ` (dice «${modalidad.tipo === 'suma_alzada' ? 'suma alzada' : modalidad.tipo === 'por_linea' ? 'por línea' : modalidad.tipo}»)` : ''}. Antes de cargar precios,
           confirma en las bases si se oferta un total único (suma alzada) o línea por línea — el bloque comercial
           se armó con lo que dice el informe.
         </Banner>

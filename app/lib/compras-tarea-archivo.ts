@@ -18,7 +18,7 @@ const CLAVE_DE_TIPO: Record<TipoDocTarea, string> = { boleta: 'boleta_fiel_cumpl
 async function textoDelPdf(buffer: Buffer): Promise<string> {
   try {
     if (buffer.subarray(0, 4).toString() !== '%PDF') return '';
-    const pdfParse = (await import('pdf-parse')).default;
+    const pdfParse = (await import('@/app/lib/pdf-parse-seguro')).default;
     return (await pdfParse(buffer)).text || '';
   } catch (e) {
     console.warn('[compras/tarea-archivo] no se pudo leer el PDF:', String(e).slice(0, 150));

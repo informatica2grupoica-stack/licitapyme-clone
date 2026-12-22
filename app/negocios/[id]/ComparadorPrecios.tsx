@@ -640,7 +640,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
                           <button type="button" onClick={() => setConReemplazadas(prev => { const n = new Set(prev); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; })}
                             aria-expanded={verViejas} className="flex items-center gap-1 text-[11.5px] text-zinc-500 hover:text-zinc-800 px-1 py-0.5" data-testid={`reemplazadas-${p.id}`}>
                             {verViejas ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                            {viejas.length} cotización{viejas.length === 1 ? '' : 'es'} anterior{viejas.length === 1 ? '' : 'es'} reemplazada{viejas.length === 1 ? '' : 's'} por una más nueva del mismo proveedor ({viejas.map(o => `#${o.c.id}`).join(', ')})
+                            {viejas.length} cotizaci{viejas.length === 1 ? 'ón' : 'ones'} anterior{viejas.length === 1 ? '' : 'es'} reemplazada{viejas.length === 1 ? '' : 's'} por una más nueva del mismo proveedor ({viejas.map(o => `#${o.c.id}`).join(', ')})
                           </button>
                         )}
                         {verViejas && viejas.map(o => filaOferta(p, o, base, mejor))}
@@ -671,7 +671,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
 
       {cotizaciones.length > 0 && (
         <details open={cotizaciones.length <= 8} className="border-t border-zinc-200">
-          <summary className="px-5 py-3 cursor-pointer text-[13px] font-semibold text-tinta dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/40">Por proveedor <span className="font-normal text-zinc-400">({cotizaciones.length} cotización{cotizaciones.length === 1 ? '' : 'es'}: qué cubre cada una y cuánto costaría comprarle todo)</span></summary>
+          <summary className="px-5 py-3 cursor-pointer text-[13px] font-semibold text-tinta dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/40">Por proveedor <span className="font-normal text-zinc-400">({cotizaciones.length} cotizaci{cotizaciones.length === 1 ? 'ón' : 'ones'}: qué cubre cada una y cuánto costaría comprarle todo)</span></summary>
           {cotizaciones.length > 8 && (
             <div className="px-4 py-2">
               <input value={buscaProveedor} onChange={e => setBuscaProveedor(e.target.value)} placeholder="Buscar proveedor…" aria-label="Buscar proveedor"

@@ -257,7 +257,7 @@ function plantillaDigest(p: DigestEmail, appUrl: string): string {
     ${p.licitaciones.map(tarjeta).join('')}
     ${extra}`;
   return layoutEmail({
-    titulo: `${p.totalNuevas} nueva${p.totalNuevas !== 1 ? 's' : ''} licitación${p.totalNuevas !== 1 ? 'es' : ''} en tu radar`,
+    titulo: `${p.totalNuevas} nueva${p.totalNuevas !== 1 ? 's' : ''} ${p.totalNuevas !== 1 ? 'licitaciones' : 'licitación'} en tu radar`,
     cuerpo,
     cta: urlRadar ? { label: 'Abrir el radar', url: urlRadar } : undefined,
   });
@@ -298,11 +298,11 @@ function plantillaReparto(p: RepartoEmail, appUrl: string): string {
     ? `<p style="margin:6px 0 0;color:#6b7280;font-size:13px;">y ${p.total - p.licitaciones.length} más en tus negocios.</p>` : '';
   const quien = p.actorNombre ? `${esc(p.actorNombre)} te asignó` : 'Te asignaron';
   const cuerpo = `
-    <p style="margin:0 0 16px;color:#374151;font-size:14px;line-height:1.55;">Hola ${esc(p.nombre || '')}: ${quien} <strong>${p.total} licitación${p.total !== 1 ? 'es' : ''}</strong> para trabajar.</p>
+    <p style="margin:0 0 16px;color:#374151;font-size:14px;line-height:1.55;">Hola ${esc(p.nombre || '')}: ${quien} <strong>${p.total} ${p.total !== 1 ? 'licitaciones' : 'licitación'}</strong> para trabajar.</p>
     ${p.licitaciones.map(tarjeta).join('')}
     ${extra}`;
   return layoutEmail({
-    titulo: `${p.total} licitación${p.total !== 1 ? 'es' : ''} nueva${p.total !== 1 ? 's' : ''} para ti`,
+    titulo: `${p.total} ${p.total !== 1 ? 'licitaciones' : 'licitación'} nueva${p.total !== 1 ? 's' : ''} para ti`,
     cuerpo,
     cta: urlNegocios ? { label: 'Ver mis licitaciones', url: urlNegocios } : undefined,
   });
@@ -319,7 +319,7 @@ export async function enviarDigestReparto(p: RepartoEmail): Promise<boolean> {
       attachments: ADJUNTO_LOGO,
       from: FROM(),
       to: p.to,
-      subject: `${p.total} licitación${p.total !== 1 ? 'es' : ''} nueva${p.total !== 1 ? 's' : ''} asignada${p.total !== 1 ? 's' : ''}`,
+      subject: `${p.total} ${p.total !== 1 ? 'licitaciones' : 'licitación'} nueva${p.total !== 1 ? 's' : ''} asignada${p.total !== 1 ? 's' : ''}`,
       html: plantillaReparto(p, appUrl),
     });
     return true;
@@ -442,7 +442,7 @@ export async function enviarDigestRadar(p: DigestEmail): Promise<boolean> {
       attachments: ADJUNTO_LOGO,
       from: FROM(),
       to: p.to,
-      subject: `${p.totalNuevas} nueva${p.totalNuevas !== 1 ? 's' : ''} licitación${p.totalNuevas !== 1 ? 'es' : ''} en tu radar`,
+      subject: `${p.totalNuevas} nueva${p.totalNuevas !== 1 ? 's' : ''} ${p.totalNuevas !== 1 ? 'licitaciones' : 'licitación'} en tu radar`,
       html: plantillaDigest(p, appUrl),
     });
     return true;
@@ -503,8 +503,8 @@ function plantillaCierres(p: CierresEmail, appUrl: string): string {
     ${extra}`;
   return layoutEmail({
     titulo: p.esAdmin
-      ? `${p.totalNuevas} licitación${p.totalNuevas !== 1 ? 'es' : ''} del equipo cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`
-      : `${p.totalNuevas} licitación${p.totalNuevas !== 1 ? 'es' : ''} tuya${p.totalNuevas !== 1 ? 's' : ''} cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`,
+      ? `${p.totalNuevas} ${p.totalNuevas !== 1 ? 'licitaciones' : 'licitación'} del equipo cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`
+      : `${p.totalNuevas} ${p.totalNuevas !== 1 ? 'licitaciones' : 'licitación'} tuya${p.totalNuevas !== 1 ? 's' : ''} cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`,
     cuerpo,
     cta: urlNegocios ? { label: 'Ver los negocios', url: urlNegocios } : undefined,
   });
@@ -522,8 +522,8 @@ export async function enviarDigestCierresProximos(p: CierresEmail): Promise<bool
       from: FROM(),
       to: p.to,
       subject: p.esAdmin
-        ? `⏰ ${p.totalNuevas} licitación${p.totalNuevas !== 1 ? 'es' : ''} del equipo cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`
-        : `⏰ ${p.totalNuevas} licitación${p.totalNuevas !== 1 ? 'es' : ''} tuya${p.totalNuevas !== 1 ? 's' : ''} cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`,
+        ? `⏰ ${p.totalNuevas} ${p.totalNuevas !== 1 ? 'licitaciones' : 'licitación'} del equipo cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`
+        : `⏰ ${p.totalNuevas} ${p.totalNuevas !== 1 ? 'licitaciones' : 'licitación'} tuya${p.totalNuevas !== 1 ? 's' : ''} cierra${p.totalNuevas !== 1 ? 'n' : ''} pronto`,
       html: plantillaCierres(p, appUrl),
     });
     return true;

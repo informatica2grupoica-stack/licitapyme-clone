@@ -1,28 +1,62 @@
 // Lo que el servidor necesita para decidir si un costeo puede salir (exportar / enviar a aprobar): los documentos
 // de la licitación leídos sin IA y la última firma de quien lo comparó a mano. Solo servidor.
 import pool from '@/app/lib/db';
+import { CLIENTE_ICA } from '@/app/lib/tenant';
 import { leerInformeViabilidad } from '@/app/lib/informe-viabilidad';
 import { alertasIntegridad, referenciaIntegridad } from '@/app/lib/costeo-integridad';
-import { fuentesDeDocumentos } from '@/app/lib/costeo-validacion-fuentes';
+import { fuentesDeDocumentos, conMedidas, formulariosPorLinea } from '@/app/lib/costeo-validacion-fuentes';
+import { listaSinIA, type ListaSinIA, type ItemMP } from '@/app/lib/costeo-lista-sin-ia';
 import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, type Confirmacion, type ItemDocumento } from '@/app/lib/costeo-validacion';
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
+import { repararLetras } from '@/app/lib/reparar-letras';
 
 export const EVENTO_CONFIRMACION = 'COSTEO_CONFIRMADO';
 interface NegocioControl { id: number; licitacion_codigo: string; cliente_id?: number | null }
 
 /** Documentos compartidos (cliente 0) y de la empresa. Los Excel de costeo propios no cuentan. */
-export async function documentosDelNegocio(n: NegocioControl) {
+async function documentosLeidos(n: NegocioControl) {
   const [rows] = await pool.query(
     `SELECT documento_nombre AS nombre, categoria, texto_extraido AS texto, documento_url_local AS url FROM documentos_cache
       WHERE licitacion_codigo = ? AND cliente_id IN (0, ?) AND COALESCE(subcategoria, '') <> 'cotizaciones'`,
     [n.licitacion_codigo, Number(n.cliente_id ?? 1)],
   ) as any;
-  const docs = (rows as { nombre: string; categoria: string | null; texto: string | null; url: string | null }[])
-    .filter(d => !/costeo/i.test(`${d.nombre} ${d.categoria ?? ''}`));
+  return (rows as { nombre: string; categoria: string | null; texto: string | null; url: string | null }[])
+    .filter(d => !/costeo/i.test(`${d.nombre} ${d.categoria ?? ''}`))
+    .map(d => ({ ...d, texto: d.texto && repararLetras(d.texto) }));
+}
+
+/** ¿El último análisis de viabilidad de esta empresa terminó en error? (nunca corrido = false: sin viabilidad no hay costeo) */
+export async function viabilidadFallo(n: NegocioControl): Promise<boolean> {
+  const cliente = Number(n.cliente_id ?? CLIENTE_ICA);
+  const [rows] = cliente === CLIENTE_ICA
+    ? await pool.query('SELECT estado FROM viabilidad_jobs WHERE licitacion_codigo = ? LIMIT 1', [n.licitacion_codigo])
+    : await pool.query('SELECT estado FROM cliente_viabilidad_jobs WHERE cliente_id = ? AND licitacion_codigo = ? LIMIT 1', [cliente, n.licitacion_codigo]);
+  return (rows as any[])[0]?.estado === 'error';
+}
+
+async function lineasPublicadas(n: NegocioControl): Promise<ItemMP[]> {
+  const [cache] = await pool.query('SELECT items_json FROM licitaciones_cache WHERE codigo = ? LIMIT 1', [n.licitacion_codigo]) as any;
+  let items: any = [];
+  try { items = JSON.parse((cache as any[])[0]?.items_json || '[]'); } catch { /* sin líneas publicadas */ }
+  return Array.isArray(items) ? items : [];
+}
+
+/** Los productos leídos con código, para cuando la viabilidad no los entregó. null = no hay de dónde sacarlos. */
+export async function listaDeRespaldo(n: NegocioControl): Promise<ListaSinIA | null> {
+  const [docs, items] = await Promise.all([documentosLeidos(n), lineasPublicadas(n)]);
+  return listaSinIA(n.licitacion_codigo, docs.filter(d => d.texto) as any, items);
+}
+
+export async function documentosDelNegocio(n: NegocioControl) {
+  const [docs, lineas] = await Promise.all([documentosLeidos(n), lineasPublicadas(n)]);
+  const conTexto = docs.filter(d => d.texto) as { nombre: string; categoria: string | null; texto: string }[];
+  // Un formulario económico por línea: juntos son la lista completa (1057417-293-LE26); por separado ninguno la valida.
+  const formularios = formulariosPorLinea(conTexto, lineas.map(x => String(x.Descripcion || x.NombreProducto || '')));
+  const juntos = formularios ? [{ documento: formularios.map(f => f.documento).join(' + '), items: formularios.flatMap(f => f.items) }] : [];
   return {
     documentos: [...new Set(docs.map(d => d.nombre))],
     urls: Object.fromEntries(docs.filter(d => d.url).map(d => [d.nombre, d.url as string])),
-    fuentes: fuentesDeDocumentos(docs.filter(d => d.texto) as { nombre: string; categoria: string | null; texto: string }[]),
+    fuentes: conMedidas([...juntos, ...fuentesDeDocumentos(conTexto)], conTexto),
   };
 }
 

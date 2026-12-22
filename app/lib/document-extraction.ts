@@ -1,5 +1,6 @@
 import { fetchConTimeout } from '@/app/lib/fetch-timeout';
 import { esUrlR2Propia, fetchHostSeguro } from '@/app/lib/url-propia';
+import { repararLetras } from '@/app/lib/reparar-letras';
 // app/lib/document-extraction.ts
 // Extracción de texto de documentos de licitación (PDF/Word/Excel), con OCR
 // como fallback para PDFs escaneados. Usado por /api/analizar-documento y
@@ -324,7 +325,14 @@ async function rellenarPaginasVaciasEnTextoPdf(
     }
   }
 
-  const faltantes = paginasVacias.filter(n => !resueltos.has(n));
+  if (ocrProvider !== 'tesseract' && resueltos.size < paginasVacias.length) {
+    const { leerPaginasConRespaldo } = await import('@/app/lib/ocr-paginas-respaldo');
+    for (const [n, t] of await leerPaginasConRespaldo(buffer, paginasVacias.filter(p => !resueltos.has(p)))) resueltos.set(n, t);
+  }
+  texto = rellenarHuecos(texto, resueltos, ''); // leídas por GLM: sin el rótulo de «calidad menor», que es solo de Tesseract
+  resueltos.clear();
+
+  const faltantes = paginasConHueco(texto);
   if (faltantes.length) {
     try {
       const { ocrPaginasLocalTesseract } = await import('@/app/lib/tesseract-ocr');
@@ -393,7 +401,13 @@ function parsearItemsExcel(rowsAoA: any[][]): ItemExcel[] {
   return items;
 }
 
-export async function extractTextFromDocument(
+/** Lee el documento y deja las letras en su lugar («adjudicaciÛn» = «adjudicación»). */
+export async function extractTextFromDocument(...args: Parameters<typeof extraerTextoCrudo>): ReturnType<typeof extraerTextoCrudo> {
+  const r = await extraerTextoCrudo(...args);
+  return { ...r, texto: repararLetras(r.texto) };
+}
+
+async function extraerTextoCrudo(
   buffer: Buffer,
   extension: string,
   fileName: string,
@@ -481,7 +495,7 @@ export async function extractTextFromDocument(
       // pagerender propio: replica el render por defecto de pdf-parse pero antepone
       // un marcador [[PÁGINA N]] en cada página, para que la IA pueda CITAR la página
       // exacta de cada dato (requisito del PROMPT 2). Las páginas se procesan en orden.
-      const pdfParse = (await import('pdf-parse')).default;
+      const pdfParse = (await import('@/app/lib/pdf-parse-seguro')).default;
       let _pag = 0;
       // Texto CRUDO por página (no solo su largo): permite reconstruir el documento
       // reemplazando SOLO las páginas vacías por su marca de hueco (construirTextoPdfConHuecos),
@@ -598,6 +612,11 @@ export async function extractTextFromDocument(
             // esperamos a la próxima corrida: las rellenamos YA con Tesseract local (sin red,
             // sin cuota, sin rate-limit — el mismo motivo por el que fallaron con GLM no aplica
             // acá). Menor calidad en tablas complejas, pero real texto > un hueco visible.
+            // Antes de Tesseract, la misma página se lee como imagen (GLM-OCR y después glm-4.6v).
+            if (ocrTieneHuecos(textoGlm)) {
+              const { leerPaginasConRespaldo } = await import('@/app/lib/ocr-paginas-respaldo');
+              textoGlm = rellenarHuecos(textoGlm, await leerPaginasConRespaldo(buffer, paginasConHueco(textoGlm)), '');
+            }
             const faltantesGlm = paginasConHueco(textoGlm);
             let rellenoTesseract = false;
             if (faltantesGlm.length) {
@@ -657,6 +676,32 @@ export async function extractTextFromDocument(
           }
         } catch (visionErr) {
           console.warn('[OCR] Gemini Vision falló:', visionErr);
+        }
+      }
+
+      // GLM-OCR por URL no entregó nada (URL no pública, PDF rechazado): se leen TODAS las páginas como imagen.
+      if (ocrProvider === 'zai') {
+        const { leerPaginasConRespaldo } = await import('@/app/lib/ocr-paginas-respaldo');
+        const { rellenarHuecos, ocrTieneHuecos, paginasConHueco, MAX_PAGINAS_OCR } = await import('@/app/lib/zai-ocr');
+        const total = Math.min(pdfData.numpages || 0, MAX_PAGINAS_OCR);
+        const paginas = Array.from({ length: total }, (_, i) => i + 1);
+        const leidas = await leerPaginasConRespaldo(buffer, paginas);
+        if (leidas.size) {
+          let texto = rellenarHuecos(construirTextoPdfConHuecos(paginas.map(() => ''), paginas), leidas, '');
+          let conTesseract = false;
+          if (ocrTieneHuecos(texto)) {
+            try {
+              const { ocrPaginasLocalTesseract } = await import('@/app/lib/tesseract-ocr');
+              const locales = await ocrPaginasLocalTesseract(buffer, paginasConHueco(texto));
+              if (locales.size) { texto = rellenarHuecos(texto, locales); conTesseract = true; }
+            } catch (e) { console.warn('[OCR] relleno con Tesseract local falló:', String(e).slice(0, 160)); }
+          }
+          const incompleto = ocrTieneHuecos(texto);
+          return {
+            texto, numPages: pdfData.numpages,
+            metodo: incompleto ? 'pdf-glm-ocr-incompleto' : conTesseract ? 'pdf-glm-ocr+tesseract-relleno' : 'pdf-glm-ocr',
+            confianza: incompleto ? 'baja' : conTesseract ? 'media' : 'alta',
+          };
         }
       }
 
@@ -731,7 +776,10 @@ async function _descargarYExtraerTextoImpl(url: string, nombre: string, opts: { 
   const urlSinQuery = url.split('?')[0];
   const extension = (urlSinQuery.split('.').pop() || '').toLowerCase();
   const formatosPermitidos = ['pdf', 'docx', 'dotx', 'doc', 'xlsx', 'xls'];
-  if (!formatosPermitidos.includes(extension)) return null;
+  // Los demás formatos los lee la capa común de Compras y Auditor (lectura-archivo.ts). Las fotos solo si se pidió OCR.
+  const esImagen = ['jpg', 'jpeg', 'png', 'webp'].includes(extension);
+  const otroFormato = ['txt', 'csv', 'tsv', 'rtf', 'pptx', 'ods', 'xlsm', 'html', 'htm', 'eml', 'zip'].includes(extension) || (esImagen && !opts.omitirOCR);
+  if (!formatosPermitidos.includes(extension) && !otroFormato) return null;
 
   let fetchUrl: string;
   const esUrlPropia = esUrlR2Propia(url);
@@ -748,6 +796,17 @@ async function _descargarYExtraerTextoImpl(url: string, nombre: string, opts: { 
 
   const buffer = Buffer.from(await res.arrayBuffer());
   if (buffer.length === 0) return null;
+
+  if (otroFormato) {
+    const { transcribirArchivo } = await import('@/app/lib/lectura-archivo');
+    try {
+      const r = await transcribirArchivo({ buffer, nombre: `archivo.${extension}` });
+      return { texto: repararLetras(r.texto), numPages: 1, metodo: r.metodo, confianza: esImagen ? 'media' : 'alta', bytes: buffer.length };
+    } catch (e) {
+      console.warn(`[extraccion] "${nombre}" no se pudo leer:`, e instanceof Error ? e.message : e);
+      return { texto: '', numPages: 0, metodo: `${extension}-error`, confianza: 'baja', bytes: buffer.length };
+    }
+  }
 
   // Pasamos la URL de origen: si es pública (R2), GLM-OCR la lee directo para el OCR.
   const result = await extractTextFromDocument(buffer, extension, nombre, { ...opts, sourceUrl: url });

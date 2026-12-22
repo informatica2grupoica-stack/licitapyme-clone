@@ -4,9 +4,23 @@ Reglas vigentes del motor: ver también `.claude/skills/motor-anexos/SKILL.md` y
 `docs/anexos-motor-reglas.md`. Las entradas con fecha van arriba; al final, lo traspasado desde la
 memoria personal el 2026-10-27.
 
+## 2026-12-22 — Anexo económico: filas con el mismo nombre recibían el mismo precio (1274285-66-L126, sin commit ni desplegar)
+- El Anexo 5 escribe «Tornillos» en cinco filas y «Puerta» en tres: todas llevaban el precio de la primera. Ahora `matchearFilasDePrecio` (anexos-precios-ia.ts, Word y Excel) las cruza por orden y solo si hay un ítem para cada una y las cantidades calzan; si no, quedan pendientes.
+- Un cruce hecho por la IA no puede traer otra cantidad: a la fila de 1 plancha le puso el precio de la de 4.
+- Total por línea: «60 Mts.» es 60 y «1.000» es mil (antes 1); la columna «precio total con IVA» se llena desde el neto.
+- «Razón social oferente, nombre persona natural o nombre UTP» y «RUT del oferente, persona jurídica, persona natural» ya se llenan.
+- Verificado con el documento real: 84 filas igual al costeo, $5.016.090 neto y $5.969.147 con IVA. «N° ítem» y «Tiempo de entrega» quedan en blanco para la persona.
+- Cierre «<Ciudad>, <día/mes/año>» + «<Nombre y firma> <Representante Legal…>»: la fecha y el nombre salían dos veces. Un párrafo que es solo marcadores ya no es rótulo del renglón vacío de abajo; el segundo marcador lleva el cargo.
+- En ese cierre la ciudad es la comuna del ORGANISMO (localidad de firma). Antes el Word decía Talagante y la pantalla San Bernardo.
+- Columna «N° Item» con numeración automática de Word: ya no se ofrece como casilla pendiente (eran 85).
+- PDF final verificado: 85 filas, 84 con precio, $5.016.090 neto / $5.969.147 con IVA, igual al costeo. La hoja 6 en blanco viene del original. «Tiempo de entrega» queda para la persona.
+
+## 2026-12-21 — PDF escaneado: la raya de firma nunca se reconocía (sin commit ni desplegar)
+- `esRayaDeFirma` tenía caracteres invisibles en vez de `\b` desde agosto: la raya sobre «Firma» se ofrecía como campo para llenar. Corregido con prueba; falta verlo en un PDF escaneado real.
+
 ## 2026-12-21 — Todos los perfiles pueden generar anexos (permiso `anexos`)
 - Pedido del dueño. Perfiles de partida Analista, Consulta y Externo ahora traen `anexos` (app/lib/equipo-permisos.ts); Administrador y Gestor ya lo tenían.
-- Usuarios que ya existen: docs/migration-231-anexos-todos-los-perfiles.sql (agrega `anexos` a todo no-admin). PENDIENTE: correrla en local y en producción; sin commit ni desplegar.
+- Usuarios que ya existen: docs/migration-231-anexos-todos-los-perfiles.sql (agrega `anexos` a todo no-admin de Grupo ICA). **Aplicada en local y en producción el 2026-12-22 con OK del dueño** (`scripts/aplicar-migration-231.mjs`): 23 con Anexos. Nuevos, por si hay que deshacer: ids 8, 10, 13, 14, 15, 17, 27, 28, 29, 31 (lo tenía desmarcado a mano), 36; solo 17, 31 y 36 están activos. Los 2 usuarios de empresas-cliente no se tocaron.
 - Externo con anexos usa la clave de IA de Grupo ICA: revisar si se quiere mantener.
 
 ## 2026-12-18 (5) — Negocio 1945: borradores separados por anexo y cargados en sus casillas; un re-análisis borró 4 casillas (PENDIENTE)

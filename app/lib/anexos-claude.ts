@@ -22,6 +22,7 @@ import { documentosDeEmpresa, textoDeDocumento } from '@/app/lib/claude-empresa'
 import { casillasExtra, completarMarcadores, escribirExtras, sinLlenar } from '@/app/lib/anexos-claude-extras';
 import { corregirCeldas, corregirParrafos, documentoNumerado, loEscrito, type Correccion } from '@/app/lib/anexos-claude-corregir';
 import { recolectarPendientes, filtrarPropuestas, construirFuentes, respuestasDeFirma, type Propuesta } from '@/app/lib/anexos-claude-core';
+import { repararLetras } from '@/app/lib/reparar-letras';
 
 const CONTENT_TYPE_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const CONTENT_TYPE_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -58,7 +59,7 @@ export async function textoBasesCompleto(codigo: string): Promise<string> {
     [codigo],
   );
   return rows.filter(d => d.texto_extraido?.trim())
-    .map(d => `--- ${d.documento_nombre} ---\n${d.texto_extraido.trim()}`).join('\n\n');
+    .map(d => `--- ${d.documento_nombre} ---\n${repararLetras(d.texto_extraido).trim()}`).join('\n\n');
 }
 
 /** El mismo candado de la pantalla: sin certificado de admisibilidad no salen económico ni técnico. */

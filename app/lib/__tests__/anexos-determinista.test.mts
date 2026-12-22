@@ -52,6 +52,11 @@ test('diccionario: la MISMA pregunta con los remates de distintos organismos cae
   }
 });
 
+test('diccionario: una casilla que nombra los tres tipos de oferente es la de la empresa (1274285-66-L126)', () => {
+  assert.equal(campoDeEtiquetaInequivoca('Razón social oferente, nombre persona natural o nombre UTP.'), 'razon_social');
+  assert.equal(campoDeEtiquetaInequivoca('RUT del oferente, persona jurídica, persona natural.'), 'rut');
+});
+
 test('diccionario: la etiqueta que ya nombra al representante no depende del contexto', () => {
   assert.equal(campoDeEtiquetaInequivoca('NOMBRE REPRESENTANTE LEGAL'), 'representante_nombre');
   assert.equal(campoDeEtiquetaInequivoca('Nombre completo del apoderado'), 'representante_nombre');

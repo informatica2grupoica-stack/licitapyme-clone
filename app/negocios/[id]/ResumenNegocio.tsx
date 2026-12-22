@@ -19,6 +19,7 @@ import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { EASE_LK, NORMAL } from '@/app/components/ui/kit/movimiento';
 import { RecorridoNegocio } from './RecorridoNegocio';
 import { TabsV2, useUxV2 } from './uxV2';
+import { estadoEfectivoNombre } from '@/app/lib/estado-mp';
 
 // Estilo del sistema de diseño (skill licitank-ui): tarjeta con borde fino, sombra suave, esquinas xl.
 const CAJA = 'bg-white border border-linea rounded-xl shadow-tarjeta dark:bg-slate-900 dark:border-slate-800';
@@ -439,7 +440,7 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
           <Panel i={6} icono={<Shield size={16} />} titulo="Características de la licitación">
             <Campos items={[
               ['Tipo de licitación', tipoLabel],
-              ['Estado', oportunidad.estado],
+              ['Estado', estadoEfectivoNombre(oportunidad.estado, oportunidad.fecha_cierre)],
               ['Tipo convocatoria', car?.tipo_convocatoria || oportunidad?.tipo_convocatoria],
               ['Moneda', monedaLabel],
               ['Etapas del proceso', car?.etapas],

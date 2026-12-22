@@ -41,7 +41,7 @@ const PATRONES_COLUMNA: Array<{ campo: keyof EsquemaHoja['col']; re: RegExp }> =
   { campo: 'cantidad', re: /^cantidad/ },
   // "REAL" es la sección de Compras (lo que efectivamente se pagó después), NUNCA el costeo de
   // la oferta — se excluye a propósito en las cuatro columnas de costo/precio.
-  { campo: 'costoUnitario', re: /^costo unitario(?! real)/ },
+  { campo: 'costoUnitario', re: /^costo unit(ario)?\b(?!.*real)/ },   // «Costo unit. neto», como lo rotula la planilla en pantalla
   { campo: 'costoTotal', re: /^costo total(?! .*real)/ },
   { campo: 'precioTotal', re: /^precio total(?! .*real)/ },
   { campo: 'linea', re: /^linea|^l[ií]nea/ },
@@ -62,7 +62,7 @@ const normEncabezado = (v: unknown): string =>
 
 const FILAS_A_MIRAR_ENCABEZADO = 12;
 
-function detectarEsquema(ws: ExcelJS.Worksheet): EsquemaHoja | null {
+function detectarEsquema(ws: ExcelJS.Worksheet, aceptaSoloCosto = false): EsquemaHoja | null {
   const maxCol = Math.min(ws.columnCount || 0, 40);
   for (let r = 1; r <= Math.min(ws.rowCount || 0, FILAS_A_MIRAR_ENCABEZADO); r++) {
     const col: any = { item: 0, detalle: 0, unidad: 0, cantidad: 0, costoUnitario: 0, costoTotal: 0, precioUnitario: 0, precioTotal: 0, linea: 0 };
@@ -77,7 +77,7 @@ function detectarEsquema(ws: ExcelJS.Worksheet): EsquemaHoja | null {
     col.precioUnitario = precioUnitExacto || precioUnitLaxo;
     // Mínimo para considerarla hoja de costeo: algo que identifique la fila (item o detalle) y
     // AL MENOS un precio de venta. Sin precio de venta no es un costeo.
-    if ((col.item || col.detalle) && (col.precioUnitario || col.precioTotal)) {
+    if ((col.item || col.detalle) && (col.precioUnitario || col.precioTotal || (aceptaSoloCosto && col.costoUnitario && col.cantidad))) {
       return { filaPrimerItem: r + 1, col };
     }
   }
@@ -159,7 +159,9 @@ export async function parsearCosteo(buffer: Buffer): Promise<FilaCosteo[]> {
       if (detectarEsquema(ws)) ignoradas.push(ws.name);
       return;
     }
-    const esquema = detectarEsquema(ws);
+    // En una hoja con nombre de la plantilla, un encabezado con costo y sin precio de venta también manda: con las
+    // posiciones fijas el precio se leía como cantidad.
+    const esquema = detectarEsquema(ws) ?? (/^costeo$/i.test(ws.name.trim()) || lineaDeHoja(ws.name) != null ? detectarEsquema(ws, true) : null);
     // Sin encabezado de costeo reconocible la hoja se SALTA entera. Antes se leía igual con las
     // posiciones fijas, que es como "Datos Proveedor" y "Analisis" entraban con cientos de filas
     // basura. La excepción es la hoja que la propia plantilla V3 llama "Costeo"/"LINEAn": ahí el

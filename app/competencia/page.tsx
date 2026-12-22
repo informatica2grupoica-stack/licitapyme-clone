@@ -323,7 +323,7 @@ export default function CompetenciaPage() {
                           <div className="min-w-0">
                             <p className="truncate text-[13px] font-medium text-tinta dark:text-slate-100" title={p.producto}>{p.producto}</p>
                             <p className="truncate text-xs text-tinta-2 dark:text-slate-400" title={p.topProveedores.map(t => t.nombre).join(', ')}>
-                              {p.lineas} línea{p.lineas !== 1 ? 's' : ''} en {p.licitaciones} licitación{p.licitaciones !== 1 ? 'es' : ''} · lo ganó {p.topProveedores.map(t => t.nombre).join(', ')}
+                              {p.lineas} línea{p.lineas !== 1 ? 's' : ''} en {p.licitaciones} {p.licitaciones !== 1 ? 'licitaciones' : 'licitación'} · lo ganó {p.topProveedores.map(t => t.nombre).join(', ')}
                             </p>
                           </div>
                           <div className="flex-shrink-0 text-right">

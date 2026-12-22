@@ -21,10 +21,10 @@ import {
 } from '@/app/lib/costeo-editor';
 import { itemsEsperadosDelInforme } from '@/app/lib/costeo-editor-fusion';
 import { referenciaIntegridad } from '@/app/lib/costeo-integridad';
-import { documentosDelNegocio, ultimaConfirmacion, ultimaLecturaImagen } from '@/app/lib/costeo-control';
+import { documentosDelNegocio, listaDeRespaldo, viabilidadFallo, ultimaConfirmacion, ultimaLecturaImagen } from '@/app/lib/costeo-control';
 import { lecturaDeInforme } from '@/app/lib/costeo-validacion';
 import { IVA } from '@/app/lib/costeo-comparativo';
-import { lineasDelInforme, lineasOfertablesDelInforme } from '@/app/lib/checklist-comercial';
+import { lineasDelInforme, lineasOfertablesDelInforme, presupuestoPorRubro } from '@/app/lib/checklist-comercial';
 import { leerDecisionLineas, guardarLineasOfertadas } from '@/app/lib/lineas-oferta';
 import { presupuestoDeLineaEsUnitario } from '@/app/lib/motor-comercial';
 import { cargarNegocio, leerInforme, nombreDe, sincronizar } from '../route';
@@ -285,6 +285,16 @@ export async function GET(request: NextRequest, { params }: Params) {
       estado = recargo_costeo != null ? { ...desdeViab, margenVenta: recargo_costeo } : desdeViab; sinGuardar = true;
     }
 
+    // La viabilidad falló o no dejó productos, pero los documentos ya se leyeron: propuesta hecha con código. Si nunca se
+    // corrió, sigue la regla de siempre (sin viabilidad no hay costeo).
+    const conRespaldo = !estado && (!!informe || await viabilidadFallo(negocio).catch(() => false));
+    const respaldo = conRespaldo ? await listaDeRespaldo(negocio).catch(e => { console.error('[costeo sin IA]', String(e).slice(0, 160)); return null; }) : null;
+    if (respaldo) {
+      const { recargo_costeo } = await leerOpciones(Number(negocio.cliente_id ?? 1));
+      const propuesta = datosCosteoAEditor(respaldo.datos);
+      estado = recargo_costeo != null ? { ...propuesta, margenVenta: recargo_costeo } : propuesta; sinGuardar = true;
+    }
+
     // ── UNA SOLA DECISIÓN DE LÍNEAS PARA TODA LA APP (03-sep-2026) ────────────────────────────
     // El interruptor "¿ofertamos esta hoja?" del editor y el selector de líneas a ofertar del
     // negocio eran dos memorias distintas de la MISMA decisión: se podía apagar la línea 1 arriba
@@ -304,6 +314,8 @@ export async function GET(request: NextRequest, { params }: Params) {
       success: true, estado, sinGuardar, agregados, reclasificados, presupuestoPublicado, presupuestosPorLinea,
       actualizadoAt: (await marcaGuardado(negocio.id)).at,
       sinViabilidad: !guardado && !desdeViab,
+      avisoSinIA: respaldo?.aviso ?? null,
+      presupuestoPorRubro: presupuestoPorRubro(informe),
       // Señal roja de arriba: la última vez que alguien cambió la cantidad de un ítem (quién, día y hora).
       alertaCantidad: await ultimaAlertaCantidad(negocio),
       // Cuántos ítems piden las bases y trae la viabilidad: el editor avisa si el costeo tiene menos (727202-72-LP26).

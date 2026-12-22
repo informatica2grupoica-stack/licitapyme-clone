@@ -233,6 +233,10 @@ export function descartarItemsInventados(items: any[], textosBases: string[], no
       return lim(a?.nombre || '') === nombre && ad.length >= 4 && !ad.includes(nombre);
     })) { descartados.push(...items.splice(i, 1)); continue; }
     if (nombre.length < 4 || base.includes(nombre)) continue;
+    // «Bimando (Grifería)»: la sección va entre paréntesis y en la planilla está ANTES del producto. Si las dos partes
+    // están escritas en las bases, no es invento (1057417-293-LE26: 9 filas de grifería y gasfitería se perdían).
+    const conSeccion = /^(.{4,}?)\s*\(([^()]{4,})\)\s*$/.exec(normTxt(String(it?.nombre || it?.descripcion || '')).trim());
+    if (conSeccion && conSeccion.slice(1).every(t => soloBases.includes(t.replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()))) continue;
     const raices = nombre.split(' ').filter(t => t.length >= 4 && !VACIAS.has(t)).map(t => t.slice(0, 5));
     if (!raices.length) continue;
     const enOrden = new RegExp(raices.join('[\\s\\S]{0,30}'));

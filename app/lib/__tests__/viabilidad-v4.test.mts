@@ -197,11 +197,11 @@ test('P1 · Cholchol: OFERTA_POR_BIEN decisiva + SUMA_ALZADA débil → POR LÍN
   assert.equal(d.resultado, 'POR_LINEAS'); assert.equal(d.regla_aplicada, 3);
 });
 test('P1 · Arica: TOTAL_O_PARCIAL → POR LÍNEA, cotizar 100 % no', () => {
-  const d = decidirAdjudicacion(marcarEvidenciasQueCuentan([ev('TOTAL_O_PARCIAL', { cita: { frase: 'se reserva el derecho de adjudicar total o parcialmente', verificada: true, semantica: 'SI' } })]), 2);
+  const d = decidirAdjudicacion(marcarEvidenciasQueCuentan([ev('TOTAL_O_PARCIAL', { cita: { frase: 'se reserva el derecho de adjudicar total o parcialmente los bienes requeridos en la presente Licitación', verificada: true, semantica: 'SI' } })]), 2);
   assert.equal(d.resultado, 'POR_LINEAS'); assert.equal(d.cotizar_100, 'POR_LINEA');
 });
 test('P1 · decisivas en conflicto, solo débiles o nada → NO CLARO (sin default GLOBAL)', () => {
-  assert.equal(decidirAdjudicacion(marcarEvidenciasQueCuentan([ev('ADJUDICA_GLOBAL'), ev('ADJUDICA_POR_LINEA', { cita: { frase: 'La adjudicación será por línea', verificada: true, semantica: 'SI' } })]), 2).regla_aplicada, 4);
+  assert.equal(decidirAdjudicacion(marcarEvidenciasQueCuentan([ev('ADJUDICA_GLOBAL', { cita: { frase: 'Se adjudicará a un solo proveedor', verificada: true, semantica: 'SI' } }), ev('ADJUDICA_POR_LINEA', { cita: { frase: 'La adjudicación será por línea', verificada: true, semantica: 'SI' } })]), 2).regla_aplicada, 4);
   assert.equal(decidirAdjudicacion(marcarEvidenciasQueCuentan([ev('SUMA_ALZADA'), ev('FORMULARIO_TOTAL')]), 2).resultado, 'NO_CLARO');
   const nada = decidirAdjudicacion([], 2);
   assert.equal(nada.resultado, 'NO_CLARO'); assert.ok(nada.pregunta_foro);

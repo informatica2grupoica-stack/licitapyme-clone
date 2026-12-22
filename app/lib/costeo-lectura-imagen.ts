@@ -5,6 +5,7 @@ import pool from '@/app/lib/db';
 import { transcribirConVision } from '@/app/lib/lectura-vision';
 import { filasDeImagen, type ItemDocumento } from '@/app/lib/costeo-validacion';
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
+import { repararLetras } from '@/app/lib/reparar-letras';
 
 const MAX_PAGINAS = 8;
 const PEDIDO = `Esta hoja es de las bases de una licitación. Copia SOLO las filas de productos que se deben cotizar, una por línea, así:
@@ -31,7 +32,7 @@ export async function leerCosteoPorImagen(n: { licitacion_codigo: string; client
   for (const d of rows as { nombre: string; categoria: string | null; texto: string | null; url: string | null }[]) {
     if (!d.url || !d.texto || !/\.pdf$/i.test(d.nombre) || /costeo/i.test(`${d.nombre} ${d.categoria ?? ''}`)) continue;
     // Páginas cuyo texto (leído con OCR) nombra al menos 2 productos del costeo.
-    const conTabla = d.texto.split(/\[\[PÁGINA (\d+)[^\]]*\]\]/).reduce<number[]>((out, _, i, p) => {
+    const conTabla = repararLetras(d.texto).split(/\[\[PÁGINA (\d+)[^\]]*\]\]/).reduce<number[]>((out, _, i, p) => {
       if (i % 2 === 1 && nombres.filter(x => plano(p[i + 1]).includes(x)).length >= 2) out.push(Number(p[i]));
       return out;
     }, []);

@@ -18,7 +18,7 @@ test('factura-xml · lee emisor, receptor, líneas, totales y referencia', () =>
   assert.equal(f.receptor.rut, '76902659-2');
   assert.equal(f.lineas.length, 2); assert.equal(f.lineas[0].descripcion, 'TELÓN & TRÍPODE'); assert.equal(f.lineas[1].cantidad, 12);
   assert.equal(f.totales.total, 1697259); assert.equal(f.totales.iva, 270991);
-  assert.deepEqual(f.referencias, [{ tipoDoc: '801', folio: '3967', fecha: '2026-10-01' }]);
+  assert.deepEqual(f.referencias, [{ tipoDoc: '801', folio: '3967', fecha: '2026-10-01', codigo: null }]);
   // las líneas cuadran con el neto
   assert.equal(f.lineas.reduce((s, l) => s + (l.monto ?? 0), 0), f.totales.neto);
 });

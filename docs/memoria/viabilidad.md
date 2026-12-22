@@ -2,6 +2,52 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 — Prueba de punta a punta con 3 licitaciones reales antes de desplegar (sin commit ni desplegar)
+- Pedido del dueño: descargar documentos, viabilidad y costeo de solo 3, sin avisos web ni móvil. Se corrió en el Docker local: 1057417-293-LE26 (3 líneas), 3017-112-L126 (7) y 2422-194-LE26 (1 línea, lista larga). 26 de 26 documentos leídos.
+- **Productos perdidos:** si el organismo repite un número por error («…4, 5, 4, 5, 6…»), la segunda fila se botaba por «repetida». 2422-194: 237, salían 235 (también en el informe del servidor). Medido en 3.034 documentos del servidor con tablas: cambian 11; además recuperan filas 2467-136, 3434-14 y 1057509-199.
+- **Cantidades con decimales:** «6.5» de un Excel se leía 65 y en una tabla de Word o PDF se truncaba a 6. Corregido en `aNumero`, tablas, fuentes del control y relectura por línea.
+- **Un formulario económico por línea** («N°6 A», «6 B», «6 C»): `formulariosPorLinea` une cada uno con su línea por el TÍTULO, nunca por el orden; si no calza, null. Manda sobre la lista de la IA en las dos viabilidades, en el costeo sin IA y en el control. 1057417-293: 39 de 39 (la IA perdió 9 y agregó 4 muebles de los planos).
+- «Bimando (Grifería)» ya no se bota por «inventado» si las dos partes están en las bases.
+- **Lista larga con pocas líneas:** desde 80 productos en una tabla, la IA responde por tramos de 50 (`tandasDeProductos`). Antes no cabía: 38 minutos, contra un tope de 20 en el servidor. Solo en la viabilidad principal; `cv/viabilidad-ia.ts` no tiene tandas (PENDIENTE).
+- Arreglado: la viabilidad se caía al guardar si la lista venía del anexo y no había planilla (`planilla!.fuenteDoc`).
+- OJO respaldos de IA el 22-dic: Gemini respondió 402 (sin saldo) con la clave local, glm-4.5-air no acepta un prompt tan largo, kimi-k3 y glm-5 no contestaron en 300 s. En la práctica solo quedaron glm-4.7-flashx y glm-4.7.
+- Pruebas: `prueba-tres-licitaciones.test.mts`.
+
+## 2026-12-22 (madrugada) — Prueba en vivo de 1274285-66-L126: chat y viabilidad se contradecían (sin commit ni desplegar)
+- El chat decía «un solo oferente» y la viabilidad «por línea». Causa: el informe se recorta a 40.000 caracteres antes de llegar al chat y `adjudicacion` quedaba fuera. Ahora va primero (`chat-licitacion.ts`) + regla 9d: «al oferente que obtenga el mayor puntaje» sola no prueba un único ganador.
+- El chat copiaba palabra por palabra su respuesta anterior del historial: la última pregunta ahora pide releer y corregirse.
+- Motivo de la regla 3 por línea: «Las bases van por línea: se puede ofertar solo las que convengan» (antes afirmaba «permiten repartir»).
+- **Precedente verificado en Mercado Público:** el mismo organismo adjudicó 1274285-26-LE26 a 6 proveedores (59 líneas). No se leyeron las bases de esa. Las respuestas del foro de la 66 se publican el 29-12-2026: revisarlas.
+- «El conteo no cuadra: 85 · 15» era falso: con lectura por tramos, `mapa_items` trae el conteo del tramo, no del documento (`tandas.ts`, con prueba). Un número distinto al del tramo sigue avisando. Los informes ya guardados cambian al re-analizar.
+- Con más de 12 líneas, «Qué cotizar» filtra con una lista en vez de un botón por línea.
+
+## 2026-12-22 — Lector de frases por línea/global, contrastado con lo adjudicado de verdad (sin commit ni desplegar)
+- Pedido del dueño: revisar muchas bases y completar cómo se decide. Se leyeron 189 bases completas (`documentos_cache` + `licitacion_contexto_chat`) y las frases de 660 informes. Nuevo `app/lib/adjudicacion-frases.ts`: lo usan el costeo sin IA y las dos viabilidades; su frase cuenta aunque la IA la dude.
+- **La verdad está en `adjudicacion_cache`**: 2 o más proveedores = era por línea. Los 22 informes repartidos de verdad salen POR_LINEAS (antes 20 de 22; muestra chica). Sin IA, 11 de 13 (antes 7); los otros 2 no traen la frase en sus documentos.
+- «Adjudicación simple» a secas YA NO es global: 1028897-42 y 1057858-3 lo dicen y se repartieron entre 3 y 4 proveedores. Con «es decir, a un solo oferente», sí.
+- 1 línea en Mercado Público = global sigue (de 2.031 adjudicadas, 14 se repartieron). Excepción nueva: las bases dicen por línea Y muestran varias («una o ambas líneas», líneas numeradas con su presupuesto): 1057509-345, 2793-182.
+- **Ampliado con el servidor (solo lectura, OK del dueño, mismo día):** 763 licitaciones más, 5.481 documentos. Sin IA, de 173 repartidas entre varios proveedores: 132 POR_LINEAS, 40 NO_CLARO, 1 GLOBAL (antes 115 / 45 / 13). La que queda, 4610-51-LP26, sí dice «ofertar la totalidad de los bienes». Ojo: las frases salieron de estas mismas licitaciones; en nuevas puede acertar menos.
+- Errores que corrigió esa muestra: «todas las líneas DEL ÍTEM AL QUE desea ofertar», «los productos de la línea postulada / del grupo», preguntas sin «¿», «los insumos (Ítem 1.1 al 1.22) a un solo proveedor» y comodato no son global.
+- **Letras rotas («adjudicaciÛn», «deber·», «LICITACI”N P⁄BLICA»):** `app/lib/reparar-letras.ts` las corrige al leer un documento y al usar el texto ya guardado (viabilidades, costeo, chat, anexos); la base no se modifica. Cambio exacto (Windows leído como Mac), más fórmulas («푃푢푛푡푎푗푒» = «Puntaje») y «Ã³». De 7.173 documentos tocó 143 y los sanos quedan idénticos. Sin cubrir: la fuente Calibri rota de 2057-5-LE26 («ĞŶ ĚĞ»), 1 documento.
+- Para agregar una frase: ponerla en `PATRONES` y su caso real en `adjudicacion-frases.test.mts`; lo dudoso no se agrega (NO_CLARO lo confirma una persona).
+
+## 2026-12-22 — Nombres con la medida de la tabla técnica y documentos propios fuera del análisis (sin commit ni desplegar)
+- Anexo con nombres genéricos («Tornillos») + tabla de especificaciones: el producto sale «Tornillos concreto de 8"» (`especificaciones-tabla.ts`, `igualarAlAnexo`).
+- El análisis leía también las cotizaciones y fichas que subió el equipo; ahora solo documentos del organismo (`SIN_PROPIOS`): de 25 a 11.
+- PENDIENTE: la copia `cv/viabilidad-ia.ts` no tiene estos dos cambios.
+
+## 2026-12-21 (noche) — Por línea o global: frases que decidían mal (sin commit ni desplegar)
+- Pedido del dueño: revisar qué se lee de las bases para decidir. Se volvieron a decidir con código 660 informes locales: cambian 17 (7 pasan a por línea, 1 a global y 9 que decidían sin fundamento quedan NO_CLARO). Los informes guardados no se tocan hasta re-analizar.
+- Ya no deciden: «declarar desierta la licitación» (4142-9, 3141-6), «al oferente de mayor puntaje» (4469-279, 2704-93), «subcontratar parcialmente» (1953-29), «totalidad de las especificaciones / formularios» (1291-27, 1180825-17) y una fila con su precio si el formulario pide un solo total (2929-27, 728-18).
+- Ahora sí: «ofertas parciales dentro de una línea» = completar esa línea (5513-8); «se adjudicará cada ítem» y «adjudicación múltiple» valen aunque el chequeo de sentido con IA las rechace (3587-24, 1057822-57).
+- **Decisión del dueño (21-dic):** (1) «ofertar la totalidad de los productos» + «podrá ofertar una o más líneas» = POR_LINEAS, completando cada línea (1288419-11, 808211-8); «todas LAS LÍNEAS» o un único oferente sigue GLOBAL, y 1 línea en Mercado Público sigue mandando. (2) «Total o parcialmente» genérica no decide sola (1537592-23, 3268-39 → NO_CLARO); con otra señal por línea, sí.
+- OJO al tocar (2): la que nombra los bienes («adjudicar total o parcialmente los bienes requeridos») SÍ decide: es Arica 2585-87-LE26, confirmada por línea por un experto. El costeo sin IA ahora también lee esa frase.
+
+## 2026-12-21 — La excepción de «1 línea = GLOBAL» estaba rota (sin commit ni desplegar)
+- `N_LINEAS` (adjudicacion.ts, ICA y cv) perdió las barras invertidas al guardarse el 20-nov: «13 líneas» y «dos líneas» no se reconocían. La prueba de 1172445-10 pasaba por el presupuesto por línea. Corregido con prueba propia; de 304 informes locales con regla 1, no cambia ninguno.
+- `veredictoModalidadDeterminista` se movió a `modalidad-costeo.ts` (era idéntica en las dos viabilidades).
+- 17 informes tienen adjudicación GLOBAL por regla 1 y `modalidad.tipo` por_linea: no afecta al costeo, `generar-costeo.ts` arma una sola hoja si la adjudicación es GLOBAL.
+
 ## 2026-12-21 — 3268-40-LE26 (negocio 1953): la línea 4 y 7 líneas más se perdían; la tabla de las bases se descartaba
 **Qué pasaba:** MP tiene 29 líneas y las bases traen un formulario (Anexo B) con los 29 renglones numerados igual, pero el lector los deja
 todos en «línea 1». Por eso `planillaDegradaLineas` descartaba la tabla, la IA había listado solo 22 (líneas 8 a 29) y
@@ -792,7 +838,7 @@ sale `metodo=error` en cada análisis: los .dotx no se extraen.
   1057448-45-LP26 (tabla repetida; viabilidad y checklist del negocio 1330 siguen malos).
 - Auditoría masiva del párrafo «licitación de tipo múltiple» sobre lo ya analizado
   (`scripts/auditar-modalidad.mts`), no pedida aún.
-- Documentos propios (costeo, informe técnico) entran al contexto del LLM aunque se excluyen de
+- (Resuelto 2026-12-22 en `viabilidad-ia.ts`; falta en `cv/`) Documentos propios (costeo, informe técnico) entraban al contexto del LLM aunque se excluyen de
   los detectores: sacarlos también de `recortarDocsParaAnalisis`.
 - Unificar el piso de presupuesto: prefiltro $8M vs viabilidad $10M (franja muerta).
 - PROMPT 3 real (búsqueda de producto) sin construir; `trigger_busqueda` sin consumidor.

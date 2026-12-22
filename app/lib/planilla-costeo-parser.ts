@@ -425,6 +425,12 @@ export function detectarTipoAdjudicacionMultiple(docs: { texto: string }[]): str
       // carácter de palabra (solo ASCII), así que "podrá "+\b nunca matchea y la guardia queda
       // muda en el caso más común ("no podrá..."). [^.]{0,40}$ ya acota el resto de la frase.
       if (/\bno\s+(?:se\s+)?(?:podr[aá]n?|puede[n]?|permit\w+|acept\w+)[^.]{0,40}$/i.test(previo)) continue;
+      // Una PREGUNTA del foro no es la respuesta: «¿La adjudicación será por línea de producto o por el total?» (2426-21-LP26).
+      if (/¿[^?]*$/.test(previo)) continue;
+      // Plantilla que explica las dos opciones sin elegir: «Adjudicación simple o por línea: En el caso de…» (2981-123-LE26).
+      if (/simple\s+o\s+(?:simple\s+)?por\s+l[ií]nea/i.test(m[0])) continue;
+      // La base de una MULTA tampoco: «0,4% del valor total neto adjudicado por ítem, por día hábil de retraso» (4777-30-LP26).
+      if (/\b(?:multa|valor|monto)\b[^.]{0,30}$/i.test(previo) && /retraso|atraso|multa/i.test(previo + d.texto.slice(i, i + m[0].length + 60))) continue;
       // Guardia de negación DENTRO del propio match (11-ago-2026, caso real 1426039-8-LE26,
       // mobiliario JUNJI): los patrones de ventana ancha ("adjudicación...por línea", hasta 150
       // caract. en medio) pueden capturar una NEGACIÓN completa como si fuera evidencia positiva.
@@ -1027,7 +1033,9 @@ const esCompuesto = (s: string) => /^\d{1,3}\.\d{1,3}(\.\d{1,3})?$/.test(limpiar
 const parteLinea = (s: string) => parseInt(limpiarCelda(s).split('.')[0], 10);
 const parteItem  = (s: string) => parseInt(limpiarCelda(s).split('.')[1], 10);
 const aNumero = (s: string): number | null => {
-  const t = limpiarCelda(s).replace(/\./g, '').replace(',', '.');
+  const c = limpiarCelda(s);
+  // «6.5» (Excel) es seis y medio: el punto es de miles solo con tres cifras detrás.
+  const t = /^\d+\.\d{1,2}$/.test(c) ? c : c.replace(/\./g, '').replace(',', '.');
   const n = Number(t);
   return Number.isFinite(n) && t !== '' ? n : null;
 };
@@ -1333,7 +1341,11 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
   let vistoHeader = false;
   let numEsLinea = false; // la columna numerada se llama «LÍNEA»: el número ES la línea de la licitación
   const porNumero = new Map<number, ItemPlanilla>();
-  const vistosSinNumero = new Set<string>();
+  // Copias de la misma fila: solo cuentan las que vienen de OTRA tabla. Dos filas iguales dentro de una tabla son dos
+  // productos (1274285-66-L126: tres «Tornillos × 100» distintos quedaban en uno).
+  const enTabla = new Map<string, number>(), emitidas = new Map<string, number>();
+  const tablaDe = new Map<ItemPlanilla, number>();
+  let tabla = 0;
   const fichas = new Map<ItemPlanilla, string>();
   // Destino que nombra el encabezado de la tabla («Elemento·APR La Calera»): el mismo producto pedido para
   // otro destino es otra fila, no una copia de la tabla (727202-72-LP26: 146 renglones en 16 SSR, salían 133).
@@ -1354,6 +1366,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     if (items.length && esTablaDeReparto(celdas)) { col = null; huboReparto = true; continue; }
     const h = detectarHeader(celdas);
     if (h) {
+      tabla++;
       col = h; vistoHeader = true; numEsLinea = h.num >= 0 && /^l[ií]nea/.test(normalizar(celdas[h.num] || ''));
       const m = (celdas[h.desc] || '').match(/^\s*[\p{L} ]{3,30}?\s*(?:·|\s[-–—]\s)\s*(.{3,})$/u);
       destino = m ? normalizar(m[1]).replace(/[^a-z0-9]/g, '') : '';
@@ -1374,7 +1387,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     // 3220-18-LE26, tabla HTML de GLM-OCR). aNumero() ya sabe leer "5.500" → 5500.
     // Sin punto de miles va entero: «1000 mt.» se leía 100 con unidad «0 mt.» (633-90-LP26).
     const cantRaw = col.cant >= 0 ? limpiarCelda(celdas[col.cant] || '') : '';
-    const mCant = cantRaw.match(/^((?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?)\s*(.*)$/);
+    const mCant = cantRaw.match(/^((?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+|\.\d{1,2}(?![\d.]))?)\s*(.*)$/);
     const cantidad = mCant ? aNumero(mCant[1]) : null;
     let unidad = col.unidad >= 0 ? limpiarCelda(celdas[col.unidad] || '') : '';
     if (!unidad && mCant && mCant[2]) unidad = mCant[2].trim();
@@ -1400,7 +1413,14 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     // dos veces). Con correlativo se dedupea por número; sin correlativo (tablas de solo 2 columnas
     // tipo ARTICULO/CANTIDAD, caso real 3489-29-LP26) se dedupea por descripción+cantidad+unidad.
     if (numero != null) {
-      if (!porNumero.has(numero)) { porNumero.set(numero, item); items.push(item); } else quitadas.push(desc);
+      // El organismo repite un número por error y sigue («…4, 5, 4, 5, 6…»): si el mismo número salió dos o tres filas
+      // antes, en la misma tabla y con otro nombre, es otro producto (2422-194-LE26: 237 productos, salían 235).
+      const previo = porNumero.get(numero);
+      const lugar = previo ? items.lastIndexOf(previo) : -1;
+      const numeroRepetido = !!previo && cantidad != null && tablaDe.get(previo) === tabla
+        && (lugar === items.length - 2 || lugar === items.length - 3)
+        && items.slice(lugar).every(o => normalizarDescripcion(o.descripcion) !== normalizarDescripcion(desc));
+      if (!previo || numeroRepetido) { porNumero.set(numero, item); tablaDe.set(item, tabla); items.push(item); } else quitadas.push(desc);
     } else {
       // Mismo nombre y cantidad pero OTRA ficha = otro producto (324-57-LP26: maleta de 32 L de la moto y de 55 L de la
       // cuatrimoto). Una copia de la misma tabla trae la misma ficha, aunque cambie el espaciado.
@@ -1409,7 +1429,11 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
       const k = `${desc.toUpperCase()}|${cantidad ?? ''}|${unidad.toUpperCase()}|${huella}|${destino}`;
       fichas.set(item, huella);
       destinos.set(item, destino);
-      if (!vistosSinNumero.has(k)) { vistosSinNumero.add(k); items.push(item); } else quitadas.push(desc);
+      tablaDe.set(item, tabla);
+      // Con ficha, dos filas con la misma ficha sí son copia; sin ficha, cada fila de la tabla cuenta.
+      const veces = huella ? 1 : (enTabla.get(`${tabla}|${k}`) || 0) + 1;
+      enTabla.set(`${tabla}|${k}`, veces);
+      if (veces > (emitidas.get(k) || 0)) { emitidas.set(k, veces); items.push(item); } else quitadas.push(desc);
     }
   }
 
@@ -1495,6 +1519,7 @@ function parsearTablasHtml(doc: DocTexto): PlanillaParseResult | null {
     if (items[i].numero != null) continue;
     const t = tokensProducto(items[i].descripcion);
     const igual = items.slice(0, i).some(o => o.numero == null && o.cantidad === items[i].cantidad
+      && tablaDe.get(o) !== tablaDe.get(items[i])
       && destinos.get(o) === destinos.get(items[i])
       && !(fichas.get(o) && fichas.get(items[i]) && fichas.get(o) !== fichas.get(items[i]))
       && (() => { const u = tokensProducto(o.descripcion); return u.length === t.length && t.filter((w, k) => !mismaPalabra(w, u[k])).length === 0; })());

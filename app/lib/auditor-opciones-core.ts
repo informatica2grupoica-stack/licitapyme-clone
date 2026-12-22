@@ -14,6 +14,7 @@ import {
 } from '@/app/lib/auditor-compras-core';
 import type { SalidaLector, ProductoLector } from '@/app/lib/auditor-lector';
 import { monedaDeTexto } from '@/app/lib/moneda-texto';
+import { etiquetasDeItem, listaCorta } from '@/app/lib/auditor-etiquetas';
 
 // ── Montos y plazos ──────────────────────────────────────────────────────────────────────────────
 /** "$1.234.567" → 1234567 · "1.234,56" → 1234.56 · "12,5" → 12.5 · "US$ 1,400" → 1400. null si no hay número. */
@@ -147,12 +148,18 @@ export function ivaPorTotalesDelDocumento(texto: string): string | null {
   return null;
 }
 
+/** El MONTO del IVA del pie («IVA 19%: $2.552»): no es un precio del producto. «IVA incluido», «con IVA» o «+ IVA» sí describen un precio y no calzan. */
+const ES_MONTO_IVA = /^\s*(?:monto\s+(?:del?\s+)?)?(?:i\.?v\.?a\.?|impuesto)(?:\s*\(?\s*19\s*%\s*\)?)?\s*(?:del\s+(?:documento|total))?\s*(?:[:=]\s*\$?\s*[\d.,]*)?\s*$/i;
+
 function elegirPrecio(p: ProductoLector, cantidad: number | null): { precio: number | null; ambiguo: boolean; otros: string[] } {
   const todos = (p.comercial?.precios || []).map(x => ({ ...x, n: parsearMonto(x.valor) })).filter(x => x.n != null && x.n > 0);
   // Un código de producto no es un precio: el Lector leyó «10304040004» (código de la barrera DEF-61A) como $10.304 millones (Locker Plus, ext 473).
   const codigos = [p.producto?.sku_proveedor, p.producto?.sku_fabricante, p.producto?.ean].map(s => String(s || '').replace(/\D/g, '')).filter(s => s.length >= 6);
   const sinCodigos = todos.filter(x => !(x.n! >= 1e9 && todos.some(y => y.n! < 1e9)) && !codigos.includes(String(Math.round(x.n!))));
-  const lista = sinCodigos.length ? sinCodigos : todos;
+  const candidatosReales = sinCodigos.length ? sinCodigos : todos;
+  // Con un solo producto cotizado, el Lector anota también el pie: el IVA ($2.552) le ganaba al unitario ($1.679) por ser «el más alto».
+  const sinIva = candidatosReales.filter(x => !ES_MONTO_IVA.test(x.detalle_condicion || ''));
+  const lista = sinIva.length ? sinIva : candidatosReales;
   if (lista.length === 0) return { precio: null, ambiguo: false, otros: [] };
   let elegido = lista.find(x => x.seleccionada) || lista.find(x => x.condicion === 'actual')
     || lista.find(x => !CONDICIONES_NO_RIGEN.has(x.condicion || '')) || lista[0];
@@ -330,6 +337,7 @@ export interface Emparejamiento { productoIdx: number; filaId: string; puntaje: 
 const PIEZA = new Set(['mango', 'astil', 'repuesto', 'reemplazo', 'recambio']);
 function esPieza(ws: string[]): boolean { return ws.slice(0, 2).some(w => PIEZA.has(w)) || ws.some(w => w === 'repuesto' || w === 'reemplazo' || w === 'recambio'); }
 
+const MEDIDA = new Set(['mm', 'cm', 'mt', 'mts', 'kg', 'gr', 'ml', 'lt', 'cc', 'oz', 'un', 'und', 'pulg']);
 export function puntuar(prod: ProductoNormalizado, linea: LineaCosteo): { puntaje: number; motivos: string[] } {
   const wp = new Set(palabras(`${prod.tipo} ${prod.marca} ${prod.modelo} ${prod.version} ${prod.nombre}`));
   const textoLinea = `${linea.detalle} ${linea.sku}`;
@@ -358,6 +366,11 @@ export function puntuar(prod: ProductoNormalizado, linea: LineaCosteo): { puntaj
   if (tk.some(k => tl.includes(k))) { puntaje += 0.5; motivos.push('modelo/SKU coincide'); }
   // Pieza de repuesto vs herramienta completa (solo uno de los dos es pieza): no son la misma línea.
   if (esPieza(palabras(prod.tipo || prod.nombre)) !== esPieza(palabras(linea.detalle.split(/\s[-–—]\s/)[0] || ''))) { puntaje -= 0.5; motivos.push('uno es pieza/repuesto y el otro la herramienta completa'); }
+  // Las dos son piezas (astil = mango) y nombran la misma herramienta: «Astil para McLeod» y «Mango de reemplazo para rastrillo McLeod» (607-84-LE26).
+  else if (esPieza(palabras(prod.tipo || prod.nombre)) && comunes.some(w => /^[a-z]{4,}$/.test(w) && !PIEZA.has(w))) { puntaje += 0.3; motivos.push('las dos son piezas de la misma herramienta'); }
+  // Sin UNA palabra de verdad en común (ni modelo/SKU) no es el mismo producto: un número o una unidad sueltos bastaban para cruzar el
+  // umbral («Soldadura 6011 3/32» caía en «Frascos (Pack 32 un.)»; «Puerta 80 cm» en «Maceteros (Pack 80)»). Prueba QA 2026-12-21.
+  if (!motivos.includes('modelo/SKU coincide') && !comunes.some(w => /^[a-z]{2,}$/.test(w) && !MEDIDA.has(w))) return { puntaje: 0, motivos: [] };
   // Cantidad y precio solo SUMAN si ya hay parecido de nombre: sin él, «Mueble colgante de cocina» (1 palabra común: «mueble») cruzaba el umbral
   // con la sola ayuda de la cantidad 2 y un precio del mismo orden, y caía en «Mueble lavapelo» sin aviso (QA producción 2026-12-21).
   const hayParecidoDeNombre = puntaje >= 0.5;
@@ -468,18 +481,21 @@ export function evaluarAvance(e: EntradaAvance): ResultadoAvance {
   const ofertadas = e.lineas.filter(l => !l.noOfertada);
   const sinResolver = ofertadas.filter(l => !l.tieneAprobada).map(l => l.item);
   const noOfertadas = e.lineas.filter(l => l.noOfertada).map(l => l.item);
+  // En los mensajes va el número que la persona ve: por línea, el ítem de cada una suele ser 1 y salía «1, 1, 1, 1…» (1274285-66-L126).
+  const et = etiquetasDeItem(e.lineas), nombrar = (ls: EntradaAvance['lineas']) => listaCorta(ls.map(l => et.get(l.filaId)!));
+  const txtSinResolver = nombrar(ofertadas.filter(l => !l.tieneAprobada)), txtNoOfertadas = nombrar(e.lineas.filter(l => l.noOfertada));
   // Una línea de las bases se oferta entera o no se oferta: con parte de sus ítems fuera, esa línea no vale (dueño, 18-dic-2026).
   const incompletas = [...new Set(e.lineas.filter(l => l.noOfertada && l.lineaReal != null).map(l => l.lineaReal))]
     .filter(n => ofertadas.some(l => l.lineaReal === n));
   const base = { ofertadas: ofertadas.length, aprobadas: ofertadas.length - sinResolver.length, sinResolver, noOfertadas };
   if (ofertadas.length === 0) return { ...base, puede: false, mensaje: 'No hay ningún ítem ofertado.' };
   if (e.modalidad === 'suma_alzada' && noOfertadas.length > 0)
-    return { ...base, puede: false, mensaje: `Esta licitación exige ofertar todos los ítems (es GLOBAL): ${noOfertadas.length === 1 ? 'el ítem' : 'los ítems'} ${noOfertadas.join(', ')} no se puede${noOfertadas.length === 1 ? '' : 'n'} dejar fuera.` };
+    return { ...base, puede: false, mensaje: `Esta licitación exige ofertar todos los ítems (es GLOBAL): ${noOfertadas.length === 1 ? 'el ítem' : 'los ítems'} ${txtNoOfertadas} no se puede${noOfertadas.length === 1 ? '' : 'n'} dejar fuera.` };
   if (incompletas.length > 0)
     return { ...base, puede: false, mensaje: `La línea ${incompletas.join(', ')} quedaría incompleta: una línea se oferta con todos sus ítems o no se oferta. Vuelve a ofertar los que sacaste, o saca la línea entera.` };
   if (sinResolver.length > 0)
-    return { ...base, puede: false, mensaje: `Faltan ítems sin opción aprobada: ${sinResolver.join(', ')}. Apruébalos o márcalos como NO OFERTADO (con motivo).` };
-  return { ...base, puede: true, mensaje: noOfertadas.length ? `Listo para PRE-POSTULACIÓN con ${ofertadas.length} ítem${ofertadas.length === 1 ? '' : 's'} (no ofertado${noOfertadas.length === 1 ? '' : 's'}: ${noOfertadas.join(', ')}).` : 'Todos los ítems tienen su opción aprobada.' };
+    return { ...base, puede: false, mensaje: `Faltan ítems sin opción aprobada: ${txtSinResolver}. Apruébalos o márcalos como NO OFERTADO (con motivo).` };
+  return { ...base, puede: true, mensaje: noOfertadas.length ? `Listo para PRE-POSTULACIÓN con ${ofertadas.length} ítem${ofertadas.length === 1 ? '' : 's'} (no ofertado${noOfertadas.length === 1 ? '' : 's'}: ${txtNoOfertadas}).` : 'Todos los ítems tienen su opción aprobada.' };
 }
 
 export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
@@ -661,8 +677,10 @@ export function coincidenciaIdentidad(
 ): CoincidenciaProducto {
   // La marca que lee el Lector a veces trae acotaciones («Council Tool (escrito 'Coucil Tool' en el documento)»): se comparan sin lo que va entre paréntesis.
   const marcaNorm = (v: string | null | undefined) => idNorm((v || '').replace(/\([^)]*\)/g, ''));
-  const oMarca = marcaNorm(opcion.marca), oModelo = idNorm(opcion.modelo), oSku = idNorm(opcion.sku);
-  const fMarca = marcaNorm(ficha.marca), fModelo = idNorm(ficha.modelo), fSku = idNorm(ficha.sku);
+  // Un «modelo» que solo repite la marca («ERGO ERGO») no es un modelo: es un dato que falta.
+  const modeloNorm = (modelo: string | null | undefined, marca: string) => { const m = idNorm(modelo); return m === marca ? '' : m; };
+  const oMarca = marcaNorm(opcion.marca), oModelo = modeloNorm(opcion.modelo, oMarca), oSku = idNorm(opcion.sku);
+  const fMarca = marcaNorm(ficha.marca), fModelo = modeloNorm(ficha.modelo, fMarca), fSku = idNorm(ficha.sku);
   if (!oMarca && !oModelo && !oSku) return 'sin_dato';
   if (!fMarca && !fModelo && !fSku) return 'sin_dato';
   // Mismo código del proveedor (≥5 caracteres) y sin modelos que choquen: es el mismo producto aunque la marca esté mal escrita en uno de los dos («Coucil Tool»).

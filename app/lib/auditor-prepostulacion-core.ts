@@ -11,6 +11,7 @@
 //      generar los anexos, con cada causal y su ruta de desbloqueo (nunca "bloqueado" a secas).
 import type { FilaTecnica, ResultadoTecnico } from '@/app/lib/auditor-tecnico-v2-core';
 import type { ResultadoAvance } from '@/app/lib/auditor-opciones-core';
+import { listaCorta } from '@/app/lib/auditor-etiquetas';
 
 // ── 1. Certificado de admisibilidad ──────────────────────────────────────────────────────────────
 export type EstadoCausal = 'CUMPLIDA' | 'NO_CUMPLIDA' | 'PENDIENTE';
@@ -146,7 +147,7 @@ export interface EntradaCandado {
   certificado: Certificado;
   items: ItemPrePost[];
   /** Líneas ofertadas con opción aprobada cuyo bloque técnico-administrativo todavía no se revisó (número de ítem del costeo). */
-  lineasSinRevisar: number[];
+  lineasSinRevisar: Array<number | string>;
 }
 export interface ResultadoCandado {
   puedeGenerarAnexos: boolean;
@@ -181,7 +182,7 @@ export function evaluarCandado(e: EntradaCandado): ResultadoCandado {
 
   // 3. Bloque técnico-administrativo: revisado en todas las líneas y confirmado ítem por ítem.
   if (e.lineasSinRevisar.length) causales.push({
-    codigo: 'PREPOST_TECADM_SIN_REVISAR', descripcion: `El bloque técnico-administrativo no se ha revisado en ${plural(e.lineasSinRevisar.length, 'la línea', 'las líneas')} ${e.lineasSinRevisar.join(', ')}`,
+    codigo: 'PREPOST_TECADM_SIN_REVISAR', descripcion: `El bloque técnico-administrativo no se ha revisado en ${plural(e.lineasSinRevisar.length, 'la línea', 'las líneas')} ${listaCorta(e.lineasSinRevisar.map(String))}`,
     rutaDesbloqueo: 'Apretar «Revisar compromisos» en Pre-postulación para que se armen los ítems a confirmar.',
   });
   if (abiertos.length) causales.push({

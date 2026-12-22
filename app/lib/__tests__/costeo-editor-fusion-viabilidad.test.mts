@@ -412,3 +412,22 @@ test('re-análisis: una línea entera que no vino NO se borra sola (1002584-15-L
   const r = quitarFilasQueViabilidadYaNoTrae(actual, est([fila('z', 1, 'silla escolar')]), { soloDelDocumento: true });
   assert.deepEqual(r.quitadas.map(f => f.id), ['b']);
 });
+
+test('1274285-66-L126: la misma lista con nombres más completos no duplica un costeo ya hecho', () => {
+  const con = (d: string, c: number, linea: number, valor: number | null = null, id = d) => ({ ...fila(d, c), id, lineaReal: linea, valorConIva: valor });
+  const viejo = estado([con('Tornillos', 100, 1, 298, 'a'), con('Tarugos', 100, 1, 43, 'b'), con('Tornillos', 100, 1, 40, 'c'), con('Tiras de perfil', 17, 1, 7390, 'd'), con('Brochas', 10, 1, null, 'e')]);
+  const nuevo = estado([con('Tornillos concreto de 8"', 100, 15), con('Tarugos Fisher de 8"', 100, 16), con('Tornillos hilo grueso', 100, 17), con('Tiras de perfil: Perfil 20x20x2', 17, 4), con('Brochas de 2"', 10, 11)]);
+  assert.equal(filasQueViabilidadYaNoTrae(viejo, nuevo).quitables.length, 0);
+  const r = fusionarConViabilidad(viejo, nuevo);
+  assert.equal(r.agregados, 0);
+  const c = corregirDesdeViabilidad(r.estado, nuevo, viejo).estado.grupos[0].filas;
+  assert.deepEqual(c.map(f => [f.detalle, f.valorConIva, f.lineaReal]), [['Tornillos concreto de 8"', 298, 15], ['Tarugos Fisher de 8"', 43, 16], ['Tornillos hilo grueso', 40, 17], ['Tiras de perfil: Perfil 20x20x2', 7390, 4], ['Brochas de 2"', null, 11]]);
+});
+
+test('si la lista cambió (orden, cantidad o medida), no se une por posición', () => {
+  const base = [fila('Silla roja', 2), fila('Mesa', 2), fila('Copla DN 63', 2)];
+  const agrega = (f: FilaEditorCosteo[]) => fusionarConViabilidad(estado(base), estado(f)).agregados;
+  assert.equal(agrega([fila('Silla roja', 2), fila('Mesa plegable', 2), fila('Copla DN 75', 2)]), 1);
+  assert.equal(agrega([fila('Mesa', 2), fila('Silla roja', 2), fila('Copla DN 63', 2)]), 0);
+  assert.equal(agrega([fila('Silla roja', 2), fila('Escritorio', 2), fila('Copla DN 63', 2)]), 1);
+});

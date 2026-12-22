@@ -8,6 +8,7 @@ import { descargarYExtraerTexto } from '@/app/lib/document-extraction';
 import { analizarLicitacionConGemini, analizarClasificarJuzgar, truncarTextoDocumentos, ViabilidadJuicioIA, MODELO_TEXTO } from '@/app/lib/gemini';
 import { persistirClasificacionFusionada } from '@/app/lib/clasificacion';
 import { ocrTieneHuecos } from '@/app/lib/zai-ocr';
+import { repararLetras } from '@/app/lib/reparar-letras';
 
 // Documentos cuyo OCR no aporta al análisis (planos, croquis, imágenes): se omite
 // OCR para no saturar la cuota de Gemini Vision y reservarla para las bases.
@@ -89,7 +90,7 @@ async function prepararAnalisis(
       url: d.documento_url_local as string,
       nombre: d.documento_nombre as string,
       categoria: (d.categoria as string) || null,
-      textoCache: (d.texto_extraido as string) || null,
+      textoCache: repararLetras((d.texto_extraido as string) || '') || null,
       metodoCache: (d.metodo_extraccion as string) || null,
     }));
   }

@@ -38,10 +38,12 @@ import { parsearPlanillaCosteo, detectarOfertaTotalUnico, detectarLenguajePorLin
 // pueda usarlo sin crear una importación circular — ver el comentario de la función).
 export { esFilaNoProducto };
 import { planillaReconoceElListado } from '@/app/lib/fila-no-producto';
-import { listaDelAnexoEconomico, alinearConAnexo } from '@/app/lib/costeo-validacion-fuentes';
+import { listaDelAnexoEconomico, alinearConAnexo, formulariosPorLinea, igualarAFormularios } from '@/app/lib/costeo-validacion-fuentes';
 import { desplegarItemsDesdeCaracteristicas } from '@/app/lib/manifiesto-desde-caracteristicas';
 import { seccionesDeEquipos } from '@/app/lib/caracteristicas-seccion';
 import { evaluarCoberturaLectura, resumirCobertura, esFormatoLegible, esDocumentoCritico } from '@/app/lib/lectura-documentos';
+import { RE_ADJUDICA_PARCIAL, veredictoModalidadDeterminista } from '@/app/lib/modalidad-costeo';
+import { frasesDeAdjudicacion } from '@/app/lib/adjudicacion-frases';
 import { ocrTieneHuecos, esTextoBasuraOCR, numeracionTablaIncompleta, leidoConOcrLocal, glmOcrDisponible } from '@/app/lib/zai-ocr';
 import { cargarReglasLectura, bloqueReglasLectura, cargarReglasAprendidasConId, bloqueReglasAprendidas, cargarReglasLecturaConFirma, bloqueReglasLecturaSimilares, calcularFirmaDocumentos, firmasSimilares } from '@/app/lib/viabilidad-feedback';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -71,6 +73,7 @@ import { corregirConsejos, reubicarCitaMultaAtraso } from '@/app/lib/viabilidad-
 import { normalizarTextosInforme } from '@/app/lib/cv/v4/textos';
 import { descartarItemsInventados, reasignarLineasPorTablaDeMontos, construirListaUnica, conteoCruzado, productosDentroDe, depurarRequisitosGenerales, extraerRequisitosGeneralesDeBases, problemasCalidadManifiesto, verificarCaracteristicasLiterales } from '@/app/lib/cv/v4/productos';
 import { verificarSemantica, type ParSemantico } from '@/app/lib/cv/v4/verificador-semantico';
+import { repararLetras } from '@/app/lib/reparar-letras';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 // Fallback ante el 503 "high demand": `gemini-2.5-flash` se satura seguido en requests
@@ -302,7 +305,7 @@ async function cargarDocumentos(codigo: string): Promise<DocLeido[]> {
     const res = await Promise.all(batch.map(async (d, j) => {
       const pos = i + j + 1;
       avanceDocumento(ctxCv.getStore()?.clienteId ?? 1, codigo, d.documento_nombre, 'en_curso');
-      const cacheTxt = (d.texto_extraido || '').trim();
+      const cacheTxt = repararLetras(d.texto_extraido || '').trim();
       // CACHÉ: si ya leímos este documento antes, reusamos el texto (no re-OCR) → rápido.
       // EXCEPCIÓN (auto-sanación): si el OCR cacheado quedó INCOMPLETO (marca de hueco) o
       // es BASURA (capa de texto ilegible del escáner — caso 2731-21-LE26), NO lo reusamos:
@@ -1087,61 +1090,7 @@ async function llamarGeminiNativoJSON(systemPrompt: string, userPrompt: string):
 //   3. Correlativo CONTINUO 1..N cruzando hojas → suma_alzada (una planilla integrada, no lotes).
 //   4. Rubros/categorías A/B/C bajo un total → suma_alzada (costeo desglosado por rubro).
 //   5. Correlativo que REINICIA/REPITE por línea, o numeración compuesta 1.1/1.2 → por_linea.
-function veredictoModalidadDeterminista(
-  planilla: ReturnType<typeof parsearPlanillaCosteo>,
-  ofertaTotalUnico: boolean,
-  lenguajePorLinea: string | null,
-  presupuestoPorLinea: string | null = null,
-  ofertaSubconjunto: string | null = null,
-  cuadroPorLinea: string | null = null,
-  formulariosPorArchivo: number[] = [],
-  licitacionTipoMultiple: string | null = null,
-): { tipo: 'suma_alzada' | 'por_linea'; motivo: string } | null {
-  // 0.a EVIDENCIA ESTRUCTURAL MÁS FUERTE QUE CUALQUIER OTRA: archivos de formulario económico
-  //     SEPARADOS por línea (uno por archivo). No hay forma de que exista un total único
-  //     consolidado si cada línea vive en su propio archivo. Va ANTES que todo lo demás.
-  if (formulariosPorArchivo.length >= 2) {
-    return { tipo: 'por_linea', motivo: `${formulariosPorArchivo.length} formularios económicos en archivos separados, uno por línea (líneas ${formulariosPorArchivo.slice(0, 10).join(', ')})` };
-  }
-  // 0.a2 LICITACIÓN DECLARADA "DE TIPO MÚLTIPLE" (campo formal de MP): se puede ofertar todo o
-  //     solo algunas líneas, cada una con su propio tope de monto disponible IVA incluido.
-  if (licitacionTipoMultiple) {
-    return { tipo: 'por_linea', motivo: `licitación declarada de tipo múltiple (se puede ofertar solo a algunas líneas, con tope de monto independiente por línea): "${licitacionTipoMultiple.slice(0, 120)}"` };
-  }
-  // 0. EXCEPCIÓN a la regla maestra: si el oferente puede postular solo a ALGUNOS ítems y omitir
-  //    el resto, no es suma alzada (que es todo-o-nada) por más que el formulario cierre con
-  //    "Subtotal/IVA/Total" — ese total es la suma de lo que CADA OFERENTE eligió, no un lote único.
-  if (ofertaSubconjunto) {
-    return { tipo: 'por_linea', motivo: `las bases permiten ofertar a un subconjunto de ítems/líneas: "${ofertaSubconjunto.slice(0, 80)}"` };
-  }
-  // 0.b. CUADRO ECONÓMICO POR LÍNEA: una tabla por línea, cada una con su PROPIO cierre
-  //      TOTAL/IVA/TOTAL y sin gran total consolidado. Es la MISMA regla maestra (el formato
-  //      de la oferta económica manda) aplicada al caso inverso: el formato ES por línea. Va
-  //      ANTES que el detector de total único porque este detector ya verificó que NO hay
-  //      gran total; si el trío Subtotal/IVA/Total dispara igual, es el cierre DE UNA línea
-  //      (caso 1057489-203-LP26: 4 tablas "Línea N", cada una con su Total/IVA/Total).
-  if (cuadroPorLinea) {
-    return { tipo: 'por_linea', motivo: cuadroPorLinea };
-  }
-  // 1. Regla maestra: el formato de la oferta económica manda sobre cómo se adjudica.
-  if (ofertaTotalUnico) return { tipo: 'suma_alzada', motivo: 'total único consolidado al pie del formulario económico' };
-  // 2. Lenguaje explícito de las bases (se oferta/evalúa cada línea por separado).
-  if (lenguajePorLinea) return { tipo: 'por_linea', motivo: `lenguaje explícito de las bases: "${lenguajePorLinea.slice(0, 80)}"` };
-  // 2b. Presupuesto/monto MÁXIMO por línea con ≥2 líneas presupuestadas (cada una su total).
-  //     Evidencia dura de lotes independientes → por_linea, aunque no haya planilla tabulable.
-  if (presupuestoPorLinea) return { tipo: 'por_linea', motivo: `monto máximo por línea con presupuesto independiente por línea: "${presupuestoPorLinea.slice(0, 80)}"` };
-  // Sin planilla suficiente → no forzar.
-  if (!planilla || planilla.items.length < 8) return null;
-  // 3-4. Suma alzada por numeración continua o por rubros/categorías bajo un total.
-  if (planilla.numeracion === 'continua') return { tipo: 'suma_alzada', motivo: `numeración correlativa continua 1..${planilla.items.length} (una planilla integrada, no lotes)` };
-  if (planilla.estructura === 'por_categoria') return { tipo: 'suma_alzada', motivo: `${planilla.items.length} ítems agrupados en rubros/categorías (${planilla.categorias.slice(0, 4).join(', ')}) bajo un único total` };
-  // 5. Por línea real: el correlativo reinicia/repite por lote (o numeración compuesta 1.1/1.2).
-  if (planilla.estructura === 'por_linea' && planilla.lineas.length >= 2 && planilla.numeracion === 'reinicia') {
-    return { tipo: 'por_linea', motivo: `${planilla.lineas.length} líneas/lotes con numeración que reinicia/repite por línea` };
-  }
-  // 'indefinida' u otros → ambiguo: respeta al LLM.
-  return null;
-}
+// `veredictoModalidadDeterminista` vive en modalidad-costeo.ts: la usa también el costeo sin IA.
 
 // TEXTO "VERTICAL" (una palabra por línea) — recompactado SOLO para el prompt.
 //
@@ -1690,13 +1639,15 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   // ─── P1 · ADJUDICACIÓN: evidencias tipadas + chequeo semántico + tabla de decisión ─────────
   const adj = obj('adjudicacion');
   let evidencias: EvidenciaAdj[] = deduplicarEvidencias([
+    // Lo que las bases dicen con todas sus letras: lo lee el código y no pasa por el chequeo de sentido.
+    ...frasesDeAdjudicacion(fuentes).map(e => { loc.localizar(e.cita as any); return e; }),
     ...evidenciasDelModelo(adj.evidencias, 'modelo'),
     ...evidenciasDeDetectores(senales).map(e => { if (e.cita.frase) loc.localizar(e.cita as any); return e; }),
     ...evidenciaPresupuestoPorLineaDeTabla(pres.por_linea),
     // "Se reserva el derecho de adjudicar total o parcialmente": el modelo a veces no lo reporta (golden Arica,
     // una de tres corridas). El texto es inequívoco: el detector lo agrega y el chequeo semántico lo valida.
     ...(() => {
-      const re = /se\s+reserva\s+(?:el\s+)?derecho\s+de\s+adjudicar\s+(?:total\s+o\s+parcialmente|parcialmente|solo\s+una\s+parte)[^.]{0,120}/i;
+      const re = RE_ADJUDICA_PARCIAL;
       for (const d of fuentes) {
         const m = d.texto?.match(re);
         if (m) return [{ tipo: 'TOTAL_O_PARCIAL' as const, origen: 'detector' as const, cita: loc.localizar({ documento: d.nombre, numeral: '', frase: m[0].replace(/\s+/g, ' ').trim().slice(0, 300) }) }];
@@ -1734,7 +1685,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     new Promise<never>((_, rej) => setTimeout(() => rej(new Error('timeout verificador de citas')), 120_000)),
   ]);
   anularPuntajesMinimosCero(p3.criterios_evaluacion);
-  const pares = construirParesSemanticos(p3, evidencias);
+  const pares = construirParesSemanticos(p3, evidencias.filter(e => !e.literal));
   const sem = await verificarSemantica(pares, preguntarCorto);
   if (sem.fallo) console.warn(`[viabilidad-ia-v4] ${codigo}: chequeo semántico no disponible (${sem.fallo}) — las frases cuentan solo por existir literal.`);
   else if (pares.length) console.log(`[viabilidad-ia-v4] ${codigo}: chequeo semántico — ${sem.evaluados}/${pares.length} pares evaluados.`);
@@ -2013,8 +1964,27 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   }
   // EL COSTEO SOLO LLEVA LO QUE LA LICITACIÓN PIDE: si el anexo económico se lee con claridad y es la misma lista que armó
   // la IA, manda el anexo (nombre y cantidad tal cual). La IA mezcla las bases técnicas: agrega especificaciones, parte o duplica productos.
+  let documentoDeLaLista = ''; // de qué anexo o formularios salió la lista igualada (puede no haber `planilla`)
   let alineadoAlAnexo = false; // la lista es la del anexo: la lectura de la IA y sus unidades ya no sirven de referencia
-  if (origenManifiesto === 'modelo') {
+  // UN FORMULARIO ECONÓMICO POR LÍNEA (1057417-293-LE26: «6 A», «6 B», «6 C»): la lista de cada línea es la de su formulario.
+  const igualarAFormulariosPorLinea = () => {
+    try {
+      const formularios = formulariosPorLinea(fuentes.map(d => ({ nombre: d.nombre, categoria: d.categoria, texto: d.texto })), (ctx.itemsMP || []).map((x: any) => String(x?.descripcion || x?.nombre || '')));
+      if (!formularios) return false;
+      const al = igualarAFormularios<ManifiestoLinea>(manifiesto, formularios, (it, linea) => ({ linea, categoria: null, descripcion: it.nombre, modelo: '', cantidad: it.cantidad,
+        unidad_medida: it.unidad ?? '', unidad_inferida: !it.unidad, presupuesto_linea: presupuestoDeLinea(linea), tipo: 'generico', ruta: '' }));
+      manifiesto = al.lista;
+      origenManifiesto = 'planilla';
+      alineadoAlAnexo = true;
+      documentoDeLaLista = formularios.map(x => x.documento).join(' + ');
+      if (al.sobran.length || al.agregados.length) aRevision('Productos: cada línea se igualó a su formulario económico (' + formularios.map(x => x.documento).join(', ') + '; ' + al.lista.length + ' productos).'
+        + (al.sobran.length ? ' Salieron por no estar en el formulario: ' + al.sobran.slice(0, 8).join('; ') + '.' : '')
+        + (al.agregados.length ? ' Entraron por estar en el formulario y faltar en la lista: ' + al.agregados.slice(0, 8).join('; ') + '.' : ''));
+      console.warn('[viabilidad-ia-v4] ' + codigo + ': lista igualada a ' + formularios.length + ' formularios por línea — ' + al.lista.length + ' productos, ' + al.sobran.length + ' sobraban, ' + al.agregados.length + ' agregados.');
+      return true;
+    } catch (e) { console.warn('[viabilidad-ia-v4] ' + codigo + ': igualar con los formularios por línea falló:', String(e).slice(0, 140)); return false; }
+  };
+  if (!(tipoCosteo === 'por_linea' && igualarAFormulariosPorLinea()) && origenManifiesto === 'modelo') {
     try {
       const anexo = listaDelAnexoEconomico(fuentes.map(d => ({ nombre: d.nombre, categoria: d.categoria, texto: d.texto })));
       const al = anexo ? alinearConAnexo<ManifiestoLinea>(manifiesto, anexo.items, (it, linea) => ({ linea, categoria: null, descripcion: it.nombre, modelo: '', cantidad: it.cantidad,
@@ -2023,6 +1993,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
         manifiesto = al.lista;
         origenManifiesto = 'planilla';
         alineadoAlAnexo = true;
+        documentoDeLaLista = anexo.documento;
         aRevision('Productos: la lista se igualó al anexo "' + anexo.documento + '" (' + al.lista.length + ' productos, ' + al.cambiados + ' con nombre o cantidad corregidos).'
           + (al.sobran.length ? ' Salieron por no estar en el anexo: ' + al.sobran.slice(0, 8).join('; ') + '.' : '')
           + (al.agregados.length ? ' Entraron por estar en el anexo y faltar en la lista: ' + al.agregados.slice(0, 8).join('; ') + '.' : ''));
@@ -2328,7 +2299,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     manifiesto_productos: p3.manifiesto_productos,
     _fuentes_manifiesto: {
       origen: origenManifiesto,
-      elegida: origenManifiesto === 'planilla' ? planilla!.fuenteDoc
+      elegida: origenManifiesto === 'planilla' ? (documentoDeLaLista || planilla?.fuenteDoc || '')
         : origenManifiesto === 'tabla_canonica' ? 'tabla canónica de las bases técnicas'
         : origenManifiesto === 'extraccion_lineas_producto' ? 'extracción dedicada de secciones "LÍNEA DE PRODUCTO"'
         : 'listado directo del modelo (sin planilla que lo reemplazara)',

@@ -530,7 +530,20 @@ export function lineasDelInforme(informe: any): Array<{ linea: number; descripci
       presupuestoLinea: (num(it?.presupuesto_linea) ?? 0) >= MINIMO_PRESUPUESTO_LINEA ? num(it?.presupuesto_linea) : null,
     });
   });
+  // Si los montos ya suman TODO el presupuesto y quedan líneas sin monto, son topes por rubro («Ferretería $1.897.738, Jardinería
+  // $4.110.994» para 85 líneas, 1274285-66-L126) y no de esas líneas: la concertina quedaba con el tope de toda la ferretería.
+  const suma = out.reduce((n, l) => n + (l.presupuestoLinea ?? 0), 0), total = num(informe?.presupuesto?.bruto) ?? 0;
+  if (total > 0 && Math.abs(suma - total) <= total * 0.01 && out.some(l => l.presupuestoLinea == null)) for (const l of out) l.presupuestoLinea = null;
   return out.sort((a, b) => a.linea - b.linea);
+}
+
+/** «Ferretería $1.897.738 · Jardinería $4.110.994» cuando las bases reparten el presupuesto por rubro y no por línea, o null. */
+export function presupuestoPorRubro(informe: any): string | null {
+  const partes: any[] = Array.isArray(informe?.presupuesto?.por_linea) ? informe.presupuesto.por_linea : [];
+  const lineas = lineasDelInforme(informe);
+  if (partes.length < 2 || partes.length >= lineas.length || lineas.some(l => l.presupuestoLinea != null)) return null;
+  const textos = partes.map(p => String(p?.cita?.frase || '').trim()).filter(t => /[a-záéíóúñ]{4}/i.test(t) && /\d/.test(t) && t.length <= 80);
+  return textos.length === partes.length ? textos.join(' · ') : null;
 }
 
 /**

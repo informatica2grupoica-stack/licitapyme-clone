@@ -27,7 +27,7 @@ async function textoDelDocumento(url: string, nombre: string, buffer: Buffer): P
   const esPdf = /\.pdf$/i.test(nombre);
   let texto = '';
   if (esPdf) {
-    try { texto = ((await (await import('pdf-parse')).default(buffer)).text || '').trim(); } catch { /* escaneado: sin capa de texto */ }
+    try { texto = ((await (await import('@/app/lib/pdf-parse-seguro')).default(buffer)).text || '').trim(); } catch { /* escaneado: sin capa de texto */ }
     if (texto.length < 80) { try { texto = (await extraerTextoPdfPorUrlConGlmOcr(url, 0)) || ''; } catch (e) { console.warn('[compras-entrega-lectura] GLM-OCR falló:', String(e).slice(0, 120)); } }
     if (texto.trim().length < 20) { try { texto = await ocrPdfLocalTesseract(buffer); } catch (e) { console.warn('[compras-entrega-lectura] Tesseract falló:', String(e).slice(0, 120)); } }
   } else {

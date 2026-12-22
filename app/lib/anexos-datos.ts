@@ -14,6 +14,7 @@ import { getMercadoPublicoClient } from '@/app/lib/mercado-publico';
 import { MONEDA_LABEL_MAP } from '@/app/types/mercado-publico.types';
 import { ocsParaExperiencia } from '@/app/lib/ordenes-compra';
 import type { DatosAuditorAnexo, LineaTecnicaAuditor, ItemComercialAuditor, FichaLineaAuditor } from '@/app/lib/anexos-auditor-fuente';
+import { repararLetras } from '@/app/lib/reparar-letras';
 
 export interface DocumentoBase {
   bufferOriginal: Buffer;
@@ -571,7 +572,7 @@ export async function obtenerTextoBasesParaAnexo(codigo: string): Promise<string
     });
     if (!docs.length) return '';
     const texto = docs
-      .map(d => `--- ${d.documento_nombre} ---\n${d.texto_extraido.trim()}`)
+      .map(d => `--- ${d.documento_nombre} ---\n${repararLetras(d.texto_extraido).trim()}`)
       .join('\n\n')
       .slice(0, LARGO_MAX_BASES);
     return texto;

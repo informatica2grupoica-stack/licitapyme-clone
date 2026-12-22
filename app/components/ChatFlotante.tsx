@@ -124,7 +124,7 @@ function TextoRespuesta({ texto }: { texto: string }) {
       <div key={i} className="flex gap-2"><span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-slate-400" /><span>{enNegritas(vineta[1], `v${i}`)}</span></div>);
     else if (numero) bloques.push(
       <div key={i} className="flex gap-2"><span className="w-4 shrink-0 text-right text-tinta-3 tabular-nums">{numero[1]}.</span><span>{enNegritas(numero[2], `n${i}`)}</span></div>);
-    else bloques.push(<p key={i}>{enNegritas(t.replace(/^#+\s*/, ''), `p${i}`)}</p>);
+    else bloques.push(<p key={i}>{enNegritas(t.replace(/^(#+|>)\s*/, ''), `p${i}`)}</p>);
   }
   return <div className="space-y-2 text-[13px] leading-relaxed text-tinta dark:text-slate-200">{bloques}</div>;
 }
@@ -259,7 +259,7 @@ export function ChatFlotante() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 8, scale: 0.98 }}
             transition={{ duration: NORMAL, ease: EASE_LK }}
-            style={panel.pos ? { left: panel.pos.x, top: panel.pos.y, width: ANCHO_PANEL, height: ALTO_PANEL } : { right: 20, bottom: bottomBoton, width: ANCHO_PANEL, height: ALTO_PANEL }}
+            style={panel.pos ? { left: panel.pos.x, top: panel.pos.y, width: ANCHO_PANEL, height: ALTO_PANEL } : { right: 20, bottom: bottomBoton, width: ANCHO_PANEL, height: ALTO_PANEL, maxHeight: `calc(100vh - ${bottomBoton + 8}px)` }}
             className="fixed z-[250] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] flex flex-col overflow-hidden rounded-2xl border border-linea bg-white shadow-flotante dark:border-slate-800 dark:bg-slate-900"
             role="dialog" aria-label={`Chat de ${lugar}`}
           >

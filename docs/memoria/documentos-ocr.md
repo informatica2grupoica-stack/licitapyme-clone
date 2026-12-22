@@ -2,6 +2,12 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-21 — Lectura por capas: más respaldos antes de Tesseract y más formatos (sin commit ni desplegar)
+- Comparado en 3 bases 100 % escaneadas (44 páginas): GLM-OCR 44/44 (US$0,007 en total); MarkItDown solo, 0 caracteres; MarkItDown + glm-4.6v-flash (gratis), 44 llamadas fallidas por 429 y SIN avisar; glm-4.6v 44/44 (US$0,13). Decisión del dueño: seguir con GLM-OCR; MarkItDown no se usa.
+- Página que falla: GLM-OCR por URL → GLM-OCR sobre la imagen de la página → glm-4.6v → Tesseract → queda marcada como hueco (`ocr-paginas-respaldo.ts`). Sirve también para PDF sin URL pública. `GLM_VISION_MODEL` cambia el modelo. Probado con una página real apagando el primer lector.
+- La viabilidad ahora lee txt, csv, rtf, pptx, ods, xlsm, html, eml y zip (con `lectura-archivo.ts`), y las fotos JPG/PNG solo si son bases o anexos. PENDIENTE: .rar (4494-69-LE26, FORMATOS.rar) necesita una librería nueva; .dwg no se lee.
+- Todas las lecturas de Z.AI usan la misma cuenta: sin saldo, solo queda Tesseract.
+
 ## 2026-11-11 — Tabla de oferta de 7 líneas descartada (2410-21-LE26: 13 «productos» de basura)
 Caso real: UAPOftalmo, Los Ángeles. Las bases traen 7 líneas (Tabla n°1 de las Bases Técnicas y Anexo N°4),
 pero el manifiesto salió con 13: inhabilidades del proveedor («cohecho», «500 UTM»), un criterio de

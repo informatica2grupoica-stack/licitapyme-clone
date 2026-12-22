@@ -89,3 +89,36 @@ test('matchPorSimilitud: nunca adivina — medida distinta, dos candidatos o un 
   const doble = [items[0], { ...items[0], descripcion: 'ESCAÑO DE HORMIGÓN 180 CM CON RESPALDO - Otro', precioUnitario: 1 }];
   assert.equal(matchPorSimilitud(['Escaño de hormigón 180 cm con respaldo — Valor Unitario'], doble).matches.length, 0);
 });
+
+// ── Filas con el mismo nombre genérico (1274285-66-L126, Anexo 5: «Tornillos» en cinco filas) ──
+import { matchearFilasDePrecio } from '../anexos-precios-ia';
+const it = (descripcion: string, precioUnitario: number, cantidad: number): ItemCosteoPrecio => ({ descripcion, precioUnitario, unidad: 'UN', cantidad });
+const TORNILLOS = [it('Tornillos concreto de 8"', 255, 100), it('Tornillos hilo grueso de madera', 34, 100), it('Tornillos roscalata', 20, 50)];
+const filaT = (cantidad: number) => ({ etiqueta: 'Tornillos — Precio unitario', cantidad });
+
+test('matchearFilasDePrecio: el mismo nombre en varias filas toma el precio de cada ítem, en orden', async () => {
+  const r = await matchearFilasDePrecio([filaT(100), filaT(100), filaT(50)], TORNILLOS);
+  assert.deepEqual(r.map(m => m?.precioUnitario), [255, 34, 20]);
+});
+
+test('matchearFilasDePrecio: si falta un ítem o la cantidad no calza, las repetidas quedan pendientes', async () => {
+  assert.deepEqual(await matchearFilasDePrecio([filaT(100), filaT(100), filaT(50)], TORNILLOS.slice(1)), [null, null, null]);
+  assert.deepEqual(await matchearFilasDePrecio([filaT(50), filaT(100), filaT(100)], TORNILLOS), [null, null, null]);
+});
+
+test('matchearFilasDePrecio: «Puerta» no se confunde con el riel ni el marco de la puerta', async () => {
+  const f = { etiqueta: 'Puerta — Precio unitario', cantidad: 1 };
+  const items = [it('Puerta corredera pino 90x200 cm', 64304, 1), it('Riel superior de puerta corredera', 9000, 1), it('1 puerta de 80 cm', 27689, 1), it('Marco de puerta', 12000, 1)];
+  assert.deepEqual((await matchearFilasDePrecio([f, f], items)).map(m => m?.precioUnitario), [64304, 27689]);
+});
+
+test('matchearFilasDePrecio: nombre corto con un solo ítem posible y la misma cantidad se resuelve sin IA', async () => {
+  const items = [it('Planchas: Plancha de terciado 12 mm', 19936, 4), it('Plancha terciado 244x122x6 mm', 16317, 1), it('Plancha zinc 3 m', 9000, 4), it('Volcanita ST 10 mm', 7000, 2)];
+  const r = await matchearFilasDePrecio([{ etiqueta: 'Planchas — Precio unitario', cantidad: 4 }, { etiqueta: 'Plancha Terciado — Precio unitario', cantidad: 1 }, { etiqueta: 'Plancha zinc — Precio unitario', cantidad: 4 }, { etiqueta: 'Volcanitas — Precio unitario', cantidad: 2 }], items);
+  assert.deepEqual(r.map(m => m?.precioUnitario), [19936, 16317, 9000, 7000]);
+});
+
+test('matchearFilasDePrecio: la misma fila impresa dos veces (un solo ítem) lleva el mismo precio', async () => {
+  const f = { etiqueta: 'MOLDAJE — Precio unitario', cantidad: 4 };
+  assert.deepEqual((await matchearFilasDePrecio([f, f], [it('Moldaje', 900, 4)])).map(m => m?.precioUnitario), [900, 900]);
+});

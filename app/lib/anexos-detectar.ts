@@ -21,6 +21,8 @@ import { rolesPieApilado, type RolPieApilado } from '@/app/lib/anexos-monto-ofer
 // esta misma línea (que ahora sí cubre el patrón 2, inline).
 const RE_TIENE_BLANCO_PROPIO = /_{4,}|\.{6,}|…{2,}|(?<![\p{L}\p{N}])X{3,}(?![\p{L}\p{N}])/u;
 
+const RE_SOLO_MARCADORES = /^\s*(?:<[^<>]{2,}>[\s,;.\-–/]*)+$/;
+
 // ── Diagnóstico de exclusiones silenciosas ────────────────────────────────────────────────
 // Varias reglas heurísticas de este archivo (ancho de columna, "este blanco antecede un bloque
 // no rellenable", etc.) descartan candidatos SIN dejar rastro — auditoría 12-ago-2026: cuando una
@@ -64,6 +66,7 @@ const RE_FIRMA_CONTRAPARTE = /(evaluador|entidad\s+licitante|comisi[óo]n\s+eval
 // conocido, no se autocompleta nada, como mucho queda disponible para que un humano la vea.
 export interface CandidatoCelda {
   etiqueta: string; paraId: string; indice: number;
+  cantidadFila?: number; // cantidad que trae impresa la fila de la tabla (ver anotarCantidadDeFila)
   // «Etiqueta:» sola en una celda de formulario («Tipo de Tributación:»): si no se puede llenar queda
   // como casilla pendiente, en vez de descartarse como cualquier «Título:» suelto (patrón 5).
   campoEnCelda?: boolean;
@@ -234,6 +237,9 @@ export function detectarCandidatosCeldaCrudos(
     // siguiente es de nuevo espaciado. Sin esto se pedía el mismo dato dos veces —y, por la
     // desambiguación de duplicados, con el prefijo "Firma del Oferente…" pegado adelante.
     if (RE_TIENE_BLANCO_PROPIO.test(actual.texto)) continue;
+    // Igual si el párrafo es solo marcadores («<Ciudad>, <día/mes/año>», 1274285-66-L126): se llenan ahí mismo; con el vacío de
+    // abajo como casilla, la fecha y el nombre salían dos veces en el cierre.
+    if (!indicesEnCelda.has(actual.indice) && RE_SOLO_MARCADORES.test(actual.texto)) continue;
 
     // MISMA pregunta que la guarda de arriba, pero cuando la etiqueta y su blanco NO comparten
     // párrafo: "NOMBRE COMPLETO DEL OFERENTE:" / <párrafo vacío, puro espaciado> / "______" en TRES
@@ -258,7 +264,10 @@ export function detectarCandidatosCeldaCrudos(
     if (siguiente.centrado && !actual.centrado && RE_TERMINA_ETIQUETA.test(actual.texto.trim())
       && !indicesEnCelda.has(siguiente.indice)) continue;
 
-    out.push({ etiqueta: actual.texto, paraId: siguiente.paraId, indice: siguiente.indice });
+    // Rótulo de celda partido en dos párrafos («Razón social o nombre persona» ⏎ «natural», «… legal (si» ⏎ «procede)»): solo llegaba la
+    // cola y la razón social quedaba en blanco (1274285-66-L126). Una cola en minúscula se une a lo de arriba, dentro de la misma tabla.
+    const esCola = anterior && !anterior.vacio && indicesEnCelda.has(actual.indice) && indicesEnCelda.has(anterior.indice) && /^[a-záéíóúñ]/.test(actual.texto);
+    out.push({ etiqueta: esCola ? `${anterior.texto} ${actual.texto}` : actual.texto, paraId: siguiente.paraId, indice: siguiente.indice });
   }
   return out;
 }
@@ -949,7 +958,9 @@ function extraerCeldasDeFila(filaXml: string, offsetFila: number, offsetsIndices
     let paraId: string | null = null;
     let indiceGlobal: number | null = null;
     let dosPuntos = false;
-    if (parrafoVacio && textoCelda === '') {
+    // Primera columna con numeración automática de Word («1.», «2.»…, 1274285-66-L126): el número se ve en la hoja aunque no sea texto; no es una casilla.
+    const numeradaPorWord = celdas.length === 0 && !!parrafoVacio && /<w:numPr\b/.test(parrafoVacio[2]);
+    if (parrafoVacio && textoCelda === '' && !numeradaPorWord) {
       paraId = parrafoVacio[1];
       indiceGlobal = offsetsIndices.get(offsetCelda + (parrafoVacio.index ?? 0)) ?? null;
     } else if (RE_PREFIJO_MONEDA.test(textoCelda) && parrafosCelda.length) {

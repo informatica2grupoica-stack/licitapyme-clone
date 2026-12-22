@@ -482,7 +482,7 @@ export async function GET(request: NextRequest) {
     for (const [uid, n] of nuevasPorUsuario) {
       registrarActividad({
         usuarioId: uid, accion: 'radar_nuevas', entidadTipo: 'radar', entidadId: null,
-        descripcion: `${n} nueva${n !== 1 ? 's' : ''} licitación${n !== 1 ? 'es' : ''} encontrada${n !== 1 ? 's' : ''} en el radar`,
+        descripcion: `${n} nueva${n !== 1 ? 's' : ''} ${n !== 1 ? 'licitaciones' : 'licitación'} encontrada${n !== 1 ? 's' : ''} en el radar`,
         metadata: { cantidad: n },
       });
     }
@@ -567,7 +567,7 @@ export async function GET(request: NextRequest) {
           if (g.items.length > 5) lista.push(`… y ${g.items.length - 5} más`);
           await encolarAvisoWhatsapp({
             tipo: 'radar', codigo: 'RADAR', nombre: null, asignadoId: uid, clienteId: g.clienteId, destinoIds: [uid],
-            detalle: `${g.items.length} licitación${g.items.length !== 1 ? 'es' : ''} nueva${g.items.length !== 1 ? 's' : ''} en tu radar:\n${lista.join('\n')}`,
+            detalle: `${g.items.length} ${g.items.length !== 1 ? 'licitaciones' : 'licitación'} nueva${g.items.length !== 1 ? 's' : ''} en tu radar:\n${lista.join('\n')}`,
             claveExtra: `radar-${corrida}`,
           });
           if (!emailActivo || !g.email) continue;

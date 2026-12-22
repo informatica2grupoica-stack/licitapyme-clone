@@ -825,28 +825,37 @@ function AsignarModal({ usuarios, count, unaNombre = null, onClose, onConfirm, l
   }, [onClose, loading]);
 
   // Orden: perfiles normales primero (con el usuario actual al tope), luego admins al final.
+  const [buscar, setBuscar] = useState('');
   const usuariosOrdenados = useMemo(() => {
-    const normales = usuarios.filter(u => u.rol !== 'admin');
-    const admins   = usuarios.filter(u => u.rol === 'admin');
+    const sinTilde = (t: string) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const visibles = usuarios.filter(u => sinTilde(`${u.nombre || ''} ${u.email || ''}`).includes(sinTilde(buscar.trim())));
+    const normales = visibles.filter(u => u.rol !== 'admin');
+    const admins   = visibles.filter(u => u.rol === 'admin');
     // Dentro de normales: el usuario actual va primero.
     const yo    = normales.filter(u => u.id === usuarioActualId);
     const otros = normales.filter(u => u.id !== usuarioActualId);
     return [...yo, ...otros, ...admins];
-  }, [usuarios, usuarioActualId]);
+  }, [usuarios, usuarioActualId, buscar]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-linea dark:border-slate-800 shadow-flotante w-full max-w-xl" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-linea dark:border-slate-800">
           <div className="min-w-0">
-            <h3 className="text-[15px] font-semibold text-tinta dark:text-slate-50">Asignar {count} licitación{count !== 1 ? 'es' : ''}</h3>
+            <h3 className="text-[15px] font-semibold text-tinta dark:text-slate-50">Asignar {count} {count !== 1 ? 'licitaciones' : 'licitación'}</h3>
             <p className="text-xs text-tinta-2 dark:text-slate-400 truncate">{unaNombre ? unaNombre : 'Elige el perfil del equipo'}</p>
           </div>
           <button onClick={onClose} aria-label="Cerrar" className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60"><X size={18} stroke={1.75} /></button>
         </div>
+        {usuarios.length > 8 && (
+          <div className="px-5 pt-3">
+            <input autoFocus value={buscar} onChange={e => setBuscar(e.target.value)} placeholder="Buscar por nombre o correo" aria-label="Buscar perfil"
+              className="h-9 w-full rounded-lg border border-linea bg-white px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:border-slate-700 dark:bg-slate-900" />
+          </div>
+        )}
         <div className="max-h-80 overflow-y-auto p-2">
           {usuariosOrdenados.length === 0 ? (
-            <p className="text-[13px] text-tinta-2 text-center py-8">No hay perfiles disponibles.</p>
+            <p className="text-[13px] text-tinta-2 text-center py-8">{buscar ? 'Nadie con ese nombre.' : 'No hay perfiles disponibles.'}</p>
           ) : usuariosOrdenados.map((u, idx) => {
             const esYo = u.id === usuarioActualId;
             const esAdmin = u.rol === 'admin';
@@ -1215,7 +1224,7 @@ export default function RadarPage() {
       // ── Resumen ──
       if (totalNuevas > 0) {
         toast.success(
-          `${totalNuevas} licitación${totalNuevas !== 1 ? 'es' : ''} nueva${totalNuevas !== 1 ? 's' : ''}`,
+          `${totalNuevas} ${totalNuevas !== 1 ? 'licitaciones' : 'licitación'} nueva${totalNuevas !== 1 ? 's' : ''}`,
           `${intake.licitacionesTotales ?? '?'} analizadas · ${intake.keywordsProcesadas ?? '?'} palabras clave · enriquecido y prefiltrado`,
         );
       } else {
@@ -1515,6 +1524,8 @@ export default function RadarPage() {
   const pasaFiltros = useCallback((d: (typeof alertasDeriv)[number], fil: typeof filtros): boolean => {
     const { a, tipo, estado, dias } = d;
     const q = fil.texto.toLowerCase();
+    // Código completo escrito: se muestra esa licitación aunque un filtro la esconda (las L1 quedan fuera del filtro de tipo por defecto).
+    if (q && a.licitacion_codigo?.toLowerCase() === q.trim()) return true;
     if (q) {
       // Busca en nombre, organismo Y código de licitación (ej: "1499887-11-LE26").
       if (!a.licitacion_nombre?.toLowerCase().includes(q) &&
@@ -1765,7 +1776,7 @@ export default function RadarPage() {
       XLSX.utils.book_append_sheet(wb, ws, 'Licitaciones');
       const hoy = new Date().toISOString().slice(0, 10);
       XLSX.writeFile(wb, `radar-licitaciones-${hoy}.xlsx`);
-      toast.success(`${filas.length} licitación${filas.length !== 1 ? 'es' : ''} exportada${filas.length !== 1 ? 's' : ''}`, 'Se descargó el Excel con los filtros actuales del radar.');
+      toast.success(`${filas.length} ${filas.length !== 1 ? 'licitaciones' : 'licitación'} exportada${filas.length !== 1 ? 's' : ''}`, 'Se descargó el Excel con los filtros actuales del radar.');
     } catch (e: unknown) {
       toast.error('Error al exportar', (e as Error)?.message || 'No se pudo generar el Excel');
     } finally { setExportando(false); }
@@ -1831,7 +1842,7 @@ export default function RadarPage() {
                 {noLeidas > 0 && (
                   <>
                     <span className="text-xs font-semibold tabular-nums text-tinta-2 dark:text-slate-400"
-                      title={`${noLeidas.toLocaleString('es-CL')} licitaciones sin revisar`}>{noLeidas}</span>
+                      title={`${noLeidas.toLocaleString('es-CL')} licitaciones sin revisar`}>{noLeidas} sin leer en total</span>
                     <InfoHint texto={`Ojo: aquí hay DOS números distintos que cambian con cada actualización. El ${noLeidas.toLocaleString('es-CL')} de esta burbuja son las licitaciones VIGENTES que nadie ha revisado aún: baja al abrirlas, al asignarlas a un perfil o con "Marcar todas leídas", y las que vencen dejan de contar solas. El ${delRadar.length.toLocaleString('es-CL')} de la pestaña "Licitaciones" es TODO lo detectado por tus palabras clave, incluidas cerradas, descartadas y excluidas; la lista de abajo muestra solo las trabajables hoy.`} />
                   </>
                 )}
@@ -2022,7 +2033,7 @@ export default function RadarPage() {
                 <div className="flex flex-wrap items-center gap-1.5 text-[12.5px] text-slate-500">
                   <span>Mostrando</span>
                   <strong className="text-slate-800 text-[14px] tabular-nums">{alertasFiltradas.length.toLocaleString('es-CL')}</strong>
-                  <span>licitación{alertasFiltradas.length !== 1 ? 'es' : ''}</span>
+                  <span>{alertasFiltradas.length !== 1 ? 'licitaciones' : 'licitación'}</span>
                   {alertasFiltradas.length < alertasVista.length && (
                     <>
                       <span>de las</span>
@@ -2134,7 +2145,7 @@ export default function RadarPage() {
                     <div className="ml-auto flex items-center gap-3 flex-wrap">
                       <p className="text-xs text-tinta-2 dark:text-slate-400">
                         <strong className="font-semibold text-tinta dark:text-slate-100 text-[13px] tabular-nums">{alertasFiltradas.length}</strong>
-                        {' '}licitación{alertasFiltradas.length !== 1 ? 'es' : ''}
+                        {' '}{alertasFiltradas.length !== 1 ? 'licitaciones' : 'licitación'}
                         {alertasFiltradas.length < alertasVista.length && (
                           <span className="text-tinta-2"> de {alertasVista.length}</span>
                         )}

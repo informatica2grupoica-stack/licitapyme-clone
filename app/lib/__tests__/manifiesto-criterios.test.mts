@@ -594,7 +594,7 @@ test('la traza no confunde "se parseó una planilla" con "la planilla ganó" (bu
   const src = readFileSync(fileURLToPath(new URL('../viabilidad-ia.ts', import.meta.url)), 'utf8');
   assert.match(src, /const planillaGanaManifiesto = !!\(planilla && planillaSana/,
     'falta nombrar la condición completa — sin esto la traza no puede distinguir "se leyó" de "ganó"');
-  assert.match(src, /elegida:\s*origenManifiesto === 'planilla' \? planilla!\.fuenteDoc/,
+  assert.match(src, /elegida:\s*origenManifiesto === 'planilla' \? \(documentoDeLaLista \|\| planilla\?\.fuenteDoc/,
     '`elegida` debe depender de origenManifiesto (si la planilla REALMENTE ganó), no de que `planilla` exista');
   // Y cuando se leyó pero NO ganó, el motivo del rechazo queda trazado — no silencioso.
   assert.match(src, /planillaRechazada:\s*\(planilla && !planillaGanaManifiesto\)/,

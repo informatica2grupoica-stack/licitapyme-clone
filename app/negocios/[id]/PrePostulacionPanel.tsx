@@ -145,7 +145,7 @@ export function PrePostulacionPanel({ negocioId, empresaId, onIrAlAuditor, datoI
             <ul className="mt-4 pt-4 border-t border-linea space-y-2">
               {candado.causales.map(c => (
                 <li key={c.codigo} className="text-[12.5px] text-rose-800 leading-snug">
-                  <span className="font-semibold">{c.descripcion.replace(/.+$/, '')}.</span> <span className="text-rose-700/90">→ {c.rutaDesbloqueo}</span>
+                  <span className="font-semibold">{c.descripcion.replace(/\.+$/, '')}.</span> <span className="text-rose-700/90">→ {c.rutaDesbloqueo}</span>
                 </li>
               ))}
             </ul>

@@ -169,7 +169,7 @@ async function pdfATexto(a: ArchivoEntrada, opts: OpcionesLectura): Promise<Text
 
   let digital = '', paginas = 1, conClave = false;
   try {
-    const pdfParse = (await import('pdf-parse')).default;
+    const pdfParse = (await import('@/app/lib/pdf-parse-seguro')).default;
     const { renderPaginaPorFilas } = await import('@/app/lib/pdf-texto-por-filas');
     const r = await pdfParse(a.buffer, { pagerender: renderPaginaPorFilas });
     digital = (r.text || '').trim(); paginas = r.numpages || 1;

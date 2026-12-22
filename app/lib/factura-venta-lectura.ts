@@ -23,7 +23,7 @@ export async function leerFacturaVenta(buffer: Buffer, nombre: string): Promise<
       return x && ['33', '34'].includes(x.tipoDte) ? { numero: x.folio, emitidaAt: x.fechaEmision } : NADA;
     }
     if (buffer.subarray(0, 4).toString() !== '%PDF') return NADA;
-    const pdfParse = (await import('pdf-parse')).default;
+    const pdfParse = (await import('@/app/lib/pdf-parse-seguro')).default;
     return leerTextoFactura((await pdfParse(buffer)).text || '');
   } catch (e) {
     console.warn('[factura-venta] no se pudo leer el archivo:', String(e).slice(0, 150));

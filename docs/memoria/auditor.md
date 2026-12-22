@@ -3,6 +3,28 @@
 Pantalla: ítem «Auditor» del negocio, `AuditorOpcionesPanel.tsx`. Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 (madrugada) — Tercera pasada, en vivo en Chrome (negocio 2036 de la copia local, 1274285-66-L126; sin commit ni desplegar)
+- La revisión de precios con IA ya no bloquea «Aprobar» (antes ~8 min más con el botón apagado): corre aparte y se salta lo aprobado o descartado. Bajo «Siguiente paso» una línea dice qué se está haciendo (leyendo / comparando / revisando precios N de M).
+- «ERGO ERGO»: un modelo que solo repite la marca no cuenta como modelo al reconocer la ficha (`coincidenciaIdentidad`).
+- Pieza ya incluida en otro producto: al descartarla, su producto queda «no va en ningún ítem» y deja de contar como «por asignar» (solo descartes nuevos).
+- «Volver a leer» una cotización no volvía a juntar piezas (faltaba `juntarPiezasDeItems` en `releer_documento`): el cartucho reaparecía compitiendo con la cocinilla. Corregido.
+- **Precio mal tomado (importante):** en una cotización de UN solo producto el Lector anota también el pie, y `elegirPrecio` podía tomar «IVA 19%: $2.552» como unitario en vez de $1.679 (regla «rige el más alto»). Pasa cuando el IVA total supera al unitario (6 o más unidades). Corregido con `ES_MONTO_IVA`; de 917 productos leídos en la copia local cambian solo los 2 malos. El precio ya guardado en opciones existentes NO se recalcula: hay que «Volver a leer». Falta mirar si hay casos en producción.
+- Los mensajes nombran la línea que se ve en pantalla («45 a 68, 70»), no «1, 1, 1…». `app/lib/auditor-etiquetas.ts` va SIN imports: lo usa la pantalla, e importar desde `auditor-opciones-core` arrastra mysql2 al navegador y rompe el build.
+- Medido: 8 cotizaciones ~4-5 min; 84 ítems comparados en ~9,5 min; 47 cumplen, 36 sin dato en la cotización, 1 no cumple (manguera de 20 m por 30 m, trampa puesta a propósito y detectada).
+- El dueño pidió NO generar anexos en esta prueba: se generó uno (N°5) antes del aviso y se borró; `AnexoRellenoModal.tsx` quedó sin cambios.
+- Pendiente de decidir: (a) la pestaña Auditor marca «84» (precios del checklist por aprobar) y la guía dice 37; (b) Pre-postulación dice «Anexos económico y técnico bloqueados», pero «Generar anexo» sobre un Word igual genera (el candado solo se exige en `generar-formulario-excel` y en el flujo de Claude).
+
+## 2026-12-22 — Segunda pasada de la prueba de uso: más rápido y más claro (1274285-66-L126, sin commit ni desplegar)
+- Cotizaciones y comparación técnica van de a 3 (antes de a 1), con «Comparando… 12 de 72» y un solo aviso al final. 8 cotizaciones: ~3 min la mayoría.
+- «Juntar piezas» le preguntaba a la IA por TODOS los ítems después de cada documento (una lectura tardó 4,4 min): ahora recuerda lo ya clasificado y va de a 3.
+- Una pieza que la cotización principal ya trae («+ 4 cartuchos») no se suma ni compite como alternativa: se descarta con su motivo; si alguien la recupera, no se vuelve a descartar.
+- Ficha sin asignar con ítem reconocido: un botón por cotización de ese ítem, sin buscar en la lista de 84.
+- En el ítem va primero «Resumen para decidir»; el detalle técnico queda plegado debajo y lo abre «Ver detalle» (abierto si el ítem no tiene cotizaciones).
+- «Siguiente paso» del paso 3 ofrece, en orden: aprobar en lote los que cumplen → las fichas subidas que esperan cotización → subir fichas de los que les falta dato → abrir un ítem. Probado: 43 aprobados en ~3,5 min y una ficha asignada con un clic.
+- La tabla por línea del «Resumen de la licitación» solo sale si alguna línea trae varios ítems.
+- Pieza ya incluida (cartucho suelto de la cocinilla): probada, se aparta sola con su motivo y se puede recuperar.
+- Pendiente: 34 ítems de jardinería necesitan ficha o link (las bases piden un párrafo de especificaciones y la cotización trae solo el nombre).
+
 ## 2026-12-21 (tarde) — Accesorios de OTRO proveedor: elegir productos de una segunda cotización y sumarlos a la opción (pedido del dueño, 1274565-23-LE26)
 - Caso: se cotiza el producto con un proveedor y los accesorios con otro; hay que subir la segunda cotización, elegir QUÉ productos de ella se suman y que el costo de la línea sea el total.
 - Hecho: en «Productos sin ítem» y en «no van en ningún ítem» cada producto tiene un selector «＋ Sumar como complemento de…» con las opciones sin firmar y con precio. Clave de complemento nueva `x:<extracción>:<idx>` (`sugerenciaDeOtraCotizacion`, auditor-complementos-core.ts; `ponerComplemento`, auditor-opciones.ts). El monto sale de la lectura de esa cotización (nunca de la pantalla), se pasa a la base de IVA de la principal y se reparte entre las unidades de la principal en su cotización. Se quita con «Quitar» como cualquier complemento (el producto vuelve a la lista). Si ese producto ya era opción propia del mismo ítem sin firmar, se descarta solo.
@@ -646,3 +668,20 @@ Pedido del dueño: cargar varias cotizaciones en un ítem, elegir más de una y 
 Todo lo que se sube para un ítem se trata como un conjunto: equipo principal + piezas (cables, adaptadores), con un costo y una comparación técnica (las fichas se complementan). `juntarPiezasDeItems` (auditor-opciones.ts) corre al leer/asignar cotizaciones y con «Sugerir líneas»; la IA clasifica (auditor-conjunto.ts).
 No junta nada si hay dos equipos (se elige), sin precio o cantidad cotizada, opciones firmadas/aprobadas, ni piezas que alguien separó con «quitar».
 Simulado sin guardar en 1274565-23-LE26 ítem 1: principal RCF HDL 6-A + 5 piezas. Sin deploy y sin ver en pantalla.
+- 2026-12-21: sumadas las 5 piezas del ítem 1 en licitank.cl ($1.820.535 por unidad). La ventana las volvía a ofrecer (doble cobro); corregido en `auditor-opciones.ts` (piezas «o:<id>»). Sin deploy: no volver a sumar en ese ítem hasta subirlo.
+
+## 2026-12-21 — Prueba de uso completa: radar → costeo → 8 cotizaciones + 6 fichas → aprobar → anexo (1274285-66-L126, 85 ítems)
+En copia local (Docker), sin avisos ni escrituras en producción. Todo sin commit ni desplegar.
+Arreglado:
+- Auditor se caía entero si el ítem elegido no tenía cotizaciones.
+- Emparejar: un número o unidad en común bastaba («Soldadura 6011 3/32» → «Frascos Pack 32»); ahora exige una palabra real o modelo/SKU. 6 de 110 quedaban mal.
+- `pdf-parse` con PDF < 4 KB devolvía el texto de otro archivo: única puerta `app/lib/pdf-parse-seguro.ts`.
+- Fichas subidas por «Subir cotizaciones» quedaban sin ítem y sin verse: ahora van a la cola de fichas (por el nombre).
+- Pre-postulación no mostraba el motivo de cada bloqueo.
+- Anexos: rótulos con tabulaciones o partidos en dos párrafos dejaban razón social y representante en blanco.
+- Costeo: 85 ítems quedaban en 80; importar Excel solo con costo; aviso falso de «otra persona guardó».
+- Radar: código completo encuentra la L1 aunque el filtro de tipo la esconda. Resumen mostraba «Estado 5».
+Pendiente (decidir o revisar):
+- Cerrar la página deja sin leer las cotizaciones y sin comparar los ítems que falten (las fichas sí siguen solas en el servidor).
+- OCR IA sin resultado en local (cae a Tesseract); re-analizar puede cambiar modalidad y presupuesto.
+- Fallan desde antes (también en el último commit): «Rastrillo McLeod», «factura-xml lee emisor…» y «guardia: el radar de un cliente…».

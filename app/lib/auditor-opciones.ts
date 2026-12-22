@@ -300,9 +300,16 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       if (m) usadosComoComplemento.set(`${m[1]}:${m[2]}`, { opcionId: o.id, filaId: o.fila_id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || productoBase?.nombre || 'la opción' }); }
     if (sostiene?.extraccion_id != null && o.estado !== 'descartada') for (const c of comps) if (c.clave.startsWith('p:'))
       usadosComoComplemento.set(`${sostiene.extraccion_id}:${c.clave.slice(2)}`, { opcionId: o.id, filaId: o.fila_id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || productoBase?.nombre || 'la opción' });
+    // Pieza unida como opción (clave «o:<id>»): su producto ya está sumado, no se vuelve a ofrecer (se cobraba dos veces; 1274565-23-LE26).
+    const yaUnidos = new Set<string>();
+    if (o.estado !== 'descartada') for (const c of comps) { const m = /^o:(\d+)$/.exec(c.clave);
+      for (const r of m ? respaldosPorOpcion.get(Number(m[1])) || [] : []) if (r.tipo !== 'ficha_tecnica' && r.extraccion_id != null && r.producto_idx != null) {
+        yaUnidos.add(`${r.extraccion_id}:${r.producto_idx}`);
+        usadosComoComplemento.set(`${r.extraccion_id}:${r.producto_idx}`, { opcionId: o.id, filaId: o.fila_id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || productoBase?.nombre || 'la opción' });
+      } }
     const sugerenciasComplemento = data && sostiene?.producto_idx != null && sostiene.tipo !== 'link_web' && !['descartada', 'en_aprobacion', 'aprobada'].includes(o.estado)
       ? sugerenciasDeComplementos(data, sostiene.producto_idx, new Set(comps.map(c => c.clave)))
-        .filter(sg => !sg.clave.startsWith('p:') || !conLineaPropia.has(`${sostiene.extraccion_id}:${sg.clave.slice(2)}`)) : [];
+        .filter(sg => !sg.clave.startsWith('p:') || (!conLineaPropia.has(`${sostiene.extraccion_id}:${sg.clave.slice(2)}`) && !yaUnidos.has(`${sostiene.extraccion_id}:${sg.clave.slice(2)}`))) : [];
     if (correccionCosto && productoLeido) correccionCosto.leido = { precio: productoLeido.precio, iva: productoLeido.iva };
     const capturas = capturasPorOpcion.get(o.id) || [];
     const capSostiene = sostiene?.tipo === 'link_web' ? capturas.find(c => c.respaldoId === sostiene.id) ?? null : null;
@@ -679,9 +686,9 @@ export async function sugerirLineasDelNegocio(negocioId: number, actor: Actor): 
 }
 
 /** «Este producto no va en ninguna línea» (o deshacerlo): sale de la lista de pendientes. */
-export async function ignorarProductoSinLinea(negocioId: number, extraccionId: number, idx: number, ignorado: boolean, actor: Actor): Promise<void> {
+export async function ignorarProductoSinLinea(negocioId: number, extraccionId: number, idx: number, ignorado: boolean, actor: Actor, motivo = 'Marcado a mano: no va en ningún ítem.'): Promise<void> {
   await pool.query(`INSERT INTO auditor_evento (negocio_id, opcion_id, tipo, emisor, detalle, creado_at) VALUES (?, 0, 'producto_ignorado', 'asistente', ?, ?)`,
-    [negocioId, JSON.stringify({ extraccionId, idx, ignorado, por: actor.nombre, motivo: 'Marcado a mano: no va en ningún ítem.' }), ahoraChileSQL()]);
+    [negocioId, JSON.stringify({ extraccionId, idx, ignorado, por: actor.nombre, motivo }), ahoraChileSQL()]);
 }
 
 // ── Corrección manual de precio / IVA ───────────────────────────────────────────────────────────
@@ -834,6 +841,14 @@ export async function asignarProductoALinea(negocioId: number, extraccionId: num
   return (await crearOpcionDesdeProducto({ negocioId, filaId, extraccionId, productoIdx, data: ex.data, documentoUrl: ex.documentoUrl, documentoNombre: ex.documentoNombre || 'documento', actor })).opcionId;
 }
 
+// Varias cotizaciones se leen a la vez, pero sus opciones se crean de a una por negocio: dos en paralelo duplicaban opciones.
+const filas = new Map<number, Promise<unknown>>();
+export function enFilaDelNegocio<T>(negocioId: number, hacer: () => Promise<T>): Promise<T> {
+  const turno = (filas.get(negocioId) ?? Promise.resolve()).then(hacer, hacer);
+  filas.set(negocioId, turno.catch(() => {}));
+  return turno;
+}
+
 /** Lee un documento de Documentos con el Lector y crea las opciones que se puedan emparejar. */
 export async function leerDocumentoYCrearOpciones(negocioId: number, url: string, nombre: string, actor: Actor) {
   // Un documento ya leído con éxito no se vuelve a leer (el Lector lee UNA sola vez): solo se re-aplica el emparejamiento.
@@ -841,11 +856,11 @@ export async function leerDocumentoYCrearOpciones(negocioId: number, url: string
     `SELECT id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL ORDER BY id DESC LIMIT 1`, [negocioId, url]) as any;
   if ((previas as any[]).length) {
     const id = (previas as any[])[0].id as number;
-    return { extraccionId: id, error: null, yaLeida: true, ...(await crearOpcionesDesdeExtraccion(negocioId, id, actor)) };
+    return { extraccionId: id, error: null, yaLeida: true, ...(await enFilaDelNegocio(negocioId, () => crearOpcionesDesdeExtraccion(negocioId, id, actor))) };
   }
   const lectura = await leerYGuardarDocumento({ negocioId, url, nombre, modo: 'comercial' });
   if (lectura.error) return { extraccionId: lectura.id, error: lectura.error, yaLeida: false, creadas: [] as Array<Emparejamiento & { opcionId: number }>, sinEmparejar: [] as number[] };
-  const r = await crearOpcionesDesdeExtraccion(negocioId, lectura.id, actor);
+  const r = await enFilaDelNegocio(negocioId, () => crearOpcionesDesdeExtraccion(negocioId, lectura.id, actor));
   return { extraccionId: lectura.id, error: null, yaLeida: false, ...r };
 }
 
@@ -1349,12 +1364,27 @@ export async function juntarPiezasDeItems(negocioId: number, licitacionCodigo: s
     const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
     const [evs] = await pool.query(`SELECT detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'complemento'`, [negocioId]) as any;
     const separadas = new Set((evs as any[]).map(e => { try { const d = JSON.parse(e.detalle); return d.accion === 'quitar' ? String(d.clave) : ''; } catch { return ''; } }));
-    for (const linea of panel.lineas) {
-      const vivas = linea.opciones.filter(o => !ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado) && o.producto?.precio != null && (o.verificacion?.costoNetoUnitario ?? 0) > 0);
-      if (vivas.length < 2) continue;
-      const conjunto = await clasificarConjunto(linea.detalle, vivas.map(o => ({ id: o.id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || o.producto!.nombre,
-        precioNeto: o.verificacion!.costoNetoUnitario!, proveedor: o.proveedorRazonSocial || '' })));
-      if (!conjunto) continue;
+    const porClasificar = panel.lineas.map(linea => ({ linea, vivas: linea.opciones.filter(o => !ESTADOS_SIN_CAMBIO_DE_COSTO.includes(o.estado) && o.producto?.precio != null && (o.verificacion?.costoNetoUnitario ?? 0) > 0) }))
+      .filter(x => x.vivas.length >= 2);
+    const clasificados: Array<{ linea: LineaAuditorDTO; vivas: OpcionDTO[]; conjunto: NonNullable<Awaited<ReturnType<typeof clasificarConjunto>>> }> = [];
+    const cola = [...porClasificar];   // la IA de a 3; los cambios en la base, abajo y de a uno
+    await Promise.all(Array.from({ length: 3 }, async () => { for (let x = cola.shift(); x; x = cola.shift()) {
+      const { linea, vivas } = x;
+      const conjunto = await clasificarConjunto(linea.detalle, vivas.map(o => ({ id: o.id, nombre: [o.marca, o.modelo, o.producto!.nombre].filter(Boolean).join(' '),
+        precioNeto: o.verificacion!.costoNetoUnitario!, proveedor: o.proveedorRazonSocial || '' })))
+        .catch(e => { console.warn('[auditor-opciones] juntar piezas:', e instanceof Error ? e.message : e); return null; });
+      if (conjunto) clasificados.push({ linea, vivas, conjunto });
+    } }));
+    for (const { linea, vivas, conjunto } of clasificados) {
+      const equipo = vivas.find(o => o.id === conjunto.principalId)!;
+      for (const id of conjunto.incluidas) {
+        const [antes] = await pool.query(`SELECT 1 FROM auditor_evento WHERE opcion_id = ? AND tipo = 'descartada' LIMIT 1`, [id]) as any;
+        if ((antes as any[]).length) continue;   // ya se descartó una vez y alguien la recuperó: manda la persona
+        await descartarOpcion(negocioId, id, `Es solo una pieza que «${equipo.producto!.nombre}» de ${equipo.proveedorRazonSocial || 'otro proveedor'} ya trae incluida. Si la necesitas, recupérala.`);
+        // Su producto queda resuelto: sin esto seguía contando como «1 producto por asignar a un ítem». Si se recupera la opción, vuelve a su ítem.
+        for (const r of vivas.find(o => o.id === id)!.respaldos) if (r.vigente && r.extraccionId != null && r.productoIdx != null)
+          await ignorarProductoSinLinea(negocioId, r.extraccionId, r.productoIdx, true, actor, `Ya viene incluido en «${equipo.producto!.nombre}».`);
+      }
       const unidadesItem = linea.cantidad && linea.cantidad > 0 ? linea.cantidad : 1;
       for (const id of conjunto.piezas) {
         const cantidad = vivas.find(o => o.id === id)!.producto!.cantidadCotizada;

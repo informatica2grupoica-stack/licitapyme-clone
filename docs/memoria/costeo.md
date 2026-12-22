@@ -3,6 +3,23 @@
 Costeo digital del negocio (editor + burbuja flotante) y Excel de costeo (plantilla V3).
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 — Costeo con precios web y re-análisis sin duplicados (1274285-66-L126, sin commit ni desplegar)
+- Re-analizar la viabilidad agregaba 31 filas repetidas a un costeo ya valorizado (el nombre nuevo traía la medida). `paresPorPosicion` (costeo-editor-fusion.ts) reconoce la misma lista en el mismo orden; solo actúa si calzan TODAS las filas.
+- Control: 131 avisos falsos por nombres con medida de la tabla técnica (`conMedidas`) y por m² ≠ m2. Queda «85 de 85».
+- Presupuesto repartido por rubro (Ferretería / Jardinería): ese monto ya no se toma como tope de una línea; se muestra una nota con el tope de cada parte.
+- Con 8 o más hojas de una sola fila, el costeo abre en «Todas juntas».
+- Dato de la prueba: a precio de tienda (IVA incl.) la oferta entra en presupuesto con cerca de 2 % de margen y sin la línea 28; no cumple el mínimo de 20 %. Hace falta precio mayorista.
+
+## 2026-12-21 — Costeo sin IA: misma regla de línea/global e ítems repartidos en varios documentos (sin commit ni desplegar)
+- Regla del dueño (28-oct, recordada hoy): 1 línea en Mercado Público = global; con más, deciden las bases. El respaldo sin IA no la usaba (miraba la numeración de la tabla); ahora usa `modalidad-costeo.ts`, con la misma función de la viabilidad. Si no queda claro lo dice en el aviso.
+- Los ítems pueden venir repartidos entre bases administrativas, técnicas y anexos: `validarCosteo` ahora suma los documentos chicos que calzan casi enteros (2736-11-LE26: de 36 alarmas falsas a 1 real; en el resto de las 59 locales no cambió nada).
+- Sin una tabla clara, la lista que DOS documentos traen igual vale más que Mercado Público (4844-24-LE26: 5 de 5; 545774-22-LE26: 5 en vez de 1). Si otro documento trae productos distintos se avisa, no se agregan solos (3000-17-LE26 trae los mismos con otro nombre y se duplicarían).
+
+## 2026-12-21 — Si la IA falla, el costeo se arma con código (sin commit ni desplegar)
+- Pedido del dueño: si la IA no puede y el texto ya está leído, que lo resuelva el código. `costeo-lista-sin-ia.ts`: anexo económico o tabla de las bases (la más larga) → líneas de Mercado Público. Solo cuando el último análisis quedó en error o el informe no trae productos; sin viabilidad corrida sigue sin haber costeo. No se guarda solo y sale con aviso ámbar «Lista armada sin IA».
+- Medido contra 25 informes locales (la referencia es el informe de la IA, no una lista revisada a mano): igual en las tablas claras (1274285-66 85/85, 3477-112 58/58, 986278-14 28/28, 1754-65 26/26); malo en 1180747-16 (0 de 13) y 1002588-102 (8 de 74); 7 u 8 sin lista (bases en prosa). Por eso es propuesta por revisar, nunca «verificado».
+- Causa de fondo de los costeos malos: no es la lectura, es el armado de la lista (la IA la escribe entera y varias reglas la reemplazan). PENDIENTE: banco de ~10 licitaciones con lista revisada a mano y cruce fila por fila antes de guardar.
+
 ## 2026-12-21 — REGLA del dueño: el control del costeo SOLO AVISA, nunca bloquea (sin commit ni desplegar)
 - Todo es real: ítems, cantidades y unidades salen de los documentos, solo ítems (nada de rótulos de formularios). El control contra los documentos es una verificación que alerta; no debe impedir exportar ni enviar a aprobar.
 - `controlDeCosteo` devuelve `permitido: true` siempre; el `estado` (diferencias / por_confirmar) sigue pintando el aviso rojo/ámbar. El botón «confirmar» pasó a «dejar constancia» (opcional). Exportar Excel ya no se deshabilita.

@@ -115,7 +115,7 @@ export function corregirDesdeViabilidad(
       if (f.esCostoAdicional || f.agregadoPorCompras || !f.detalle?.trim()) return f;
       const original = f.detalleBase ?? f.detalle;
       // Nombre reescrito: se toma el nuevo solo si la fila aún tiene el nombre del informe anterior.
-      const fresca = mismoProductoEnSuLinea(frescas, original, f.lineaReal, f.cantidad) ?? reescritos.get(f);
+      const fresca = reescritos.get(f) ?? mismoProductoEnSuLinea(frescas, original, f.lineaReal, f.cantidad);
       if (!fresca) return f;
       // El nombre EXACTO del informe anterior manda: un nombre cortado («MONTURA DE PRUEBA DE») calza por prefijo con
       // varias filas y volvía ambiguo el cruce, y la fila con el nombre viejo («…pediátrica $1.100.000») no se corregía.

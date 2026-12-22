@@ -1129,7 +1129,7 @@ export default function AdjudicadasPage() {
       const etiqueta = resultadoSel === 'ganada' ? 'ganadas' : resultadoSel === 'perdida' ? 'perdidas' : 'ganadas-perdidas';
       XLSX.writeFile(wb, `${etiqueta}-${dayjs().format('DD-MM-YYYY')}.xlsx`);
       toast.success(
-        `Exportadas ${filas.length} licitación${filas.length !== 1 ? 'es' : ''}`,
+        `Exportadas ${filas.length} ${filas.length !== 1 ? 'licitaciones' : 'licitación'}`,
         'Se descargó el Excel con los filtros actuales.',
       );
     } catch (e) {
@@ -1190,7 +1190,7 @@ export default function AdjudicadasPage() {
           titulo="Ganadas/Perdidas"
           descripcion={cargandoTodo
             ? 'Cargando…'
-            : `${base.length} licitación${base.length !== 1 ? 'es' : ''} resuelta${base.length !== 1 ? 's' : ''} · resultado real de Mercado Público`}
+            : `${base.length} ${base.length !== 1 ? 'licitaciones' : 'licitación'} resuelta${base.length !== 1 ? 's' : ''} · resultado real de Mercado Público`}
           acciones={
             <>
               {isAdmin && (

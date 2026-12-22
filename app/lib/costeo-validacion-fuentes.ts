@@ -3,6 +3,7 @@
 import { esTablaDeReparto, extraerTablaProductoCantidad, extraerListaNumeradaCantidadTotal, parsearPlanillaCosteo, reunirCeldasMultilinea } from '@/app/lib/planilla-costeo-parser';
 import type { ItemDocumento, FuenteDocumento } from '@/app/lib/costeo-validacion';
 import { esFilaNoProducto } from '@/app/lib/fila-no-producto';
+import { tablasConEspecificacion, especificacionPorProducto, nombreConMedida } from '@/app/lib/especificaciones-tabla';
 
 export interface DocumentoTexto { nombre: string; categoria?: string | null; texto: string }
 
@@ -98,7 +99,8 @@ function leerColumnas(texto: string): ItemDocumento[] {
     }
     if (!col || !c.length) continue;
     if (c.length !== col.n) { col = null; continue; } // empezó otra tabla
-    const nombre = c[col.nombre], q = celdaCantidad(c[col.cant]);
+    const decimal = /^(\d{1,5})[.,](\d{1,2})$/.exec(c[col.cant].trim()); // «6.5» metros: con 3 cifras serían miles
+    const nombre = c[col.nombre], q = decimal ? { cantidad: Number(`${decimal[1]}.${decimal[2]}`), unidad: undefined } : celdaCantidad(c[col.cant]);
     if (!esNombre(nombre) || !q || !(q.cantidad > 0)) continue;
     const unidad = (col.unidad >= 0 ? c[col.unidad] : '') || q.unidad || '';
     out.push({ linea, nombre, cantidad: q.cantidad, ...(unidad && unidad.length <= 12 ? { unidad } : {}) });
@@ -177,6 +179,17 @@ export function fuentesDeDocumentos(docs: DocumentoTexto[]): FuenteDocumento[] {
 }
 
 
+/** Suma, por cada lectura, la misma con la medida de la tabla técnica en el nombre («Tornillos» → «Tornillos concreto de 8"»): así
+ *  los nombra la viabilidad, y sin esto el control avisaba 131 diferencias en un costeo correcto (1274285-66-L126). */
+export function conMedidas(fuentes: FuenteDocumento[], docs: DocumentoTexto[]): FuenteDocumento[] {
+  // Con la tabla de cada documento por separado: uno escaneado puede traer la medida pegada («16mL/3») y otro bien.
+  const porDocumento = docs.map(d => tablasConEspecificacion([d.texto])).filter(t => t.length);
+  return [...fuentes, ...fuentes.flatMap(f => porDocumento.flatMap(tablas => {
+    const espec = especificacionPorProducto(f.items, tablas);
+    return espec.some(Boolean) ? [{ ...f, items: f.items.map((it, i) => (espec[i] ? { ...it, nombre: nombreConMedida(it.nombre, espec[i]!) } : it)) }] : [];
+  }))];
+}
+
 // ── Lista oficial para el costeo ─────────────────────────────────────────────────────────────────────────
 // El costeo solo lleva lo que la licitación pide: si el anexo económico (propuesta / formulario de oferta) se lee
 // bien, su lista manda sobre la que armó la IA mezclando las bases técnicas (1430525-7-LP26: nombres con
@@ -191,6 +204,34 @@ export function listaDelAnexoEconomico(docs: DocumentoTexto[]): { documento: str
     .filter(f => f.items.length >= 8 && !f.items.some(i => !i.cantidad || i.cantidad <= 0))
     .sort((a, b) => b.items.length - a.items.length);
   return candidatos[0] ? { documento: candidatos[0].documento, items: candidatos[0].items, texto: docs.find(d => d.nombre === candidatos[0].documento)?.texto ?? '' } : null;
+}
+
+const RE_FORMULARIO_OFERTA = /(formulario|anexo)[^\n]{0,40}oferta\s+econ[oó]mica/i;
+const RE_VACIAS_TITULO = /^(formulario|anexo|oferta|economica|item|punto|bases|tecnicas|descripcion|unidad|medida|cantidad|valor|unitario|total|hoja)$/;
+
+/** Cada línea trae su propio formulario económico («FORMULARIO N°6 A», «6 B», «6 C»): la lista de cada línea es la de su
+ *  formulario. Se unen por el título («…HOSPITAL DE DÍA ADULTO»), nunca por el orden; si alguno no calza con una sola
+ *  línea de Mercado Público, null (1057417-293-LE26). */
+export function formulariosPorLinea(docs: DocumentoTexto[], lineasMP: string[]): { linea: number; documento: string; items: ItemDocumento[]; texto: string }[] | null {
+  if (lineasMP.length < 2) return null;
+  const formularios = docs.filter(d => d.texto && !esCosteoPropio(d) && RE_FORMULARIO_OFERTA.test(d.texto.slice(0, 400)));
+  if (formularios.length !== lineasMP.length) return null;
+  const raices = (s: string) => new Set([...palabrasDe(s)].filter(w => !RE_VACIAS_TITULO.test(w)).map(w => w.slice(0, 7)));
+  // El título es lo que está antes del encabezado de la tabla.
+  const titulos = formularios.map(d => { const l = d.texto.split('\n').slice(0, 12), t = l.findIndex(x => /cantidad/i.test(x)); return raices(l.slice(0, t < 0 ? 5 : t).join(' ')); });
+  const lineas = lineasMP.map(raices);
+  const puntaje = (l: Set<string>, t: Set<string>) => { const c = [...l].filter(w => t.has(w)).length; return c ? c / (l.size + t.size - c) : 0; };
+  const out: { linea: number; documento: string; items: ItemDocumento[]; texto: string }[] = [];
+  for (let i = 0; i < lineas.length; i++) {
+    const p = titulos.map(t => puntaje(lineas[i], t));
+    const mejor = p.indexOf(Math.max(...p));
+    if (p[mejor] < 0.25 || p.filter(x => x === p[mejor]).length > 1 || out.some(o => o.documento === formularios[mejor].nombre)) return null;
+    const d = formularios[mejor];
+    const items = leerColumnas(d.texto).filter(x => !RE_NO_PRODUCTO.test(x.nombre.trim()) && !esFilaNoProducto(x.nombre)).map(x => ({ ...x, linea: i + 1 }));
+    if (items.length < 2 || esNumeracion(items)) return null;
+    out.push({ linea: i + 1, documento: d.nombre, items, texto: d.texto });
+  }
+  return out;
 }
 
 const palabrasDe = (s: string) => new Set(plano(s).replace(/[^a-z0-9]+/g, ' ').split(' ').filter(w => w.length > 2));
@@ -239,4 +280,25 @@ export function alinearConAnexo<T extends FilaLista>(manifiesto: T[], anexo: Ite
     if (textoPlano && mia.length >= 4 && textoPlano.includes(mia) && !lista.some(l => plano(l.descripcion).includes(mia))) lista.push(m); else sobran.push(m.descripcion);
   });
   return { lista, sobran, agregados, cambiados };
+}
+
+/** Deja cada línea con la lista de SU formulario económico. Una línea cuyo formulario trae menos que la lista y no calza no se toca. */
+export function igualarAFormularios<T extends FilaLista>(manifiesto: T[], formularios: NonNullable<ReturnType<typeof formulariosPorLinea>>, nuevo: (it: ItemDocumento, linea: number) => T): { lista: T[]; sobran: string[]; agregados: string[]; cambiados: number } {
+  const total = { lista: [] as T[], sobran: [] as string[], agregados: [] as string[], cambiados: 0 };
+  for (const f of formularios) {
+    const filas = manifiesto.filter(m => (m.linea || 1) === f.linea);
+    const al = alinearConAnexo(filas, f.items, it => nuevo(it, f.linea), f.texto)
+      ?? (f.items.length < filas.length ? { lista: filas, sobran: [], agregados: [], cambiados: 0 } : {
+        lista: f.items.map(it => nuevo(it, f.linea)),
+        sobran: filas.filter(m => !f.items.some(it => similitud(it.nombre, m.descripcion))).map(m => m.descripcion),
+        agregados: f.items.filter(it => !filas.some(m => similitud(it.nombre, m.descripcion))).map(it => it.nombre), cambiados: 0,
+      });
+    total.lista.push(...al.lista.map(m => ({ ...m, linea: f.linea })));
+    total.sobran.push(...al.sobran.map(s => `${s} (línea ${f.linea})`));
+    total.agregados.push(...al.agregados.map(s => `${s} (línea ${f.linea})`));
+    total.cambiados += al.cambiados;
+  }
+  const conocidas = new Set(formularios.map(f => f.linea));
+  total.lista.push(...manifiesto.filter(m => !conocidas.has(m.linea || 1)));
+  return total;
 }

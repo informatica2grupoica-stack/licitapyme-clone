@@ -176,7 +176,7 @@ async function descargarTextoCandidato(url: string): Promise<string> {
     const ct = String(r.headers.get('content-type') || '').toLowerCase();
     let texto = '';
     if (ct.includes('pdf') || url.toLowerCase().split('?')[0].endsWith('.pdf')) {
-      const pdfParse = (await import('pdf-parse')).default;
+      const pdfParse = (await import('@/app/lib/pdf-parse-seguro')).default;
       texto = ((await pdfParse(buf)).text || '').trim();
     } else if (ct.includes('html') || ct.includes('text')) {
       texto = htmlATexto(buf.toString('utf8'));

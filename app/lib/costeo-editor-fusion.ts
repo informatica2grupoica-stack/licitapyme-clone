@@ -260,8 +260,30 @@ export function emparejarReescritos(filas: FilaEditorCosteo[], frescas: FilaEdit
   return pares;
 }
 
+/** La MISMA lista en el mismo orden, con nombres más completos (1274285-66-L126: «Tornillos» siete veces pasó a «Tornillos
+ *  concreto de 8"», «Tornillos roscalata»…, y el re-análisis agregaba 31 copias a un costeo ya hecho). Une fila con fila solo
+ *  si TODA la lista calza: igual cantidad de filas, y en cada una la misma cantidad, una palabra en común, los números del
+ *  nombre viejo dentro del nuevo y ningún otro producto que calce mejor por nombre. Una sola que no calce: null. */
+export function paresPorPosicion(actual: EstadoCosteoEditor, nuevas: FilaEditorCosteo[]): Map<FilaEditorCosteo, FilaEditorCosteo> | null {
+  const filas = actual.grupos.flatMap(g => g.filas).filter(f => f.detalle?.trim() && !f.esCostoAdicional && !f.agregadoPorCompras);
+  const frescas = nuevas.filter(x => x.detalle?.trim());
+  if (filas.length < 3 || filas.length !== frescas.length) return null;
+  const raices = (s: string) => new Set([...palabrasDeProducto(s)].filter(w => !/^\d/.test(w)).map(w => w.slice(0, 4)));
+  const numeros = (s: string) => normDesc(s).match(/\d+(?:\.\d+)?/g) || [];
+  const calza = filas.every((f, i) => {
+    const x = frescas[i], nombre = f.detalleBase ?? f.detalle;
+    if (f.cantidad == null || f.cantidad !== x.cantidad) return false;
+    if (mismoProducto(nombre, x.detalle)) return true;
+    const palabras = raices(x.detalle), nums = new Set(numeros(x.detalle));
+    return [...raices(nombre)].some(w => palabras.has(w)) && numeros(nombre).every(n => nums.has(n)) && !buscarMismoProducto(frescas, nombre);
+  });
+  return calza ? new Map(filas.map((f, i) => [f, frescas[i]])) : null;
+}
+
 /** Fila del costeo → producto fresco con el nombre reescrito, entre los que no calzan por nombre. */
 export function paresReescritos(actual: EstadoCosteoEditor, frescas: FilaEditorCosteo[]): Map<FilaEditorCosteo, FilaEditorCosteo> {
+  const porPosicion = paresPorPosicion(actual, frescas);
+  if (porPosicion) return porPosicion;
   const filas = actual.grupos.flatMap(g => g.filas)
     .filter(f => f.detalle?.trim() && !f.esCostoAdicional && !f.agregadoPorCompras);
   const filasSinPar = filas.filter(f => !buscarMismoProducto(frescas, f.detalleBase ?? f.detalle));
@@ -304,14 +326,15 @@ export function fusionarConViabilidad(
   // corregir el campo alcanza — mover no tendría a dónde.
   const organizadoPorLinea = actual.grupos.some(g => g.linea != null);
   // Productos frescos que ya están en el costeo con el nombre reescrito: no se agregan otra vez.
-  const yaEstan = new Set(paresReescritos(actual, frescas).values());
+  const pares = paresReescritos(actual, frescas);
+  const yaEstan = new Set(pares.values());
 
   let reclasificados = 0;
   const reubicar: FilaEditorCosteo[] = [];
   let grupos: GrupoEditorCosteo[] = actual.grupos.map(g => {
     const filas: FilaEditorCosteo[] = [];
     for (const f of g.filas) {
-      const fresco = mismoProductoEnSuLinea(frescas, f.detalle, f.lineaReal);
+      const fresco = pares.get(f) ?? mismoProductoEnSuLinea(frescas, f.detalle, f.lineaReal);
       const lineaFresca = fresco?.lineaReal ?? f.lineaReal;
       if (lineaFresca === f.lineaReal) { filas.push(f); continue; }
       reclasificados++;
@@ -430,6 +453,7 @@ export function filasQueViabilidadYaNoTrae(
   nuevo: EstadoCosteoEditor,
 ): { quitables: FilaEditorCosteo[]; trabajadas: number } {
   const frescas = nuevo.grupos.flatMap(g => g.filas).filter(f => f.detalle?.trim());
+  if (paresPorPosicion(actual, frescas)) return { quitables: [], trabajadas: 0 };
   const candidatas = actual.grupos.flatMap(g => g.filas)
     .filter(f => f.detalle?.trim() && !f.esCostoAdicional && !f.agregadoPorCompras);
   // Cada producto fresco cubre UNA fila y gana la MEJOR coincidencia, no la primera en el orden de la

@@ -10,7 +10,7 @@
 // Nunca escribe un total PARCIAL: si algún ítem de la sección quedó sin precio resuelto, la
 // sección completa se deja pendiente (ver TotalSeccion.completo) — un total que parece completo
 // pero le falta un ítem es peor que uno visiblemente vacío.
-import type { TablaCruda, CeldaTablaCruda } from '@/app/lib/anexos-detectar';
+import type { TablaCruda, CeldaTablaCruda, CandidatoCelda } from '@/app/lib/anexos-detectar';
 import type { Parrafo } from '@/app/lib/anexos-docx';
 import { esCandidatoDePrecioUnitario, esPrecioUnitarioConIva } from '@/app/lib/anexos-precios-columnas';
 
@@ -85,7 +85,7 @@ export function calcularTotalesPorSeccion(
       const celdaCantidad = fila.celdas[iCantidad];
       const celdaPrecio = fila.celdas[iPrecio];
       if (!celdaCantidad || !celdaPrecio) continue;
-      const cantidad = Number(String(celdaCantidad.texto).trim().replace(',', '.'));
+      const cantidad = cantidadDeCelda(celdaCantidad.texto);
       if (!Number.isFinite(cantidad) || cantidad <= 0) continue; // fila decorativa (subtítulo repetido dentro de la tabla)
       filasConDato++;
       const precio = celdaPrecio.indiceGlobal != null ? valorResuelto(celdaPrecio.indiceGlobal) : null;
@@ -120,6 +120,11 @@ export function calcularTotalesPorSeccion(
 //     anexo: solo precios unitarios), es la suma de la columna.
 // "Cantidad(A)" / "Cantidad (A)": la letra con que el organismo arma la fórmula "Total (A*B)"
 // (1414396-26-LP26, ANEXO N°5) — sin aceptarla el total se calculaba sumando precios unitarios.
+/** Cantidad de una celda: «60 Mts.», «100 und.», «1.000» (miles). Con más números («10 cajas de 50») no se adivina: NaN. */
+export function cantidadDeCelda(texto: string | null | undefined): number {
+  const m = String(texto ?? '').trim().match(/^(\d{1,3}(?:\.\d{3})+|\d+)(?:[.,](\d+))?\s*(?:(?:m[23]|[a-záéíóúñ./()²³]+)\s*){0,3}(?:\([^)]*\))?$/i); // «2 sacos (10 kg)»: 2
+  return m ? Number(`${m[1].replace(/\./g, '')}.${m[2] ?? 0}`) : NaN;
+}
 const RE_COLUMNA_CANTIDAD = /^cantidad(es)?\s*(\(\s*[a-z]\s*\))?$/i;
 // Columna del total de CADA línea: "Total Neto(A*B)", "Subtotal", "Valor total".
 const RE_COLUMNA_TOTAL_LINEA = /\b(sub\s*)?total(es)?\b|\b[a-z]\s*[*x×]\s*[a-z]\b/i;
@@ -274,7 +279,7 @@ export function calcularTotalesAlPie(
       itemsConDato++;
       sumaUnitarios += precio;
       if (iCantidad >= 0) {
-        const cantidad = Number(String(fila.celdas[iCantidad]?.texto ?? '').trim().replace(',', '.'));
+        const cantidad = cantidadDeCelda(fila.celdas[iCantidad]?.texto);
         total += Number.isFinite(cantidad) && cantidad > 0 ? cantidad * precio : precio;
         unidades += Number.isFinite(cantidad) && cantidad > 0 ? cantidad : 1;
       } else {
@@ -404,20 +409,28 @@ export function calcularTotalesPorLinea(
     if (iPrecio < 0) continue;
     const iCantidad = header.findIndex(h => RE_COLUMNA_CANTIDAD.test(h.trim()));
     const iTotal = columnaTotalLinea(header, iPrecio);
-    if (iCantidad < 0 || iTotal < 0) continue;
+    // Con unitario neto, la columna «precio total con IVA» de al lado es el total de la línea + IVA (1274285-66-L126).
+    const iTotalIva = esPrecioUnitarioConIva(`x — ${header[iPrecio]}`) ? -1
+      : header.findIndex((h, i) => i > iPrecio && RE_COLUMNA_TOTAL_LINEA.test(h) && RE_TOTAL_CON_IVA_COLUMNA.test(h));
+    if (iCantidad < 0 || (iTotal < 0 && iTotalIva < 0)) continue;
+    const conIva = 1 + (porcentajeIva(header.join(' '), []) ?? IVA_CHILE_POR_DEFECTO) / 100;
     for (const fila of t.filas.slice(1)) {
       const celdaPrecio = fila.celdas[iPrecio];
-      const celdaTotal = fila.celdas[iTotal];
-      if (celdaPrecio?.indiceGlobal == null || celdaTotal?.indiceGlobal == null || !celdaTotal.ultimoParaId) continue;
-      const cantidad = Number(String(fila.celdas[iCantidad]?.texto ?? '').trim().replace(',', '.'));
+      if (celdaPrecio?.indiceGlobal == null) continue;
+      const cantidad = cantidadDeCelda(fila.celdas[iCantidad]?.texto);
       const precio = valorResuelto(celdaPrecio.indiceGlobal);
       if (!Number.isFinite(cantidad) || cantidad <= 0 || precio == null) continue;
-      out.push({
-        paraId: celdaTotal.ultimoParaId, indiceGlobal: celdaTotal.indiceGlobal,
-        etiqueta: `${textoDeFila(fila.celdas.slice(0, iCantidad)).slice(0, 60)} — ${header[iTotal]}`,
-        valor: new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(Math.round(cantidad * precio)),
-        ...(soloMoneda(celdaTotal) ? { dosPuntos: true } : {}),
-      });
+      const neto = Math.round(cantidad * precio);
+      for (const [col, monto] of [[iTotal, neto], [iTotalIva, Math.round(neto * conIva)]]) {
+        const celdaTotal = col >= 0 ? fila.celdas[col] : null;
+        if (celdaTotal?.indiceGlobal == null || !celdaTotal.ultimoParaId) continue;
+        out.push({
+          paraId: celdaTotal.ultimoParaId, indiceGlobal: celdaTotal.indiceGlobal,
+          etiqueta: `${textoDeFila(fila.celdas.slice(0, iCantidad)).slice(0, 60)} — ${header[col]}`,
+          valor: new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(monto),
+          ...(soloMoneda(celdaTotal) ? { dosPuntos: true } : {}),
+        });
+      }
     }
   }
   return out;
@@ -426,6 +439,20 @@ export function calcularTotalesPorLinea(
 // Las celdas vacías a la IZQUIERDA del rótulo en una fila de pie ("_ | _ | _ | Total Neto | $")
 // son relleno del dibujo de la tabla, no casillas: mostradas como campos inflaban el contador de
 // pendientes con tres casillas sin sentido por fila (1414396-26-LP26, ANEXO N°5).
+/** Deja en cada casilla la cantidad de su fila: distingue filas con el mismo nombre genérico (ver matchearFilasDePrecio). */
+export function anotarCantidadDeFila(candidatos: CandidatoCelda[], tablasCrudo: TablaCruda[]): void {
+  const porIndice = new Map<number, number>();
+  for (const t of tablasCrudo) {
+    const iCantidad = (t.filas[0]?.celdas ?? []).findIndex(c => RE_COLUMNA_CANTIDAD.test(c.texto.trim()));
+    if (iCantidad < 0) continue;
+    for (const f of t.filas.slice(1)) {
+      const n = cantidadDeCelda(f.celdas[iCantidad]?.texto);
+      if (n > 0) for (const c of f.celdas) if (c.indiceGlobal != null) porIndice.set(c.indiceGlobal, n);
+    }
+  }
+  for (const c of candidatos) { const n = porIndice.get(c.indice); if (n) c.cantidadFila = n; }
+}
+
 export function celdasDeRellenoDelPie(tablasCrudo: TablaCruda[]): Set<number> {
   const out = new Set<number>();
   for (const t of tablasCrudo) {
@@ -533,7 +560,7 @@ export function calcularMontosTotalesPorLineaSinUnitario(
         if (puntaje[0] && puntaje[0].s >= 0.6 && (!puntaje[1] || puntaje[1].s < puntaje[0].s)) item = puntaje[0].it;
       }
       if (!item) continue;
-      const cantFila = iCantidad >= 0 ? Number(String(fila.celdas[iCantidad]?.texto ?? '').trim().replace(',', '.')) : NaN;
+      const cantFila = iCantidad >= 0 ? cantidadDeCelda(fila.celdas[iCantidad]?.texto) : NaN;
       const cantidad = Number.isFinite(cantFila) && cantFila > 0 ? cantFila : item.cantidad;
       if (!cantidad || cantidad <= 0) continue;
       const neto = Math.round(cantidad * item.precioUnitario);

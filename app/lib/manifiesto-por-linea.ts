@@ -123,7 +123,9 @@ export function comprobarProducto(p: ProductoLeido, textos: string[]): ProductoL
   if (cantidad != null) {
     const formas = [String(cantidad), `0${cantidad}`, ...(NUMEROS[cantidad] || [])];
     const sueltas = new Set(frase.split(' '));
-    if (!formas.some(x => sueltas.has(x))) cantidad = null;
+    // «6,5 ml» queda como «6 5» al quitar los signos.
+    const decimal = !Number.isInteger(cantidad) && ` ${frase} `.includes(` ${aplanar(String(cantidad))} `);
+    if (!decimal && !formas.some(x => sueltas.has(x))) cantidad = null;
   }
   return { ...p, cantidad: cantidad ?? cantidadEnFrase(p.nombre, p.frase) };
 }

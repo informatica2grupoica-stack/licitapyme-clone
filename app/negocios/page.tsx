@@ -1600,7 +1600,7 @@ function NegociosContent() {
       XLSX.utils.book_append_sheet(wb, ws, 'Negocios');
       const hoy = new Date().toLocaleDateString('es-CL').replace(/\//g, '-');
       XLSX.writeFile(wb, `negocios-${hoy}.xlsx`, { cellDates: true });
-      toast.success(`Exportadas ${filas.length} licitación${filas.length !== 1 ? 'es' : ''}`, 'Se descargó el Excel con los filtros actuales.');
+      toast.success(`Exportadas ${filas.length} ${filas.length !== 1 ? 'licitaciones' : 'licitación'}`, 'Se descargó el Excel con los filtros actuales.');
     } catch (e) {
       console.error('[negocios] exportar Excel falló:', e);
       toast.error('No se pudo exportar el Excel', String((e as any)?.message || e));
@@ -1870,7 +1870,7 @@ function NegociosContent() {
             <div className="flex items-center justify-between px-6 py-4 border-b border-linea dark:border-slate-800 flex-shrink-0">
               <p className="text-[15px] font-semibold text-tinta dark:text-slate-50">
                 Cierres del {dayjs(diaSel).format('DD/MM/YYYY')}
-                <span className="text-sm font-normal text-tinta-2 dark:text-slate-400 ml-2">· {itemsDia.length} licitación{itemsDia.length !== 1 ? 'es' : ''}</span>
+                <span className="text-sm font-normal text-tinta-2 dark:text-slate-400 ml-2">· {itemsDia.length} {itemsDia.length !== 1 ? 'licitaciones' : 'licitación'}</span>
               </p>
               <button onClick={() => setDiaSel(null)} aria-label="Cerrar" className="flex h-8 w-8 items-center justify-center hover:bg-slate-100 rounded-lg text-slate-400 transition-colors dark:hover:bg-slate-800">
                 <X size={18} stroke={1.75} />

@@ -218,6 +218,65 @@ async function matchearVarios(etiquetas: string[], items: ItemCosteoPrecio[], ta
 // que la línea entera se quede sin total (ver calcularTotalesPorSeccion: nunca escribe un total
 // parcial). El segundo intento usa lotes más chicos (menos ítems compitiendo por la atención del
 // modelo) para lo que quedó pendiente — no repite lo que ya calzó bien.
+/**
+ * Precio de CADA fila (mismo orden que `filas`). El anexo a veces escribe solo el nombre genérico y lo repite: «Tornillos» en
+ * cinco filas, cada una con su tornillo en el costeo (1274285-66-L126). Cruzar por el texto les ponía a las cinco el mismo
+ * precio. Las filas repetidas se cruzan por orden y solo si hay justo un ítem para cada una y las cantidades calzan; si no, quedan
+ * pendientes. El resto sigue por matchearPreciosConIA.
+ */
+export async function matchearFilasDePrecio(
+  filas: { etiqueta: string; cantidad?: number | null }[], items: ItemCosteoPrecio[],
+): Promise<(MatchPrecio | null)[]> {
+  const out: (MatchPrecio | null)[] = filas.map(() => null);
+  const grupos = new Map<string, number[]>();
+  filas.forEach((f, i) => { if (esCandidatoDePrecioUnitario(f.etiqueta)) grupos.set(f.etiqueta, [...(grupos.get(f.etiqueta) ?? []), i]); });
+  const usados = new Set<ItemCosteoPrecio>();
+  const calza = (i: number, it: ItemCosteoPrecio) => filas[i].cantidad == null || it.cantidad == null || filas[i].cantidad === it.cantidad;
+  const unicas = [...grupos.keys()].filter(e => grupos.get(e)!.length === 1);
+  const deOtraFila = new Set(matchExacto(unicas, items).matches.map(m => m.itemDescripcion));
+  const conSusPalabras = (etiqueta: string) => {
+    const palabras = tokensDeMatch(etiqueta.split(' — ')[0]);
+    const con = (f: (p: string) => string) => items.filter(it => { const t = new Set(tokensDeMatch(it.descripcion).map(f)); return !deOtraFila.has(it.descripcion) && palabras.every(p => t.has(f(p))); });
+    const iguales = palabras.length ? con(p => p) : [];
+    return iguales.length || !palabras.length ? iguales : con(p => p.replace(/(?<=\w{4})s$/, '')); // «Planchas» ↔ «Plancha de MDF»
+  };
+  // «Plancha Terciado» de 1 unidad ↔ «Plancha terciado 244x122x6 mm», 1 unidad: un solo ítem posible con esa cantidad, y ninguna otra fila lo reclama.
+  const posibles = new Map([...grupos].map(([e, idx]) => {
+    const c = conSusPalabras(e);
+    return [e, idx.length === 1 && filas[idx[0]].cantidad != null ? c.filter(it => it.cantidad === filas[idx[0]].cantidad) : c];
+  }));
+  const reclamado = new Map<ItemCosteoPrecio, number>();
+  for (const c of posibles.values()) if (c.length === 1) reclamado.set(c[0], (reclamado.get(c[0]) ?? 0) + 1);
+  const porTexto: string[] = [];
+  for (const e of unicas) {
+    const [i] = grupos.get(e)!, c = posibles.get(e)!;
+    if (c.length === 1 && reclamado.get(c[0]) === 1 && filas[i].cantidad != null) {
+      usados.add(c[0]); out[i] = { etiqueta: e, precioUnitario: c[0].precioUnitario, itemDescripcion: c[0].descripcion };
+    } else porTexto.push(e);
+  }
+  for (const [etiqueta, idx] of grupos) {
+    if (idx.length === 1) continue;
+    const palabras = tokensDeMatch(etiqueta.split(' — ')[0]);
+    const conTodas = posibles.get(etiqueta)!.filter(it => !usados.has(it));
+    // «Puerta» es «Puerta de 70 cm» o «1 puerta de 80 cm», no «Riel superior de puerta corredera»: primero los que empiezan con el nombre.
+    const empiezan = conTodas.filter(it => tokensDeMatch(it.descripcion.replace(/^\s*\d+\s+/, ''))[0] === palabras[0]);
+    const cands = empiezan.length === idx.length ? empiezan : conTodas;
+    if (cands.length === idx.length && idx.every((i, k) => calza(i, cands[k]))) {
+      idx.forEach((i, k) => { usados.add(cands[k]); out[i] = { etiqueta, precioUnitario: cands[k].precioUnitario, itemDescripcion: cands[k].descripcion }; });
+    } else if (cands.length <= 1 && new Set(idx.map(i => filas[i].cantidad ?? null)).size === 1) porTexto.push(etiqueta); // la misma fila impresa dos veces
+  }
+  const libres = items.filter(it => !usados.has(it));
+  const matches = new Map((await matchearPreciosConIA(porTexto, libres)).map(m => [m.etiqueta, m]));
+  // Lo que cruza la IA (no el mismo texto) no puede traer otra cantidad: a la fila de 1 plancha le ponía el precio de la de 4.
+  const { matches: exactos, sinResolver } = matchExacto(porTexto, libres);
+  const seguros = new Set([...exactos, ...matchPorSimilitud(sinResolver, libres).matches].map(m => m.etiqueta));
+  for (const e of porTexto) for (const i of grupos.get(e)!) {
+    const m = matches.get(e);
+    if (m && (seguros.has(e) || libres.some(it => it.descripcion === m.itemDescripcion && calza(i, it)))) out[i] = m;
+  }
+  return out;
+}
+
 export async function matchearPreciosConIA(etiquetas: string[], items: ItemCosteoPrecio[]): Promise<MatchPrecio[]> {
   const elegibles = etiquetas.filter(esCandidatoDePrecioUnitario);
   if (elegibles.length === 0 || items.length === 0) return [];

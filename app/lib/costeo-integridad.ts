@@ -42,7 +42,14 @@ export function alertasIntegridad(estado: EstadoCosteoEditor, ref: ReferenciaInt
   // Muchas veces las «líneas» de Mercado Público son ítems sueltos: si el costeo tiene justo una fila por cada una
   // (2585-174: 21 y 21), o no separa líneas y le sobran filas (3017-105), están todos aunque no las numere.
   const unaFilaPorLinea = ref.lineas != null && (filas.length === ref.lineas || (presentes.size === 1 && filas.length > ref.lineas));
-  if (ref.lineas && !unaFilaPorLinea) {
+  // Cientos de «líneas» de MP contra un costeo de 1 o 2 líneas con casi todas las filas: son ítems, no líneas
+  // (1274285-66-L126: 2 líneas y 85 ítems decía «faltan 83 líneas»).
+  const sonItems = ref.lineas != null && !unaFilaPorLinea && presentes.size * 2 < ref.lineas && filas.length >= ref.lineas * 0.8 && filas.length < ref.lineas;
+  if (sonItems) out.push({
+    nivel: 'incompleto', corto: `Faltan ${ref.lineas! - filas.length} producto(s) de ${ref.lineas}`,
+    detalle: `Mercado Público lista ${ref.lineas} ítems y el costeo tiene ${filas.length}. Compara contra las bases.`,
+  });
+  if (ref.lineas && !unaFilaPorLinea && !sonItems) {
     const faltan = Array.from({ length: ref.lineas }, (_, i) => i + 1).filter(n => !presentes.has(n));
     if (faltan.length) out.push({
       nivel: 'incompleto', corto: `Faltan ${faltan.length} línea(s) de ${ref.lineas}`,

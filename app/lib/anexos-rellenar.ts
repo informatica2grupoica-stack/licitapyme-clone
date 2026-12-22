@@ -38,7 +38,7 @@ import {
   type EmpresaCampos, type Resolucion, type AlertaInadmisibilidad,
 } from '@/app/lib/anexos-ia-motor';
 import { repasarConIA, repasoActivado } from '@/app/lib/anexos-repaso-ia';
-import { matchearPreciosConIA } from '@/app/lib/anexos-precios-ia';
+import { matchearFilasDePrecio } from '@/app/lib/anexos-precios-ia';
 import { esCandidatoDePrecioUnitario, esPrecioUnitarioConIva } from '@/app/lib/anexos-precios-columnas';
 import { resolverTablaProductosEnBlanco, RE_DESCRIPCION_DE_PRODUCTOS_OFERTADOS, textoDescripcionDeProductosOfertados } from '@/app/lib/anexos-oferta-tecnica-tabla';
 import { resolverTablaPorOrden, resolverDescripcionDeItems } from '@/app/lib/anexos-tabla-por-orden';
@@ -47,7 +47,7 @@ import {
   resolverTablaConAuditor, resolverPreciosConAuditor, resolverCamposSueltosConAuditor, plazoSinUnidadImpresa, resolverFichaTecnicaConAuditor,
   type DatosAuditorAnexo,
 } from '@/app/lib/anexos-auditor-fuente';
-import { calcularTotalesPorSeccion, calcularTotalesAlPie, calcularTotalesPorLinea, calcularMontosTotalesPorLineaSinUnitario, celdasDeRellenoDelPie, resolverTablaResumen, tituloDeTabla, encabezadosLibres, type TituloCercano } from '@/app/lib/anexos-totales-seccion';
+import { calcularTotalesPorSeccion, calcularTotalesAlPie, calcularTotalesPorLinea, calcularMontosTotalesPorLineaSinUnitario, celdasDeRellenoDelPie, anotarCantidadDeFila, resolverTablaResumen, tituloDeTabla, encabezadosLibres, type TituloCercano } from '@/app/lib/anexos-totales-seccion';
 import { detectarFormularios, RE_ENCABEZADO_FORMULARIO, type FormularioDetectado } from '@/app/lib/anexos-dividir';
 import { construirDocumentoUI, leerNumeracion, type BloqueUI, type Resuelto } from '@/app/lib/anexos-documento-ui';
 import { analizarSeccionesEscaneadas, type SeccionEscaneada } from '@/app/lib/anexos-imagen-escaneada';
@@ -436,12 +436,11 @@ async function resolverTodo(
   let pendientesTrasPrecio = pendientesTrasAuditor;
   let costeoCubierto = false;
   if (itemsCosteo && itemsCosteo.length > 0) {
-    const matchesPrecio = await matchearPreciosConIA(pendientesTrasAuditor.map(c => c.etiqueta), itemsCosteo);
-    costeoCubierto = itemsCosteo.every(it => matchesPrecio.some(m => m.itemDescripcion === it.descripcion));
-    const mapaPrecio = new Map(matchesPrecio.map(m => [m.etiqueta, m]));
+    const matchesPrecio = await matchearFilasDePrecio(pendientesTrasAuditor.map(c => ({ etiqueta: c.etiqueta, cantidad: c.cantidadFila })), itemsCosteo);
+    costeoCubierto = itemsCosteo.every(it => matchesPrecio.some(m => m?.itemDescripcion === it.descripcion));
     pendientesTrasPrecio = [];
-    for (const c of pendientesTrasAuditor) {
-      const m = mapaPrecio.get(c.etiqueta);
+    for (const [k, c] of pendientesTrasAuditor.entries()) {
+      const m = matchesPrecio[k];
       if (m) { matcheados.push({ c, campo: 'precio_unitario_costeo', valor: fmtNumeroCL(precioSegunColumna(c.etiqueta, m.precioUnitario, parrafos)), via: 'costeo', ...(c.dosPuntos ? { dosPuntos: true } : {}) }); pendientesConMotivo.delete(c.indice); }
       else pendientesTrasPrecio.push(c);
     }
@@ -1030,6 +1029,7 @@ export async function analizarAnexoParaUI(
   // dejarlo llegar a los motores (bases por IA) terminó con "Total Neto" escrito en la columna
   // Producto de la fila del pie (1414396-26-LP26, ANEXO N°5, 27-oct-2026).
   const rellenoDelPie = celdasDeRellenoDelPie(tablasCrudo);
+  anotarCantidadDeFila(analisis.candidatosCelda, tablasCrudo);
   analisis.candidatosCelda = analisis.candidatosCelda.filter(c => !rellenoDelPie.has(c.indice));
 
   const avisoNoAplica = forzarAplica ? null : analisis.avisoNoAplica;
@@ -1278,6 +1278,7 @@ export async function generarAnexoFinal(
   const formularios = detectarFormularios(xmlNormalizado);
   // Mismo recorte que en el análisis — ver celdasDeRellenoDelPie.
   const rellenoDelPie = celdasDeRellenoDelPie(extraerTablasCrudo(xmlNormalizado));
+  anotarCantidadDeFila(analisis.candidatosCelda, extraerTablasCrudo(xmlNormalizado));
   analisis.candidatosCelda = analisis.candidatosCelda.filter(c => !rellenoDelPie.has(c.indice));
 
   // Misma decisión que en el análisis, y por el mismo canal `respuestas`: si el documento avisa

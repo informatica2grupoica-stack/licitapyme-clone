@@ -23,6 +23,7 @@ import { crearChatIAChatbot, MOTOR_CHAT } from './chat-ia';
 import { ocrTieneHuecos } from './zai-ocr';
 import { filtroDocsVisibles, codigoAlmacenDocs, CLIENTE_ICA } from './tenant';
 import { limpiarSinPresupuesto } from './viabilidad-v4/presupuesto';
+import { repararLetras } from '@/app/lib/reparar-letras';
 
 // AUDITORÍA ago-2026 (alucinaciones reportadas por el dueño): medido en BD, 27.6% de las
 // licitaciones (291/1053) tenían un corpus > 180_000 chars y se truncaban — perdiendo bases
@@ -140,7 +141,7 @@ export async function construirContextoChat(
     .sort((a, b) => prioridadChat(a.nombre, a.categoria) - prioridadChat(b.nombre, b.categoria));
   let texto = docs
     .map(d => {
-      const t = (d.texto || '').trim();
+      const t = repararLetras(d.texto || '').trim();
       const nombre = esPropio(d.categoria) ? `${d.nombre} (DOCUMENTO PROPIO: lo subimos nosotros, no es de la licitación)` : d.nombre;
       return `${marcador(nombre, advertenciaExtraccion(d.metodo, t))}\n${t}`;
     })
@@ -218,7 +219,10 @@ export async function construirContextoProyecto(codigo: string, clienteId: numbe
       const ia = (informe as any)?._informe_ia ?? informe;
       // Informes ya guardados sin presupuesto: que el chat no reciba ceros, montos sueltos ni la nota del art. 32.
       if (limpiarSinPresupuesto(ia?._informe_ia_v3 ?? ia)) delete ia.presupuesto_display;
-      bloques.push(`[[ANÁLISIS: VIABILIDAD (generada ${v.updated_at ? new Date(v.updated_at).toISOString().slice(0, 10) : 's/f'})]]\n${recortar(JSON.stringify(ia ?? {}))}`);
+      // Va primero y aparte: en el informe queda al final y el recorte por tamaño lo dejaba fuera (1274285-66).
+      const adj = ia?._informe_ia_v3?.adjudicacion ?? ia?.adjudicacion;
+      const tipoAdj = adj?.resultado ? `TIPO DE ADJUDICACIÓN: ${adj.resultado} — ${adj.motivo ?? ''}${adj.evidencias?.[0]?.cita?.frase ? ` Frase: "${adj.evidencias[0].cita.frase}"` : ''}\n` : '';
+      bloques.push(`[[ANÁLISIS: VIABILIDAD (generada ${v.updated_at ? new Date(v.updated_at).toISOString().slice(0, 10) : 's/f'})]]\n${tipoAdj}${recortar(JSON.stringify(ia ?? {}))}`);
     }
   } catch { /* sin viabilidad */ }
 
@@ -353,7 +357,7 @@ export async function construirContextoDocumento(
     [...dv.params, documentoNombre],
   );
   const fila = (rows as any[])[0];
-  const raw = (fila?.texto || '').trim();
+  const raw = repararLetras(fila?.texto || '').trim();
   const actualizadoEn: Date | null = fila?.actualizadoEn ?? null;
   if (!raw) return { texto: '', encontrado: false, actualizadoEn };
 
@@ -438,8 +442,10 @@ PROCEDIMIENTO OBLIGATORIO (síguelo en orden antes de responder):
 
 9c. PRESUPUESTO: una nota de pedido interna o su imputación presupuestaria NO es el presupuesto de la licitación. Solo lo es un monto que las bases o la ficha presenten como presupuesto, monto estimado, disponible, referencial o máximo. Si no hay, di que no está declarado; puedes mencionar la nota de pedido aclarando que no es el presupuesto, sin suponer si incluye IVA ni hablar del 30 % sobre el estimado.
 
+9d. ADJUDICACIÓN: cómo se postula y a cuántos se adjudica son cosas distintas. La frase «se adjudicará al oferente que obtenga el mayor puntaje» sola NO prueba que haya un único ganador: aparece igual en licitaciones que se reparten por línea. Si las bases permiten postular por línea, dilo, da lo que concluyó nuestro análisis (TIPO DE ADJUDICACIÓN) y aclara que las bases no lo dicen expresamente si es así. Afirma «un solo oferente» únicamente si lo dicen con esas palabras.
+
 Estilo de respuesta:
-- Cita el documento en paréntesis y sin los corchetes del marcador: (Nombre del documento, pág. N). Nunca copies "[[DOCUMENTO: …]]" tal cual.
+- Cita el documento en paréntesis y sin los corchetes del marcador: (Nombre del documento, pág. N). Nunca copies "[[DOCUMENTO: …]]" ni "[[ANÁLISIS: …]]" tal cual: di «nuestro análisis de viabilidad», «nuestro costeo».
 - Habla como una persona del equipo que ya leyó todo el expediente y conversa con un colega: español chileno natural, en primera persona ("revisé", "no encuentro"), tuteando, con «tú» (quieres, necesitas, puedes): nunca voseo ("querés") ni vosotros ("necesitáis"), sin fórmulas de robot ("Según los documentos proporcionados…", "Espero que esto ayude").
 - Parte por la respuesta, en una o dos frases, y después da el detalle si hace falta. Prosa corrida por defecto; viñetas o tabla solo cuando haya 4 o más elementos que de verdad se leen mejor en lista.
 - Sin emojis, sin encabezados con # y sin "Sugerencia:" al final. Negrita solo para cifras, plazos y fechas clave.
@@ -479,7 +485,8 @@ async function responderConIA(contexto: string, historial: MensajeHistorial[], p
       role: (h.rol === 'usuario' ? 'user' : 'assistant') as 'user' | 'assistant',
       content: h.mensaje,
     })),
-    { role: 'user' as const, content: pregunta },
+    // Con una respuesta suya en el historial el modelo la copiaba palabra por palabra, aunque ya no calzara con las reglas.
+    { role: 'user' as const, content: historial.length ? `${pregunta}\n\n(Responde releyendo los documentos y los análisis de arriba. Si algo que respondiste antes no calza con ellos o con tus reglas, corrígelo y dilo; no repitas tu respuesta anterior.)` : pregunta },
   ];
   // Una respuesta larga (p. ej. "todas las características de cada equipo") se cortaba a mitad de tabla por el tope de salida. Si el modelo
   // termina por largo (finish_reason=length), se le pide que continúe exactamente donde quedó y se unen los tramos.

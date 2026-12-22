@@ -119,7 +119,7 @@ export function paginasConHueco(texto: string): number[] {
 // bloque de rango con solo ALGUNAS páginas resueltas se parte en sub-bloques por página; las que
 // sigan sin texto (Tesseract tampoco pudo — página realmente en blanco o imagen ilegible) dejan
 // el bloque de hueco original intacto, visible, para que se note.
-export function rellenarHuecos(texto: string, resueltos: Map<number, string>): string {
+export function rellenarHuecos(texto: string, resueltos: Map<number, string>, rotulo = ' — OCR local, calidad menor'): string {
   if (!resueltos.size) return texto;
   return texto.replace(
     /\[\[PÁGINA (\d+)(?:-(\d+))?\]\]\n\[OCR_NO_DISPONIBLE[^\]]*\]/g,
@@ -129,7 +129,7 @@ export function rellenarHuecos(texto: string, resueltos: Map<number, string>): s
       let repuestaAlguna = false;
       for (let p = a; p <= b; p++) {
         if (resueltos.has(p)) {
-          partes.push(`[[PÁGINA ${p} — OCR local, calidad menor]]\n${resueltos.get(p)}`);
+          partes.push(`[[PÁGINA ${p}${rotulo}]]\n${resueltos.get(p)}`);
           repuestaAlguna = true;
         } else {
           // BUG REAL (encontrado por su propio test, 19-ago-2026): las páginas del rango que NO se
