@@ -1,3 +1,6 @@
+> **ARCHIVADO el 2026-12-22: historia, no reglas vigentes.** Lo que manda hoy está en `docs/memoria/`. La base de datos y la app
+> están en el VPS chileno (ya no en Bluehost, Vercel ni el notebook). Comprobar en el código antes de apoyarse en algo de aquí.
+
 # Módulo de Compras — Fase 1 (04-sep-2026)
 
 > **Sesión 10 (09-sep-2026): auditoría de lo construido el 8/9-sep + reordenamiento de pantalla.**
@@ -255,7 +258,7 @@ anotar por qué se cambia.
 Nota: `app/lib/anexos-datos.ts`, `app/lib/costeo-editor.ts`,
 `app/licitacion/[codigo]/sections/DocumentosSection.tsx`, `app/negocios/[id]/CosteoEditorCard.tsx`
 aparecen modificados en `git status` pero son de la sesión ANTERIOR (anexo económico en Excel —
-ver `docs/BITACORA-COSTEO-ANEXO-ECONOMICO.md`), no de esta.
+ver `docs/archivo/BITACORA-COSTEO-ANEXO-ECONOMICO.md`), no de esta.
 
 ---
 

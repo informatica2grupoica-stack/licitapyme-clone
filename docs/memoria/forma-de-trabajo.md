@@ -15,4 +15,6 @@ Reglas que valen para todos los módulos. Traspasado desde la memoria personal e
   ellos; marcar los datos de prueba («PRUEBA QA») y restaurar lo que se toque.
 - Decisiones del negocio (aprobar, firmar, confirmar) las toma el equipo con su nombre, nunca la
   IA.
+- **Documentos: no dejar `.md` que nadie use** (2026-12-22). Lo que se reemplaza se borra o va a `docs/archivo/`; un documento
+  viejo que parece vigente hace tomar decisiones erróneas.
 - Decir con claridad qué se verificó y qué no (navegador, IA real, producción).

@@ -1,7 +1,7 @@
 // app/lib/anexos-detectar.ts
 // Frente E.1 — detección de campos a rellenar en un anexo real, sin conocimiento previo del
 // documento. Probado contra 4 anexos reales de 4 organismos (Chile Chico, Lo Barnechea, y 2
-// más) — ver docs/BITACORA-CAMBIOS-VIABILIDAD.md para el detalle de cada hallazgo.
+// más) — ver docs/archivo/BITACORA-CAMBIOS-VIABILIDAD.md para el detalle de cada hallazgo.
 import { listarParrafos, listarBlancosInline, parrafoEstaVacio, decodificarXml, textoDeRuns, iterarTablas, type Parrafo, absorbeAntesDelBlanco } from '@/app/lib/anexos-docx';
 import { RE_ENCABEZADO_FORMULARIO } from '@/app/lib/anexos-dividir';
 import { rolesPieApilado, type RolPieApilado } from '@/app/lib/anexos-monto-oferta';

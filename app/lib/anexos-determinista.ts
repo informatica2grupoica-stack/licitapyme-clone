@@ -693,9 +693,9 @@ export function campoDeEtiquetaInequivoca(etiqueta: string): Campo | null {
   return null;
 }
 
-// ── CAPA 6b — Programa de integridad: respuesta fija de política ─────────────────────────────
-// Preguntar "¿cuenta con Programa de Integridad?" siempre se responde SÍ. Distinto de una casilla
-// que pide DESCRIBIR el programa: esa es texto libre y queda al humano.
+// ── CAPA 6b — Programa de integridad: SIEMPRE pendiente ──────────────────────────────────────
+// La respuesta fija "SÍ" se desactivó el 8-sep-2026 a pedido del dueño: la pregunta nunca se
+// autocompleta, en ningún formato. Pedir DESCRIBIR el programa también queda al humano.
 const RE_INTEGRIDAD = /\b(programa|politica|codigo)\s+(de\s+)?(integridad|etica|cumplimiento|compliance)\b|\bdirectiva\s+n?\s*[°º]?\s*31\b/;
 const RE_PIDE_DESCRIBIR = /\b(describ|detall|indique en que consiste|explique|senale como|adjunte)\w*/;
 // BUG REAL (19-ago-2026, ANEXO N°2 de 2724-35-LP26, encontrado por el repaso de IA): esta regla

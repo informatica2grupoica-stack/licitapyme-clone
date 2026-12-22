@@ -1,7 +1,7 @@
 // app/lib/anexos-docx.ts
 // Frente E.1 — utilidades de bajo nivel para rellenar un anexo .docx REAL (bajado de Mercado
 // Público) SIN alterar su formato. Consolida lo validado con 4 documentos reales de 4
-// organismos distintos (ver docs/BITACORA-CAMBIOS-VIABILIDAD.md, entrada Frente E):
+// organismos distintos (ver docs/archivo/BITACORA-CAMBIOS-VIABILIDAD.md, entrada Frente E):
 //
 //   · Un .docx es un ZIP con XML adentro (word/document.xml). Rellenar = editar SOLO ese
 //     archivo, dejando estilos/tema/fuentes/imágenes exactamente iguales (se verifica con

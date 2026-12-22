@@ -1,7 +1,7 @@
 // app/api/cron/obuma-proyectos/route.ts
 // Cron diario: inicia sesión en la WEB de Obuma (v2.0 sigue bloqueada por API) y re-lee la tabla
 // completa de Proyectos, guardando en obuma_proyectos_reales — ver app/lib/obuma-proyectos-scraper.ts
-// y docs/BITACORA-MODULO-COMPRAS.md §17.3.7/§17.3.8. Reemplaza la extracción manual del 22-sep-2026.
+// y docs/archivo/BITACORA-MODULO-COMPRAS.md §17.3.7/§17.3.8. Reemplaza la extracción manual del 22-sep-2026.
 //
 // Protección igual que los demás cron: x-vercel-cron:1 · Bearer <CRON_SECRET> · ?secret= · x-cron-secret.
 // GET  → estado (cuántos proyectos hay guardados y de cuándo es el último snapshot).

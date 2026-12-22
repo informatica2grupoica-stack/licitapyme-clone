@@ -5,7 +5,7 @@
 // aduana + logística local, prorrateados POR UNIDAD, para saber el costo real puesto en bodega.
 // 21-oct-2026 (pedido del dueño): VARIOS embarques por negocio (migration-160). Cada embarque tiene
 // sus productos, su seguimiento (etapa con fecha + datos para ubicarlo) y sus costos, que se reparten
-// solo entre sus unidades. Estilo según la skill ui-sin-aspecto-ia.
+// solo entre sus unidades. Estilo según la skill licitank-ui.
 import { useState, useEffect, useCallback } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';

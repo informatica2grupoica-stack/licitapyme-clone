@@ -27,3 +27,81 @@ export function emparejarLineasOc(items: ItemGuardado[], lineas: LineaObuma[], f
   }
   return resultado;
 }
+
+/** Item de una OC guardado en Licitank. `unidoA`: este producto va en la MISMA línea de Obuma que ese otro producto (OC 4169: dos bombas
+ *  iguales pedidas en dos líneas de las bases se juntaron en una línea de 2). Cada uno conserva su cantidad y entre todos suman la línea. */
+export type ItemOc = ItemGuardado & { productoId?: number | null; subtotal?: number; unidoA?: number | null; [k: string]: unknown };
+export interface LineaOcReal extends LineaObuma { subtotal: number }
+
+/** Reparte las líneas que la OC tiene HOY en Obuma entre los productos de Licitank.
+ *  Un producto sin línea propia sigue en la orden solo si otra línea, al mismo precio, creció justo en su cantidad; si no calza exacto o hay
+ *  más de una lectura posible, no se adivina y queda fuera. `cantidadDe`: lo que se compra de cada producto; sin ella no se junta nada nuevo.
+ *  `sueltos`: productos que ya habían perdido su línea en una actualización anterior. */
+export function repartirLineasOc(
+  anteriores: ItemOc[], lineas: LineaOcReal[], factor = 1,
+  { cantidadDe = new Map<number, number>(), sueltos = [] }: { cantidadDe?: Map<number, number>; sueltos?: ItemOc[] } = {},
+): { grupos: { nueva: boolean; items: ItemOc[] }[]; sinLinea: ItemOc[]; soltados: ItemOc[] } {
+  const principales = anteriores.filter(i => i.unidoA == null);
+  const unidos = anteriores.filter(i => i.unidoA != null);
+  const calce = emparejarLineasOc(principales, lineas, factor);
+  const conLinea = calce.filter(i => i >= 0).map(i => principales[i].productoId).filter((id): id is number => id != null);
+  const precioDe = (l: LineaOcReal) => Math.round(l.precio * factor * 100) / 100;
+  const igual = (a: number, b: number) => Math.abs(a - b) < 0.001;
+  const enOtraLinea = new Set<number>(conLinea);
+  const candidatos = [...principales.filter((_, i) => !calce.includes(i)), ...sueltos]
+    .filter((c, i, todos) => c.productoId != null && !enOtraLinea.has(c.productoId) && (cantidadDe.get(c.productoId) ?? 0) > 0
+      && !unidos.some(u => u.productoId === c.productoId) && todos.findIndex(x => x.productoId === c.productoId) === i);
+  const puestos = new Set<ItemOc>();
+
+  const grupos = lineas.map((l, n) => {
+    const base: ItemOc = calce[n] >= 0 ? principales[calce[n]] : { descripcion: l.nombre, obumaProductoId: l.productoId, obumaCodigoComercial: l.codigoComercial };
+    const precio = precioDe(l), total = Math.round(l.cantidad * l.precio * factor);
+    let juntos: { item: ItemOc; cantidad: number }[] = [];
+    if (base.productoId != null) {
+      juntos = unidos.filter(u => u.unidoA === base.productoId && !puestos.has(u)).map(u => ({ item: u, cantidad: Number(u.cantidad) }));
+      if (juntos.reduce((s, j) => s + j.cantidad, 0) > l.cantidad - 0.001) juntos = [];   // la línea bajó: ya no alcanza para todos
+      const propia = cantidadDe.get(base.productoId);
+      if (!juntos.length && propia != null && conLinea.filter(id => id === base.productoId).length === 1) {
+        const falta = l.cantidad - propia;
+        const posibles = falta > 0.001 ? candidatos.filter(c => !puestos.has(c) && Math.abs(Number(c.precioUnitario) - precio) < 1).map(c => ({ item: c, cantidad: cantidadDe.get(c.productoId!)! })) : [];
+        const exactos = posibles.filter(p => igual(p.cantidad, falta));
+        if (exactos.length === 1) juntos = exactos;
+        else if (posibles.length > 1 && igual(posibles.reduce((s, p) => s + p.cantidad, 0), falta)) juntos = posibles;
+      }
+    }
+    for (const j of juntos) puestos.add(j.item);
+    const agregados = juntos.map(({ item, cantidad }): ItemOc => ({
+      ...item, cantidad, precioUnitario: precio, subtotal: Math.round(cantidad * precio),
+      obumaProductoId: l.productoId, obumaCodigoComercial: l.codigoComercial, unidoA: base.productoId,
+    }));
+    const resto = Math.round((l.cantidad - juntos.reduce((s, j) => s + j.cantidad, 0)) * 1000) / 1000;
+    return { nueva: calce[n] < 0, items: [{ ...base, cantidad: resto, precioUnitario: precio, subtotal: total - agregados.reduce((s, a) => s + a.subtotal!, 0) }, ...agregados] };
+  });
+  return { grupos, sinLinea: principales.filter((p, i) => !calce.includes(i) && !puestos.has(p)), soltados: unidos.filter(u => !puestos.has(u)) };
+}
+
+/** ¿La OC que guarda Licitank quedó distinta de la copia de Obuma? Compara el total y las unidades por precio (así una línea que junta dos
+ *  productos no cuenta como diferencia). El combustible se guarda en una línea y va en dos a Obuma: ahí solo manda el total. */
+export function ocDistintaDeObuma(
+  guardada: { items: ItemOc[]; total: number; conFlete: boolean }, obuma: { lineas: { nombre: string; cantidad: number; precio: number }[]; total: number },
+): boolean {
+  if (Math.abs(Math.round(obuma.total) - Math.round(guardada.total)) > 1) return true;
+  if (!obuma.lineas.length || obuma.lineas.some(l => /impuesto\s+espec/i.test(l.nombre))) return false;
+  const sinFlete = (n: string | null | undefined) => !guardada.conFlete || !/^FLETE/i.test(String(n ?? ''));
+  const firma = (xs: { cantidad: number; precio: number }[]) => {
+    const m = new Map<number, number>();
+    for (const x of xs) m.set(Math.round(x.precio), (m.get(Math.round(x.precio)) ?? 0) + x.cantidad);
+    return [...m].sort((a, b) => a[0] - b[0]).map(([p, c]) => `${p}x${Math.round(c * 1000)}`).join('|');
+  };
+  return firma(obuma.lineas.filter(l => sinFlete(l.nombre)))
+    !== firma(guardada.items.filter(i => sinFlete(i.descripcion)).map(i => ({ cantidad: Number(i.cantidad), precio: Number(i.precioUnitario) })));
+}
+
+/** Cambios que parecen un error de tipeo al modificar una OC («1.000» se lee como mil: la OC 4169 pasó de $25 millones a $4.127 millones). */
+export function cambiosExagerados(lineas: { nombre: string; cantidadAntes: number; cantidad: number }[], netoAntes: number, netoNuevo: number): string[] {
+  const n = (x: number) => x.toLocaleString('es-CL', { maximumFractionDigits: 2 });
+  return [
+    ...lineas.filter(l => l.cantidad >= 100 && l.cantidad >= l.cantidadAntes * 10).map(l => `${l.nombre}: de ${n(l.cantidadAntes)} a ${n(l.cantidad)} unidades`),
+    ...(netoAntes > 0 && netoNuevo > netoAntes * 3 ? [`Neto de la orden: de ${n(netoAntes)} a ${n(netoNuevo)}`] : []),
+  ];
+}

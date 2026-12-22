@@ -1,3 +1,6 @@
+> **ARCHIVADO el 2026-12-22: historia, no reglas vigentes.** Lo que manda hoy está en `docs/memoria/`. La base de datos y la app
+> están en el VPS chileno (ya no en Bluehost, Vercel ni el notebook). Comprobar en el código antes de apoyarse en algo de aquí.
+
 # Auditoría del flujo del Módulo de Compras — 17-sep-2026
 
 Pedido explícito del usuario: revisar todo el flujo de Compras como tester/analista, detectar qué

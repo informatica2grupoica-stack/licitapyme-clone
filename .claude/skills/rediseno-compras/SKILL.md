@@ -47,8 +47,8 @@ que «no dice nada».
 2. Proponer una maqueta breve si el cambio es grande; si es de orden/tamaño, aplicarlo directo.
 3. `npx tsc --noEmit` (y eslint del archivo). Ver en `localhost:3000/compras/<id>` solo si hay sesión.
 4. Anotar aquí lo hecho y en `docs/memoria/ui.md`. No commitear: el dueño sube a git.
-5. Referencias externas que el dueño nombró (Emil Kowalski, impeccable, taste skill) no están
-   instaladas; si las trae, aplicarlas encima de `licitank-ui`.
+5. Las skills externas (`emil-*`, `impeccable`, `taste-skill`) están instaladas; si chocan con
+   `licitank-ui`, manda `licitank-ui`.
 
 ## Actualización (3-nov-2026, 2.ª ronda)
 - Tutorial «¿Cómo se hace este paso?» eliminado (`TutorialPaso.tsx` borrado).

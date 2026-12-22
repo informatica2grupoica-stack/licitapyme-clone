@@ -150,8 +150,8 @@ function socioUnicoDe(representanteNombre: string | null | undefined): { nombre:
   return { nombre, participacion: nombre ? '100%' : null };
 }
 
-// Programa de Integridad / Compliance (mismo instructivo, punto 5): política fija de la empresa,
-// no depende de la licitación ni de la ficha — se responde "SÍ" siempre que se pregunte.
+// Programa de Integridad / Compliance (mismo instructivo, punto 5): valor heredado.
+// DESACTIVADO desde el 8-sep-2026: ningún motor lo escribe; la pregunta queda siempre pendiente.
 const PROGRAMA_INTEGRIDAD_RESPUESTA = 'SÍ';
 
 // NACIONALIDAD (28-ago-2026, respuesta del usuario a la auditoría: "nacionalidad siempre es

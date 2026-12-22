@@ -203,7 +203,7 @@ export async function comprasOcCompleto(forzar = false): Promise<ObumaCompraOc[]
 // /compras.list.json, confirmado por soporte de Obuma (22-sep-2026, por correo) como el campo que
 // vincula factura ↔ centro de costo del proyecto: `compra_centro_costo`. Probado en vivo el mismo
 // día: el filtro de SERVIDOR `?centro_costo=` NO filtra nada (mismo total con y sin filtro, mismo
-// bug que `comprasOc.list.json` — no es un error nuestro, ver docs/BITACORA-MODULO-COMPRAS.md
+// bug que `comprasOc.list.json` — no es un error nuestro, ver docs/archivo/BITACORA-MODULO-COMPRAS.md
 // §17.3.9) — el campo SÍ viene en cada fila, así que se filtra del lado del cliente, igual que el
 // resto de los cruces de este archivo.
 export interface ObumaCompra {
@@ -313,7 +313,7 @@ export async function proyectoPorId(id: string | number): Promise<ObumaProyecto 
 // en vivo el mismo día (HTTP 200, 190 proyectos reales, campos completos: proyecto_referencia,
 // proyecto_presupuesto, proyecto_costo, proyecto_facturado_monto, fechas, rel_cliente_id).
 // Reemplaza por completo al login-scraping que se había construido antes de este hallazgo (ver
-// obuma-proyectos-scraper.ts y docs/BITACORA-MODULO-COMPRAS.md §17.3.8/§17.3.10) — ya no hace
+// obuma-proyectos-scraper.ts y docs/archivo/BITACORA-MODULO-COMPRAS.md §17.3.8/§17.3.10) — ya no hace
 // falta guardar la clave personal de Obuma del usuario para nada de esto.
 //
 // `proyecto_estado` es un código numérico, no texto — mapeado cruzando en vivo contra el snapshot

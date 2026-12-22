@@ -2,7 +2,7 @@
 -- MÓDULO DE COMPRAS — cierre rápido para el backlog histórico (11-sep-2026).
 --
 -- El usuario pidió cargar a Compras los 45 negocios ADJUDICADA que quedaron fuera cuando el
--- módulo arrancó "limpio" (04-sep-2026, ver docs/BITACORA-MODULO-COMPRAS.md §7) — y una forma
+-- módulo arrancó "limpio" (04-sep-2026, ver docs/archivo/BITACORA-MODULO-COMPRAS.md §7) — y una forma
 -- RÁPIDA de marcar cuáles de esos ya se entregaron o nunca se concretaron, sin obligarlos a pasar
 -- por el flujo completo de Entrega (§16: verificación, acta, firma) ni de Fracaso (§14.6:
 -- declaración + dictamen del jefe de ventas) — esos flujos son para el trabajo EN VIVO, no para

@@ -365,8 +365,8 @@ Salen de la API de Mercado Público, nunca de un juicio: código, nombre, organi
 organismo, unidad compradora, comuna del organismo.
 
 ### Capa 6 — Reglas fijas de política de la empresa
-- **Programa de integridad**: la pregunta SÍ/NO se responde siempre **SÍ**. Si pide *describir* el
-  programa, queda al humano.
+- **Programa de integridad**: la pregunta SÍ/NO **nunca se autocompleta**, en ningún formato: queda pendiente
+  para que decida el oferente (decisión del dueño, 2026-09-08). Si pide *describir* el programa, también.
 - Socios y accionistas: nombre y porcentaje de participación desde la ficha.
 
 ### Capa 2b (respaldo IA) — APAGADO por defecto

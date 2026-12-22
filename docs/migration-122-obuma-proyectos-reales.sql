@@ -2,7 +2,7 @@
 -- Snapshot de los Proyectos REALES de Obuma (módulo v2.0, "Listar Proyectos"), leídos a mano desde
 -- la web de Obuma (con sesión del usuario) el 22-sep-2026 — NO es un cruce en vivo, porque la API
 -- v2.0 sigue bloqueada (falta el header access-url, módulo no contratado). Ver
--- docs/BITACORA-MODULO-COMPRAS.md §17.3.7 para el contexto completo.
+-- docs/archivo/BITACORA-MODULO-COMPRAS.md §17.3.7 para el contexto completo.
 --
 -- Esto reemplaza, para el cruce con nuestras licitaciones, al método anterior (adivinar el código
 -- de licitación dentro del NOMBRE del centro de costo v1) por el campo REAL que usa Obuma:

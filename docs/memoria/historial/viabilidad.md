@@ -1,0 +1,480 @@
+# Historial de viabilidad
+
+Entradas archivadas, texto íntegro. Es historia: lo que manda está en `docs/memoria/viabilidad.md`.
+
+## 2026-11-30 (noche, 3) — Corregido «sin presupuesto» (sin commit ni desplegar)
+**Regla del dueño:** una nota de pedido interna NO es el presupuesto de la licitación; a lo más se menciona.
+Reemplaza el PENDIENTE de la entrada de abajo. En los dos flujos (ICA y `cv/`): `limpiarSinPresupuesto` deja bruto/neto vacíos y quita
+la nota del art. 32, la cita de portada y los montos de `atractivo`; un neto de la IA sin total exige cifra en las bases y ≥ $84.000;
+`detectarNotaDePedido` guarda `presupuesto.mencion_interna`. La tarjeta dice «No declarado» con la mención o el rango del tipo; `/analizadas`
+y Compras ya no toman el 0 como monto; el chat de la licitación limpia los informes guardados y tiene la regla 9c.
+**Probado:** tsc; 2.192 pruebas (3 nuevas); limpieza y detector en memoria sobre 3141 y 1376 (solo lectura; el detector encuentra 1 de las 35
+licitaciones que nombran «nota de pedido», las otras no se revisaron). **NO probado:** pantallas, chat real ni análisis completo.
+La mención y la lectura comercial en la pantalla de viabilidad de 3141 no cambian hasta re-analizar (antes revisar que no esté descartada).
+No se tocó `json-ia.ts` (`28.151.260.504` es ambiguo).
+
+## 2026-11-30 (noche, 2) — Revisión de código de los dos pendientes (3141-6 y 1376-22), sin código tocado
+Solo lectura del código y de la BD.
+- **3141-6, hoy:** el grupo «decisiones» no informó monto (`monto_texto` «reservado / no informado», que repite la línea «PRESUPUESTO PORTADA
+  (API MP)» del prompt, citada como si fuera del PDF). Por eso `bruto`/`neto` = 0 y `nivel_presupuesto_neto` null. «28151.26» está en
+  `atractivo.presupuesto_neto`, que escribe el grupo «síntesis» y el código solo pisa si `bruto > 0`; su `presupuesto_mostrar` sí dice $33.500.000.
+- **Escalas:** probado en `parseJsonIA`: `28.151.260.504` → 28151260504 y `28151.260` → 28151.26 (33,5M / 1,19 = 28.151.260,504). Origen
+  probable de ambos valores; la respuesta cruda no se guarda. Además un `presupuesto.neto` del modelo sin `bruto` se acepta sin control.
+- **Sin presupuesto en pantalla (leído en código, no visto):** la tarjeta muestra «No publicado» + la nota del art. 32 («se puede ofertar sobre
+  el estimado») y una cita falsa (también en la copia `components/cv`); `/analizadas` mostraría «$0»; en Compras `pres.neto = 0` deja
+  `presupuestoProyecto = 0`: salta el respaldo de MP, muestra $0 y marca «excede presupuesto» con cualquier costeo.
+- **1376-22:** los $4.201.681 (= $5.000.000 / 1,19) están en `COSTEO_1376-22-LE26_2026-11-25.xlsx` (DOCUMENTOS_PROPIOS); no se hallaron en las bases.
+- **PENDIENTE (decide el dueño):** si una nota de pedido cuenta como presupuesto referencial; OK para corregir lo anterior.
+
+## 2026-11-30 (noche) — Revisión de la viabilidad de las 38 asignadas vigentes de Carolina González (usuario 12), sin código tocado
+Pedido del dueño: ver cuáles asignadas (ASIGNADO/EN_PROCESO, no descartadas) no tenían viabilidad. Las 38 tienen fila en `viabilidad_licitacion`;
+10 no traen semáforo ni puntaje porque el análisis v4 solo guarda `nivel_atractivo` (los 28 con semáforo son de antes; no es error).
+**Re-analizadas con `scripts/reanalizar-viabilidad.mts` (BD de producción por túnel 3307, con OK del dueño):** las 10 sin semáforo (3791-98-LP26,
+4295-100-LP26, 4044-70-LE26, 539119-104-LE26, 966539-37-LE26, 2408-243-LE26, 1080089-59-LP26, 2427-115-LE26, 1300-65-LP26, 539119-105-LP26) y 5
+con datos dudosos (3141-6, 1376-22, 3065-65, 1057822-57, 617807-90). Todas terminaron OK; siguen sin semáforo. Cambios de nivel: 4044-70
+MEDIO_BAJO→MUY_ALTO (revisar contra bases), 539119-104 MEDIO_ALTO→MEDIO, 2427-115 MEDIO→MEDIO_ALTO, 3141-6 MUY_ALTO→MEDIO_BAJO, 1376-22 MEDIO→MEDIO_BAJO.
+Respaldos de las filas antes de re-analizar en el scratchpad de la sesión (`_respaldo_viab_10_301126.json`, `_respaldo_viab_5_301126.json`; pueden haberse borrado).
+**Hallazgos:**
+- 1057822-57 y 617807-90 EXCLUIDO es correcto: la causal está en `score.motivo_exclusion` (F4 Formulario N°7 Tecnovigilancia ISP; F3 ninguna línea llega al mínimo
+  de $10M), NO en `exclusion` (ese campo es solo contrato de suministro). No es bug.
+- **3141-6-LE26 (PENDIENTE, error de escala):** único monto en las bases = nota de pedido de $33.500.000 (IVA incl.) → neto $28.151.260. Primero se guardó
+  $28.151.260.504 (×1000), tras re-analizar quedó «28151.26» (÷1000) y `nivel_presupuesto_neto` en null → nivel MEDIO_BAJO sin presupuesto, no confiable.
+  Falta ver en el código por qué cambia la escala (ojo regla «montos en miles ×1000» de 2026-10-29) y si una nota de pedido cuenta como presupuesto referencial.
+- **1376-22-LE26:** las bases NO declaran presupuesto (hay instituciones que no lo ponen, dicho por el dueño); el $0 es correcto pero conviene mostrar «no declarado».
+  El costeo trae «Presupuesto licitación neto $4.201.681» que no está en las bases (origen desconocido). PENDIENTE: ver cómo se muestra el sin presupuesto en pantalla.
+- 3065-65-LE26: presupuesto $19.695 neto (EXCLUIDO), sin revisar contra bases. 3791-98, 4295-100 y 4044-70 siguen con «conteo de productos no cuadra» (V-21).
+
+## 2026-11-30 (tarde, 2) — Prueba en el sitio ya desplegado (`7b336790`) con 3 vigentes de Carolina González, sin intervenir
+Lanzadas con el botón desde Chrome: 539119-105-LP26, 1300-65-LP26, 2427-115-LE26 (Carolina Sepúlveda sin pendientes; las otras 19 sin
+v4 de González están cerradas). Las 3 terminaron (366 s, 386 s y 198 s + ~5 min en fila). La fila funcionó («2 corriendo, 1 en fila»).
+**Bien (contra bases):** pesos de criterios de las 3; productos y cantidades (4, 34 de 34 exactas sumando 5 hogares, 1).
+**Corregidos el mismo día con OK del dueño (1 a 4; sin commit ni desplegar):** margen tolerado por código
+(`detectarToleranciaPresupuesto`: «inadmisible solo si supera en más de X %» = REFERENCIAL con tope, y se limpian los textos de la IA que
+decían tope duro); el nivel se sigue calculando con el total (regla aprobada, prueba Arica) pero el total ya no se publica como monto de
+cada línea ni como «Línea 1» (los chips siguen mostrando un nivel por línea: decisión pendiente del dueño); subcriterios solo con número
+si no suman más que su criterio y están escritos (`depurarSubfactores`; si venían «sobre 100» se calcula el peso real); tope de multas en
+% del contrato por código (`detectarTopeMultasPorcentaje`, se muestra junto al otro y el estimado usa el menor).
+Probado: tsc, 2.161 pruebas, las 3 reales sin IA; en 507 informes guardados: 5 con margen (revisados 5), 214 con tope en % (muestra
+revisada), 14 de 84 con subcriterios pierden el número, 28 cambian de resumen. NO probado: análisis completo ni pantalla.
+Los informes guardados no cambian hasta re-analizar.
+**Regla del dueño (30-nov): no se analiza ni re-analiza una licitación DESCARTADA (ya no vale la pena).** Revisar el estado antes de lanzar.
+**Re-análisis de las 3 de Carolina ya desplegado (`73ad9af4`)**, las tres ASIGNADO: 2427 quedó REFERENCIAL con margen 30 % (tope
+$36,4M) en pantalla; 1300 sin monto repetido y resumen «en total (34 líneas…)» (34 cantidades iguales; el desglose «solo admin» aún
+nombra «Línea N: $111,8M»); 539119 con tope de multa 15 % guardado (esta vez la IA no dio subfactores).
+**CORREGIDO EN CÓDIGO (sin commit ni desplegar; 2427 NO re-analizada, falta OK del dueño):** causa confirmada en `descartarItemsInventados`
+(`app/lib/viabilidad-v4/productos.ts` y espejo `app/lib/cv/v4/productos.ts`): la base de comparación incluía los `nombresApi`, así que un ítem
+sin ficha cuyo nombre venía de la categoría mal clasificada de la API se «encontraba» a sí mismo. Ahora se descarta si su nombre coincide con el
+`nombre` de una línea de la API cuya descripción no lo contiene y las bases (sin API) no lo mencionan. Tests nuevos en
+`app/lib/__tests__/viabilidad-v4.test.mts` (48/48; 297 de viabilidad pasan; tsc limpio). Límite: si el ítem inventado no coincide
+exactamente con un `nombre` de la API, el control sigue como antes. Para sanar 2427 hay que re-analizarla (decide el dueño).
+**ERROR NUEVO (ya corregido arriba):** 2427 quedó con producto «Software de escáner o lector óptico (OCR)» (no está en las bases; es un tomógrafo
+Arbotom). Origen probable, sin confirmar: el ítem mal clasificado de la API de MP (el control de inventados acepta nombres de la API).
+Respondió el respaldo glm-4.5-air; bajó a MEDIO y los ítems del análisis quedan mal.
+**Asesor:** 3978-26-LE26 y 1250360-1-LE26 sin criterios (grupo `admisibilidad_criterios` caído el 29-nov sin saldo; el informe se guarda
+incompleto); 2831-51-LR26 y 966131-82-LR26 sin viabilidad (mismo corte). Sin analizar: falta OK del dueño.
+**Detalle de lo encontrado (5 a 8 siguen pendientes):**
+1. 2427: presupuesto marcado EXCLUYENTE en $28M; las bases dicen referencial e inadmisible solo si supera en más de 30 % ($36,4M).
+2. 1300: adjudica por línea sin presupuesto por línea y `score.lineas` asigna el TOTAL ($111,8M neto) a cada una de las 34 (todas
+   «Muy alto»); portada «Línea 1: $111,8M · 1 producto».
+3. 539119: subfactores de sustentabilidad con 1 % cada uno (4 bajo un criterio de 2 %); las bases dan el 100 % con cumplir una. La
+   comprobación no cubre subfactores.
+4. 539119: multa muestra tope 60 días (correcto, está en las bases) pero omite el tope del 15 % del contrato (el chat también).
+5. 1300: «Propuesta Técnica 60 %» no se aplana (`aplanarGrupos` no reconoce «propuesta»); es como la tabla de las bases.
+6. 539119: pide confirmar el presupuesto («cita no encontrada») aunque el monto está en una tabla.
+7. «En fila» convive con los textos «Analizando…» y «Leyendo los documentos…». Grupo ICA usa máx. 2 de 3 turnos aunque no haya otros.
+8. VPS: `GLM_TEXT_MODEL_FALLBACK=glm-5` y sin FALLBACK2: 1300 costó US$0,42 (≈0,40 en dos llamadas glm-5); flashx se cortó varias veces.
+El chat acertó en presupuesto de 2427, criterios y cantidades consultadas.
+
+## 2026-11-30 (tarde) — Arregladas las fallas vistas en vivo y lo de varias a la vez (desplegado: `7b336790`)
+Pedido del dueño («ya desplegué y cargué GLM, realiza lo necesario»). Lo desplegado en el VPS (`622c4a04`) NO incluye esto.
+- **324:** lo que la tabla de una sola línea trae y la lista no, se suma (`sumarFaltantesDeTabla`); los grupos «Económico/Técnico/
+  Complementarios» se muestran como sus criterios (`aplanarGrupos`).
+- **Costeo:** si pasa de una hoja a por línea y nadie lo trabajó, se rearma; el mismo nombre en dos líneas son dos filas (solo si a esa
+  línea le faltan). Los ítems del análisis escritos por la viabilidad se reemplazan aunque la lista nueva sea más corta.
+- **Saldo de IA (`ia-saldo.ts`):** el corte caduca a los 5 min (texto y OCR); aviso en la campana a los superadmin de ICA (máx. 1 cada
+  6 h); error que dice «sin saldo»; la cola al asignar espera sin gastar intentos y los cron se detienen.
+- **Varias a la vez (`viabilidad-turnos.ts`):** tope general 3 (`VIABILIDAD_MAX_SIMULTANEAS`), una empresa no ocupa todos, entra primero
+  la que menos tiene; el plazo máximo cuenta desde el turno; fase «En fila» en pantalla; registros con `[código · empresa N]`; el cupo
+  mensual cuenta los análisis en curso y se revisa en serie; `deploy.sh` espera también los de clientes; el costo nombra el modelo real.
+**Probado:** tsc; 2.142 pruebas. Re-análisis real de las dos a la vez desde el PC: 324 = 7 criterios, 27 productos (19+8), costeo 19+8,
+27 ítems; 3920 = 7 criterios, 3 productos, costeo 3, 3 ítems (451 s y 501 s). En esa corrida la IA listó los 27 sola: la suma desde la
+tabla solo está probada con pruebas. Respaldos `_respaldo_viab_*_301126(b).json`.
+**NO probado:** la fila con más de 3 a la vez en el sitio, la pantalla «En fila», el aviso de saldo real ni `deploy.sh` en el VPS.
+**Multiempresa:** turnos y cupo por empresa; el aviso de saldo solo a ICA (la cuenta de IA es de la plataforma). El tope vive en memoria
+(un solo proceso); con más de una instancia hay que pasarlo a la base.
+**Pendiente:** GLM flashx se detuvo varias veces («stream sin datos 45s» / tope 200 s) y suma minutos; OCR que se repite en cada análisis;
+118 filas viejas en `puente_cola`; la cola al asignar sigue en memoria.
+
+## 2026-11-30 — Re-análisis real de 324 y 3920 (a la vez, desde el PC con código nuevo) + revisión de la consola del VPS
+Respaldo previo en `scripts/scratch/_respaldo_viab_<código>_301126.json`. Los arreglos del día ya están en git (commit `a53c07b7`
+«viabilidad», en origin/master; reemplaza el «sin commit» de abajo). El VPS sigue en `a51b4346`: sin desplegar.
+- **3920 bien:** 35/20/20/10/5/5/5, 3 productos, costeo de 3 filas. **Mal:** `analisis_ia_licitacion` quedó con los 10 ítems falsos
+  (`volcarManifiestoAItems` no reemplaza si la lista nueva es más corta). 533 s (231 s releyendo con OCR dos PDF).
+- **324 incompleta** (264 s): criterios agrupados 50/47/3 (los 7 reales quedaron como subfactores). Productos **18 de 27**: faltan los 9
+  de moto y cuatrimoto, aunque el lector de planillas los tenía (se descartó por «perdería las líneas»); los controles nuevos no actúan
+  porque están las dos líneas. El «19 y 8» anterior era solo de la relectura aislada. Costeo mezclado: hoja vieja «Costeo» + LINEA1/2, 13
+  filas, sigue `suma_alzada` (0 filas con precio).
+- **VPS:** Z.AI sin saldo (errores desde el 27-nov, masivos 29–30; fallaron ambas hoy en el sitio, ~15 min cada una); la cola lo mostraba
+  como «Gemini no respondió»; los cortes `glmOcrSinSaldo`/`textoPrincipalSinSaldo` no se apagan hasta reiniciar (OCR seguía cortado a las
+  12:51 UTC). 118 filas PENDIENTE en `puente_cola` (110 ya con informe; automatización pausada).
+- **Varias a la vez / multiempresa (pendiente):** solo la cola al asignar es de a una; botón e informe de clientes sin tope global; cupo
+  mensual se puede pasar con arranques simultáneos (`estadoCupo` cuenta solo terminados); registros sin código ni cliente; `deploy.sh` no
+  espera `cliente_viabilidad_jobs` ni la cola en memoria; una sola cuenta de IA para todos; el costo registra como flashx el respaldo glm-4.7.
+**Pendiente (sin OK aún):** lo anterior + reiniciar la app del VPS + corregir costeo e ítems de las dos.
+
+## 2026-11-30 — Diagnóstico: criterios inventados y líneas perdidas (324-57-LP26, 3920-26-LR26). SIN arreglar
+Solo lectura en la BD; no se usó IA ni se re-analizó.
+- **Criterios:** el prompt (`viabilidad-v4/prompt-v4.ts` y copia `cv/`, regla «PTOS») trae un ejemplo con precio 40, garantía técnica 15,
+  plazo 30 y «x 100 x 0,40»; `glm-4.7-flashx` lo devuelve como si fuera de las bases. Las citas pasan porque solo se comprueba que la
+  frase exista, no que contenga el porcentaje. Real 3920: 35/20/20/10/5/5/5; real 324: 50 precio, 20 garantía, 18 plazo y 4 de 3 %.
+- 324 además: la tabla (carácter 44.388) nunca llegó al modelo: `2084-2~1.PDF` sin categoría → `recortarDocsParaAnalisis` lo corta a 15.000.
+  3920 sí la recibió completa (`docs_hash` igual).
+- 17 de 502 informes v4 repiten 40/15/30; en 14 no se encontraron esos % en el texto (búsqueda simple, revisar uno por uno).
+- **Líneas 324:** el lector de planillas saca 15 ítems solo de `EETT_LINEA_1.pdf` (de `EETT_LINEA_2.pdf` no saca nada) y reemplaza la lista;
+  nada avisa que la API y el presupuesto tienen 2 líneas. Lo correcto es 19 en L1 (faltan 3 vehículos y la maleta ATV) y 8 en L2.
+- **3920 productos:** desde `ANEXOS_Maquinaria.docx` salen filas de especificaciones como productos (son 2 + 1 camiones y 1 motoniveladora).
+- El chat acierta: manda todo el texto sin corte por documento (hasta 350.000), con Kimi K2.6 y una sola pregunta.
+
+### Arreglado el mismo día (sin commit ni desplegar)
+**Regla del dueño: «que eso no pase y la IA no invente nada».** Un dato de la IA solo vale si se puede comprobar en las bases.
+En los dos motores (`viabilidad-ia.ts` y `cv/viabilidad-ia.ts`):
+- Prompts sin ponderaciones ni nombres de ejemplo, más la regla «cero inventos».
+- `criterios-verificacion.ts`: cada % debe estar escrito junto a su criterio. Si no: se relee solo la pauta (glm-4.7); si tampoco,
+  no se muestra (queda `ponderacion_sin_respaldo`; con la mitad o más sin respaldo cae la lista), se vacían las jugadas y va a revisión.
+- Un documento con la pauta de evaluación no se recorta a 15.000.
+- `manifiesto-por-linea.ts`: si faltan líneas (presupuesto por línea o documentos «LINEA_n», solo adjudicación por línea) o la lista es
+  una tabla de requisitos, se leen productos por línea; solo entra lo copiado de las bases, la cantidad es la escrita (si no, vacía) y
+  lo ya leído no se pierde. Más de 12 líneas o 80 productos: solo avisa.
+- Lector de planillas: mismo nombre y cantidad con otra ficha = otro producto.
+- Presupuesto: si el total es el monto de una sola línea, vale la suma.
+**Probado:** tsc; 2.120 pruebas (nuevas en `viabilidad-sin-inventos.test.mts`); sobre 507 informes guardados, la comprobación marca 64 de
+484 (se revisó una muestra: puede haber algún falso positivo, que se relee), el detector de requisitos marca solo 3920, y la lectura de
+planillas cambia en 3 (1028897-47, 3035-12 sin revisar una a una; 324). Relecturas con IA real: 3920 = 35/20/20/10/5/5/5 y 3 productos;
+324 = 50/20/18/3/3/3/3, L1 19 y L2 8 (cantidad vacía en el equipamiento del sedán: no está escrita por producto).
+**NO probado:** análisis completo de punta a punta ni la pantalla. No se guardó ningún informe: los viejos siguen mal hasta re-analizar.
+**No cubierto:** la comprobación es de porcentajes, productos y total; textos libres (forma de aplicación, estrategia) no se comprueban.
+**Multiempresa:** igual para todas las empresas (mismos módulos en el motor de clientes); sin datos de empresa en el código.
+
+## 2026-11-26 — Prueba LICITANK vs Comercial MP (1548962-3-LE26) + grupo crítico con 3 intentos
+**Prueba (producción, dueño lanzó las dos desde pantalla):** lectura de documentos COMPARTIDA (`documentos_cache` cliente_id 0; MP no releyó nada, fue directo a «analizando_ia»); veredicto separado (`viabilidad_licitacion` vs `cliente_viabilidad_v4`). Resultado casi idéntico: MEDIO_BAJO, L1 $25.692.437 neto, 30 productos, REVISION_HUMANA, mismas reglas V-21/V-25/V-26; difiere en citas no verificadas (7 vs 5) y MP no trae `_reglas_activas` (ICA 21). La de MP tardó ~7 min y falló una vez («no se puede completar», texto no guardado; sospecha: grupo crítico caído en 2 intentos).
+**Cambio:** en `viabilidad-ia.ts` y `cv/viabilidad-ia.ts`, los grupos críticos (`decisiones`, `productos`) hacen 3 intentos en vez de 2 antes de tumbar el análisis. Causa del error NO confirmada. Sin desplegar. Idea abierta: compartir entre empresas los hechos de la licitación y que cada una corra solo su síntesis (más rápido).
+
+## 2026-11-25 — La viabilidad ya no genera el Excel COSTEO_*.xlsx en los documentos (pedido del dueño)
+**Regla:** `analizarYGuardarViabilidadIAImpl` (`viabilidad-ia.ts`) ya no llama a `autoGenerarCosteo` (se borró junto a `cotizarPreciosManifiesto`). El costeo digital del negocio (`actualizarCosteosTrasReanalisis`) y el volcado de ítems siguen. **Decisión (dueño, 25-nov): «nos quedamos solo con el costeo digital».** Se borró la ruta `/api/documentos/generar-costeo`, los botones «Regenerar» (DocumentosSection) y «Productos a costeo» (GestionAside, ya estaba oculto) y su regla en `modulos.ts`. `generar-costeo.ts` (la librería) se conserva: la usan el costeo digital y «exportar Excel» del editor. No volver a generar un COSTEO_*.xlsx automático en Documentos.
+**Costeo digital (aclarado el mismo día):** no se guarda al terminar la viabilidad; se arma al abrir la pestaña Costeo desde el informe (`estadoDesdeViabilidad`) y el re-análisis lo actualiza si ya está guardado. Los anexos toman precios primero del costeo digital; el xlsx en Documentos Propios era solo respaldo. Sin viabilidad, la pestaña muestra la alerta «Ojo: no tienes costeo si no realizas la viabilidad» (`CosteoEditorCard.tsx`).
+**Pendiente:** sin desplegar; los `COSTEO_*.xlsx` ya subidos siguen en los documentos de cada licitación (no se borraron). `cv/viabilidad-ia.ts` ya no lo generaba (queda su función muerta).
+
+## 2026-11-25 — Cadena de IA de la viabilidad (pedido del dueño) + Gemini fuera de Compras
+**Regla:** la viabilidad (`viabilidad-ia.ts` y `cv/viabilidad-ia.ts`) corre GLM de la más barata a la más cara SIN glm-5.2 (flashx → glm-4.5-air → glm-4.7), si todas caen o se pasan de tiempo salta a Kimi (`kimi`) y al final Gemini. DeepSeek ya no entra. Flag `cadenaViabilidad` en `crearChatIA` (`gemini.ts`, `cfgViabilidadRespaldos`); manda sobre `soloGlm`/`deepSeekUltimoRecurso`/`geminiUltimoRecurso`.
+**Gemini sale de Compras:** el pareo de cotizaciones corre solo con glm-4.7 y el agente de documentos de Compras queda apagado (`agenteDocumentosDisponible` = false; pasarlo a otra IA queda pendiente si se quiere de vuelta). Gemini solo queda como último eslabón de la viabilidad.
+**Pendiente:** sin desplegar ni probar con una licitación real; Kimi razona en `high` (lento) y el corte por inactividad es de 45 s. Inventario por IA: `docs/uso-de-ia-por-proveedor.pdf`.
+
+## 2026-11-23 — «Requisitos generales de los productos»: 227 citas en 3708-49-LE26 (obra vial, Pitrufquén)
+La segunda pasada (`completarCaracteristicasLiterales`) corre una vez por ítem y las EETT se remiten entre sí («Ídem Ítem 1.0.1»):
+el mismo párrafo llegaba N veces, mezclado con detalles constructivos (curado de hormigón, riego de liga), y la «Cita» era el propio
+texto (solo prueba que existe en el PDF). **Regla:** `depurarRequisitosGenerales` (`viabilidad-v4/productos.ts`) quita los no hallados
+literales, deja de la segunda pasada solo lo que habla de garantía/capacitación/manuales/certificados/mantención/documentación/
+entrega/ensayes, y junta repetidos (si venía de varios productos pasa a general). Sobre el informe guardado: 227 → 42.
+**Segunda vuelta (mismo día):** re-analizada, la IA devolvió solo 2 (la lista del modelo cambia entre corridas con las mismas bases).
+Se agregó `extraerRequisitosGeneralesDeBases` (barrido SIN IA de las BASES_TECNICAS: frases con verbo de obligación + garantía/
+capacitación/manual/certificado/ensaye/mantención/libro de obras…; excluye garantías de la oferta; literal, siempre verificable) que se
+une a lo del modelo: 3708-49-LE26 quedó en 15, todos con página (BD de producción re-analizada). El piso ya no depende del modelo.
+**Misma regla para los clientes (dueño: «para toda la plataforma y las empresas que compren el sistema»):** copiado a
+`cv/v4/productos.ts` y conectado en `cv/viabilidad-ia.ts` (motor de clientes); tsc OK, sin probar con un cliente real.
+**Pendiente:** sin desplegar; el barrido no capta frases sin
+punto final ni listas sueltas («Mantener PROFESIONAL…», «Pagos de derechos Municipales…»: esas dependen del modelo). Sin decidir (dueño): excluir/bajar obras civiles con mano de obra para empresas que solo venden productos (hoy
+OBRA_CIVIL «no excluye en esta versión») y la tarjeta «OPORTUNIDAD DE PRECIO» que contradice el MEDIO_BAJO.
+
+## 2026-11-13 — «La o las propuestas» y una tabla de acopio se leían como «por línea»; la confirmación ya no se pierde
+Caso real: 1024-61-LP26 (Vialidad Tarapacá, 466 barreras tipo F + 466 captafaros). El informe la daba POR_LINEAS
+(regla 3) con la frase tipo de las bases MOP «Se adjudicará a la o las propuestas más ventajosas», etiquetada
+TOTAL_O_PARCIAL. Las bases no permiten repartir: Anexo 2 con un único «VALOR TOTAL DE SU OFERTA», precio evaluado
+sobre el total, un solo plazo «para la totalidad del producto», garantía 5 % del total, sin variación de cantidades.
+**Regla / decisión (dueño, 13-nov: «que diga global y que el sistema aprenda, sin eliminar conocimiento»):**
+1. TOTAL_O_PARCIAL cuenta solo si la frase dice que se puede adjudicar UNA PARTE (parcial, parte, alguna/s, varias,
+   línea, ítem, lote, categoría, cobertura, múltiple, más de un, uno o más oferentes/proveedores, independiente,
+   separado, distinto) y no habla de descargos, multas, sanciones, incumplimiento o inadmisibilidad.
+   `hablaDeAdjudicarParte` en `viabilidad-v4/adjudicacion.ts` (copia idéntica en `cv/v4/`). Revisadas las 73 frases
+   guardadas: además de 1024 no cuentan «aceptar cualquiera… o rechazarlas todas» (2744-38), «adjudicar a cualquiera
+   de las ofertas» (3748-24) y los «total o parcial» de descargos/multas/inadmisible (3587-24, 3996-47, 4559-37,
+   634-96, 2711-27).
+2. ADJUDICA_POR_LINEA (del modelo o del lector de cláusulas) cuenta solo si la frase NOMBRA qué se adjudica aparte:
+   línea, ítem, lote, rubro, grupo, familia, categoría, partida, «opción N», múltiple, «más de un proveedor»…
+   (`nombraUnidadDeAdjudicacion`). El 2.º análisis de 1024 citó la tabla de ACOPIO («Rol Camino … A-65 … 333 un
+   Barreras de hormigón») como «se adjudica por línea». De 234 frases guardadas que cuentan, solo salen esa y «se
+   adjudicará a la que ofrezca…» (2403-77-LE26). Las de los detectores no pasan por el filtro.
+3. `detectarOfertaTotalUnico` (`planilla-costeo-parser.ts`) reconoce el pie «VALOR TOTAL OFERTA NETO / VALOR TOTAL
+   OFERTA CON IVA» (exige «oferta» en los dos: sin eso calzaban encabezados de columna por ítem, 1191688-75-LP26).
+   Sobre 408 licitaciones solo cambian 1024-48, -58 y -61-LP26 (misma plantilla Vialidad Tarapacá). Solo afecta cómo se
+   COTIZA (costeo de total único), no la adjudicación.
+4. **La confirmación del equipo sobrevive al re-análisis** (`conservarConfirmacionAdjudicacion`, llamada en
+   `analizarYGuardarViabilidadIAImpl` de `viabilidad-ia.ts`): antes el re-análisis pisaba el informe entero y se
+   perdía lo confirmado en el visor (regla CONFIRMADA). Ahora se mantiene y lo que dijo la IA queda en
+   `adjudicacion.segun_ia`. La copia `cv/` no tiene confirmación de adjudicación: no se tocó su flujo.
+**Probado y RETIRADO el mismo día: «regla 8» (total único sin señal por línea = GLOBAL).** Se alcanzó a desplegar
+(a94a2b3). Lo desmiente 3328-82-LE26: su anexo cierra con un solo NETO/IVA/TOTAL y se adjudicó a 4 proveedores
+(4 OC), y Alexis Tobar ya la había confirmado POR_LINEAS en el visor. El total al pie dice cómo se COTIZA, no a
+cuántos se adjudica (regla madre de los dos ejes). No volver a proponerla.
+**Medido** (`scripts/scratch/_adj_antes_despues_1311.mts`, decisor de 8920bef vs el nuevo sobre 408 informes v4):
+cambian 3, todas POR_LINEAS → NO_CLARO: 1024-61 (frase tipo + tabla de acopio), 3587-24-LP26 y 3996-47-LE26 (decidían
+por «total o parcial» de descargos de multas; 3587 probablemente sí es por ítem —«Se adjudicará cada ítem…», la IA lo
+marcó PARCIAL—). 3587 y 3996 están DESCARTADAS: no se re-analizaron ni se tocaron en la BD.
+**Hecho con 1024-61:** re-análisis con IA desde el PC (dio POR_LINEAS por la tabla de acopio → origen del filtro 2);
+luego otro análisis en el VPS dio GLOBAL por la regla 8; al final se re-decidió sin IA con el código nuevo
+(NO_CLARO) y se registró la confirmación GLOBAL del dueño (regla CONFIRMADA, «Dueño (pedido a Claude)», sin
+usuario_id; `scripts/scratch/_1024_confirmar.mts`, respaldos `_respaldo_viab_1024-61-LP26_*_131126.json`). Costeo
+de 1 hoja «Costeo» con los 2 ítems (respaldo del de 2 hojas en `_respaldo_COSTEO_1024-61-LP26_2026-11-13.xlsx`).
+`gold-v4.json`: 1024-61 espera NO_CLARO por código (nunca POR_LINEAS).
+**Verificado:** test `adjudicacion-total-o-parcial.test.mts` (frases reales, detector, confirmación), 1.822 tests, tsc.
+
+## 2026-10-29 — PDF escaneado sin leer contaba como «leído»: nunca iba a OCR y el informe decía «lectura completa»
+Pedido del dueño: «que lea siempre los documentos en su totalidad; si falla, que reintente con GLM o Kimi».
+`largoTextoReal` (`viabilidad-ia.ts` y `cv/viabilidad-ia.ts`, desde 88076a6 del 22-oct) tenía la regex sin
+barras (`/[[P[ÁA]GINA[^]]*]]/`) y NO quitaba los marcadores `[[PÁGINA N]]`: un escaneado guardado con solo
+marcadores (≥4 páginas ≈ 50 chars) pasaba por leído → se reusaba la caché, no iba a GLM-OCR ni a la 2.ª pasada de
+críticos. `evaluarCoberturaLectura` (`lectura-documentos.ts`) medía el largo bruto: mismo efecto en el portero.
+Medido (solo lectura, `scripts/scratch/_audit_cob2.mts` / `_audit_cob3.mts`): 338 documentos de licitaciones con
+negocio tienen <50 chars reales y la cobertura los cuenta como leídos (141 son bases/anexos/EETT); 23 informes dicen
+«completa» con un crítico sin texto (4 v4: 387-55-LE26 bases adm. 11 MB, 377-48-LE26, 1095439-28-LP26, 3328-82-LE26).
+Arreglo: regex con barras en las dos copias y cobertura sin marcadores. Test nuevo en `lectura-documentos.test.mts`.
+**Verificado:** 1.643 tests, tsc. NO desplegado; los informes guardados no cambian hasta re-analizar.
+**Pendiente (lectura, sin decidir):** (1) .zip/.rar no se descomprimen y cuentan como «no legibles» (no falla):
+3443-44-LP26 tiene las EETT dentro de un .zip, 2928-26-LR26 los anexos editables. (2) Imágenes .jpg/.jpeg no van a
+GLM-OCR (2827-72-LP26: certificado de disponibilidad presupuestaria en .jpg). (3) `.odt/.ods` y archivos sin extensión
+(«download») se ignoran en silencio: `esFormatoLegible` devuelve false para todo lo que no está en la lista, contra lo
+que dice su comentario. (4) `noRequiereOCR` decide por nombre («imagen», «planta»): 2950-49-LE26
+«IMAGEN_DEL_ITEM_N°29_DEL_ANEXO_ECONÓMICO.pdf» no se OCR-eó. (5) La cadena de OCR es GLM-OCR → Tesseract; Kimi no
+está (habría que ver si la cuenta tiene modelo con visión). (6) `recortarDocsParaAnalisis` corta anexos no protegidos
+a 15k y el total a 350k sin dejarlo en el informe (el resultado se descarta): 109 licitaciones con negocio pasan el
+tope (varias por Word con base64 sin limpiar, ver documentos-ocr.md) y 569 tienen algún anexo cortado. El chatbot
+responde bien porque recibe los documentos para UNA pregunta; la viabilidad pide ~40 campos en una sola respuesta.
+
+## 2026-10-29 — Auditoría del presupuesto guardado (solo lectura, `scripts/scratch/_audit_viab_presupuesto.mts`)
+Sobre 1.133 informes v4. Errores que el código ACTUAL todavía comete (probado con `_audit_monto_actual.mts`):
+- Monto por línea en miles sin «M$» en la frase: 1057898-88-LP26, -103-LP26, -74-LE26 (Salud Ñuble, «VALOR TOTAL
+  IVA INCLUIDO $ 10.710» = $10.710.000) → tope de línea ÷1000; suma de líneas ≈ total/1000 y nadie lo corrige.
+- Frase sin cifra: 2905-52-LE26 «…en el numeral 13 de las presentes Bases» → presupuesto total $13 (toma el 13).
+- Bruto del modelo distinto del texto dentro de ×0,5–×2 manda el modelo: 2711-19-LP26 texto $72.911.000, guardado
+  $61.163.293; 1057898-74-LE26 texto $14.544.000, guardado $17.287.376 (le sumó IVA).
+- Montos por línea marcados «(neto)» quedan en `presupuesto_linea` sin la marca y el costeo/Motor Comercial los
+  vuelve a dividir por 1,19 (1488-39-LE26, negocio 1486: tope de cada hoja 16 % más bajo).
+Ya arreglados en el código pero guardados mal (falta re-analizar): «millones» ×1.000.000 en 2730-133-LE26 (negocio
+1453, costeo por línea con topes de $15 billones) y 1002588-103-LE26.
+Costeo (146 guardados): 8 tienen más filas vendibles que la viabilidad (1002588-102 +14 postulado, 4697-25 +8,
+2446-225 +7, 5040-11 +5, 701426-14 +4); 9 costos adicionales y 5 filas de Compras (no se venden, correcto).
+**Arreglado (dueño, 29-oct, «sí, arréglalos»)** en `viabilidad-v4/presupuesto.ts` (copia idéntica `cv/v4/`) y en el
+bloque P2 de `viabilidad-ia.ts` / `cv/viabilidad-ia.ts`:
+1. `interpretarMonto`: una cifra sin «$», sin puntos de miles y menor a 100.000 no es monto (el «13» del numeral).
+   Un total del modelo bajo $100.000 sin cifra en el texto se descarta.
+2. `escalarLineasEnMiles`: si ninguna línea llega a $1M y la suma ×1.000 da el total (±2 %), ×1.000.
+3. `brutoDesdeTexto`: el monto citado manda sobre el `bruto` del modelo si difieren más de 1 % (antes solo fuera de
+   ×0,5–×2); texto «neto» → ×1,19 salvo exento; con DOS montos distintos en el texto no decide (queda el modelo).
+   Revisado en las bases de 9 casos dudosos (3328-82, 745712-26, 2289-52, 2785-90, 2424-90, 3587-24, 4777-28,
+   4592-20, 1057898-74): en todos el texto tenía razón (el modelo había sumado o quitado IVA).
+4. `interpretarPorLinea`: `monto_pesos` va siempre CON IVA (línea «(neto)» → ×1,19, salvo exento); `neto` igual.
+5. Sin total en el texto y con ≥2 montos por línea, el total es la suma de las líneas («RESERVADO / NO INFORMADO»:
+   1388961-49, 1414396-26, 2320-32, 1079694-51, 564162-120 quedaban con presupuesto $0).
+**Verificado:** test nuevo `presupuesto-lectura-montos.test.mts` (casos reales), 1.651 tests, tsc. Barrido sobre los
+327 informes v4 con `_presupuesto_antes_despues.mts` (solo lectura): cambian 19 totales y 8 informes en montos por línea,
+revisados. NO desplegado; los informes guardados siguen mal hasta re-analizarlos (pedir OK: gasta IA y toca el costeo).
+**Re-análisis (dueño, 29-oct: «solo las activas, asignadas, en proceso o que se pueda trabajar; cerradas, revocadas o desiertas no»):**
+de las 25 licitaciones con presupuesto cambiado, solo 5 son ASIGNADO con la licitación Publicada: 1057898-103-LP26,
+1063534-9-LE26, 1079694-51-LE26, 3587-24-LP26 y 564162-120-LE26; se re-analizaron desde el PC con el código nuevo
+(`scripts/scratch/_reanalizar_lote_291026.mts`, respaldos en `respaldos_reanalisis_291026/`). El resto NO se tocó:
+Cerradas/Descartadas (incl. 2424-90 y 2785-90, abiertas en MP pero descartadas por el equipo), Desierta (1057898-88),
+Adjudicada (3328-82) y Postuladas (2730-133, 1414396-26). Resultado: 1057898-103 líneas en pesos reales ($77,6M…),
+1063534-9 $14.129.000, 3587-24 $141.662.000 (la IA marcó sin IVA: neto = bruto, las bases no dicen), 564162-120 $10.901.000.
+**Hallazgo en el re-análisis:** en 1079694-51-LE26 la IA antepuso un «M$» que las bases no escriben («M$ 1.000.000» sobre la frase
+«…$1.000.000») y el total salió $8.799 millones. Dos guardias nuevos (`presupuesto.ts`, copia `cv/v4/`): (a) si la frase citada
+trae la misma cifra y NO trae marca de miles, el «M$» es del modelo y se lee en pesos; (b) `totalPorEscalaDeLineas`: si total y
+suma de líneas difieren ×300–3.000, manda la suma (quedó $11.569.000). Re-analizado de nuevo con el guardia: OK.
+La lectura de la IA no es determinista: la corrida anterior de esa misma licitación había leído las líneas sin «M$».
+**Verificado:** 1.654 tests, tsc. NO desplegado (si otro re-análisis corre en el VPS antes del deploy, vuelve el código viejo).
+Costeo: solo 564162-120 (negocio 1640) tiene costeo; sus 4 hojas y topes no cambiaron, no había alertas que recalcular.
+
+## 2026-10-28 — El radar no recibía licitaciones: el intake no corría desde el 22-oct; prefiltro pasa a Kimi
+Caso real: «no caen licitaciones de maquinaria». El scheduler del VPS llama a todos los cron con POST y
+`/api/cron/alertas` (intake) solo exportaba GET → 405 en cada corrida. Antes del 22-oct el intake lo hacía otro
+disparador (GET) contra la BD de Bluehost; al pasar la BD al VPS quedó sin nadie. Síntoma en BD: 128 de 170 palabras
+clave con `ultima_busqueda` congelada en el 22-oct 11:00, y solo entraban al radar las que re-matcheaba el job
+«enriquecer» (:30) → ~12 licitaciones/día en vez de ~80. Medido el 28-oct (solo lectura, API real + palabras clave
+reales): 276 licitaciones calzan y no estaban en el radar (p. ej. 1173467-1-LE26 maquinaria agrícola, 3920-26-LR26
+maquinaria vial). Arreglo: `export const POST = GET` en `app/api/cron/alertas/route.ts`.
+Prefiltro: corría con el proveedor de texto por defecto (glm-4.7-flashx, no DeepSeek) y dejaba pasar convenios de
+suministro explícitos. Ahora `prefiltro.ts` usa Kimi (`proveedorPreferido:'kimi'`, esfuerzo low, 16k tokens; si Kimi
+falla cae a la cadena GLM) y guarda en `modelo` el que respondió de verdad.
+**Regla / decisión (dueño, 28-oct):** el prefiltro va con Kimi.
+**Verificado:** tsc; POST === GET al importar la ruta; prefiltro Kimi sobre 16 casos reales SIN guardar
+(`scripts/scratch/probar-prefiltro-kimi.mts`): ~57 s y ~$0,066 por lote de 15; maquinaria agrícola/vial/reciclaje → PASA,
+mantención de maquinarias → EXCLUIDO, 4 convenios de insumos médicos que GLM pasaba → EXCLUIDO. Diagnóstico:
+`scripts/scratch/diag-intake-radar.mts`. NO desplegado ni corrido el intake en producción.
+**Verificado en producción (28-oct, corrida de las 16:00 tras el deploy):** las 170 palabras clave buscadas, 0
+congeladas; entraron 223 licitaciones nuevas al radar (212 aún abiertas), entre ellas 1173467-1-LE26 y 3920-26-LR26.
+**Verificado 29-oct (solo lectura):** desde el fix entraron 2.419 licitaciones distintas (888 abiertas); el prefiltro
+las decidió con Kimi (`kimi-k3` 314 filas vs 13 con respaldo GLM) y solo quedan 16 pendientes del cliente 1. Las corridas
+normales traen 2–14; los picos (28-oct 16:00 = 1.268, 29-oct 00:00 = 823, 12:00 = 304) son en su mayoría licitaciones
+publicadas antes del 27-oct (890/782/269): rezago, probablemente por los días que la API de MP devuelve vacíos por 429.
+Causa del rezago NO confirmada. Scripts: `scripts/scratch/radar-conteo*.mts`.
+**Pendiente (antes):** confirmar que el prefiltro de las 17:00 las decidió con Kimi (columna `modelo`) — ya confirmado. La API de MP devuelve 429 a las 16 consultas en paralelo de `obtenerUltimosDias` (tras 3
+reintentos un día queda vacío en silencio) — no se tocó. Si sigue existiendo el disparador externo viejo (cron-job.org
+u otro), apunta a la BD de respaldo: apagarlo.
+
+## 2026-10-28 (noche) — COTIZAR_TOTALIDAD tiene que hablar de totalidad; «un solo oferente por familia» es por línea
+Revisión de los 13 GLOBAL «por regla 2» con señales por línea, contra el texto de sus bases. La IA etiquetaba como
+COTIZAR_TOTALIDAD frases que no dicen ofertar todo («oferta seria, única…» 2744-38-LE26, «Ofertar de acuerdo a lo
+requerido» 734-63-LE26, «sumatoria de los ítems» / «todas las partidas y adicionales» / tabla de plazos 701426-14-LP26,
+«todos los gastos asociados» 1042-15-LE26) y la regla 2 las volvía GLOBAL. En `viabilidad-v4/adjudicacion.ts` (y la
+copia `cv/v4/`, idéntica): `hablaDeTotalidad` exige totalidad / todos los productos-ítems-líneas / 100 % / completa /
+parcial / íntegro / el total (global) de / alguno de; «la familia» cuenta como línea; ADJUDICA_GLOBAL con «un solo
+oferente POR línea/familia/lote» no cuenta (1057898-103 y -112-LP26, Salud Ñuble).
+**Regla / decisión (dueño, 28-oct):** 1 línea en la API = GLOBAL; con más de una, las bases deciden según el prompt.
+Esto no cambia: solo filtra qué frases de las bases cuentan.
+**Verificado:** 1628 tests, tsc; decisor HEAD vs nuevo sobre las evidencias guardadas de 284 informes v4: cambian 9,
+revisados uno a uno (6 → POR_LINEAS, 3 → NO_CLARO de 1 línea o sin frase; con la API real esos 1-línea siguen GLOBAL);
+golden con evidencias v4: 3/3 igual. Siguen bien en GLOBAL 2950-49, 2709-83, 2981-293, 3712-74, 2730-133, 4055-87,
+1488-39. Script: `scripts/scratch/_adjudicacion_antes_despues.mts`.
+**Re-analizadas (28-oct, desde el PC con el código de a763ba2, `scripts/scratch/_reanalizar_lote_281026.mts`,
+respaldos en `respaldos_reanalisis_281026/`):** 1028897-42, 2744-38, 734-63, 701426-14, 1057898-103 y -112 → las 6
+POR_LINEAS. 2744-38 ($18,5M neto) y 734-63 (contrato de suministro) quedan EXCLUIDO por sus propias reglas (F3 y
+suministro), no por la adjudicación.
+**Pendiente:** 3434-14-LE26 sigue GLOBAL: «Licitación por Línea… no oferte la totalidad de los productos» — la IA no
+sacó la frase «por línea» como evidencia; la totalidad sola es ambigua. 1426099-12-LE26 («servicio íntegro», 3 centros
+con presupuesto propio) sigue GLOBAL, dudoso.
+
+## 2026-10-28 (noche) — 1028897-42-LP26 salía GLOBAL siendo por línea; presupuestos de $29 guardados
+Caso real: 1028897-42-LP26 (3 líneas con presupuesto propio, «línea a la cual postula»). El detector de cláusulas
+tomó «se debe ofertar y valorizar cada bien requerido» como COTIZAR_TOTALIDAD y la regla 2 la volvía GLOBAL →
+score por PROYECTO ($108,9M). `totalidadDentroDeLinea` (`viabilidad-v4/adjudicacion.ts` y `cv/v4/`) ahora también
+reconoce «ofertar/valorizar/cotizar cada bien/producto/artículo»; sin el verbo no («ficha técnica de cada producto»,
+1013353-36-LP26, sigue GLOBAL). Medido sobre 284 informes v4: solo cambia 1028897.
+**Verificado:** tests de adjudicación (58/58) y tsc; NO re-analizada (el informe guardado sigue GLOBAL hasta re-analizar
+con el código desplegado).
+**Pendiente:** (1) los GLOBAL dudosos se resolvieron en la entrada siguiente («COTIZAR_TOTALIDAD tiene que hablar
+de totalidad»). (2) Presupuesto guardado mal leído (puntos de miles
+como decimales) en 2736-44-LE26 ($29), 3729-86-LE26 y 1126920-34-LE26, los tres en nivel EXCLUIDO; el código ya lo
+arregla — `scripts/scratch/_presupuesto_descuadrado.mjs`. **Hecho 28-oct:** re-analizadas; 2736-44 = $34.025.543
+(neto $28.592.893, nivel BAJO), 3729-86 = $9.711.460 y 1126920-34 = $8.628.000 (estas dos siguen EXCLUIDO, ahora con
+razón: F3, bajo $10M neto). Alertas del Motor Comercial recalculadas (`_recalcular_alertas_29.mts`): el «Sobre
+presupuesto» de 2736-44 (negocio 1525) desapareció. Ojo: las alertas del costeo solo se recalculan al cambiar un precio
+o subir costeo; re-analizar la viabilidad no las refresca.
+
+## 2026-10-28 (tarde) — 2446-307-LE26: $28 billones y el ítem 5 del Formulario N°4 perdido
+Re-análisis de las 16:38 (VPS): presupuesto bruto 28.003.098.000.000 y manifiesto de 43 (faltaba «Juego de
+herramientas de 151 piezas»); el costeo digital quedó con 43 filas desordenadas y 5 hojas vacías (Línea 2, 4, 5,
+6 y 37). Dos causas generales:
+1. `interpretarMonto` (`viabilidad-v4/presupuesto.ts` y `cv/v4/`) multiplicaba ×1.000.000 por la palabra
+   «millones» de la glosa en letras («$28.003.098.-(Veintiocho millones…)»). Ahora «millones» solo multiplica
+   una cifra menor a 1.000.000 (igual que el tope del «M$»). El arreglo del bruto descuadrado (×0,5–×2) usaba
+   ese mismo monto malo para «corregir» al modelo.
+2. El filtro de «ítems inventados» (`descartarItemsInventados`) se aplicaba también al manifiesto que sale de
+   la planilla de un documento de la licitación, y el ítem 5 («DADOS REG. DE 6PT. DE 13-1/4" DR.: 4-4.5-5…14mm»)
+   no calzaba palabra a palabra. Ya no se aplica cuando el manifiesto viene de `tabla_canonica` o de una
+   planilla que no es un `COSTEO_` propio (`viabilidad-ia.ts` y `cv/viabilidad-ia.ts`).
+**Verificado:** re-análisis local contra la BD del VPS: 44 ítems desde el Formulario N°4, conteo cuadra (F4 44 ·
+PROYECTO 44 · API 44), bruto $28.003.098, neto $23.532.015, nivel ALTO. Costeo del negocio 1522: 44 filas en el
+orden del F4, una sola hoja, precios y links intactos (`scripts/scratch/_2446_307_ordenar_costeo.mts`).
+Tests 1.624/1.624. **Pendiente:** desplegar (si no, otro re-análisis en el VPS vuelve a dejar 43 y $28 billones).
+El dueño habló de «34 ítems»: el Formulario N°4 trae 44 (y la API 44 líneas).
+
+## 2026-10-28 — 3712: presupuesto por línea del convenio con UNA línea en la API + .dotx sin leer
+Caso real: 3712-74-LP26 (negocio 1511). La tarjeta de viabilidad mostraba bien el total ($93.503.799 IVA
+incl.), pero `presupuesto.por_linea_interpretado` traía L1/L2/L3 = las «líneas de intervención» del convenio
+(Correspondencia_3837.pdf: M$ 28.097 / 40.294 / 25.113) y el manifiesto `presupuesto_linea` = 28.097.000:
+la única hoja del costeo tomaba $23,6M neto de tope en vez de $78,6M (Consuelo lo escribió a mano en la
+versión 5). Ahora, si la API trae una sola línea, no hay presupuesto por línea (`viabilidad-ia.ts` y
+`cv/viabilidad-ia.ts`, junto a `por_linea_interpretado`). Además el `.dotx` («Anexos_editables_….dotx»)
+salía `metodo=error` en cada análisis: `document-extraction.ts` ya lo lee con mammoth (mismo zip que .docx)
+y `lectura-documentos.ts` lo cuenta como legible. Lo que contiene ya venía en las bases (Anexo económico de
+39 insumos), así que el conteo de 3712 no cambia. La lectura de 3712 SÍ fue completa: bases y convenio por
+GLM-OCR; los COSTEO_*.xlsx propios salen en «documentos leídos» pero se excluyen de las fuentes.
+**Verificado:** tests 1.609/1.609, `tsc` limpio, .dotx de prueba leído con `extractTextFromDocument`.
+NO verificado: re-análisis real de 3712 (falta desplegar).
+**Pendiente:** desplegar y re-analizar 3712; el presupuesto de la hoja del costeo guardado ya lo corrigió
+Consuelo a mano. La alerta «DECRETO… (43) · FORMULARIO_N°4… (44) · PROYECTO.pdf (44)» es de 2446-307-LE26,
+no de 3712 (ver documentos-ocr.md).
+
+## 2026-10-28 — Presupuesto $28 en vez de $28.003.098 (IA leyó los puntos de miles como decimal)
+Caso real: 2446-307-LE26. La IA trajo `monto_texto` «$28.003.098» bien, pero `bruto` = 28.003098 y el código
+le creyó (solo corregía con el texto si el bruto faltaba o era un «M$»). Efecto en cadena: neto 24, multa
+≈ $0, nivel EXCLUIDO, y el costeo guardado quedó con presupuesto 28. Ahora en `viabilidad-ia.ts` (y
+`cv/viabilidad-ia.ts`) si el bruto del modelo está fuera de ×0,5–×2 del monto del texto, manda el texto.
+La tarjeta Presupuesto ya no muestra 44 chips L1…L44: con más de 6 líneas, «Tope por línea (N líneas)»
+plegado en lista compacta. El «$0 que sube» es la animación del contador, no un dato.
+**Verificado:** tests viabilidad-v4 (45/45), tsc limpio en esos archivos. Tarjeta NO vista en navegador.
+Re-analizado el mismo día (script local con el arreglo): bruto $28.003.098, neto $23.532.015, multa 1 %/día
+hábil ≈ $235.320, nivel ALTO. Esta vez la IA trajo bien el bruto, así que el arreglo no llegó a actuar.
+**Pendiente:** el presupuesto del costeo editable (28) hay que revisarlo a mano (la re-viabilidad no toca el
+costeo guardado). `presupuesto_display` (`viabilidad.ts:795`) rotula «neto» un monto que es IVA incluido.
+
+## 2026-10-27 — «Completar cada línea» se leía como «ofertar todas las líneas» (adjudicación GLOBAL falsa)
+Caso real: 4697-25-LP26 (negocio 1376). Bases: «Licitación por Línea», 2 líneas con monto propio (Equipos
+$36.419.000, Equipamiento $46.882.000), evaluación y facturación separadas. Salía GLOBAL por la regla 2 de CA
+(COTIZAR_TOTALIDAD gana) con la frase «el no ofertar un producto del lote quedará fuera de bases», que pide
+completar CADA lote, no ofertar todos. Ahora `marcarEvidenciasQueCuentan` (`viabilidad-v4/adjudicacion.ts` y
+`cv/v4/adjudicacion.ts`) no cuenta como COTIZAR_TOTALIDAD una frase de «cada línea / su respectiva línea / del
+lote / línea ofertada / por línea», salvo que diga ofertar «la totalidad de las líneas», «por el todo», «un
+solo proveedor» o «adjudicación global» sin «por separado / o bien». La marca `completar_cada_linea` y el
+análisis pone el requisito «Ofertar todos los productos de cada línea que se oferte». La regla 2 no cambió.
+**Verificado:** test `adjudicacion-totalidad-por-linea.test.mts` con frases reales; re-decisión de los 278
+informes guardados (solo lectura): cambian 18, todos con frase de «cada línea»; 16 GLOBAL → POR_LINEAS
+(4697-25/26, 986278-23, 1388961-49, 3035-12, 4858-63, 1305544-50, 1002588-103, 2546-58, 2403-77, 1175-82,
+1028897-42, 1233615-62, 4295-86, 1423921-19, 1057898-108); 4473-23 y 2427-98 siguen GLOBAL por otra
+evidencia. Golden set con IA no corrido. NO cambia lo guardado: hay que re-analizar esas licitaciones.
+**Pendiente:** frases sin palabra de línea («ofertar la totalidad de productos requeridos», «familia
+completa» en 1057898-103) siguen contando como totalidad; ahí decide la persona.
+
+## 2026-10-27 — Costeo «por línea» con una sola línea en la API
+Caso real: 3712-74-LP26. Re-analizada con el parser nuevo, salió costeo `por_linea` aunque la API trae 1
+línea, las bases dicen «1 línea licitatoria», hay que ofertar todo y la adjudicación es GLOBAL. El modelo
+tomó las «líneas de intervención» del convenio de financiamiento (Correspondencia_3837.pdf: Equipamientos
+M$ 28.097, Instrumentos M$ 40.294…) como presupuesto por línea y marcó heterogeneidad alta; la regla de
+«líneas heterogéneas con presupuesto propio» cambiaba el costeo. Ahora esa regla exige `lineasApi !== 1`
+(`viabilidad-ia.ts` y `cv/viabilidad-ia.ts`); las reglas de formato de la oferta no cambian.
+**Verificado:** `tsc` limpio, tests 1.560/1.560. NO verificado: re-análisis de 3712 con este cambio (falta
+desplegar). En la BD hay 11 informes con costeo por línea y «una sola línea» en la API (2709-83-LE26,
+727202-72-LP26, 3729-86-LE26, 1057509-335/317/345/366-LE26, 1126920-34-LE26, 1057510-70-LE26,
+1555621-1-LE26 y 3712): no todos por esta regla; quedan así hasta re-analizarlos.
+
+## 2026-10-27 — «El análisis se interrumpió»: despliegues a mitad de análisis + re-lectura de 10 MB
+Caso real: 3712-74-LP26, dos re-análisis seguidos (10:15 y 10:28 hora Chile) cortados en `leyendo_documentos`.
+**Causa confirmada con los logs del VPS:** los mató el despliegue. Análisis desde 13:28:12 UTC, contenedor
+recreado 13:38:48 UTC (commit de las 10:36); el intento anterior coincide con el commit de las 10:17.
+`deploy.sh` ahora hace `docker compose build`, espera hasta 15 min a que no haya jobs `procesando` con
+latido vivo y recién ahí `docker compose up -d` (`FORZAR=1` lo salta).
+Lo que agravaba la causa (el análisis duraba 13 min en vez de unos 2):
+`Correspondencia_3837.pdf` (45 págs, ya leído con `pdf-glm-ocr`) se re-OCR-eaba en CADA análisis:
+`numeracionTablaIncompleta` tomaba la columna «Cantidad» (9, 9, 9, 18…) como numeración que parte
+en 9. Arreglos: el detector solo mira tablas cuya 1ª columna sube (`zai-ocr.ts`); un documento ya
+leído completo por GLM-OCR no se re-lee por numeración (`viabilidad-ia.ts` y `cv/viabilidad-ia.ts`);
+el GET ya no declara huérfano un job que sigue vivo en el mismo proceso, y el mensaje nombra la fase.
+Skill nueva `viabilidad-interrumpida` con `diagnosticar.mjs <codigo>` (solo lectura).
+**Verificado:** barrido sobre 4.067 documentos con tablas: 252 marcados antes → 176 ahora (80 falsos
+de columnas de cantidad dejan de marcarse, 4 nuevos marcados); `tsc` limpio; diagnóstico corrido
+sobre 3712; `bash -n deploy.sh`. NO verificado: la espera de `deploy.sh` corriendo en el VPS ni un
+re-análisis real con el arreglo (falta desplegar).
+**Regla:** no desplegar con `docker compose up -d --build` a mano; usar `deploy.sh`. Las fechas de la
+BD leídas con mysql2 desde el PC salen corridas de hora: formatearlas en SQL.
+**Pendiente:** desplegar y re-analizar 3712-74-LP26 (con OK del dueño). `Anexos_editables_….dotx`
+sale `metodo=error` en cada análisis: los .dotx no se extraen.
+
+## 20-nov-2026 · 1172445-10-LE26 salía GLOBAL siendo por línea
+- Causa: la API de Mercado Público trae 1 solo ítem («Proyectos de equipamiento») y la regla 1 de
+  `decidirAdjudicacion` (1 línea en la API = GLOBAL) pisaba las evidencias de las bases («13 líneas… cada línea se
+  adjudicará de manera independiente», presupuesto máximo por línea).
+- Regla: la regla 1 cede si hay evidencia válida de varias líneas: `ADJUDICA_POR_LINEA` con «N líneas» (N ≥ 2) o
+  `PRESUPUESTO_POR_LINEA` del modelo (no del detector). «Se adjudica por línea» genérico con 1 ítem sigue GLOBAL.
+  Cambio en las dos copias (`viabilidad-v4/` y `cv/v4/`), con test.
+- Pendiente: el informe guardado sigue diciendo GLOBAL hasta re-analizar la licitación (no se tocó la BD).
+- Costeo de 1172445-10-LE26 (20-nov): el costeo manda por `modalidad.tipo`, no por la adjudicación; el re-decidir sin IA
+  dejaba `suma_alzada` → una sola hoja. Ahora el informe y el editor (negocio 1738, sin precios) quedaron por línea,
+  13 hojas. Además: la tabla de la L4 (9 productos) es imagen en el PDF REX (págs. 36) y el texto no la trae → la IA la
+  metió dentro de la L6 (19 productos, con «Punto» basura); se movió a L4 y se agregó la L7 (2). Filas por línea del
+  Anexo 5: 10/6/3/9/2/9/2/1/15/1/1/11/3. Respaldos en scripts/scratch/_respaldo_*_pre_lineas_201126.json.
+- Pendiente: la L1 tiene 12 filas contra 10 del Anexo 5 (saltos de página partieron «Tornillo micrométrico», «Máscara»,
+  «Careta»); y el pipeline sigue sin leer tablas-imagen: un re-análisis desde el VPS volvería a mezclar L4 con L6.
+- Regla para scripts de re-decidir: si el resultado pasa a POR_LINEAS, poner también `modalidad.tipo = 'por_linea'`.
+- Presupuesto por línea de 1172445-10-LE26 (20-nov): el análisis descartaba los montos por línea cuando la API trae 1 ítem
+  (`viabilidad-ia.ts`, «montos por línea ignorados») y las 13 hojas quedaban sin tope. Ahora el descarte se hace DESPUÉS de
+  decidir la adjudicación y solo si NO es POR_LINEAS. Datos arreglados en el informe (por_linea_interpretado + presupuesto_linea
+  del manifiesto; suma = $86.125.144 = total de las bases). El editor lee los topes del informe, no se tocó.
+

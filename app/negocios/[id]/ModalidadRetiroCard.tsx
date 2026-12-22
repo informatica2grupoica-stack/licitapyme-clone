@@ -4,7 +4,7 @@
 // sistema propone, no decide". Por eso este bloque NUNCA decide solo: registra la elección del humano.
 // Guía en 2 pasos: 1) cómo se retira cada proveedor y, si lo trae un transporte, sus datos (nombre,
 // RUT, precio, desde/hasta, fecha — migration-158); 2) qué hacer según lo elegido.
-// Estilo según la skill ui-sin-aspecto-ia (21-oct-2026): tarjetas blancas, estados como texto con punto.
+// Estilo según la skill licitank-ui (21-oct-2026): tarjetas blancas, estados como texto con punto.
 import { useState, useEffect, useCallback } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';

@@ -1,3 +1,6 @@
+> **ARCHIVADO el 2026-12-22: historia, no reglas vigentes.** Lo que manda hoy está en `docs/memoria/`. La base de datos y la app
+> están en el VPS chileno (ya no en Bluehost, Vercel ni el notebook). Comprobar en el código antes de apoyarse en algo de aquí.
+
 # Anexo económico en Excel + ficha técnica desde el link del costeo (04-sep-2026)
 
 Bitácora de lo construido en una sesión, caso real: licitación **2446-249-LE26** (negocio 1011).

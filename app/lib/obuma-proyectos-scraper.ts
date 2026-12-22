@@ -2,7 +2,7 @@
 // Lee el módulo real de Proyectos de Obuma (v2.0) por LA WEB, no por API — la API v2.0 sigue
 // bloqueada (falta OBUMA_ACCESS_URL, módulo no contratado, confirmado por el usuario 22-sep-2026).
 // Reemplaza la extracción manual que se hizo la primera vez (ver docs/migration-122 y
-// docs/BITACORA-MODULO-COMPRAS.md §17.3.7) por el mismo procedimiento, automatizado: login con
+// docs/archivo/BITACORA-MODULO-COMPRAS.md §17.3.7) por el mismo procedimiento, automatizado: login con
 // OBUMA_WEB_RUT/OBUMA_WEB_CLAVE, ir a Listar Proyectos, subir el tamaño de página a 200 (para traer
 // todo en una sola pasada) y leer la tabla real del DOM celda por celda — nunca parseo de texto
 // plano, que se demostró poco confiable (filas sin "Referencia" corren los campos).

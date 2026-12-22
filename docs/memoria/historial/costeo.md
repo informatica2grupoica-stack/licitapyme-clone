@@ -1,0 +1,218 @@
+# Historial de costeo
+
+Entradas archivadas, texto íntegro. Es historia: lo que manda está en `docs/memoria/costeo.md`.
+
+## 2026-11-27 (2) — Resumen del costeo FIJO y bajo; aviso de cantidad chico junto al ID
+**Regla (pedido del dueño, pantallas chicas):** en pantalla completa/burbuja grande el cuadro comparativo queda fijo abajo con TODOS sus datos y bloques, solo achicado (dueño: «no me saques cosas, solo que lo achiques»; una primera versión que resumía filas fue rechazada), y la planilla toma todo el alto que sobra (sin mínimo de 65 vh ni scroll del contenedor; reemplaza la entrada de abajo). El aviso «se modificó la cantidad» ya no es cartel rojo arriba: es una etiqueta chica junto a «Costeo · código», con el detalle en el globo y clic al Registro (reemplaza el cartel del 2026-11-25). La tarjeta apilada del panel del negocio no cambió. tsc OK; sin ver en navegador (pide inicio de sesión), sin desplegar.
+
+## 2026-11-27 — Costeo grande: la planilla de ítems manda sobre el cuadro comparativo
+**Regla:** en pantalla completa/burbuja grande la planilla tiene mínimo 65 vh (`min-h-[65vh]`); el cuadro comparativo ya no tiene tope de 42vh con scroll propio, queda debajo y se baja con el scroll del contenedor. Pedido del dueño (notebooks chicos no mostraban las filas). Sin ver en navegador, sin desplegar.
+
+## 2026-11-25 — Cambio de CANTIDAD en el costeo: campana a los admin + señal roja arriba (pedido del dueño)
+**Regla:** si al guardar el costeo (PUT) cambia la `cantidad` de un ítem que ya estaba guardado (se empareja por `id`; agregar/quitar
+ítems y costos adicionales no cuentan; sin guardado previo no se compara), `avisarCambioDeCantidad` (`costeo-aviso-cantidad.ts`)
+manda un aviso SOLO por campana a los admin activos de la misma empresa del negocio (menos quien lo hizo; tipo
+`COSTEO_CANTIDAD_MODIFICADA`) y deja una marca sin destinatario (`COSTEO_CANTIDAD_MARCA`, en `historial_eventos`, fuera del
+Historial de admin y de las campanas). El editor la lee en el GET (`alertaCantidad`) y muestra arriba un cartel ROJO con quién, día,
+hora y los ítems (`CosteoEditorCard.tsx`). Se queda hasta el próximo cambio; no es parte del «Registro de cambios».
+**Por qué la marca no va en `datos_json`:** Compras, el re-análisis y la OC propia reescriben `datos_json` desde un estado reconstruido y la habrían borrado.
+**Verificado:** 6 tests (`costeo-cantidad.test.mts`), 732 del bloque costeo/auditor/compras, `tsc`; el GET sigue respondiendo en 1476 y 1786.
+**Probado en real (25-nov, negocio 1476, con OK del dueño):** +1 a una cantidad y guardado → 2 avisos de campana (Asesor y Carolina; Alexis, que guardó, no) + la marca; el cartel rojo se ve arriba del costeo; después se devolvió la cantidad (22 filas intactas) y se BORRARON las 6 filas de prueba de `historial_eventos`. Quedaron 2 versiones extra del costeo del 1476 en `checklist_comercial_costeo` y sus eventos COSTEO_GUARDADO. Además se arregló `fechaRegistro` (regex sin `\` mostraba la fecha cruda, también en «Registro»).
+**Pendiente:** el re-análisis que corrige cantidades NO avisa (no es una persona); el primer guardado tampoco.
+
+## 2026-11-19 — «Importar Excel» solo llenaba 6 de 32 filas (759-30-LE26, negocio 891)
+**Pedido del dueño:** «cuando importo el costeo no ingresa completo».
+**Causa:** el parser leía bien las 32 filas; la fusión (`fusionarDesdeExcel`) emparejaba por nombre y el costeo digital tiene
+nombres cortos («BAÑO MARÍA») mientras el Excel trae la descripción larga. Solo calzaban 6, y una MAL: «Dispensador de agua
+caliente» (ítem 21) se iba al «DISPENSADOR DE AGUA» del ítem 32.
+**Arreglo:** si el Excel tiene el mismo número de ítems útiles que el costeo (≥3) y la cantidad coincide en ≥80 % de las posiciones,
+se empareja por posición. Si no, sigue la regla de antes (nombre → palabras → posición+cantidad). Probado con el costeo real: 32/32.
+Prueba en `app/lib/__tests__/costeo-editor-importar-excel.test.mts`.
+**Ojo:** la importación nunca pisa la cantidad ya cargada: en 759-30-LE26 el costeo dice 15 en los ítems 25 (visi-cooler 290) y 28
+(horno 38 L) y el Excel dice 16 y 14 — hay que corregirlas a mano si manda el Excel.
+
+## 2026-11-11 — Re-analizar no ponía al día el costeo y «Actualizar» dejaba la fila sucia (2410-21-LE26)
+**Pedido del dueño:** «cuando re-analizo no se actualiza el costeo igual y tengo que dar a Actualizar, que lo hace mal».
+**Causas (reproducidas con el costeo real del negocio 1658 y el manifiesto bueno de 7 líneas):**
+1. El re-análisis nunca quitaba filas, así que la basura (inhabilidades, «Campímetro computarizado $32.000.000», duplicados)
+   se quedaba y, peor, «MONTURA DE PRUEBA DE» (cortada) calzaba por prefijo con adulto y pediátrica y bloqueaba su alta.
+2. `filasQueViabilidadYaNoTrae` emparejaba por ORDEN de la hoja, no por mejor coincidencia: dejaba la fila sucia y
+   proponía quitar la limpia. Además la pantalla tenía una COPIA vieja de esa lógica (sin nombres reescritos) que no era la del servidor.
+**Arreglo:** la lógica pura vive ahora en un solo módulo, `app/lib/costeo-editor-fusion.ts` (lo importan el servidor, que
+lo re-exporta desde `costeo-editor.ts`, y `CosteoEditorCard.tsx`; se borró la copia). Emparejamiento por mejor coincidencia
+(trabajadas primero; nombre exacto; misma línea; un nombre cortado que calza con dos líneas queda sin par). El re-análisis
+ahora quita ANTES de fusionar las filas que el documento ya no trae y nadie trabajó (sin precio, link, SKU, costo real,
+complemento ni foto) — SOLO las que tienen línea (vienen del documento): una fila sin línea es de una persona (neg 842: Fassi,
+carrocería, cajoneras sin precio) y no se borra sola. «Actualizar» sigue preguntando y ahora quita primero y fusiona después
+(las monturas buenas se agregan en el mismo clic). Un nombre con texto pegado en una fila sin trabajo se corrige al del
+documento («…pediátrica $1.100.000»). Hojas nuevas quedan ordenadas por línea.
+**Verificado:** simulación sobre el costeo real del 1658 (14 filas → 7, una por línea); barrido de los 193 costeos guardados:
+17 cambian (junk de formularios en 5040-11, copia en 564162-120, nombres reescritos en 1488-39), cantidad igual a la que
+proponía «Actualizar»; 1.812/1.812 tests, `tsc` limpio. Sin ver en navegador, sin desplegar, BD sin tocar.
+**Pendiente:** desplegar; volver a analizar 2410-21-LE26 (el costeo del 1658 tiene 0 filas con precio/link/SKU: se limpia solo).
+La tabla chica (3 a 7 líneas, «LÍNEA | DETALLE | CANTIDAD») ahora también gana el manifiesto en el análisis (`tablaChica` en
+el parser, línea = número) y las líneas salen 1 a 7.
+
+## 2026-10-30 — El registro de cambios del costeo anota TODO lo que se modifica
+**Pedido del dueño:** el «Registro de cambios» solo mostraba «Primer guardado del costeo»; debe dejar constancia de todo.
+**Cambio** (`resumenCambiosCosteo`, `costeo-editor.ts`): ahora anota también hojas nuevas y hojas eliminadas/unidas, ítems
+agregados/eliminados con su cantidad, precio o costo adicional y la hoja, qué link (1/2/3) se agregó/quitó/cambió, imagen
+agregada/quitada, complemento con el texto antes → después, paso a/desde costo adicional, cambio de orden de ítems en una hoja,
+y el primer guardado dice cuántas hojas e ítems trae. Tope 80 líneas (antes 40). Los guardados anteriores no se reescriben.
+**Verificado:** tests (20/20) y tsc; sin ver en navegador.
+
+## 2026-10-30 — Re-análisis a GLOBAL no unía las hojas del costeo (1090-17-LE26)
+**Caso real:** 1090-17-LE26 (negocio 1629). 1er análisis por línea → costeo con 13 hojas; el re-análisis dejó `adjudicacion.resultado = GLOBAL` pero `modalidad.tipo` quedó en por_linea, y `adaptarViabilidadACosteo` solo leía ese campo heredado.
+**Arreglo:** `generar-costeo.ts` no usa por_linea si la adjudicación es GLOBAL; `costeo-editor-reanalisis.ts` une las hojas (`unirEnUnaHoja`, sin tocar precios; no si alguna hoja está apagada) y actualiza también la columna `modalidad`.
+**Dato corregido:** costeo del neg 1629 unido en 1 hoja de 13 filas (respaldo en %TEMP%/costeo_1090_respaldo.json). tsc ok; sin test nuevo.
+
+## 2026-10-29 — El re-análisis movía de línea un producto con nombre repetido (2827-102-LE26 L2)
+**Caso real:** 2827-102-LE26 (negocio 1596). El anexo económico salía con la línea 2 a $609.989 y el Auditor la
+tenía aprobada en $774.687. Las dos líneas de la viabilidad se llaman «Barredora de suelos» (nombre genérico de
+Mercado Público); el re-análisis del 28-oct 17:52 (`fusionarConViabilidad`) tomó la primera coincidencia y movió
+la barredora manual de la hoja LINEA2 a LINEA1, que tenía recargo 0 % (el Asesor se lo puso a las 16:50 porque la
+fila 1 lleva su 17 % propio). Precio = costo: 609.989 en vez de 609.989 × 1,27. El registro de cambios no lo
+anotó (solo el cambio de nombre).
+**Arreglo general** (`costeo-editor.ts` y su copia `fusionarLocal` en `CosteoEditorCard.tsx`):
+`mismoProductoEnSuLinea` — si el nombre calza con productos de más de una línea vale el de la línea de la fila, y
+si ninguno es de su línea la fila no se mueve. Lo usan fusionar (reubicar) y corregir (nombre y cantidad).
+`resumenCambiosCosteo` ahora anota «hoja A → B · línea 1 → 2».
+**Verificado:** tests nuevos (1651/1651), tsc. Barrido de los 146 costeos guardados contra su viabilidad actual
+(HEAD vs nuevo): cambia solo 1002588-102-LP26 (neg 1418, postulado): HEAD habría movido «ASIENTOS PARA MESA DE
+AJEDREZ» L36 → L25 y «TACA TACA DE MADERA Y FIERRO» L38 → L30, el mismo error (los dos nombres existen en ambas
+líneas); el nuevo los deja donde están.
+**Dato corregido (29-oct, con OK del dueño):** `scripts/scratch/_2827_restaurar_linea2.mts --aplicar` devolvió la
+barredora manual a la hoja LINEA2 (línea 2) en la BD del VPS; respaldo previo en el scratchpad de esa sesión
+(`costeo_1596_respaldo.json`), huella en el historial («Corrección línea 2 (QA)»). Verificado: el costeo que lee el
+anexo económico da $19.773.000 + $774.687 = $20.547.687 neto, igual a la versión 8 y al Auditor. No crea versión
+nueva del costeo (la vigente sigue siendo la 8, con el mismo total).
+**Pendiente:** regenerar el anexo económico de 2827-102-LE26 (el generado antes trae $609.989 en la línea 2).
+**Ojo:** se borró sin querer `scripts/scratch/_head/costeo-editor.ts` (copia de HEAD que usa `qa-costeo-barrido.mts`);
+se regenera con `git show <ref>:app/lib/costeo-editor.ts`.
+
+## 2026-10-28 (noche) — Re-analizar duplicaba productos cuando la IA reescribía el nombre
+**Caso real:** 1028897-42-LP26 (negocio 1513). En cada re-análisis la IA escribe distinto el mismo producto
+(«Notebook» → «Notebook - Ryzen 5 3450U», «Tablet» → «Tablet - Dimensity 6300», «… igual o superior» → «… o superior»)
+y `mismoProducto` solo une prefijos de 12+ letras: el costeo agregaba una copia por re-análisis (línea 3: 8 → 11 filas).
+Mismo patrón en 701426-14-LP26, 1002588-102-LP26 («TACA TACA» ↔ «TACA TACA MEDIDAS: …»), 3390-26-LE26, 2333-53-LE26.
+**Arreglo general** (`costeo-editor.ts`): segundo cruce `puntajeReescrito`/`emparejarReescritos`, SOLO entre lo que
+quedó sin par por nombre: misma línea, misma cantidad, números del nombre contenidos («DN 63» ≠ «DN 75», «tapa 16» ≠
+«tapa 12»), misma primera palabra y ≥60 % de las palabras del nombre corto. Lo usan fusionar (no agrega copia),
+corregir (renombra solo si la fila tiene aún el nombre del informe anterior), ordenar y «filas que ya no trae» (no
+propone quitar la fila renombrada). Tests nuevos en `costeo-editor-fusion-viabilidad.test.mts`.
+**Verificado:** 1.631 tests, tsc; barrido HEAD vs nuevo sobre los 144 costeos guardados (`scripts/scratch/qa-costeo-barrido.mts`):
+10 costeos cambian, 35 copias evitadas, revisadas una a una, todas el mismo producto. QA de costeos re-analizados:
+`scripts/scratch/qa-costeo-resumen.mts` y `qa-costeo-sobran.mts`. NO desplegado.
+El % de palabras se mide sin números («SET 12 VASOS CORTOS» ≠ «SET COPAS 12», test).
+**Limpieza aplicada (dueño, 28-oct, «sí, límpialas»):** `scripts/scratch/limpiar-copias-costeo.mts` quitó solo copias sin
+precio/link/SKU/costo real que son el mismo producto que otra fila: 1028897-42 neg 1513 → 2 (queda 8/18/8, igual a la
+viabilidad); 701426-14 neg 1361 → 24 (203 → 179). Respaldo JSON en el scratchpad de la sesión; huella en historial
+(«Limpieza de copias (QA)»). 1002588-102 (neg 1418) NO se tocó: está postulado (congelado).
+**Pendiente:** 701426-14 sigue con 179 vs 175: 9 filas trabajadas (con precio/link) que la viabilidad ya escribe distinto
+(p. ej. cable multipar 32×8×30 vs 32×10 150), «EQUIPAMIENTO» y 7 productos de la viabilidad sin fila (perchas, basureros,
+PC Lenovo, impresora) — decide el equipo con «Actualizar». 2446-307-LE26 tiene el costeo en por_linea (1 hoja) y la viabilidad en
+suma_alzada: mismas 44 filas, solo cambia el tipo de hoja.
+
+## 2026-10-28 — Al re-analizar, el costeo digital queda en el orden del anexo económico
+**Regla (dueño, 2446-307-LE26):** después de un re-análisis, las filas de cada hoja del costeo quedan en el mismo
+orden que la lista del informe (que sale del anexo económico, aquí el Formulario N°4 con 44 ítems). Antes, los
+productos que agregaba el re-análisis quedaban al final. `ordenarComoViabilidad` (`costeo-editor.ts`) se llama
+en `actualizarCosteosTrasReanalisis` después de fusionar y corregir: solo cambia el orden y el número de ítem.
+Una fila que no viene del documento (a mano, de Compras, costo adicional) sigue detrás de la fila que hoy tiene
+antes. El botón «Actualizar» del editor NO ordena (no se pidió). **Verificado:** test nuevo; sobre el costeo
+desordenado real de 2446-307 (respaldo) deja las 44 filas igual que el anexo; tests 1.624/1.624; tsc. **Pendiente:**
+desplegar (junto con los arreglos de viabilidad del mismo día).
+
+## 2026-10-28 — «Error de origen» falso por unidad escrita distinto («unid» vs «unidades») + sin «Generar anexo económico» en el Checklist
+**Caso real:** 4022-19-LE26 (negocio 1568). El Motor Comercial decía «Línea(s) 1: la cantidad o unidad del costeo no coincide
+con la línea publicada». No compara precios: compara cantidad y unidad (solo si la línea tiene un único producto). La cantidad
+calzaba (15); Mercado Público decía «unid» y el costeo «unidades», y `normUnidad` solo quitaba la «s» final.
+**Arreglo general:** tabla de equivalencias de unidades de compra en `motor-comercial.ts` (`ALIAS_UNIDAD_COMPRA`: unid/und/UN/u/c/u/
+pieza = unidad; mt/mts/m = metro; kg/kgs/kilos; lt/lts/l; gl/glb; cj; jgo; paq; rollo; par). Lo que no está se compara como antes;
+«ml» no entra (metro lineal o mililitro). Pruebas en `motor-comercial.test.mts` (22 pasan).
+**Las alertas se GUARDAN** (`checklist_comercial_costeo.alertas`) y solo se recalculan al guardar un precio o subir el costeo:
+se recalculó SOLO el 1568 (`scripts/scratch/_recalc_error_origen.mts --aplicar=1568`, mismo camino que al guardar precio) → sin
+alertas. Después, con el OK del dueño, también 1377 (2711-19-LP26) → sin alertas, y 1393 (2288-33-LP26) → «Error de origen» solo
+en L2 y L3 (error real: la columna unidad del costeo dice «Cinta»/«Pegamento»; sigue «Sobre presupuesto», que es real).
+887 y 981 no cambian con la regla nueva (su descuadre es otro, sin revisar).
+**Decisión del dueño (mismo día):** el anexo ECONÓMICO ya no se genera desde el bloque Comercial del Checklist (se hace en
+Pre-postulación › Anexos a generar). `InformacionComercialSection.tsx` deja solo el botón del anexo técnico.
+**Verificado:** en Chrome con el 1568 (Checklist › Comercial sin alerta ni botón violeta); tsc.
+
+## 2026-10-28 — Re-analizar la viabilidad SÍ actualiza el costeo digital (cambia la regla del 27-oct)
+**Regla / decisión (dueño, 2026-10-28, a raíz de 3712-74-LP26):** al terminar un (re)análisis, el costeo
+digital guardado de cada negocio de esa licitación se pone al día solo: agrega productos nuevos y reubica
+líneas (lo mismo que «Actualizar») y corrige NOMBRE y CANTIDAD de las filas existentes si el documento
+cambió. Solo se pisa lo que vino del documento y nadie tocó: la fila tiene aún el valor del informe
+ANTERIOR; las diferencias de forma («&quot;», coma/punto) se corrigen siempre; un detalle complementado
+a mano (`detalleBase`) cambia solo su parte original. Nunca borra filas ni toca precio, links, SKU, costo
+real ni recargos; las filas que la viabilidad ya no trae se siguen quitando con «Actualizar». No toca un
+negocio congelado (postulado), no crea versión y queda en el registro de cambios del editor
+(`COSTEO_ACTUALIZADO_VIABILIDAD`). El presupuesto de la hoja ya era automático salvo que alguien lo haya
+escrito a mano (ese manda). Código: `corregirDesdeViabilidad` (`costeo-editor.ts`),
+`actualizarCosteosTrasReanalisis` (`costeo-editor-reanalisis.ts`), llamado al final de
+`analizarYGuardarViabilidadIAImpl` (`viabilidad-ia.ts`; la copia `cv/` no toca el costeo). Como cambia
+`actualizado_at`, una pestaña del editor abierta desde antes recibe el aviso de conflicto al guardar.
+El cruce de nombres (`mismoProducto`, en `costeo-editor.ts` y su copia de `CosteoEditorCard.tsx`) ahora tolera espacios, signos, «½”» = «1/2"» y hasta 2 letras de errata si los NÚMEROS son iguales («DN 63» ≠ «DN 75»): antes «Actualizar» agregaba copias.
+Caso 3712-74-LP26 (negocio 1511): el costeo había llegado a 62 filas (23 copias sin precio de «Actualizar»). Re-analizado el 28-oct: el manifiesto ahora sale del anexo editable (.dotx), con los nombres limpios (portátil, demoledor, Clorimetro); costeo aplicado a 39 filas, todas con precio y link, 23 copias quitadas, 16 nombres corregidos (script `scripts/scratch/_3712_aplicar_costeo.mts`, respaldos en el scratchpad de la sesión). Nivel de viabilidad MUY_ALTO.
+**Verificado:** tests 1.617/1.617; `tsc` limpio; costeo de 3712 verificado contra la BD. NO visto en navegador.
+
+## 2026-10-27 — Filtros por columna estilo Excel en la grilla del costeo digital
+Pedido del dueño: cada encabezado tiene una flechita (azul cuando filtra u ordena) que abre un menú como
+el autofiltro de Excel: ordenar asc/desc, buscador, casillas por valor con «(Vacías)», rango Desde/Hasta en
+las columnas de números, y Imagen/Link 1-3 se filtran solo por «Con dato»/«(Vacías)». Todo en
+`CosteoEditorCard.tsx` (`COLUMNAS_FILTRO`, `MenuFiltroColumna`, `calcularVista`).
+**Regla / decisión (dueño, 2026-10-27):** el filtro es solo de vista. Los totales de la hoja y el cuadro
+comparativo siguen sumando TODAS las filas; no se guarda, no cambia el orden real de los ítems, el anexo
+ni el Excel exportado, y no marca el costeo como modificado. Se ata a la hoja activa (al cambiar de hoja no aplica).
+Como en Excel, el filtro es una foto: una fila editada que deja de calzar no se esconde mientras se
+escribe y una fila agregada se ve al final; «Volver a aplicar» rehace la foto. Cada fila se sigue editando
+con su índice real en la hoja (`filasVista` guarda `fi`); el número de fila queda el real, en azul con filtro.
+**Verificado:** tsc limpio; en el navegador con 3712 (negocio 1511, solo mirando, sin guardar): «Valor c/IVA
+desde 1.000.000» deja 3 de 39 filas con los totales intactos, Z→A por detalle ordena bien y «Quitar filtros»
+vuelve a las 39. No se probó editar una celda con filtro puesto (el costeo es real y se autoguarda).
+
+## 2026-10-27 — Re-viabilidad no cambia el costeo digital (regla REEMPLAZADA el 28-oct, ver arriba) + «Actualizar» duplicaba por coma decimal
+Caso real: 3712-74-LP26, negocio 1511. La viabilidad re-analizada dejó 39 productos; el costeo digital
+guardado sigue con 77 filas: 29 fichas técnicas sin número, «120 días corridos», X1…X6 de la pauta y la lista
+numerada (versión 1, 22-oct, armada con el parser viejo), más 2 duplicados que agregó «Actualizar» el 27-oct.
+Por qué: el costeo digital es una FOTO editable (`negocio_costeo_editor`). Correr la viabilidad nunca la toca;
+solo el botón «Actualizar» la cruza con la viabilidad (`fusionarConViabilidad`; copia `fusionarLocal` en
+`CosteoEditorCard.tsx`), y eso a propósito solo AGREGA lo nuevo y reubica líneas: nunca borra filas que la
+viabilidad ya no trae ni cambia cantidades, porque una fila no dice si la escribió una persona.
+Bug arreglado: `normDesc` (en ambos archivos) iguala coma/punto entre dígitos y `&quot;`; «1,5 hp» y
+«20,000(Lt)» ya no se agregan otra vez al lado de «1.5 hp» y «20.000(Lt)».
+**Verificado:** test `costeo-editor-fusion-viabilidad.test.mts`; con los datos reales de 3712 (solo lectura),
+desde la versión 1 «Actualizar» agrega 0 filas (antes 2). Sin ver en navegador; sin escribir en producción.
+**Regla / decisión (dueño, 2026-10-27):** «Actualizar» avisa las filas que la viabilidad ya no trae y deja
+quitarlas con confirmación, SOLO las que no tienen precio, link, SKU ni costo real (`filasQueViabilidadYaNoTrae`,
+copia en `CosteoEditorCard.tsx`; lista en el diálogo vía `lista` de `useConfirm`). Cuenta como «no trae»
+también la copia de más: cada producto de la viabilidad cubre una sola fila y la trabajada elige primero.
+Nunca toca costos adicionales, filas de Compras ni filas en blanco. Se quitan en pantalla; quedan al guardar.
+**Verificado:** con los datos reales de 3712 (solo lectura) propone quitar 38 de 77 filas y quedan 39, una
+por producto. NO visto en navegador (el dev server apunta a la BD de producción y el editor autoguarda).
+**Pendiente:** limpiar 3712 en producción con el botón (lo hace el equipo y luego guarda).
+
+## 2026-10-27 — Primera columna del editor = «Ítem» numerado, no «Línea»
+Caso real: 3712-74-LP26 mostraba «1» en todas las filas (era `lineaReal`, y la licitación tiene una sola
+línea). **Decisión (dueño):** la columna es el número de ítem dentro de la hoja (1, 2, 3…, solo lectura, se
+renumera sola); las líneas de la licitación se ven en las hojas de abajo. `lineaReal` sigue guardada (cruza
+con el Auditor y reparte hojas) y sale en el tooltip del número; ya no se edita a mano desde la grilla.
+`CosteoEditorCard.tsx`. **Verificado:** `tsc` limpio; sin ver en navegador.
+
+## Permisos de los botones «Agregar …» (30-oct-2026)
+
+- «Agregar fila», «Agregar gasto extra» y «Agregar costo adicional» del Costeo digital son 3 permisos por perfil
+  (`costeo_agregar_fila`, `costeo_agregar_gasto`, `costeo_agregar_adicional`, en Editar permisos → Auditor y Anexos).
+  Admin siempre los tiene. El GET devuelve `puedeAgregar` y la pantalla muestra solo esos botones.
+- Compras ahora puede agregar los tres (antes solo gasto extra), validado en `fusionarEdicionCompras(…, permitidos)`:
+  una fila nueva sin permiso devuelve error. Sus filas se marcan `propiaCompras` (fila/adicional) o `agregadoPorCompras` (gasto)
+  y siguen siendo editables/borrables por Compras aunque después se le quite el permiso.
+- Quien edita con `costeo_editor` (PUT completo) solo tiene el límite en la pantalla, no en el servidor.
+- PENDIENTE: correr `node scripts/aplicar-migration-175.mjs --produccion` (con OK del dueño) para dar los 3 permisos a quienes ya
+  usaban costeo_editor/compras; sin eso, esos perfiles pierden los botones hasta activarlos a mano.
+
+- **Admin edita todo en el costeo digital (30-oct-2026):** las filas «gasto extra» (de Compras o convertidas) ya no tienen Valor c/IVA, Costo total, Recargo ni Precio bloqueados para admin/asistente; solo se bloquean en modo Compras. Si el admin les pone precio, recargo o costo total, la fila deja de ser gasto extra y pasa a ofertada/costo adicional. Cambio en `CosteoEditorCard.tsx`; sin ver en navegador.
+
+- **Editar el costeo de un negocio postulado/adjudicado (02-nov-2026):** nuevo permiso `costeo_editar_postulado` («Costeo: editar negocio postulado/adjudicado», Editar permisos → Auditor y Anexos). Causa del reclamo: al postular/adjudicar el costeo se congela y solo el rol admin se saltaba el bloqueo; María Elena (id 20) y Carolina Sepúlveda (id 21) tenían `costeo_editor` pero veían todo gris (negocio 4152-22-LE26, ADJUDICADA). Helper `costeoCongelado()` en `congelamiento.ts`, usado en las 4 rutas de `costeo-editor`. Permiso ya activado en BD a esas dos; el resto de perfiles debe activarlo a mano. Requiere deploy. Sin ver en navegador.
+

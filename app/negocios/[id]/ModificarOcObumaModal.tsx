@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
+import { useConfirm } from '@/app/components/ui/confirm';
+import { cambiosExagerados } from '@/app/lib/compras-oc-lineas-core';
 import { METODOS_DESPACHO_OBUMA } from '@/app/lib/obuma-despacho';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
@@ -23,6 +25,7 @@ export function ModificarOcObumaModal({ negocioId, obumaCompraOcId, folio, prove
   negocioId: number; obumaCompraOcId: string; folio: string | null; proveedor: string; onCerrar: () => void; onGuardado: () => void;
 }) {
   const toast = useToast();
+  const confirmar = useConfirm();
   const [oc, setOc] = useState<OcLeida | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
@@ -54,6 +57,12 @@ export function ModificarOcObumaModal({ negocioId, obumaCompraOcId, folio, prove
 
   async function guardar() {
     if (!oc) return;
+    const raros = cambiosExagerados(oc.lineas.map((l, i) => ({ nombre: l.nombre, cantidadAntes: l.cantidad, cantidad: num(lineas[i].cantidad) })), oc.neto || oc.total, subtotalNuevo);
+    if (raros.length && !(await confirmar({
+      titulo: '¿Está bien este cambio tan grande?',
+      mensaje: 'Revisa las cantidades: «1.000» se lee como mil. Al guardar, la orden cambia de verdad en Obuma.',
+      lista: raros, confirmarLabel: 'Sí, guardar así', cancelarLabel: 'Volver a revisar', peligro: true,
+    }))) return;
     setGuardando(true);
     try {
       const res = await fetch(`/api/compras/${negocioId}/orden-compra-obuma/modificar`, {

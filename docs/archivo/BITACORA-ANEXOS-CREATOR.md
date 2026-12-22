@@ -1,3 +1,6 @@
+> **ARCHIVADO el 2026-12-22: historia, no reglas vigentes.** Lo que manda hoy está en `docs/memoria/`. La base de datos y la app
+> están en el VPS chileno (ya no en Bluehost, Vercel ni el notebook). Comprobar en el código antes de apoyarse en algo de aquí.
+
 # Bitácora — Anexo Creator (relleno automático de anexos de oferente)
 
 Continuidad entre sesiones para el módulo de relleno automático de anexos (.doc/.docx). Objetivo

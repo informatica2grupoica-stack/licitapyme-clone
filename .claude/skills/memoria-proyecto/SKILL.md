@@ -9,9 +9,11 @@ La memoria vive en `docs/memoria/`, dentro del repo, y se sube con el código. A
 cualquier sesión (este PC, otro PC, la nube) y cualquier persona del equipo, no solo quien la
 escribió.
 
-- `docs/memoria/INDICE.md` — una línea por módulo, con lo más reciente arriba.
+- `docs/memoria/INDICE.md` — una línea CORTA por módulo (máx. ~200 caracteres) y el orden de autoridad si algo se contradice.
 - `docs/memoria/<modulo>.md` — las entradas de ese módulo (anexos, compras, costeo, auditor,
   viabilidad, postuladas, infra…). Un archivo por módulo, no uno por arreglo.
+- `docs/memoria/historial/<modulo>.md` — entradas antiguas completas. No se leen enteras: se busca con grep el
+  código de licitación, negocio o archivo. `docs/archivo/` es historia de antes de octubre de 2026. Ninguna manda.
 
 ## Al empezar una tarea
 
@@ -45,6 +47,14 @@ Qué pasaba y qué se cambió, en 2-4 líneas, con los archivos tocados.
 
 Si se crea un archivo de módulo nuevo, sumar su línea en `INDICE.md`. Si una entrada vieja
 quedó mal, corregirla o borrarla en vez de agregar otra que la contradiga.
+
+**Mantenerla corta y sin contradicciones:**
+- Si la tarea cambió una decisión, corregir también «Decisiones vigentes» / «Estado vigente» del módulo y quitar de
+  «Reglas que salieron de entradas archivadas» la que dejó de regir. Es lo primero que se lee.
+- En `INDICE.md` se REEMPLAZA la línea del módulo; no se le van sumando fechas.
+- «Sin commit / sin desplegar» vale para ese día; para saber el estado real, `git log`.
+- Si un módulo pasa de ~80 KB, archivar lo antiguo:
+  `node .claude/skills/memoria-proyecto/archivar.mjs <modulo> <AAAA-MM-DD>` (muestra) y con `--aplicar` (mueve).
 
 ## Reglas
 

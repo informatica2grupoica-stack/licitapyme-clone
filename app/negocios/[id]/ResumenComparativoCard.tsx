@@ -89,7 +89,7 @@ export function ResumenComparativoCard({ negocioId }: { negocioId: number }) {
       const r = await fetch(`/api/compras/${negocioId}/sincronizar-obuma${desde ? `?desde=${desde}` : ''}`, { method: 'POST' }).then(x => x.json());
       if (r.error) throw new Error(r.error);
       if (r.resumen?.aviso) toast.error('Obuma no se sincronizó completo', r.resumen.aviso);
-      else toast.success('Obuma sincronizado', `${r.resumen?.candidatas ?? 0} compra(s) de Obuma cruzadas con licitaciones nuestras.`);
+      else toast.success('Obuma sincronizado', r.ocActualizadas?.length ? `Se actualizó la OC ${r.ocActualizadas.join(', ')} con lo que tiene en Obuma.` : `${r.resumen?.candidatas ?? 0} compra(s) de Obuma cruzadas con licitaciones nuestras.`);
       recargar();
     } catch (e: any) { toast.error('No se pudo sincronizar con Obuma', e.message); }
     finally { setSincronizando(false); }

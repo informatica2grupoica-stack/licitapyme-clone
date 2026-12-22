@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS analisis_cache (
 
 -- 5. CREAR PRIMER USUARIO ADMIN
 -- ============================================================
--- Usuario admin inicial con contraseña: Ica2026Admin!
+-- Usuario admin inicial con contraseña: <se quitó de aquí: el repo es público>
 -- ⚠️  CAMBIA LA CONTRASEÑA después de hacer login por primera vez
 --
 INSERT INTO usuarios (email, password_hash, nombre, rol) VALUES

@@ -1,3 +1,6 @@
+> **ARCHIVADO el 2026-12-22: historia, no reglas vigentes.** Lo que manda hoy está en `docs/memoria/`. La base de datos y la app
+> están en el VPS chileno (ya no en Bluehost, Vercel ni el notebook). Comprobar en el código antes de apoyarse en algo de aquí.
+
 # Traspaso: QA y rediseño del módulo Compras (07-oct-2026)
 
 Documento para continuar el trabajo desde otra cuenta de Claude (o cualquier persona). Está pensado para leerse solo, sin el historial de la conversación.

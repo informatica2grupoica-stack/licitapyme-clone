@@ -58,6 +58,23 @@ export async function emparejarPlanConObuma(negocioId: number): Promise<Empareja
   lineas.forEach((x, i) => { if (x.linea.cantidadNegocio === 0) usada.add(i); });
   const excluidas = new Set(usada);
   const pares: ParPlanObuma[] = [];
+  // Productos que comparten una línea de la OC (OC 4169): cada uno se compara con su parte; si no, uno salía al doble y el otro «sin OC».
+  const [emitidas] = await pool.query(`SELECT obuma_compra_oc_id, items_json FROM compras_orden_compra_obuma WHERE negocio_id = ?`, [negocioId]) as any;
+  for (const r of emitidas as any[]) {
+    let guardados: any[] = [];
+    try { guardados = JSON.parse(r.items_json || '[]'); } catch { continue; }
+    for (const u of guardados.filter(x => x.unidoA != null)) {
+      const i = lineas.findIndex(x => String(x.oc.compraOcId) === String(r.obuma_compra_oc_id) && x.linea.cantidadNegocio == null
+        && x.linea.productoId === String(u.obumaProductoId) && (x.linea.cantidad ?? 0) > Number(u.cantidad));
+      const grupo = grupos.find(g => g.items.some(it => it.productoId === Number(u.productoId)));
+      if (i < 0 || !grupo) continue;
+      const { oc, linea } = lineas[i];
+      const item = grupo.items.find(it => it.productoId === Number(u.productoId))!;
+      const cantidad = Number(u.cantidad), subtotal = Number(u.subtotal);
+      lineas[i] = { oc, linea: { ...linea, cantidad: linea.cantidad! - cantidad, subtotal: linea.subtotal != null ? linea.subtotal - subtotal : null } };
+      pares.push({ item, grupo, oc, linea: { ...linea, cantidad, subtotal }, exacto: true });
+    }
+  }
   const pendientes: { item: ItemOrdenCompra; grupo: ProveedorOrdenCompra }[] = [];
 
   const mejorLinea = (item: ItemOrdenCompra, candidatas: number[], tolerancia: number): number => {
@@ -80,7 +97,7 @@ export async function emparejarPlanConObuma(negocioId: number): Promise<Empareja
   };
 
   // Primero por SKU (aunque la OC traiga otra cantidad o precio); así esas líneas no se las lleva otro producto por parecido.
-  const porSku = new Set<ItemOrdenCompra>();
+  const porSku = new Set<ItemOrdenCompra>(pares.map(p => p.item));
   const compartidos = skusCompartidos(grupos.flatMap(g => g.items));
   for (const grupo of grupos) {
     const mias = new Set(lineasDelProveedor(grupo));
@@ -89,6 +106,7 @@ export async function emparejarPlanConObuma(negocioId: number): Promise<Empareja
       subtotal: x.linea.cantidadNegocio != null ? null : x.linea.subtotal, precio: x.linea.precio, mismoProveedor: mias.has(i),
     }));
     for (const item of grupo.items) {
+      if (porSku.has(item)) continue;
       const i = lineaPorSku(item, conSku, usada, compartidos);
       if (i < 0) continue;
       usada.add(i); porSku.add(item);

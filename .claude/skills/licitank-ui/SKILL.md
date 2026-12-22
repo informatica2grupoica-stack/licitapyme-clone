@@ -5,7 +5,7 @@ description: Sistema de diseño de LICITANK (SaaS) — colores, letras, componen
 
 # LICITANK UI — sistema de diseño
 
-Reemplaza a `ui-sin-aspecto-ia`. Se trabaja con **Tailwind v4 + framer-motion** e íconos **Tabler**
+Si otra skill de diseño (`impeccable`, `taste-skill`, `emil-*`) propone algo distinto, manda esta. Se trabaja con **Tailwind v4 + framer-motion** e íconos **Tabler**
 (`@tabler/icons-react`). No hay Mantine.
 
 **Fuentes de verdad, en este orden:**

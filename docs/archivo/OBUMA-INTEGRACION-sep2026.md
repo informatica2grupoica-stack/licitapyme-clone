@@ -1,9 +1,12 @@
+> **ARCHIVADO el 2026-12-22: historia, no reglas vigentes.** Lo que manda hoy está en `docs/memoria/`. La base de datos y la app
+> están en el VPS chileno (ya no en Bluehost, Vercel ni el notebook). Comprobar en el código antes de apoyarse en algo de aquí.
+
 # Integración con Obuma — inventario completo (22-sep-2026)
 
 Documento de referencia: qué endpoints reales de Obuma están consumidos, en qué archivo del código
 vive cada uno, dónde se ve en la pantalla de Compras, cómo se llegó a cada dato (documentado vs.
 verificado en vivo) y qué es posible hacer hoy. Sirve como mapa único — antes esta información
-estaba repartida entre `docs/BITACORA-MODULO-COMPRAS.md` (17 sesiones) y comentarios en el código.
+estaba repartida entre `docs/archivo/BITACORA-MODULO-COMPRAS.md` (17 sesiones) y comentarios en el código.
 
 Fuente de autenticación: header `access-token` (v1.0, `https://api.obuma.cl/v1.0`) — confirmado en
 vivo el 4-ago-2026, no está en la documentación pública. v2.0 (Proyectos) pide además un header
