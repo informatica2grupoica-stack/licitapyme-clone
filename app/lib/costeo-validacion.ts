@@ -353,6 +353,9 @@ export function huellaCosteo(estado: EstadoCosteoEditor, documentos: string[]): 
 export interface Confirmacion { huella: string; por: string | null; en: string | null; nota: string | null }
 export type EstadoControl = 'verificado' | 'confirmado' | 'diferencias' | 'por_confirmar';
 
+/** REGLA del dueño (21-dic-2026): el control solo AVISA. Quien solo quiera saber si bloquea no necesita calcularlo. */
+export const CONTROL_SOLO_AVISA: boolean = true;
+
 export function controlDeCosteo(p: { validacion: ResultadoValidacion; incompleto: boolean; huella: string; confirmacion: Confirmacion | null }): { estado: EstadoControl; permitido: boolean } {
   // REGLA del dueño (21-dic-2026): el control solo AVISA, nunca bloquea exportar ni enviar a aprobar. `permitido` queda
   // siempre en true; el estado sigue diciendo si hay diferencias para que la pantalla alerte.

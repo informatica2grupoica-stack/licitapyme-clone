@@ -6,7 +6,7 @@ import { leerInformeViabilidad } from '@/app/lib/informe-viabilidad';
 import { alertasIntegridad, referenciaIntegridad } from '@/app/lib/costeo-integridad';
 import { fuentesDeDocumentos, conMedidas, formulariosPorLinea } from '@/app/lib/costeo-validacion-fuentes';
 import { listaSinIA, type ListaSinIA, type ItemMP } from '@/app/lib/costeo-lista-sin-ia';
-import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, type Confirmacion, type ItemDocumento } from '@/app/lib/costeo-validacion';
+import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, CONTROL_SOLO_AVISA, type Confirmacion, type ItemDocumento } from '@/app/lib/costeo-validacion';
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
 import { repararLetras } from '@/app/lib/reparar-letras';
 
@@ -100,8 +100,9 @@ export async function controlDelNegocio(n: NegocioControl, estado: EstadoCosteoE
 
 /** Mensaje de bloqueo, o null si el costeo puede salir. */
 export async function bloqueoDeCosteo(n: NegocioControl, estado: EstadoCosteoEditor, accion: string): Promise<string | null> {
+  if (CONTROL_SOLO_AVISA) return null;   // comparar 237 ítems con las bases congelaba el servidor 5 s en cada carga del Auditor, para no usarlo (2422-194-LE26)
   const c = await controlDelNegocio(n, estado);
-  if (c.permitido) return null; // hoy siempre: el control solo avisa (regla del dueño, 21-dic-2026)
+  if (c.permitido) return null;
   return c.estado === 'diferencias'
     ? `No se puede ${accion}: el costeo tiene diferencias con los documentos. Corrígelas, o confirma en el costeo por qué está bien.`
     : `No se puede ${accion}: el costeo no está verificado. Compáralo con las bases y confírmalo en la pestaña Costeo.`;
@@ -109,6 +110,7 @@ export async function bloqueoDeCosteo(n: NegocioControl, estado: EstadoCosteoEdi
 
 /** El mismo bloqueo sobre lo guardado (Auditor). Sin costeo en el editor no hay nada que revisar. */
 export async function bloqueoDeCosteoGuardado(n: NegocioControl, accion: string): Promise<string | null> {
+  if (CONTROL_SOLO_AVISA) return null;
   const [rows] = await pool.query(`SELECT datos_json FROM negocio_costeo_editor WHERE negocio_id = ? LIMIT 1`, [n.id]) as any;
   const crudo = (rows as { datos_json: unknown }[])[0]?.datos_json;
   if (!crudo) return null;

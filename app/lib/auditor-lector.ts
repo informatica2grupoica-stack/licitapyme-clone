@@ -107,7 +107,7 @@ export async function transcribirDocumento(url: string, opts: { combinar?: boole
 // ── 2) Prompt + llamada ──────────────────────────────────────────────────────────────────────────
 function promptSistema(modo: ModoLector, esWeb = false): string {
   const instruccionModo = modo === 'comercial'
-    ? `MODO: COMERCIAL. Extrae los bloques A, B y C completos y, del bloque D, solo tipo de producto, marca, modelo, versión, SKU del fabricante y SKU del proveedor. En "productos[].caracteristicas" deja SIEMPRE una lista vacía (no las extraigas en este modo).`
+    ? `UNA FILA DE LA COTIZACIÓN = UN PRODUCTO, en el mismo orden. Si el mismo código o nombre se repite en dos filas, son DOS productos: nunca las juntes ni sumes sus cantidades.\nMODO: COMERCIAL. Extrae los bloques A, B y C completos y, del bloque D, solo tipo de producto, marca, modelo, versión, SKU del fabricante y SKU del proveedor. En "productos[].caracteristicas" deja SIEMPRE una lista vacía (no las extraigas en este modo).`
     : `MODO: COMPLETO. Extrae los bloques A, B, C, D y E.`;
   return [
     P.PARTE_I,
@@ -138,11 +138,16 @@ export function esRechazoPorFiltro(mensaje: string): boolean {
 
 /** Cuánto esperar a Kimi antes de pasar a GLM, según el largo del texto. Una cotización corta no necesita 4 min de Kimi: en producción
  *  (18-nov-2026) Kimi se agotaba a los 240 s con un PDF de 2,5 mil caracteres y luego GLM leía 90 s más (~5,5 min por lectura). */
-export function topeKimiMs(largoTexto: number): number {
+export function topeKimiMs(largoTexto: number, filas = 0): number {
+  // Una lista es corta de leer pero larga de responder: 84 productos en 7 mil caracteres no salían en 90 s (2422-194-LE26, 22-dic-2026).
+  if (filas > 20) return 285_000;   // 90 productos tardaron 230 s
   if (largoTexto <= 8_000) return 90_000;
   if (largoTexto <= 25_000) return 150_000;
   return 240_000;
 }
+
+/** Líneas del documento con un número de 3 o más cifras (precio o código): aproxima cuántos productos trae. */
+export const filasConNumero = (texto: string): number => texto.split('\n').filter(l => /\d{3}/.test(l)).length;
 
 type ParamsLector = { messages: Array<{ role: string; content: string }>; temperature: number; stream: boolean; max_tokens: number; response_format: { type: string } };
 
@@ -161,7 +166,7 @@ async function llamarLector(texto: string, nombre: string, modo: ModoLector, esW
   const pedir = async (params: ParamsLector): Promise<any> => {
     if (motor !== MOTOR_LECTOR) return crearChatIA(params, { timeoutMs: 240_000, modeloPreferido: MODELO_RESPALDO_GLM, soloGlm: true });
     // max_tokens 16k: el razonamiento de Kimi gasta del MISMO presupuesto que el JSON (margen como el del comparador).
-    try { return await crearChatIA({ ...params, max_tokens: 16_000, _esfuerzoKimi: 'low' }, { timeoutMs: topeKimiMs(texto.length), proveedorPreferido: MOTOR_LECTOR, sinRespaldo: true }); }
+    try { return await crearChatIA({ ...params, max_tokens: 16_000, _esfuerzoKimi: 'low' }, { timeoutMs: topeKimiMs(texto.length, modo === 'comercial' && !esWeb ? filasConNumero(texto) : 0), proveedorPreferido: MOTOR_LECTOR, sinRespaldo: true }); }
     catch (e) {
       const msgKimi = (e instanceof Error ? e.message : String(e)).slice(0, 200);
       console.warn(`[auditor-lector] Kimi no pudo leer «${nombre}» (${msgKimi}): se lee con ${MODELO_RESPALDO_GLM}`);

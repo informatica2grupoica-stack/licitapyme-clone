@@ -2,7 +2,8 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-22 — Kimi primero en toda la viabilidad: K2.6, luego K3, después GLM (sin commit ni desplegar)
+## 2026-12-22 — Kimi primero en toda la viabilidad: K2.6, luego K3, después GLM (en producción)
+- **Verificado en producción (2422-194-LE26, 22-dic, 11:10):** respondió `kimi-k2.6` en unos 4 min, 237 productos, costeo guardado sin cambios, y ahora sí trae Programa de Integridad y Sello Mujer. **GLM quedó sin saldo el mismo día:** el OCR también depende de GLM; no se probó si sigue respondiendo.
 - **Decisión del dueño:** queda más saldo en Kimi (US$91 el 22-dic). Orden: K2.6 sin razonar → K3 (si K2.6 falla o responde mal) → GLM → Gemini. **El OCR sigue en GLM-OCR.** Reemplaza «viabilidad = GLM» del 25-nov.
 - Dónde: `PROVEEDOR_VIABILIDAD` / `IA_VIABILIDAD` en `gemini.ts`; las usan las dos viabilidades (ICA y `cv`), el análisis automático (`llamarGemini`), juicio y riesgo, reglas aprendidas y el dictamen de empresas-cliente. `VIABILIDAD_PROVEEDOR=zai` vuelve a GLM primero. K3 va con razonamiento `low`.
 - **Tiempos propios de Kimi:** tarda en mandar el primer dato (3 s con 11k tokens, 15 s con 53k, 47 s con 137k). Con el corte de 45 s de GLM fallaban las 4 partes: ahora Kimi espera 120 s. Tope por parte 300 s (con 200 s se cortó la lista de productos).

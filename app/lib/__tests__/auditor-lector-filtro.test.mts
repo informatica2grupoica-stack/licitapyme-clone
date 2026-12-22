@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { esRechazoPorFiltro, topeKimiMs } from '../auditor-lector';
+import { esRechazoPorFiltro, filasConNumero, topeKimiMs } from '../auditor-lector';
 
 // Caso real 26-oct-2026 (2427-98-LE26): la ficha técnica de un notebook rugerizado (Getac B360) volvió de los CUATRO modelos GLM con este 400.
 const REAL = 'glm-4.7: 400 System detected potentially unsafe or sensitive content in input or generation. Please avoid using prompts that may generate sensitive content.';
@@ -42,4 +42,11 @@ test('topeKimiMs: documento corto espera poco a Kimi y el largo conserva los 240
   assert.equal(topeKimiMs(8_001), 150_000);
   assert.equal(topeKimiMs(25_000), 150_000);
   assert.equal(topeKimiMs(60_000), 240_000);
+});
+
+test('topeKimiMs: una lista de muchos productos espera más aunque el texto sea corto (2422-194-LE26)', () => {
+  const lista = Array.from({ length: 84 }, (_, i) => `${i + 1}\t${270000 + i}\tCodo PVC\t2\t1.990`).join('\n');
+  assert.ok(lista.length < 8_000);
+  assert.equal(topeKimiMs(lista.length, filasConNumero(lista)), 285_000);
+  assert.equal(topeKimiMs(2_558, filasConNumero('Azadón\t12.990\nDespacho\t5.000')), 90_000);
 });

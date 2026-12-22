@@ -3,6 +3,13 @@
 Pantalla: ítem «Auditor» del negocio, `AuditorOpcionesPanel.tsx`. Traspasado desde la memoria
 personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-22 (mediodía) — Auditor lento de verdad: el control del costeo; Kimi solo, sin GLM (2422-194-LE26; sin commit ni desplegar)
+- **Causa real de los 5 s congelado:** cada carga del Auditor comparaba los 237 ítems con las bases (`bloqueoDeCosteoGuardado` → `validarCosteo`, 3-5 s medidos) y botaba el resultado, porque el control solo avisa. Ahora `CONTROL_SOLO_AVISA` (costeo-validacion.ts) corta antes de calcular. El arreglo de `normalizarExtraccion` de la mañana ayudó poco. Si algún día el control vuelve a bloquear, cambiar esa constante y mover el cálculo fuera de la carga.
+- **GLM sin saldo (429 «Insufficient balance»):** las lecturas ya no tienen respaldo. Kimi se cortaba a los 90 s en listas largas porque el tope miraba el largo del texto: ahora con más de 20 filas espera 285 s (`topeKimiMs`, `filasConNumero`). Medido con K3: 90 de 90 productos en 230 s (US$0,26); 84 filas en 160 s (US$0,21).
+- **Filas repetidas:** Kimi juntaba dos filas del mismo código (ítems 203 y 211). El prompt del lector ahora dice «una fila = un producto».
+- **Verificado en producción:** el reparto de fichas de la mañana dejó 90 de 105 en su ítem y ninguna de esas en uno ajeno; las otras 15 se asignaron a mano. Los productos mezclados de 228 y 229 quedaron separados (se descartó la opción y se asignó cada producto).
+- **Pendiente:** «Volver a leer» 02_Excel y 03_Word tras desplegar. La carga del Auditor espera además ~4-12 s a la base: falta saber qué consulta. No hay botón para sacar UN producto metido en la opción de otro (hoy: descartar la opción y asignar de nuevo).
+
 ## 2026-12-22 (mañana) — Cotizaciones largas se leían a medias y metros contra rollos (2422-194-LE26, producción; arreglo sin commit ni desplegar)
 Prueba de uso con 237 ítems y 12 cotizaciones de PRUEBA en 7 formatos (PDF, PDF escaneado, foto, WEBP, Word, Excel, CSV, TXT).
 - **Lectura cortada en silencio (grave):** la respuesta de la IA tiene tope de largo; al pasarlo, `parseJsonIA` reparaba el JSON y se guardaba como completo. Excel de 90 productos → 40; Word de 84 → 41, sin aviso. Ahora se piden «los que siguen» hasta completar (`completarProductos`, lectura-verificar.ts; usado en `llamarLector` solo para cotizaciones) y, si no se logra, la cotización queda con error.
