@@ -7,8 +7,8 @@
 
 - **OJO: el PC trabaja contra la BD de PRODUCCIÓN** (túnel 3307, desde el 2026-12-10). Guardar, aprobar o borrar desde
   `localhost` cambia datos reales: al revisar pantallas, solo mirar. Reemplaza las reglas anteriores de usar el Docker 3308.
-- **Conexiones a MySQL: tope 100.** Un solo grupo por proceso, también en producción (`db.ts`, prueba `db-pool-unico.test.mts`; arreglado el
-  2026-12-22, sin commit ni desplegar). Antes cada copia compilada abría el suyo: 60 en el VPS con `DB_POOL_LIMIT=30` (3 copias, hasta 90). Medido
+- **Conexiones a MySQL: tope 100.** Un solo grupo por proceso, también en producción (`db.ts`, prueba `db-pool-unico.test.mts`; arreglado y
+  desplegado el 2026-12-22, 30 conexiones medidas en el VPS). Antes cada copia compilada abría el suyo: 60 en el VPS con `DB_POOL_LIMIT=30` (3 copias, hasta 90). Medido
   con la app compilada y una base falsa: 60 → 30. Lo que pasa de 30 espera en fila (`DB_QUEUE_LIMIT`, 200); si falta velocidad, subir
   `DB_POOL_LIMIT` a 40-50, no el tope de MySQL. Nunca llamar `pool.end()` desde la app: cerraría el grupo de todos. Cada servidor local por túnel suma
   20, y un túnel cortado los deja colgados en el VPS hasta cerrar esa sesión ssh. Al llegar al tope fallan las consultas nuevas y varias

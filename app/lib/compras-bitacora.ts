@@ -137,6 +137,28 @@ async function candadoEnProceso(request: Request, ctx: any): Promise<Response | 
   }
 }
 
+/** Quita cada COMPRAS_ACCION si la misma persona dejó un evento específico a 20 s o menos.
+ *  Horas agrupadas por persona y ordenadas: compararlas todas contra todas ocupaba el servidor ~4 s y frenaba a todos (1356, 10.000 registros). */
+export function sinAccionesRepetidas<E extends { tipo: string; actor: string | null; creadoAt: string }>(eventos: E[]): E[] {
+  const seg = (t: string) => new Date(t.replace(' ', 'T') + 'Z').getTime();
+  const horasPorActor = new Map<string, number[]>();
+  for (const e of eventos) {
+    if (e.tipo === 'COMPRAS_ACCION' || !e.actor) continue;
+    const horas = horasPorActor.get(e.actor);
+    if (horas) horas.push(seg(e.creadoAt)); else horasPorActor.set(e.actor, [seg(e.creadoAt)]);
+  }
+  for (const horas of horasPorActor.values()) horas.sort((a, b) => a - b);
+  return eventos.filter(e => {
+    const horas = e.tipo === 'COMPRAS_ACCION' && e.actor ? horasPorActor.get(e.actor) : undefined;
+    if (!horas) return true;
+    const t = seg(e.creadoAt);
+    // Primera hora específica desde t − 20 s (búsqueda binaria): repetida si cae hasta t + 20 s.
+    let desde = 0, hasta = horas.length;
+    while (desde < hasta) { const medio = (desde + hasta) >> 1; if (horas[medio] < t - 20_000) desde = medio + 1; else hasta = medio; }
+    return !(horas[desde] <= t + 20_000);
+  });
+}
+
 /** Envuelve un handler de escritura (POST/PATCH/PUT/DELETE). Conserva exactamente la firma y la respuesta del original. */
 export function conBitacoraCompras<F extends (...args: any[]) => Promise<Response | undefined>>(handler: F, metodo: 'POST' | 'PATCH' | 'PUT' | 'DELETE'): F {
   const envuelto = async (request: Request, ctx: any) => {

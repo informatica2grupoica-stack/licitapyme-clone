@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
 import { obtenerAsignacion } from '@/app/lib/compras';
+import { sinAccionesRepetidas } from '@/app/lib/compras-bitacora';
 import { puedeVerCompras } from '@/app/api/compras/[negocioId]/route';
 
 export const runtime = 'nodejs';
@@ -59,11 +60,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 
     // «Quién hizo qué» (compras-bitacora.ts) anota TODA acción de escritura como COMPRAS_ACCION. Si la misma persona ya dejó un evento
     // propio de esa acción (aprobaciones, asignación, SKU…) en el mismo momento, se muestra solo el específico, que dice más.
-    const seg = (t: string) => new Date(t.replace(' ', 'T') + 'Z').getTime();
-    const especificos = eventos.filter(e => e.tipo !== 'COMPRAS_ACCION' && e.actor);
-    const finales = eventos.filter(e => e.tipo !== 'COMPRAS_ACCION'
-      || !especificos.some(x => x.actor === e.actor && Math.abs(seg(x.creadoAt) - seg(e.creadoAt)) <= 20_000));
-    return NextResponse.json({ success: true, eventos: finales });
+    return NextResponse.json({ success: true, eventos: sinAccionesRepetidas(eventos) });
   } catch (error: any) {
     console.error('[compras/[negocioId]/actividad][GET]', String(error));
     return NextResponse.json({ error: 'No se pudo cargar la actividad.' }, { status: 500 });

@@ -163,6 +163,15 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-05 · (mismo día) **Regla nueva (pedido del dueño):** al crear el SKU en Obuma, si el producto **no está en ningún escenario de compra** (no se cotizó, ej. Vacuolavadora DB51 en 979) el precio de costo neto **se escribe a mano** en el paso 5 (antes decía «Falta elegir el escenario» y no dejaba crear). Si hay escenario, manda el escenario y no se ofrece el campo. Se confirma igual en el paso 6 («Confirmo que este costo puesto a mano…»). Servidor (`crearSku` en `compras-aprobaciones.ts`, campo `costoManual` en la ruta `sku`): sin escenario y sin costo manual → error; con escenario y costo manual sin `costoEsperado` → rechaza («ya tiene costo en el escenario, vuelve a abrir»). El evento `COMPRAS_SKU_CREADO` dice «Costo puesto a mano: $X» y guarda `costo_manual` en metadata. El costo manual NO se guarda en el escenario ni en el costeo (solo va a Obuma). tsc ok; sin probar contra la BD ni creando un producto real en Obuma.
 - 2026-11-19 · **Regla de presión PN:** `conflictosMedibles` ordena PN: una presión MAYOR a la pedida es «superior» (PN16 por PN10: se asigna con aviso «trae más de lo pedido»); una MENOR solo se avisa. Probé hacerla grave (PN10 por PN16 se descarta) y bajó la coincidencia con el Excel del 1356 de 82 a 78 % (gemini) y de 76 a 72 % (glm): el equipo compró válvulas PN10 donde se pedía PN16. Quedó solo la parte «mayor sirve». El caso r118 (copla 110: IA asignó INGAP PN10 y no vio Dicran PN16) lo resuelve el panel a mano, no la regla.
 
+## 2026-12-22 · «El sistema está lento»: la actividad de Compras congelaba LICITANK para todos (arreglado, sin commit ni desplegar)
+**Causa:** `GET actividad` comparaba cada acción con todos los eventos específicos. Con los 10.000 registros del 1356 ocupaba el único proceso de la app ~4 s, y la ficha abierta
+lo repite cada 30 s: en ese rato `/api/health` pasaba de 16 ms a 4,6 s, en cualquier pantalla. Internet, VPS y MySQL estaban bien.
+**Arreglo:** `sinAccionesRepetidas` (`compras-bitacora.ts`): horas agrupadas por persona y ordenadas. Misma regla (misma persona, 20 s).
+**Regla:** nada de comparar «todos contra todos» sobre el historial: un cálculo largo en una ruta frena a todos los usuarios, no solo a quien la pidió.
+**Verificado:** mismo resultado en las 230 licitaciones reales con actividad (1356: 2.597 → 8,5 ms en el PC), tsc y 592 pruebas de Compras. Falta medirlo en producción tras el despliegue.
+**Pendiente:** la ficha baja la actividad completa (casi 1 MB en el 1356) cada 30 s: pedir solo lo nuevo. Volver a medir `documentos-generados` (1 a 9 s; parte puede ser este congelamiento).
+**Multiempresa:** regla común, sin datos de empresa en el código.
+
 ## 2026-12-22 · La observación de la OC la escribe solo la persona (sin commit ni desplegar)
 
 Caso real: 5300-65-LP26, la OC salió con «Compra para licitación 5300-65-LP26 · Cotización 3 (#672)» sin que nadie lo escribiera.
@@ -170,7 +179,7 @@ Se quitó el texto automático en `emitirOrdenCompra` (`compras-oc-obuma.ts`) y 
 **Regla (dueño):** el sistema no pone nada en la observación; si queda vacía, la OC sale sin observación. El código de la licitación sigue en la referencia, que es lo que la enlaza.
 **Verificado:** tsc. No se emitió una OC real en Obuma ni se vio en pantalla.
 
-## 2026-12-22 · 727202-72-LP26 (1356): «Tu compra» sin cuadro, «Calculando…» y marcas que se pierden (arreglado, sin commit ni desplegar)
+## 2026-12-22 · 727202-72-LP26 (1356): «Tu compra» sin cuadro, «Calculando…» y marcas que se pierden (arreglado y desplegado el 22-dic)
 
 **Causas y reglas:**
 - **Sin cuadro:** la tuerca 692 ($0, incluida en el perno) solo está en la cotización #371 de DICRAN y el perno pasó a la #617. Regla: «va incluido» vale si al mismo PROVEEDOR se le compra algo con precio, aunque sea con otra cotización (`incluidosSinSuProducto`, `compras-precio-vs-costeo.ts`).
@@ -183,7 +192,7 @@ Se quitó el texto automático en `emitirOrdenCompra` (`compras-oc-obuma.ts`) y 
 **Pendiente:**
 - A las 16:11 el borrador de Carolina (12:34) quedó reemplazado por la compra elegida, con la sesión de Alexis en producción; calza con esa falla. Se perdieron 15 productos de DICRAN marcados en la #617 (2 % más barata, −$124.189): 685-691, 715, 727, 746, 748, 798, 815, 816, 818. NO se restauró, y la compra ya se aprobó con los precios de la #371: marcarlos y volver a elegir puede reabrir la aprobación (decide el dueño). La OC 4166 ya salió con precios de la #617.
 - Tope de 100 conexiones: causa y arreglo propuesto en `infra.md`.
-- Lentos sin tocar: `actividad` (1,8 s), `escenarios` GET (4,6 MB).
+- Lento sin tocar: `escenarios` GET (4,6 MB). `actividad` se arregló el mismo día (entrada de arriba).
 **Multiempresa:** reglas comunes, sin datos de empresa en el código.
 
 ## 2026-12-22 · OC 4169 (727202-72-LP26, negocio 1356): «Sincronizar con Obuma ahora» no actualizaba la OC emitida (arreglado, sin commit ni desplegar)
