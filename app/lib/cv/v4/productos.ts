@@ -113,7 +113,27 @@ function fichaDeLaFila(descripcion: string, itemsModelo: any[]): any {
   return calzan.length === 1 ? calzan[0] : undefined;
 }
 
+/** Filas con el mismo nombre («Tubo PVC-U gris 110mm» de 1 m y de 3 m, 2422-194-LE26): cada una con SU ficha. Antes todas recibían la primera.
+ *  Se reparten por línea y cantidad, luego por cantidad, por línea y al final por orden. Si el modelo dejó una sola ficha, es la de todas. */
+function fichasDeRepetidos(manifiesto: FilaManifiesto[], itemsModelo: any[]): Map<FilaManifiesto, any> {
+  const out = new Map<FilaManifiesto, any>();
+  const fichas = new Map<string, any[]>();
+  for (const it of itemsModelo) { const d = norm(it?.nombre ?? it?.descripcion); if (d) fichas.set(d, [...(fichas.get(d) ?? []), it]); }
+  for (const [d, libres] of fichas) {
+    const filas = manifiesto.filter(m => norm(m.descripcion) === d);
+    if (libres.length < 2 || filas.length < 2) continue;
+    const cant = (m: FilaManifiesto, it: any) => m.cantidad != null && Number(it?.cantidad) === m.cantidad, lin = (m: FilaManifiesto, it: any) => numLinea(it?.linea) === m.linea;
+    for (const calza of [(m: FilaManifiesto, it: any) => cant(m, it) && lin(m, it), cant, lin, () => true])
+      for (const m of filas) {
+        const i = out.has(m) ? -1 : libres.findIndex(it => calza(m, it));
+        if (i >= 0) out.set(m, libres.splice(i, 1)[0]);
+      }
+  }
+  return out;
+}
+
 export function construirListaUnica(manifiesto: FilaManifiesto[], itemsModelo: any[]): any[] {
+  const deRepetidos = fichasDeRepetidos(manifiesto, itemsModelo);
   const porDesc = new Map<string, any>();
   const porLinea = new Map<number, any[]>();
   for (const it of itemsModelo) {
@@ -127,7 +147,7 @@ export function construirListaUnica(manifiesto: FilaManifiesto[], itemsModelo: a
   for (const m of manifiesto) filasPorLinea.set(m.linea, (filasPorLinea.get(m.linea) || 0) + 1);
   const pos = new Map<number, number>();
   return manifiesto.map(m => {
-    let mod = porDesc.get(norm(m.descripcion)) ?? fichaDeLaFila(m.descripcion, itemsModelo);
+    let mod = deRepetidos.get(m) ?? porDesc.get(norm(m.descripcion)) ?? fichaDeLaFila(m.descripcion, itemsModelo);
     if (!mod) {
       const fichas = porLinea.get(m.linea) || [];
       if (fichas.length && (filasPorLinea.get(m.linea) || 0) <= fichas.length) {

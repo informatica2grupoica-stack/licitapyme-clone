@@ -20,8 +20,6 @@ import { ACCIONES_ITEM, transicion } from '../checklist-comercial';
 
 const COMPONENTES = [
   'app/negocios/[id]/InformacionComercialSection.tsx',
-  'app/negocios/[id]/FilaLineaTecnica.tsx',
-  'app/components/ModalAuditorLineaTecnica.tsx',
 ];
 
 /** Todas las acciones que la UI manda por `onAccion(algo, 'ACCION')`. */

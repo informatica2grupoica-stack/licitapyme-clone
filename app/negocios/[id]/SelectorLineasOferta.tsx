@@ -14,7 +14,7 @@
 //
 // Mientras no se conteste, el sistema se comporta como siempre (genera todo): el banner insiste,
 // no bloquea.
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { useToast } from '@/app/components/ui/toast';
 import { IconListCheck as ListChecks, IconLoader2 as Loader2, IconCheck as Check, IconX as X, IconAlertTriangle as AlertTriangle, IconChevronDown as ChevronDown } from '@tabler/icons-react';
@@ -35,8 +35,12 @@ interface LineaDisponible {
 
 const monto = (n: number | null) => (n == null ? null : `$${Math.round(n).toLocaleString('es-CL')}`);
 
-export function SelectorLineasOferta({ negocioId, onGuardado }: {
+export function SelectorLineasOferta({ negocioId, onGuardado, abrir = 0, ocultarCerrado = false }: {
   negocioId: number;
+  /** Cada cambio (> 0) despliega el selector y lo resalta: lo pide la tarjeta guía. */
+  abrir?: number;
+  /** La tarjeta guía ya lo está pidiendo: cerrado y sin decidir, no se repite el aviso. */
+  ocultarCerrado?: boolean;
   /** El checklist y el costeo cambian con la decisión: el padre recarga lo que tenga en pantalla. */
   onGuardado?: () => void;
 }) {
@@ -61,13 +65,21 @@ export function SelectorLineasOferta({ negocioId, onGuardado }: {
       setDecidido(!!d.decidido);
       setLineas(d.lineas || []);
       setDesalineado(d.checklistDesalineado || []);
-      // Plegado siempre: la franja de arriba resume el estado (decidido o pendiente) y se despliega a pedido.
-      setAbierto(false);
     } catch { /* si falla, el banner simplemente no aparece: nada se rompe */ }
     finally { setCargando(false); }
   }, [negocioId]);
 
   useEffect(() => { cargar(); }, [cargar]);
+
+  const caja = useRef<HTMLDivElement>(null);
+  const [resaltar, setResaltar] = useState(false);
+  useEffect(() => {
+    if (!abrir || cargando) return;
+    setAbierto(true); setResaltar(true);
+    const scroll = setTimeout(() => caja.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+    const fin = setTimeout(() => setResaltar(false), 2000);
+    return () => { clearTimeout(scroll); clearTimeout(fin); };
+  }, [abrir, cargando]);
 
   const alternar = (n: number) =>
     setLineas(prev => prev.map(l => (l.linea === n ? { ...l, ofertamos: !l.ofertamos } : l)));
@@ -112,7 +124,7 @@ export function SelectorLineasOferta({ negocioId, onGuardado }: {
     : <>Esta licitación es por línea ({lineas.length}): <span className="font-semibold">falta elegir a cuáles vamos</span></>;
 
   return (
-    <div className="mb-5">
+    <div ref={caja} className={`rounded-lg transition-shadow duration-500 ${resaltar ? 'ring-2 ring-marca/60' : ''} ${ocultarCerrado && !decidido && !abierto ? 'hidden' : 'mb-5'}`}>
       <button
         type="button"
         onClick={() => (abierto ? cerrar() : setAbierto(true))}

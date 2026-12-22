@@ -8,6 +8,10 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 
 ## Decisiones vigentes del dueño
 
+- **El precio web se busca en todo el comercio, no solo en las grandes cadenas** (2026-12-22): gana el más
+  barato que cumpla las bases y que esté en la Región Metropolitana o despache a Santiago. Antes de usarlo,
+  abrir la ficha y revisar: IVA (hay tiendas que publican neto), stock ≥ cantidad pedida y que la ficha cumpla
+  (hay madera con «seco» en el nombre y más de 30 % de humedad en la ficha).
 - **Se leen TODAS las fuentes y se elige por AUTORIDAD del documento, nunca por cantidad de
   filas** (2026-08-24). El anexo económico manda sobre el listado. Si dos documentos no coinciden
   en el conteo, el informe pasa a REVISION_HUMANA (regla V-15): cuando los papeles se contradicen

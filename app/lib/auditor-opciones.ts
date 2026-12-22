@@ -20,7 +20,7 @@ import { esLinkDeProducto } from '@/app/lib/costeo-comparativo';
 import { createHash } from 'node:crypto';
 import { mensajesUnificadosPorProveedor, type MensajeProveedor } from '@/app/lib/auditor-proveedor';
 import {
-  contarRequisitosPorLinea, claveReqLinea, ultimasVerificaciones, habilitacionesYDeclaraciones, estadoTecnicoDe,
+  contarRequisitosPorLinea, claveReqLinea, conLoQuePiden, ultimasVerificaciones, habilitacionesYDeclaraciones, estadoTecnicoDe,
 } from '@/app/lib/auditor-tecnico-v2';
 import { ultimasCorridasV3, confirmacionesTecnicas, respaldosDeCeldas, agregarRespaldoCelda, type RespaldoCelda, estadoTecnicoV3, verificarLineaV3, confirmarCelda, ultimasSegundasPasadasV3, segundaPasadaRojosV3, type ResumenCorridaV3 } from '@/app/lib/auditor-comparador-v3';
 import type { ResultadoTecnico } from '@/app/lib/auditor-tecnico-v2-core';
@@ -33,7 +33,7 @@ import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
 import {
-  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
+  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, esDeOtroItem, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
   type ProductoNormalizado, type ResultadoVerificacion, type Emparejamiento,
 } from '@/app/lib/auditor-opciones-core';
 
@@ -100,7 +100,7 @@ export interface CapturaDTO { id: number; respaldoId: number | null; url: string
   /** La página decía «PRODUCTO AGOTADO» o su ficha estructurada marcaba OutOfStock/SoldOut. */
   agotado?: boolean }
 export interface LineaAuditorDTO {
-  filaId: string; item: number; lineaReal: number | null; detalle: string; unidad: string; cantidad: number | null;
+  filaId: string; item: number; lineaReal: number | null; repetida?: LineaCosteo['repetida']; detalle: string; unidad: string; cantidad: number | null;
   costeadoNeto: number | null; precioVentaUnitario: number | null; links: string[];
   opciones: OpcionDTO[]; opcionDefinitivaId: number | null;
   noOfertada: boolean; motivoNoOfertada: string | null;
@@ -214,7 +214,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   const [estado, estadosLinea, verifTec, habTec, reqPorLinea, exigenCompleta, costosAsociados, mercados, justificadas, costosIA, opRes, reRes, caRes,
     correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos] = await Promise.all([
     estadoP, estadosDeLineas(negocioId), ultimasCorridasV3(negocioId), confirmacionesTecnicas(negocioId),
-    estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle) })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
+    estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle), repetida: l.repetida, cantidad: l.cantidad })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
     ultimosMercados(negocioId), opcionesConJustificacion(negocioId), ultimasCostoIA(negocioId),
     pool.query(`SELECT * FROM auditor_opcion WHERE negocio_id = ? ORDER BY id`, [negocioId]) as Promise<any>,
     pool.query(`SELECT * FROM auditor_respaldo WHERE negocio_id = ? ORDER BY id`, [negocioId]) as Promise<any>,
@@ -336,7 +336,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
         est = l; legado = true;
       }
     }
-    const reqTotal = linea?.lineaReal != null ? (reqPorLinea.get(claveReqLinea(linea.lineaReal, nombreProductoDeLinea(linea.detalle))) ?? 0) : 0;
+    const reqTotal = linea?.lineaReal != null ? (reqPorLinea.get(claveReqLinea(linea.lineaReal, nombreProductoDeLinea(linea.detalle), linea.repetida)) ?? 0) : 0;
     // Una comparación guardada con requisitos que NO son los del ítem (p. ej. hecha antes de que se filtrara por producto, con los de todos
     // los productos de la línea) no se muestra: se pide volver a comparar. Las especificaciones deben ser siempre las reales del ítem.
     if (est.resultado && !legado && reqTotal > 0 && est.resultado.filas.length !== reqTotal) {
@@ -397,7 +397,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     const opciones = opcionesPorFila.get(l.id) || [];
     const def = opciones.find(o => ['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado));
     return {
-      filaId: l.id, item: l.item, lineaReal: l.lineaReal, detalle: l.detalle, unidad: l.unidad, cantidad: l.cantidad,
+      filaId: l.id, item: l.item, lineaReal: l.lineaReal, repetida: l.repetida, detalle: l.detalle, unidad: l.unidad, cantidad: l.cantidad,
       costeadoNeto: l.costoRegistradoNeto, precioVentaUnitario: l.precioVentaUnitario, links: l.links,
       opciones, opcionDefinitivaId: def?.id ?? null,
       noOfertada: !!estadosLinea.get(l.id)?.noOfertada, motivoNoOfertada: estadosLinea.get(l.id)?.motivo ?? null,
@@ -642,24 +642,25 @@ async function productosPendientesDeLinea(negocioId: number, extraccionId: numbe
 
 /** La IA lee los productos sin línea de UNA cotización: los de confianza ALTA se asignan solos (queda el motivo en el historial de la opción);
  *  los demás quedan sugeridos (un clic) o como «no corresponde a ninguna línea». Nunca lanza: si la IA falla, todo queda como estaba. */
-export async function sugerirYAsignarSinLinea(negocioId: number, extraccionId: number, actor: Actor, soloNuevos = true): Promise<{ asignados: number; sugeridos: number; ninguna: number; error: string | null }> {
-  const res = { asignados: 0, sugeridos: 0, ninguna: 0, error: null as string | null };
+export async function sugerirYAsignarSinLinea(negocioId: number, extraccionId: number, actor: Actor, soloNuevos = true): Promise<{ asignados: number; sugeridos: number; ninguna: number; error: string | null; creadas: Array<Emparejamiento & { opcionId: number }> }> {
+  const res = { asignados: 0, sugeridos: 0, ninguna: 0, error: null as string | null, creadas: [] as Array<Emparejamiento & { opcionId: number }> };
   try {
     const ex = await extraccionPorId(extraccionId);
     if (!ex?.data) return res;
     const pend = await productosPendientesDeLinea(negocioId, extraccionId, ex.data, soloNuevos);
     if (!pend.length) return res;
-    const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
+    const lineas = await conLoQuePiden(negocioId, lineasAuditables(await cargarEstadoCosteo(negocioId)));
     const proveedor = ex.data.salida.proveedor?.razon_social?.valor || '';
     const sug: SugerenciaLinea[] = await sugerirLineas(
       pend.map(p => ({ idx: p.idx, nombre: p.nombre, precioNeto: p.precio != null ? precioNetoUnitario({ precio: p.precio, iva: p.iva, moneda: p.moneda, factor_unidades: p.unidadesPorEmpaque }).neto : null, cantidad: p.cantidadCotizada, proveedor })),
-      lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })));
+      lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.pide ? `${l.detalle} · las bases piden: ${l.pide.slice(0, 250)}` : l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })));
     for (const x of sug) {
       let guardar: SugerenciaLinea = x;
       if (x.filaId && x.confianza === 'alta') {
         try {
           const opcionId = await asignarProductoALinea(negocioId, extraccionId, x.idx, x.filaId, actor);
           await evento(negocioId, opcionId, 'asignacion_ia', 'asistente', JSON.stringify({ item: x.item, motivo: x.motivo }));
+          res.creadas.push({ productoIdx: x.idx, filaId: x.filaId, puntaje: 1, confianza: 'alta', motivos: [x.motivo], opcionId });
           res.asignados++; continue;
         } catch { guardar = { ...x, confianza: 'media' }; }   // no se pudo asignar sola: queda como sugerencia
       }
@@ -811,19 +812,28 @@ export async function registrarOrigenFichaTexto(negocioId: number, licitacionCod
 export async function crearOpcionesDesdeExtraccion(negocioId: number, extraccionId: number, actor: Actor): Promise<{ creadas: Array<Emparejamiento & { opcionId: number }>; sinEmparejar: number[] }> {
   const ex = await extraccionPorId(extraccionId);
   if (!ex?.data || !ex.documentoUrl) throw new Error('La extracción no existe o no se pudo leer.');
-  const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
+  const lineas = await conLoQuePiden(negocioId, lineasAuditables(await cargarEstadoCosteo(negocioId)));
   const productos = normalizarExtraccion(ex.data).filter(p => p.precio != null);
   const [ya] = await pool.query(`SELECT r.producto_idx FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id = ? AND r.vigente = 1 AND o.estado <> 'descartada'`, [extraccionId]) as any;
   const yaAsignados = new Set((ya as any[]).map(r => r.producto_idx));
   const { asignaciones, sinEmparejar } = emparejarProductos(productos.filter(p => !yaAsignados.has(p.idx)), lineas);
   const creadas: Array<Emparejamiento & { opcionId: number }> = [];
-  for (const a of asignaciones) {
+  for (const a of asignaciones.filter(x => x.confianza === 'alta')) {
     const { opcionId } = await crearOpcionDesdeProducto({ negocioId, filaId: a.filaId, extraccionId, productoIdx: a.productoIdx, data: ex.data, documentoUrl: ex.documentoUrl, documentoNombre: ex.documentoNombre || 'documento', actor });
     creadas.push({ ...a, opcionId });
   }
-  // Lo que las palabras no resolvieron lo mira la IA (asigna sola solo con confianza alta).
-  if (sinEmparejar.length) await sugerirYAsignarSinLinea(negocioId, extraccionId, actor);
-  return { creadas, sinEmparejar };
+  // Lo que las palabras no resolvieron, o solo a medias, lo mira la IA (asigna sola solo con confianza alta). Si la IA falla, lo «a medias» se asigna igual.
+  const aMedias = asignaciones.filter(x => x.confianza !== 'alta');
+  if (sinEmparejar.length || aMedias.length) {
+    const { error, creadas: deLaIA } = await sugerirYAsignarSinLinea(negocioId, extraccionId, actor);
+    creadas.push(...deLaIA);
+    if (error) for (const a of aMedias) {
+      const opcionId = await asignarProductoALinea(negocioId, extraccionId, a.productoIdx, a.filaId, actor).catch(() => null);   // null: la IA alcanzó a asignarlo
+      if (opcionId) creadas.push({ ...a, opcionId });
+    }
+  }
+  const listos = new Set(creadas.map(c => c.productoIdx));
+  return { creadas, sinEmparejar: [...sinEmparejar, ...aMedias.map(a => a.productoIdx)].filter(i => !listos.has(i)) };
 }
 
 /** Asignación manual: este producto de la cotización es una opción de esta línea. */
@@ -1372,6 +1382,7 @@ export async function juntarPiezasDeItems(negocioId: number, licitacionCodigo: s
         .catch(e => { console.warn('[auditor-opciones] juntar piezas:', e instanceof Error ? e.message : e); return null; });
       if (conjunto) clasificados.push({ linea, vivas, conjunto });
     } }));
+    const pedidas = clasificados.length ? await conLoQuePiden(negocioId, lineasAuditables(await cargarEstadoCosteo(negocioId))) : [];
     for (const { linea, vivas, conjunto } of clasificados) {
       const equipo = vivas.find(o => o.id === conjunto.principalId)!;
       for (const id of conjunto.incluidas) {
@@ -1384,8 +1395,10 @@ export async function juntarPiezasDeItems(negocioId: number, licitacionCodigo: s
       }
       const unidadesItem = linea.cantidad && linea.cantidad > 0 ? linea.cantidad : 1;
       for (const id of conjunto.piezas) {
-        const cantidad = vivas.find(o => o.id === id)!.producto!.cantidadCotizada;
+        const pieza = vivas.find(o => o.id === id)!, cantidad = pieza.producto!.cantidadCotizada;
         if (separadas.has(`o:${id}`) || !cantidad) continue;
+        // 2422-194-LE26: 380 canaletas se sumaron a un gancho de $787 y quedó en $8.541. Lo que las bases piden en otro ítem, o cuesta más que el equipo, no es su pieza.
+        if (esDeOtroItem(pieza.producto!, linea.filaId, pedidas) || porUnidadDePieza(pieza.verificacion!.costoNetoUnitario!, cantidad, unidadesItem) > equipo.verificacion!.costoNetoUnitario!) continue;
         await unirOpcionComoPieza(negocioId, licitacionCodigo, conjunto.principalId, id, { ...actor, nombre: `${actor.nombre} (juntada sola)` }, { cantidad, unidadesItem });
         juntadas++;
       }
@@ -1643,7 +1656,7 @@ export async function verificarTecnicoDeOpcion(negocioId: number, licitacionCodi
   const enCurso = comparacionesEnCurso.get(clave);
   if (enCurso) return enCurso;
   const corrida = verificarLineaV3({
-    negocioId, licitacionCodigo, filaId: linea.id, lineaReal: linea.lineaReal, nombreLinea: linea.detalle.split(' - ')[0] || linea.detalle, cantidad: linea.cantidad, unidad: linea.unidad, actor,
+    negocioId, licitacionCodigo, filaId: linea.id, lineaReal: linea.lineaReal, nombreLinea: linea.detalle.split(' - ')[0] || linea.detalle, cantidad: linea.cantidad, unidad: linea.unidad, repetida: linea.repetida, actor,
     soloOpcionIds: solo ? [opcionId] : undefined,
   }).finally(() => comparacionesEnCurso.delete(clave));
   comparacionesEnCurso.set(clave, corrida);

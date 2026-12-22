@@ -84,7 +84,7 @@ const REGLAS: Regla[] = [
   // ── Solo ICA (administración global, sistema) ──
   // Las líneas de negocio (etiquetas) las administra cada empresa: es parte de Radar/Negocios, aunque la página viva bajo /admin.
   { modulo: 'radar',   re: /^\/admin\/etiquetas(\/|$)/ },
-  { modulo: 'interno', re: /^\/(admin|memoria|dev-test-firma)(\/|$)/ },
+  { modulo: 'interno', re: /^\/(admin|memoria)(\/|$)/ },
   { modulo: 'interno', re: /^\/api\/(admin|cron|debug|memoria|obuma-compras)(\/|$)/ },
   { modulo: 'interno', re: /^\/api\/mcp(\/|$)/ },   // conector de Claude: hoy solo Grupo ICA
 

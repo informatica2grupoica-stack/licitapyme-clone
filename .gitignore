@@ -2,6 +2,7 @@
 
 # dependencies
 /node_modules
+/scheduler/node_modules
 /.pnp
 .pnp.*
 .yarn/*
@@ -71,5 +72,11 @@ scripts/scratch/
 /scripts/banco-lectura/datos/
 .next-docker
 
+# capturas y registros del navegador de pruebas
+/.playwright-mcp/
+
 # servidor de desarrollo aparte con la base local (scripts/dev-bd-local.mjs)
 .next-bd-local
+
+# informes, planillas y PDF reales de la empresa (montos, RUT, encargados): solo en el PC, nunca en git
+/documentos-privados/

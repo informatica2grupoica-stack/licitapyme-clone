@@ -39,7 +39,7 @@ test('requisitosParaLinea: cada mueble recibe solo los suyos, nunca la lista com
 test('el comparador del Auditor filtra por producto SIEMPRE (usa el nombre de la línea si no le pasan uno)', () => {
   const src = readFileSync(new URL('../auditor-comparador-v3.ts', import.meta.url), 'utf8');
   assert.match(src, /const productoReq = soloProducto \|\| nombreLinea;/);
-  assert.match(src, /requisitosDeLinea\(negocioId, licitacionCodigo, lineaReal, productoReq\)/);
+  assert.match(src, /requisitosDeLinea\(negocioId, licitacionCodigo, lineaReal, productoReq, \{ repetida, cantidad \}\)/);
 });
 
 test('todo consumidor de requisitosDeLinea pasa el producto del ítem (nunca los requisitos de toda la línea del informe)', () => {

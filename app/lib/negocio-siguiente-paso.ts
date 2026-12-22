@@ -26,3 +26,23 @@ export function siguientePasoNegocio(etapa: string, viabilidadVista: boolean, a:
   if (etapa === 'EN_PROCESO' || etapa === 'ANEXOS') return { n: 5, titulo: 'Prepara los anexos', detalle: 'Los productos están aprobados: ahora se llenan los formularios de la licitación.', destino: 'anexos', boton: 'Ir a los anexos' };
   return { n: 6, titulo: 'Postula en Mercado Público', detalle: 'Los anexos están listos. Revisa el resumen final y sube la oferta.', destino: 'postulacion', boton: 'Ver la postulación' };
 }
+
+// ── Revisiones antes de seguir ───────────────────────────────────────────────
+// Lo que antes eran avisos sueltos (elegir líneas, confirmar un dato dudoso) pasa por la MISMA tarjeta guía, de a uno.
+export interface DatoDudoso { clave: string; dato?: string; razon?: string }
+export interface Revision { clave: string; tipo: 'lineas' | 'dato' | 'adjudicacion'; titulo: string; detalle: string }
+
+export function revisionesPendientes(etapa: string, lineasPorElegir: number, dudosos: DatoDudoso[]): Revision[] {
+  if (etapa !== 'ASIGNADO' && etapa !== 'EN_PROCESO') return [];
+  const out: Revision[] = [];
+  if (lineasPorElegir > 0) out.push({ clave: 'lineas', tipo: 'lineas', titulo: 'Elige a qué líneas vamos', detalle: `La licitación es por línea (${lineasPorElegir}). Lo que marques manda en el costeo y en el Auditor.` });
+  for (const d of dudosos) {
+    const dato = String(d.dato || 'un dato');
+    out.push({
+      clave: d.clave, tipo: d.clave === 'adjudicacion' ? 'adjudicacion' : 'dato',
+      titulo: `Confirma ${dato.charAt(0).toLowerCase()}${dato.slice(1)}`,
+      detalle: `${String(d.razon || '').charAt(0).toUpperCase()}${String(d.razon || '').slice(1)}`.replace(/\.?$/, '.'),
+    });
+  }
+  return out;
+}

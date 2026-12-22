@@ -88,10 +88,12 @@ export async function verificarLineaV3(params: {
   soloOpcionIds?: number[];
   /** Compras: la línea agrupa varios productos; se juzga solo contra los requisitos de ESTE producto. El Auditor no lo pasa y sigue igual. */
   soloProducto?: string;
+  /** Hay otros ítems con el mismo nombre: cuál de ellos es este (cada uno tiene su ficha en las bases). */
+  repetida?: { k: number; de: number };
   /** Compras: si Kimi falla comparan GLM o DeepSeek, avisando por qué. El Auditor no lo pasa: sigue solo con Kimi y muestra el error. */
   conRespaldo?: boolean;
 }): Promise<ResumenCorridaV3> {
-  const { negocioId, licitacionCodigo, filaId, lineaReal, nombreLinea, cantidad, unidad, actor, soloOpcionIds, soloProducto, conRespaldo } = params;
+  const { negocioId, licitacionCodigo, filaId, lineaReal, nombreLinea, cantidad, unidad, actor, soloOpcionIds, soloProducto, repetida, conRespaldo } = params;
   const [ors] = await pool.query(
     `SELECT * FROM auditor_opcion WHERE negocio_id = ? AND fila_id = ? AND via = 'completa' AND estado IN (?) ORDER BY id`, [negocioId, filaId, ESTADOS_QUE_SE_COMPARAN]) as any;
   const opciones = (ors as any[]).filter(o => !soloOpcionIds?.length || soloOpcionIds.includes(o.id));
@@ -99,7 +101,7 @@ export async function verificarLineaV3(params: {
   // Cada opción se juzga SOLO contra las especificaciones de su ítem en las bases (una línea del informe puede agrupar varios productos:
   // caso 387-55-LE26, 21 muebles bajo la «línea 1»). Compras pasa `soloProducto`; el Auditor usa el nombre de la línea del costeo.
   const productoReq = soloProducto || nombreLinea;
-  const ctx = await requisitosDeLinea(negocioId, licitacionCodigo, lineaReal, productoReq);
+  const ctx = await requisitosDeLinea(negocioId, licitacionCodigo, lineaReal, productoReq, { repetida, cantidad });
   if (ctx && ctx.requisitos.length === 0 && (await requisitosDeLinea(negocioId, licitacionCodigo, lineaReal))?.requisitos.some(r => r.producto))
     throw new Error(`Ningún requisito de las bases está rotulado con «${productoReq}»: la línea agrupa varios productos y no se pudo saber cuáles le corresponden. Revisa el nombre de la línea en el Costeo.`);
   if (!ctx || ctx.requisitos.length === 0) throw new Error('Esta línea no tiene requisitos técnicos heredados del análisis: no hay contra qué comparar.');

@@ -30,8 +30,7 @@ Antes de inventar un estilo, mirar si ya existe. Una pieza nueva que se repetir�
 | `LineaTiempo.tsx` | Línea de tiempo / historial |
 
 Piezas generales en `app/components/ui/` (usarlas antes de crear otra): `Modal`, `confirm`, `toast`, `Tooltip`,
-`Select`, `MultiSelect`, `Switch`, `MenuAcciones`, `Banner`. **`Badge.tsx` y `DocCategoriaBadge.tsx` son
-antiguas** (pastillas): en pantallas que se rediseñan se reemplazan por `Estado`.
+`Select`, `MultiSelect`, `Switch`, `MenuAcciones`, `Banner`. Para estados se usa `Estado`, no pastillas.
 
 ## Tokens (`app/globals.css`, bloque «Sistema de diseño LICITANK»)
 

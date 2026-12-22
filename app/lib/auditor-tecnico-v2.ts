@@ -16,7 +16,8 @@ import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'tecnico-v2');
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { MOTOR_KIMI_ESTRICTO, type MotorComparacion } from '@/app/lib/auditor-tecnico';
-import { productosCrudosDeLinea, productoDeInformePorNombre, exigenciasDelNombre } from '@/app/lib/auditor-tecnico-core';
+import { productosCrudosDeLinea, productoDeInformePorNombre, exigenciasDelNombre, type LineaTecnica } from '@/app/lib/auditor-tecnico-core';
+import { claveNombreItem, type LineaCosteo } from '@/app/lib/auditor-compras-core';
 import { extraccionPorId } from '@/app/lib/auditor-lector';
 import { plegarComplementos } from '@/app/lib/auditor-complementos-core';
 import { agregarCostoAsociado } from '@/app/lib/auditor-lineas';
@@ -93,7 +94,33 @@ export interface ContextoRequisitos {
 
 /** Los requisitos que la línea hereda de la fase de análisis. La criticidad de la línea del checklist se traduce al vocabulario del
  *  prompt; PUNTAJE_CONDICIONANTE llega como INADMISIBLE (decisión CA 28-09-2026: "lo CONDICIONANTE debe llegar como INADMISIBLE"). */
-export async function requisitosDeLinea(negocioId: number, licitacionCodigo: string, lineaReal: number | null, producto?: string): Promise<ContextoRequisitos | null> {
+/** Dos ítems con el mismo nombre («Tubo PVC-U gris 110mm» de 1 m y de 3 m) tienen cada uno su ficha: se deja solo la del ítem pedido, por su cantidad
+ *  si la distingue y si no por su orden. Si el informe no trae los mismos repetidos que el costeo no se elige: quedan todas, como antes. */
+type ItemRepetido = Pick<LineaCosteo, 'repetida' | 'cantidad'>;
+export function soloElRepetido(productos: LineaTecnica[], nombre: string, item?: ItemRepetido): LineaTecnica[] {
+  if (!item?.repetida) return productos;
+  const iguales = productos.filter(p => claveNombreItem(p.nombre) === claveNombreItem(nombre));
+  if (iguales.length !== item.repetida.de) return productos;
+  const porCantidad = iguales.filter(p => p.cantidad != null && p.cantidad === item.cantidad);
+  return [porCantidad.length === 1 ? porCantidad[0] : iguales[item.repetida.k]];
+}
+
+/** Las líneas del costeo con lo que las bases piden para cada una (`pide`). Sin informe, o si el ítem no calza con un producto, queda sin `pide`. */
+export async function conLoQuePiden(negocioId: number, lineas: LineaCosteo[]): Promise<LineaCosteo[]> {
+  const [neg] = await pool.query(`SELECT licitacion_codigo FROM negocios WHERE id = ?`, [negocioId]) as any;
+  const informe = await leerInforme(String((neg as any[])[0]?.licitacion_codigo || ''), negocioId);
+  if (!informe) return lineas;
+  const deLinea = new Map<number, LineaTecnica[]>();
+  return lineas.map(l => {
+    if (l.lineaReal == null) return l;
+    if (!deLinea.has(l.lineaReal)) deLinea.set(l.lineaReal, productosCrudosDeLinea(informe, l.lineaReal));
+    const suyos = soloElRepetido(deLinea.get(l.lineaReal)!, l.detalle, l).filter((p, _, t) => t.length === 1 || claveNombreItem(p.nombre) === claveNombreItem(l.detalle));
+    const pide = suyos.flatMap(p => p.caracteristicas).join('. ').slice(0, 600);
+    return pide ? { ...l, pide } : l;
+  });
+}
+
+export async function requisitosDeLinea(negocioId: number, licitacionCodigo: string, lineaReal: number | null, producto?: string, item?: ItemRepetido): Promise<ContextoRequisitos | null> {
   if (lineaReal == null) return null;
   const informe = await leerInforme(licitacionCodigo, negocioId);
   if (!informe) return null;
@@ -103,6 +130,7 @@ export async function requisitosDeLinea(negocioId: number, licitacionCodigo: str
     const porNombre = productoDeInformePorNombre(informe, producto);
     if (porNombre) { productos = porNombre.productos; lineaInforme = porNombre.linea; }
   }
+  if (producto) productos = soloElRepetido(productos, producto, item);
   const [it] = await pool.query(
     `SELECT criticidad FROM checklist_comercial WHERE negocio_id = ? AND tipo = 'linea_tecnica' AND linea_numero = ? LIMIT 1`, [negocioId, lineaInforme]) as any;
   const crit = String((it as any[])[0]?.criticidad || '').toUpperCase();
@@ -148,11 +176,11 @@ export function requisitosParaLinea(requisitos: RequisitoHeredado[], producto: s
 }
 
 /** Clave de `contarRequisitosPorLinea`: línea del informe + producto del costeo. */
-export const claveReqLinea = (lineaReal: number, producto: string) => `${lineaReal}|${producto}`;
+export const claveReqLinea = (lineaReal: number, producto: string, repetida?: LineaCosteo['repetida']) => `${lineaReal}|${producto}|${repetida?.k ?? 0}`;
 
 /** Cuántos requisitos técnicos tiene CADA ítem del costeo (una sola lectura del informe por panel). Si la línea del informe agrupa varios
  *  productos, cuenta solo los del producto (no los de todos). */
-export async function contarRequisitosPorLinea(negocioId: number, licitacionCodigo: string, lineas: Array<{ lineaReal: number | null; producto: string }>): Promise<Map<string, number>> {
+export async function contarRequisitosPorLinea(negocioId: number, licitacionCodigo: string, lineas: Array<{ lineaReal: number | null; producto: string } & ItemRepetido>): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   const informe = await leerInforme(licitacionCodigo, negocioId);
   if (!informe) return out;
@@ -161,12 +189,13 @@ export async function contarRequisitosPorLinea(negocioId: number, licitacionCodi
     const reqs: RequisitoHeredado[] = [];
     let prods = productosCrudosDeLinea(informe, l.lineaReal);
     if (prods.length === 0) prods = productoDeInformePorNombre(informe, l.producto)?.productos ?? [];
+    prods = soloElRepetido(prods, l.producto, l);
     for (const p of prods) for (const c of p.caracteristicas) {
       const texto = String(c || '').trim();
       if (texto) reqs.push({ n: reqs.length + 1, texto, fuente: '', criticidad: 'SIN_CLASIFICAR', producto: prods.length > 1 ? p.nombre : undefined });
     }
     for (const p of prods) for (const texto of exigenciasDelNombre(p.nombre, p.caracteristicas)) reqs.push({ n: reqs.length + 1, texto, fuente: '', criticidad: 'SIN_CLASIFICAR', producto: prods.length > 1 ? p.nombre : undefined });
-    out.set(claveReqLinea(l.lineaReal, l.producto), requisitosParaLinea(reqs, l.producto).length);
+    out.set(claveReqLinea(l.lineaReal, l.producto, l.repetida), requisitosParaLinea(reqs, l.producto).length);
   }
   return out;
 }

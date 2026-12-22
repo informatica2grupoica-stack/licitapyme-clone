@@ -381,7 +381,7 @@ export async function compararProducto(params: { negocioId: number; licitacionCo
   // Una sola llamada compara a TODAS las opciones de Compras de la línea entre sí contra los mismos requisitos de las bases.
   return verificarLineaV3({
     negocioId, licitacionCodigo, filaId: filaCmp(fila), lineaReal: lineaRealDe(prod, lineas), nombreLinea: linea ? (linea.detalle.split(' - ')[0] || linea.detalle) : corto(String(prod.descripcion)),
-    cantidad: linea?.cantidad ?? prod.cantidad, unidad: linea?.unidad ?? prod.unidad ?? 'un', actor, soloProducto: corto(String(prod.descripcion)), conRespaldo: true,
+    cantidad: linea?.cantidad ?? prod.cantidad, unidad: linea?.unidad ?? prod.unidad ?? 'un', actor, soloProducto: corto(String(prod.descripcion)), repetida: linea?.repetida, conRespaldo: true,
   });
 }
 
@@ -545,6 +545,12 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
   for (const lr of new Set(vigentes.map(p => lineaRealDe(p, lineas)).filter((x): x is number => x != null))) {
     reqPorLinea.set(lr, (await requisitosDeLinea(negocioId, licitacionCodigo, lr).catch(() => null))?.requisitos ?? []);
   }
+  // Ítems con el mismo nombre: cada producto con los requisitos del suyo, no con los de todos.
+  const reqRepetidos = new Map<number, RequisitoHeredado[]>();
+  for (const p of vigentes) {
+    const l = lineaDeProducto(p, lineas);
+    if (l?.repetida) reqRepetidos.set(p.id, (await requisitosDeLinea(negocioId, licitacionCodigo, l.lineaReal, corto(p.descripcion), l).catch(() => null))?.requisitos ?? []);
+  }
   const buenas = await ultimasCorridasBuenasV3(negocioId, (opsRows as any[]).map(o => Number(o.id)).filter(id => corridas.get(id)?.error));
   const aTexto = (x: unknown) => x instanceof Date ? ahoraChileSQL(x) : String(x ?? '');
 
@@ -553,7 +559,7 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
     const lineaReal = lineaRealDe(p, lineas);
     const reqLinea = lineaReal != null ? (reqPorLinea.get(lineaReal) ?? []) : [];
     const rotulada = reqLinea.some(r => r.producto);
-    const reqProducto = requisitosDelProducto(reqLinea, corto(p.descripcion));
+    const reqProducto = reqRepetidos.get(p.id) ?? requisitosDelProducto(reqLinea, corto(p.descripcion));
     const textosProducto = new Set(reqProducto.map(r => norm(r.texto)));
     const opciones: OpcionFichaDTO[] = (opsRows as any[]).filter(o => fila && o.fila_id === filaCmp(fila)).map(o => {
       const ultima = corridas.get(o.id), anterior = buenas.get(o.id);

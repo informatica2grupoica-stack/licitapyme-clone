@@ -58,7 +58,7 @@
 - Antes de producción: aplicar migraciones 167→168→169 ANTES del código; marcar `es_superadmin=1`
   al dueño; clasificar rutas nuevas en `modulos.ts`; un módulo nuevo para clientes necesita
   `cliente_id` en sus tablas primero.
-- Plan comercial v3 (`docs/plan-integral-lanzamiento-comercial-licitank.pdf`): planes Individual,
+- Plan comercial v3 (`documentos-privados/docs/plan-integral-lanzamiento-comercial-licitank.pdf`, solo en el PC): planes Individual,
   Equipo y Premium; alta por RUT. Ley 21.719 de datos personales rige desde el 2026-12-01; límites
   de la API de MP (1 ticket por persona, 10.000 consultas/día). Todo lo legal lo valida un abogado.
 - Evaluar empresa nueva por RUT (sugerencias en `/mi-empresa` al primer ingreso): subido, falta
@@ -85,6 +85,16 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-06 · **Regla:** nunca escribir claves en archivos versionados (el repo es público): solo `<placeholder>`.
 - 2026-11-06 · **Regla / decisión:** no bajar el Auditor ni el prefiltro de K3 sin repetir estas pruebas. Kimi SÍ permite apagar el razonamiento: `thinking:{type:'disabled'}` con `temperature` 0.6 obligatoria (razonando, solo 1); otro valor = 400. `response_format` se sigue quitando en Kimi (claves rotas en K3).
 - 2026-10-27 · **Regla:** el `TZ: America/Denver` del servicio `db` en `docker-compose.yml` se dejó a propósito (cambiarlo recrea la BD en el próximo deploy); manda el `SET PERSIST`. `ahoraChileSQL()` y la hora chilena escrita a mano siguen siendo correctas. Las fechas leídas con mysql2 desde el PC salen corridas de hora: formatearlas en SQL (`DATE_FORMAT`) para mirarlas.
+
+## 2026-12-22 — Limpieza de lo que no se usa (pedido del dueño)
+Borrado: 17 archivos de código sin uso (entre ellos `ModalAuditorLineaTecnica`, `FilaLineaTecnica`, `worker/`), la pantalla `/dev-test-firma`,
+35 pruebas de logo de Claro, `scheduler/node_modules` (Docker lo instala solo), `.playwright-mcp`, prototipos de anexos y 15 dependencias
+(Mantine, Supabase, Google Vision, Resend, axios, date-fns…). `postcss-preset-mantine` se queda: lo usa `postcss.config.mjs`.
+**Informes, planillas y PDF reales** (26) pasaron a `documentos-privados/`, solo en el PC e ignorada por git, con la misma ruta de antes adentro.
+**Regla:** un informe o Excel con montos, RUT o encargados se guarda ahí, nunca en `docs/` ni en la raíz. Siguen en el historial de git.
+**No borrar:** migraciones, `viabilidad-prompt-v3-respaldo.ts` (el dueño pidió guardarlo) ni las dos copias del motor v4 (ambas en uso).
+**Falta que decida el dueño:** funciones sin botón (corregir dictamen de cotización, proveedor histórico por SKU, PDF técnico de todos los ítems,
+ficha técnica propia, buscador de precios, rellenar PDF escaneado), 7 rutas que solo usaban pantallas borradas, respaldos de `scripts/scratch` y 3 worktrees del 30-nov.
 
 ## 2026-12-10 — El local vuelve a la BD del VPS (3307), pedido del dueño
 Reemplaza lo del 4-dic. En `.env.development.local` quedaron comentadas las líneas `DB_*` y `OBUMA_SIMULAR` (para no guardar

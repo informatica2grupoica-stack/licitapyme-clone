@@ -196,7 +196,12 @@ export interface LineaCosteo {
   costoEstimadoNeto: number | null;   // lo que costeó el asistente: valorConIva / 1,19
   costoRegistradoNeto: number | null; // lo que hoy está costeado: el REAL de Compras si lo cargó, si no el estimado
   precioVentaUnitario: number | null; // precio unitario de venta registrado (sin decimales)
+  pide?: string;                      // lo que las bases piden para el ítem (informe de viabilidad): el nombre solo a veces no trae la medida
+  repetida?: { k: number; de: number };  // hay `de` filas con este mismo nombre en la línea y esta es la número `k` (desde 0): cada una tiene su propia ficha
 }
+
+/** Nombre del ítem para comparar: lo de antes del « - », sin tildes, mayúsculas ni signos. */
+export const claveNombreItem = (nombre: string) => (nombre.split(' - ')[0] || nombre).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
 
 export function lineasDelCosteo(estado: EstadoCosteoEditor): LineaCosteo[] {
   const general = Number.isFinite(estado.margenVenta) ? estado.margenVenta : MARGEN_VENTA_DEFECTO;
@@ -217,6 +222,9 @@ export function lineasDelCosteo(estado: EstadoCosteoEditor): LineaCosteo[] {
       });
     }
   }
+  const iguales = new Map<string, LineaCosteo[]>();
+  for (const l of out) if (!l.esGastoExtra) { const k = `${l.lineaReal}|${claveNombreItem(l.detalle)}`; iguales.set(k, [...(iguales.get(k) ?? []), l]); }
+  for (const g of iguales.values()) if (g.length > 1) g.forEach((l, k) => { l.repetida = { k, de: g.length }; });
   return out;
 }
 

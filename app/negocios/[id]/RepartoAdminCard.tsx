@@ -1177,7 +1177,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                       <label className="block text-[10.5px] text-zinc-500">Observación (opcional)
                         <textarea value={observacionOc} onChange={e => setObservacionOc(e.target.value)} rows={2} maxLength={500} placeholder="Ej. Cotización N° 205734" data-testid="oc-observacion"
                           className="mt-0.5 w-full text-[11.5px] text-zinc-800 border border-zinc-200 rounded-lg px-2 py-1 outline-none focus:ring-1 focus:ring-teal-500" />
-                        <span>Es lo que sale impreso en la orden de Obuma; vacía, va «Compra para licitación…». Después se cambia con «Modificar OC».</span>
+                        <span>Es lo que sale impreso en la orden de Obuma; vacía, la orden sale sin observación. Después se cambia con «Modificar OC».</span>
                       </label>
 
                       <label className="flex items-center gap-2 text-[11px] text-zinc-700">

@@ -705,7 +705,7 @@ async function emitirOrdenCompra(
     internacional?: boolean; monedaId?: string | null; tipoCambio?: number | null;
     /** Orden de UNA cotización: puede salir antes de aprobar la compra completa si sus productos están aprobados y el margen proyectado cumple. */
     porCotizacion?: boolean;
-    /** Lo que escribe quien emite (p. ej. el N° de cotización del proveedor): reemplaza la observación automática (el código va en la referencia). */
+    /** Lo que escribe quien emite (p. ej. el N° de cotización del proveedor). Vacía, la OC sale sin observación: el sistema no pone nada. */
     observacion?: string | null;
     /** RUT de la tarjeta: identifica al proveedor aunque una OC anterior le haya cambiado el nombre al de Obuma. */
     proveedorRut?: string | null;
@@ -868,14 +868,15 @@ async function emitirOrdenCompra(
     referencia: licitacionCodigo
       ? [licitacionCodigo, folioPr ? `PR-${folioPr}` : null].filter(Boolean).join(' ')
       : `negocio-${negocioId}`,
-    // «inventario» es lo que activa el botón Inventario en la pantalla de Obuma; el texto de la licitación va como observación.
+    // «inventario» es lo que activa el botón Inventario en la pantalla de Obuma.
     // Una OC solo de combustible va como «gasto», igual que las hechas a mano en Obuma (4058 y 4076: compra_oc_concepto = gasto).
     ...(opciones.concepto
       ? { concepto: opciones.concepto }   // lo eligió la persona en la pantalla
       : cargas.size > 0 && itemsOrden.every(it => cargas.has(it.productoId))
       ? { concepto: 'gasto' }   // probado con la OC 4082: queda «gasto»; la cuenta de cabecera (oc_concepto_gasto) Obuma la ignora por API, queda la del producto
       : { concepto: 'inventario' }),
-    observacion: opciones.observacion || `Compra para licitación ${licitacionCodigo || negocioId}${opciones.porCotizacion ? itemsOrden.filter(it => it.cotizacion && !it.compraRapida).slice(0, 1).map(it => ` · Cotización ${it.cotizacion!.numero} (#${it.cotizacion!.id})`).join('') : ''}`,
+    // Solo lo que escribió la persona: sin texto, la OC sale sin observación (el código de la licitación va en la referencia).
+    observacion: opciones.observacion?.trim() || null,
     centroCostoId: centroCosto?.id ?? null,
     centroCostoCodigo: centroCosto ? ((await centrosDeCostoCompleto().catch(() => [])).find(c => c.id === centroCosto.id)?.codigo || null) : null,
     items: lineasOrden.flatMap(it => {

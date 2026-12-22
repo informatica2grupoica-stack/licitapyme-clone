@@ -284,3 +284,8 @@ Con el kit. Vistas en Chrome a ancho completo (claro y oscuro) y con el panel an
 
 ## 2026-12-04 — «Revisar las OC» (`RevisionOcModal`), nueva
 Hecha con el kit. Vista en Chrome a ancho completo (claro y oscuro) y con el panel angostado a ~760 px; el dueño aún no la aprueba.
+
+## 2026-12-22 · Viabilidad: una sola tarjeta guía (aplicado en local, sin aprobar ni desplegar)
+- La franja de 6 pasos (`GuiaNegocio` + `negocio-siguiente-paso.ts`) pide antes, de a uno: elegir líneas y confirmar datos dudosos, con «Saltar paso» (solo oculta en la sesión). Se quitaron los avisos repetidos (franja de líneas cerrada, «Antes de decidir», «Qué hacer» de la portada).
+- Pestañas del análisis sin números; «No quedes fuera» → «Requisitos excluyentes a verificar» en ámbar; validador arriba de las pestañas (solo admin).
+- Visto en local a 1440 (negocio 1844). Probado en local (guardar líneas, «Lo revisé», pestañas, Asignado, 375 px y modo oscuro); se corrigieron dos fallas de carga del selector. Sin probar: adjudicación dudosa (global o por línea).

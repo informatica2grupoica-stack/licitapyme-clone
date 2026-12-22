@@ -521,7 +521,7 @@ export function GanarV4({ informe, parte }: { informe: any; parte?: 'conviene' |
                   <span className="w-7 h-7 rounded-lg bg-emerald-50 text-exito flex items-center justify-center dark:bg-emerald-950/40"><Check size={16} /></span>Para ganar
                 </p>
                 <ol className="space-y-2.5">{paraGanar.map((x, i) => (
-                  <li key={i} className="flex items-start gap-3"><span className="flex-shrink-0 w-5 text-sm font-semibold tabular-nums text-exito">{i + 1}</span><span className="text-sm text-tinta dark:text-slate-200 leading-snug">{oracion(x)}</span></li>
+                  <li key={i} className="flex items-start gap-3"><span className="flex-shrink-0 w-5 text-sm font-semibold tabular-nums text-exito">{i + 1}</span><span className="text-sm text-tinta dark:text-slate-200 leading-snug">{oracion(String(x).replace(/^\s*\d+[.)]\s+/, ''))}</span></li>
                 ))}</ol>
               </section>
             </Aparece>
@@ -530,10 +530,10 @@ export function GanarV4({ informe, parte }: { informe: any; parte?: 'conviene' |
             <Aparece i={4} alto>
               <section className={`${CAJA_V4} p-5 h-full`}>
                 <p className="flex items-center gap-2 text-[15px] font-semibold text-tinta dark:text-slate-100 mb-3">
-                  <span className="w-7 h-7 rounded-lg bg-red-50 text-urgente flex items-center justify-center dark:bg-red-950/40"><Ban size={16} /></span>No quedes fuera
+                  <span className="w-7 h-7 rounded-lg bg-amber-50 text-alerta flex items-center justify-center dark:bg-amber-950/40"><AlertTriangle size={16} /></span>Requisitos excluyentes a verificar
                 </p>
                 <ul className="space-y-2.5">{noFuera.map((x, i) => (
-                  <li key={i} className="flex items-start gap-3"><span className="flex-shrink-0 w-5 pt-0.5 text-urgente"><X size={15} /></span><span className="text-sm text-tinta dark:text-slate-200 leading-snug">{oracion(x)}</span></li>
+                  <li key={i} className="flex items-start gap-3"><span className="flex-shrink-0 w-5 pt-0.5 text-alerta"><AlertTriangle size={15} /></span><span className="text-sm text-tinta dark:text-slate-200 leading-snug">{oracion(x)}</span></li>
                 ))}</ul>
               </section>
             </Aparece>

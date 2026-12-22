@@ -14,7 +14,7 @@
 // Cada dato con su cita: el ojo abre la página que calculó el código y resalta la FRASE exacta; si
 // la frase no se encontró en las bases, la cita se ve en ámbar "no verificada".
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { IconEye as Eye, IconLoader2 as Loader2, IconCheck as Check } from '@tabler/icons-react';
 import { useSession } from '@/app/lib/session-context';
 import { motion } from 'framer-motion';
@@ -107,14 +107,22 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
     onInformeCambio?.({ ...informe, score, ...(adjudicacion ? { adjudicacion } : {}) });
   };
 
+  // La tarjeta guía del negocio confirma datos dudosos: el informe en pantalla se pone al día.
+  useEffect(() => {
+    const alDia = (e: Event) => { const { score, adjudicacion } = (e as CustomEvent).detail || {}; if (score) cambioNivel(score, adjudicacion); };
+    window.addEventListener('lk:viabilidad', alDia);
+    return () => window.removeEventListener('lk:viabilidad', alDia);
+  });
+
   return (
     <div className="@container space-y-3">
       {/* Los pasos salen de la cabecera, justo bajo los 4 datos. */}
-      <HeroPro informe={informe} onVer={ir} pestanas={(
+      {/* Con un dato por confirmar, la tarjeta guía ya dice qué hacer: aquí no se repite. */}
+      <HeroPro informe={informe} onVer={ir} sinAccion={v2 && (s.datos_dudosos?.length ?? 0) > 0} pestanas={(
         v2 ? (
           <div ref={barra} className="border-t border-slate-200/75 px-4 pt-3 dark:border-slate-800">
             <TabsV2 aria="Pasos de la viabilidad" valor={tab as string} onCambio={k => ir(k as typeof tab)} items={pasos.map((p, k) => ({
-              key: p.id as string, label: `${k + 1} · ${p.label}`,
+              key: p.id as string, label: p.label,
               count: p.id === 'admisibilidad' ? (nAdm || null) : p.id === 'productos' ? (items.length || null) : null,
             }))} />
           </div>
@@ -135,16 +143,21 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
         </div>
       )} />
 
+      {/* Arriba y en cualquier pestaña: al final de «¿Conviene?» no se veía (solo admin). */}
+      <PanelValidador validador={informe._validador} />
+
       <div className="px-1 pt-3">
         <h3 className="text-lg font-semibold tracking-tight text-tinta dark:text-slate-50">{paso.titulo}</h3>
         <p className="text-sm text-tinta-2 dark:text-slate-400">{paso.guia}</p>
       </div>
 
       {tab === 'resumen' && (<>
-        <DatosDudosos codigo={codigo} score={s} adjudicacion={adj} onCambio={cambioNivel} />
+        {/* En el negocio, confirmar un dato lo pide la tarjeta guía; aquí queda lo que ella no resuelve (global o por línea). */}
+        {(!v2 || (s.datos_dudosos || []).some((d: any) => d.clave === 'adjudicacion')) && (
+          <DatosDudosos codigo={codigo} score={s} adjudicacion={adj} onCambio={cambioNivel} />
+        )}
         <GanarV4 informe={informe} parte="conviene" />
         <AvisosNivel informe={informe} esCA={esCA} />
-        <PanelValidador validador={informe._validador} />
       </>)}
 
       {/* Se oculta en vez de desmontarse para no perder las marcas al cambiar de paso. */}

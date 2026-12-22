@@ -599,6 +599,8 @@ function DetalleContent() {
 
   // Viabilidad IA (el corazón) — para enriquecer el resumen
   const [viabIA, setViabIA] = useState<any>(null);
+  const [abrirLineas, setAbrirLineas] = useState(0);
+  const [lineasVersion, setLineasVersion] = useState(0);
 
   // Información Comercial — solo el contador para el menú (la sección carga lo suyo).
   const [comercialPorAprobar, setComercialPorAprobar] = useState<number>(0);
@@ -1009,6 +1011,16 @@ function DetalleContent() {
             )}
             {uxV2 && seccion !== 'auditor_compra' && !(faltaInforme && seccion === 'viabilidad') && (  /* el Auditor y la viabilidad sin informe ya traen su propio paso */
               <GuiaNegocio negocioId={negocio.id} etapa={estadoNorm} viabilidadVista={!faltaInforme && (!conViabilidad || visitados.has('viabilidad'))} refresco={seccion}
+                codigo={negocio.licitacion_codigo}
+                dudosos={Array.isArray(viabIA?.score?.datos_dudosos) ? viabIA.score.datos_dudosos : []}
+                puedeElegirLineas={conViabilidad && conCosteo} lineasVersion={lineasVersion}
+                onElegirLineas={() => { setSeccion('viabilidad'); setAbrirLineas(n => n + 1); }}
+                onVerBases={() => setSeccion('documentos')}
+                onRevisarAnalisis={() => setSeccion('viabilidad')}
+                onConfirmado={(score, adj) => {
+                  setViabIA((v: any) => v && ({ ...v, score, ...(adj ? { adjudicacion: adj } : {}) }));
+                  window.dispatchEvent(new CustomEvent('lk:viabilidad', { detail: { score, adjudicacion: adj } }));
+                }}
                 puedeIr={d => d === 'costeo' ? hayCosteo : d === 'auditor' ? hayAuditorCompra || hayAuditorTecnico : d === 'anexos' ? hayPrePostulacion : d === 'postulacion' ? isAdmin && hayPrePostulacion : true}
                 onIr={d => {
                   if (d === 'costeo') flot.abrir(negocio.id, negocio.licitacion_codigo);
@@ -1136,7 +1148,7 @@ function DetalleContent() {
                 línea; en suma alzada el componente no renderiza nada. */}
             {/* No hace falta pasar un onGuardado que recargue el checklist: el PUT publica
                 `publicarCambio('negocio')` y la sección comercial ya escucha con useRealtime. */}
-            {seccion === 'viabilidad' && conViabilidad && conCosteo && <SelectorLineasOferta negocioId={negocio.id} />}
+            {seccion === 'viabilidad' && conViabilidad && conCosteo && <SelectorLineasOferta negocioId={negocio.id} abrir={abrirLineas} ocultarCerrado={uxV2 && (estadoNorm === 'ASIGNADO' || estadoNorm === 'EN_PROCESO')} onGuardado={() => setLineasVersion(n => n + 1)} />}
 
             {/* Compras es su propio módulo (menú lateral), no una pestaña de la licitación —
                 este es solo el puente de salida para quien viene de acá. */}

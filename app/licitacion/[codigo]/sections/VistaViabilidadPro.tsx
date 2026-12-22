@@ -34,7 +34,7 @@ function Kpi({ rotulo, valor, icono, nota, notaClase, cita, onClick, portada }: 
 
 // Nivel y «qué hacer» en una franja: la usan la portada de viabilidad y la cabecera del negocio, para que se vean iguales.
 // El nivel va con barra recta y continua (el arco se cortaba con el texto y no gustó).
-export function FranjaNivel({ score, onVer, children }: { score: any; onVer?: () => void; children?: React.ReactNode }) {
+export function FranjaNivel({ score, onVer, children, sinAccion }: { score: any; onVer?: () => void; children?: React.ReactNode; sinAccion?: boolean }) {
   const nv = NIVEL_VISTA[score?.nivel] || NIVEL_VISTA.MEDIO;
   const ac = ACCION[score?.accion_asistente] || ACCION.CONSULTAR_CA;
   const color = tonoNivel(nv.cls);
@@ -49,17 +49,17 @@ export function FranjaNivel({ score, onVer, children }: { score: any; onVer?: ()
             <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${(tramos / NIVELES.length) * 100}%`, background: color }} />
           </div>
         </div>
-        <div className="min-w-0 flex-1 self-stretch border-t border-slate-100 pt-4 @2xl:flex @2xl:flex-col @2xl:justify-center @2xl:border-l @2xl:border-t-0 @2xl:pl-6 @2xl:pt-0 dark:border-slate-800">
-          <div className="flex items-center gap-3.5">
+        {(!sinAccion || children) && <div className="min-w-0 flex-1 self-stretch border-t border-slate-100 pt-4 @2xl:flex @2xl:flex-col @2xl:justify-center @2xl:border-l @2xl:border-t-0 @2xl:pl-6 @2xl:pt-0 dark:border-slate-800">
+          {!sinAccion && <div className="flex items-center gap-3.5">
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white [&>svg]:h-6 [&>svg]:w-6" style={{ background: color }}>{ac.icono}</span>
             <div className="min-w-0">
               <p className="text-xs font-medium text-slate-500">Qué hacer</p>
               <p className="text-lg font-semibold leading-snug text-slate-900 dark:text-slate-50">{mayus(sinCA(score?.accion_texto)) || '—'}</p>
               {onVer && <button type="button" onClick={onVer} className="mt-1 text-[13px] font-medium text-marca hover:text-marca-fuerte">Ver análisis →</button>}
             </div>
-          </div>
+          </div>}
           {children}
-        </div>
+        </div>}
       </div>
     </div>
   );
@@ -118,7 +118,7 @@ export function AvisosNivel({ informe, esCA }: { informe: any; esCA: boolean }) 
   );
 }
 
-export function HeroPro({ informe, onVer, pestanas }: { informe: any; onVer: (tab: 'resumen' | 'plazos' | 'productos') => void; pestanas: React.ReactNode }) {
+export function HeroPro({ informe, onVer, pestanas, sinAccion }: { sinAccion?: boolean; informe: any; onVer: (tab: 'resumen' | 'plazos' | 'productos') => void; pestanas: React.ReactNode }) {
   const s = informe.score || {};
   const t = informe.tarjeta_decision || {};
   const enRevision = informe.veredicto?.estado_veredicto === 'REVISION_HUMANA';
@@ -139,7 +139,7 @@ export function HeroPro({ informe, onVer, pestanas }: { informe: any; onVer: (ta
           </ul>
         )}
       </div>
-      <FranjaNivel score={s}>
+      <FranjaNivel score={s} sinAccion={sinAccion}>
         {s.motivo_exclusion && (
           <div className="mt-3 text-[13px] text-rose-700 dark:text-rose-300">
             <p><span className="font-medium">Motivo:</span> {s.motivo_exclusion.texto}</p>

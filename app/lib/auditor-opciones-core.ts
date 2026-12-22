@@ -380,7 +380,8 @@ export function puntuar(prod: ProductoNormalizado, linea: LineaCosteo): { puntaj
   if (numsChocan.length && !numsCoinciden.length) { puntaje -= 0.3; motivos.push(`número distinto: ${numsChocan.join(', ')}`); }
   // Modelo/SKU escrito en la línea.
   // Un número suelto ("12000" de "12.000 BTUH") no es un modelo: el token debe mezclar letras y dígitos, o coincidiría con cualquier «12,000 horas».
-  const tk = tokensDeProducto(prod.modelo, prod.sku).filter(k => /[a-z]/.test(k));
+  // Tampoco lo es una medida: «25kg» está en todos los sacos de 25 kg.
+  const tk = tokensDeProducto(prod.modelo, prod.sku).filter(k => /[a-z]/.test(k) && !/^[\dx]+(mm|cm|mts?|kg|grs?|ml|lts?|cc|w|v|hp|un)$/.test(k));
   const tl = textoLinea.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (tk.some(k => tl.includes(k))) { puntaje += 0.5; motivos.push('modelo/SKU coincide'); }
   // Pieza de repuesto vs herramienta completa (solo uno de los dos es pieza): no son la misma línea.
@@ -405,18 +406,72 @@ export function puntuar(prod: ProductoNormalizado, linea: LineaCosteo): { puntaj
   return { puntaje: Math.round(puntaje * 100) / 100, motivos };
 }
 
+// Medidas de un texto por familia, en una unidad común: «3 mts» y «300 cm» son lo mismo, «3 mts» y «6 mt» no.
+const MEDIDAS: Record<string, [string, number]> = {
+  mm: ['largo', 1], cm: ['largo', 10], m: ['largo', 1000], mt: ['largo', 1000], mts: ['largo', 1000], metro: ['largo', 1000], metros: ['largo', 1000], '"': ['largo', 25.4], pulgada: ['largo', 25.4], pulgadas: ['largo', 25.4],
+  g: ['peso', 1], gr: ['peso', 1], grs: ['peso', 1], kg: ['peso', 1000], kilo: ['peso', 1000], kilos: ['peso', 1000],
+  ml: ['volumen', 1], cc: ['volumen', 1], l: ['volumen', 1000], lt: ['volumen', 1000], lts: ['volumen', 1000], litro: ['volumen', 1000], litros: ['volumen', 1000],
+  w: ['potencia', 1], watt: ['potencia', 1], watts: ['potencia', 1], kw: ['potencia', 1000], btu: ['btu', 1], v: ['voltaje', 1], a: ['corriente', 1], awg: ['calibre', 1],
+};
+const NUMERO = '\\d+ \\d+/\\d+|\\d+/\\d+|\\d+(?:\\.\\d+)?', UNIDAD = `(?:${Object.keys(MEDIDAS).sort((a, b) => b.length - a.length).join('|')})(?![a-z])`;
+const RE_CADENA = new RegExp(`(?<![\\d/.a-z])(?:${NUMERO})(?: ?${UNIDAD})?(?: ?x ?(?:${NUMERO})(?: ?${UNIDAD})?)*`, 'g'), RE_PASO = new RegExp(`(${NUMERO})(?: ?(${UNIDAD}))?`, 'g');
+export function medidasDe(s: string): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  const t = s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/½/g, ' 1/2').replace(/¼/g, ' 1/4').replace(/¾/g, ' 3/4').replace(/''|’’|´´|[”“]/g, '"')
+    .replace(/(\d),(\d)/g, '$1.$2').replace(/(\d)[×*](?=\d)/g, '$1x').replace(/\s+/g, ' ');
+  for (const [cadena] of t.matchAll(RE_CADENA)) {
+    const pasos = [...cadena.matchAll(RE_PASO)];
+    pasos.forEach((p, i) => {
+      const n = p[1].split(' ').reduce((a, x) => a + (x.includes('/') ? Number(x.split('/')[0]) / Number(x.split('/')[1]) : Number(x)), 0);
+      // «90x200 cm»: el 90 también son cm. Una fracción sola son pulgadas. En «2 x 3 x 3,2 m» el 2 y el 3 no son metros: no se adivina.
+      const heredada = pasos.slice(i + 1).find(x => x[2])?.[2];
+      const u = p[2] ?? (p[1].includes('/') ? '"' : heredada === 'mm' || heredada === 'cm' ? heredada : undefined);
+      if (!u || !(n > 0)) return;
+      const [familia, factor] = MEDIDAS[u];
+      out.set(familia, [...(out.get(familia) ?? []), n * factor]);
+    });
+  }
+  return out;
+}
+
+/** El producto y el ítem traen medidas distintas del mismo tipo (tira de 3 m contra 6 m, 40 mm contra 75 mm). */
+export function chocaMedida(producto: string, item: string): boolean {
+  const p = medidasDe(producto), l = medidasDe(item);
+  const falta = (de: number[], en: number[]) => de.some(x => !en.some(y => Math.abs(x - y) <= 0.03 * Math.max(x, y)));
+  return [...p].some(([familia, v]) => l.has(familia) && falta(v, l.get(familia)!) && falta(l.get(familia)!, v));
+}
+
+const cabeza = (s: string) => palabras(s.split(/\s[-–—]\s/)[0] || '').find(w => !/\d/.test(w)) ?? '';
+/** Comparten palabras pero no son la misma cosa: «Tapa PVC sanitario 40 mm» y «Codo PVC sanitario 40 mm», o la medida no calza. */
+export function noEsLoPedido(prod: ProductoNormalizado, linea: LineaCosteo): boolean {
+  const nombreItem = cabeza(linea.detalle), suyas = palabras(`${prod.tipo} ${prod.nombre}`);
+  // «EQUIPO CLIMATIZACIÓN - Aire acondicionado split…»: lo de antes del guion es la categoría, vale que el ítem nombre al producto más adelante.
+  const loNombra = suyas.includes(nombreItem) || (linea.detalle.includes(' - ') && palabras(linea.detalle).includes(cabeza(prod.tipo || prod.nombre)))
+    || (PIEZA.has(nombreItem) && esPieza(suyas));
+  return (!!nombreItem && !loNombra) || chocaMedida(`${prod.nombre} ${prod.version}`, `${linea.detalle} ${linea.pide ?? ''}`);
+}
+
+/** Las bases piden este producto en OTRO ítem («Tapa PVC 40 mm» cotizada junto al codo): no es una pieza de este. */
+export function esDeOtroItem(prod: ProductoNormalizado, filaId: string, lineas: LineaCosteo[]): boolean {
+  const nombre = cabeza(prod.tipo || prod.nombre);
+  return !!nombre && lineas.some(l => l.id !== filaId && cabeza(l.detalle) === nombre && !chocaMedida(`${prod.nombre} ${prod.version}`, `${l.detalle} ${l.pide ?? ''}`));
+}
+
 /** Empareja los productos de UNA cotización con líneas del costeo. Cada línea se usa una vez por documento
- *  (la mejor coincidencia gana); lo que no llega al umbral queda sin emparejar para asignar a mano. */
+ *  (la mejor coincidencia gana). Las palabras solo deciden lo claro: si el ítem es otra cosa, la medida no calza o hay dos ítems
+ *  casi iguales, el producto queda sin emparejar y lo mira la IA (2422-194-LE26: 33 de 303 productos caían en un ítem ajeno). */
 export function emparejarProductos(productos: ProductoNormalizado[], lineas: LineaCosteo[], umbral = 0.55): { asignaciones: Emparejamiento[]; sinEmparejar: number[] } {
   const candidatos: Emparejamiento[] = [];
   for (const p of productos.filter(x => !x.esCargo)) for (const l of lineas) {
     const { puntaje, motivos } = puntuar(p, l);
-    if (puntaje >= umbral) candidatos.push({ productoIdx: p.idx, filaId: l.id, puntaje, confianza: puntaje >= 0.9 ? 'alta' : 'media', motivos });
+    if (puntaje >= umbral && (motivos.includes('modelo/SKU coincide') || !noEsLoPedido(p, l))) candidatos.push({ productoIdx: p.idx, filaId: l.id, puntaje, confianza: puntaje >= 0.9 ? 'alta' : 'media', motivos });
   }
   candidatos.sort((a, b) => b.puntaje - a.puntaje);
   const productosUsados = new Set<number>(), lineasUsadas = new Set<string>(), asignaciones: Emparejamiento[] = [];
   for (const c of candidatos) {
     if (productosUsados.has(c.productoIdx) || lineasUsadas.has(c.filaId)) continue;
+    // Otro ítem calza igual de bien (o mejor, y ya se lo llevó otro producto): no se elige por descarte.
+    if (candidatos.some(o => o.productoIdx === c.productoIdx && o.filaId !== c.filaId && o.puntaje > c.puntaje - 0.1)) continue;
     productosUsados.add(c.productoIdx); lineasUsadas.add(c.filaId); asignaciones.push(c);
   }
   return { asignaciones, sinEmparejar: productos.filter(p => !p.esCargo && !productosUsados.has(p.idx)).map(p => p.idx) };
