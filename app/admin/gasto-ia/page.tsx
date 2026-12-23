@@ -24,6 +24,7 @@ import {
 } from '@tabler/icons-react';
 import { colorUsuario, inicialesUsuario } from '@/app/lib/user-color';
 import { CatastroLicitaciones } from './CatastroLicitaciones';
+import { SaldosIA } from './SaldosIA';
 
 interface ModuloGasto { modulo: string; llamadas: number; costo: number }
 interface Perfil { usuario_id: number | null; nombre: string; email: string | null; empresa: string | null; rol: string | null; llamadas: number; costo: number; tokens_in: number; tokens_out: number; ultima: string | null; modulos: ModuloGasto[] }
@@ -130,6 +131,8 @@ export default function GastoIAPage() {
             </div>
           }
         />
+
+        <SaldosIA />
 
         <Pestanas id="gasto-vista" valor={vista} onCambio={setVista}
           opciones={[{ valor: 'perfil', etiqueta: 'Por perfil' }, { valor: 'licitaciones', etiqueta: 'Por licitación' }]} />

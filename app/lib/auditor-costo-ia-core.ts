@@ -27,6 +27,30 @@ export interface ResultadoCostoIA {
   noPudeLeer: Array<{ que: string; donde: string }>;
 }
 
+/** Una sola consulta revisa varias opciones que salen de los MISMOS documentos: lo general (despacho, plazo) viene una vez y lo propio, por opción. */
+export interface SalidaLoteCostoIA {
+  generales?: Pick<NonNullable<SalidaCostoIA['verificaciones']>, 'V5_costos_ocultos' | 'V8_plazo'>;
+  opciones?: Array<SalidaCostoIA & { id?: string | number }>;
+  no_pude_leer?: SalidaCostoIA['no_pude_leer'];
+}
+
+/** Reparte la respuesta del lote: a cada opción pedida, lo suyo más lo general. La que el modelo no respondió no aparece (hay que volver a preguntarla). */
+export function salidaPorOpcion(lote: SalidaLoteCostoIA | null, ids: number[]): Map<number, SalidaCostoIA> {
+  const out = new Map<number, SalidaCostoIA>();
+  const g = lote?.generales || {};
+  for (const o of Array.isArray(lote?.opciones) ? lote!.opciones! : []) {
+    const id = Number(String(o?.id ?? '').replace(/^P/i, ''));
+    if (!ids.includes(id) || out.has(id)) continue;
+    const v = o.verificaciones || {};
+    out.set(id, {
+      ...o,
+      verificaciones: { ...v, V5_costos_ocultos: [...(v.V5_costos_ocultos || []), ...(g.V5_costos_ocultos || [])], V8_plazo: v.V8_plazo?.plazo_proveedor ? v.V8_plazo : g.V8_plazo },
+      no_pude_leer: [...(o.no_pude_leer || []), ...(lote?.no_pude_leer || [])],
+    });
+  }
+  return out;
+}
+
 const t = (v: unknown, max = 400) => (v == null ? '' : String(v)).trim().slice(0, max);
 const norm = (x: string) => x.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 

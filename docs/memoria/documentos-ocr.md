@@ -7,7 +7,7 @@ Caso real: 2446-384-LE26. GLM-OCR devolvió solo la tabla chica de tallas y perd
 - **Cómo se detecta** (`ocr-paginas-respaldo.ts`): se cuentan las manchas del tamaño de una letra en la hoja y se comparan con las letras leídas. Se relee si faltan 200 o más y se leyó menos del 75 %. Medido en 1.569 hojas de 80 documentos: 9 marcadas (0,6 %), 3 con texto perdido de verdad; el resto, timbres y firmas (solo cuestan una lectura extra).
 - **Qué se hace:** esa hoja se lee también con glm-4.6v y se juntan. Manda la más completa; de la otra solo entra lo que falta, y lo dudoso como texto, no como tabla, para no contar dos veces un producto.
 - Si aún falta, queda la marca `[LECTURA_PARCIAL…]` y el informe lo dice (reglas V-28 hojas a medias y V-29 productos sin exigencias).
-- **Los textos ya guardados no se arreglan solos.** También perdieron texto 1057822-53-LE26 (pág. 13, criterios de evaluación), 4993-72-LE26 (pág. 13) y 759-38-LE26 (pág. 4).
+- **Los textos ya guardados no se arreglan solos.** También perdieron texto 1057822-53-LE26 (pág. 13, criterios de evaluación), 4993-72-LE26 (pág. 13) y 759-38-LE26 (pág. 4). **Decisión del dueño (23-12-2026): no se releen; no se analizan más documentos con IA, para dejar saldo.**
 **Pendiente:** releer y re-analizar las vigentes afectadas en producción (requiere OK del dueño).
 
 ## 2026-12-21 — Lectura por capas: más respaldos antes de Tesseract y más formatos (sin commit ni desplegar)

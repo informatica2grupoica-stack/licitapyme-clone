@@ -19,7 +19,7 @@ import { contextoAuditor } from '@/app/lib/auditor-acceso';
 import { auditorCongelado } from '@/app/lib/congelamiento';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
-  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
+  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpciones, releerDocumento,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza, sumarPiezas,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto, juntarPiezasDeItems, enFilaDelNegocio,
 } from '@/app/lib/auditor-opciones';
@@ -169,8 +169,11 @@ export async function POST(request: NextRequest, { params }: Params) {
         return NextResponse.json({ success: true, posicion: p });
       }
       case 'verificar_costo_ia': {
-        const r = await verificarCostoIADeOpcion(negocio.id, negocio.licitacion_codigo, opcionId, actor);
-        return NextResponse.json({ success: !r.error, error: r.error, alertas: r.resultado?.alertas.length ?? 0, ayuda: !!r.resultado?.ayuda, descartados: r.resultado?.descartados.length ?? 0 });
+        // `opcionIds`: la corrida automática manda juntas las opciones de una misma cotización (una sola consulta a la IA).
+        const lote = Array.isArray(body.opcionIds) ? body.opcionIds.map(Number).filter(Number.isFinite) : null;
+        const rs = await verificarCostoIADeOpciones(negocio.id, negocio.licitacion_codigo, lote ?? [opcionId], actor, !!lote);
+        const error = rs.find(r => r.error)?.error ?? null;
+        return NextResponse.json({ success: !error, error, alertas: rs.reduce((n, r) => n + (r.resultado?.alertas.length ?? 0), 0), descartados: rs.reduce((n, r) => n + (r.resultado?.descartados.length ?? 0), 0) });
       }
       case 'verificar_mercado': {
         const m = await verificarMercadoDeOpcion(negocio.id, opcionId, actor);

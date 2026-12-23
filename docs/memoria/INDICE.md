@@ -11,10 +11,10 @@ la entrada más nueva → «Reglas de entradas archivadas» → `historial/` y `
 ## Módulos
 
 - [Forma de trabajo con el dueño](forma-de-trabajo.md) — español chileno, datos reales, arreglos generales. Leer siempre.
-- [Infraestructura](infra.md) — 2026-12-23: **K2.6 se retira a fines de diciembre**, falta reemplazo; GLM contra Kimi medido por tarea; gasto de IA por licitación; VPS chileno, BD, IA por módulo, deploy con `deploy.sh`, scripts en `scripts/scratch/`.
+- [Infraestructura](infra.md) — 2026-12-23: saldo de las cuentas en Gasto de IA; **no gastar Kimi hasta la otra semana**; plan para bajar el gasto de IA; **K2.6 se retira a fines de diciembre**, falta reemplazo; GLM contra Kimi medido por tarea; gasto de IA por licitación; VPS chileno, BD, IA por módulo, deploy con `deploy.sh`, scripts en `scripts/scratch/`.
 - [Viabilidad, modalidad, prefiltro y radar](viabilidad.md) — 2026-12-22: Kimi primero (K2.6 → K3 → GLM); el OCR sigue en GLM.
 - [Costeo](costeo.md) — 2026-12-23: exportar e importar el Excel vuelve completo; plural solo si las bases también lo escriben; 2026-12-21: el control del costeo solo avisa, nunca bloquea; ni productos de menos ni de más.
-- [Auditor](auditor.md) — 2026-12-23: sin ficha no hay «Cumple»; solo lectura mientras está postulada; releer no bloquea ni revive productos; 2026-12-22: listas largas y Auditor lento corregidos; los prompts se editan en el `.md` y se generan.
+- [Auditor](auditor.md) — 2026-12-23: la revisión de costo va una vez por cotización (falta repetir un caso); sin ficha no hay «Cumple»; solo lectura mientras está postulada; releer no bloquea ni revive productos; 2026-12-22: listas largas y Auditor lento corregidos; los prompts se editan en el `.md` y se generan.
 - [Anexos](anexos.md) — 2026-12-22: filas con el mismo nombre ya no repiten precio. Además: skill `motor-anexos`.
 - [Compras](compras.md) — 2026-12-23: el pareo ya no paga la misma pregunta dos veces; cambiar el producto de una línea de OC en Obuma ya no suelta el producto; 2026-12-22: editar y eliminar SKU (Obuma ignora los `0`: mandar `00`); borrador que se pisaba y «Calculando…»; sincronizar la OC emitida; 2026-12-21: ficha obligatoria para aprobar; relevo SKU y OC.
 - [API de Obuma](obuma-api.md) — cupo de 1.500 llamadas al día por método; `docs/obuma/GUIA-API.md` es la referencia.

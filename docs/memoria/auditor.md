@@ -6,6 +6,16 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-23 — La revisión de costo con IA va una vez por cotización, no por producto (sin commit ni desplegar)
+Qué pasaba: `auditor.costo` mandaba la cotización entera por cada opción (583 consultas en diciembre para unos 115 grupos de documentos, US$29).
+Ahora las opciones con los mismos documentos van juntas, de a 10 (`auditor-costo-lotes.ts`, `consultarCostoIA`); lo general (flete, plazo, vigencia) se pide una vez y se reparte a todas.
+La corrida automática se salta lo ya revisado y dos pantallas abiertas no pagan dos veces. «Volver a verificar» revisa solo esa opción.
+**Falla anterior corregida:** al volver a verificar, las alertas de la IA se mandaban como «ya detectadas por código» y desaparecían (94 de 271 opciones revisadas más de una vez quedaron sin alertas).
+**Medido** (54 opciones reales de 1979, 1844, 1957 y 2017, sin guardar): de ~US$0,049 a US$0,014 por opción en K3 `high`. K3 `low` se descartó: perdió un producto distinto y ahorra casi nada más.
+**Verificado:** tipos y las 2.783 pruebas. NO visto en pantalla ni en producción.
+**Pendiente antes de desplegar:** P2139 de 1957 (piden esmalte acrílico, cotizan sintético) salió como «otro producto» en una corrida agrupada y como OK en la otra. Falta repetirlo 3 veces en lote y por separado: `npx tsx --env-file=.env.local scripts/scratch/costo-ia-v1.mts` (solo lectura). No se pudo: Kimi respondió 429 por saldo.
+**Multiempresa:** sin tablas ni cuentas nuevas; las opciones salen solo del panel del negocio pedido.
+
 ## 2026-12-23 — Volver a leer una cotización no bloquea ni revive productos; el Auditor se congela al postular (sin commit ni desplegar)
 Casos: 2446-384-LE26 y 2422-194-LE26. La IA redacta distinto cada lectura, y eso bloqueaba productos buenos:
 - Marca y modelo repartidos distinto («jofa RaceGuard» + «RG-20» / «jofa» + «RaceGuard RG-20 negro») o con otra tilde («Volcán»): mismo producto (`mismoProductoReescrito`, en la verificación y al reconocerlo en la lectura nueva: si no lo reconocía, creaba una opción repetida). No junta números que se contradicen (36.000 y 24.000 BTUH). En 1.588 opciones reales solo 4 dejan de bloquearse.

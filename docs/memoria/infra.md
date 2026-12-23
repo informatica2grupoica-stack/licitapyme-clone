@@ -92,6 +92,26 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-06 · **Regla / decisión:** no bajar el Auditor ni el prefiltro de K3 sin repetir estas pruebas. Kimi SÍ permite apagar el razonamiento: `thinking:{type:'disabled'}` con `temperature` 0.6 obligatoria (razonando, solo 1); otro valor = 400. `response_format` se sigue quitando en Kimi (claves rotas en K3).
 - 2026-10-27 · **Regla:** el `TZ: America/Denver` del servicio `db` en `docker-compose.yml` se dejó a propósito (cambiarlo recrea la BD en el próximo deploy); manda el `SET PERSIST`. `ahoraChileSQL()` y la hora chilena escrita a mano siguen siendo correctas. Las fechas leídas con mysql2 desde el PC salen corridas de hora: formatearlas en SQL (`DATE_FORMAT`) para mirarlas.
 
+## 2026-12-23 — Saldo de las cuentas de IA en «Gasto de IA» (pedido del dueño; sin commit ni desplegar)
+Tarjeta «Saldo que queda» en `/admin/gasto-ia` (`SaldosIA.tsx`, `/api/admin/gasto-ia/saldos`, `ia-saldos-proveedor.ts`): saldo preguntado al proveedor en el momento y días que alcanza al ritmo de 7 días.
+Kimi y DeepSeek lo informan; Z.AI y Claude no tienen consulta que sirva con nuestras llaves: van sin número y con enlace. Nunca se estima. El 23-dic: Kimi US$1,46, DeepSeek US$3,88.
+**Decisión del dueño (23-dic):** no gastar más saldo de Kimi hasta la otra semana. No correr pruebas con Kimi; la repetición del caso P2139 (`auditor.md`) queda en pausa.
+**Recarga de Kimi (saldos leídos en su API):** 4-dic 08:51 US$128,64 · 18-dic 10:02 US$56,98 · 22-dic 02:09 US$91,78 · 22-dic 08:49 US$91,43 · 23-dic 15:24 US$25,14 · 23-dic 16:57 US$1,46. Subió sin bajar antes: hubo recarga entre el 18-dic 10:02 y el 22-dic 02:09, de unos US$90 a 100. La fecha exacta solo está en su página (pide entrar).
+**En qué se fue:** 22-dic US$63 registrados (~US$55 reales: el panel marca ~13 % de más); cerca de US$40 fue la prueba de 237 ítems 2422-194-LE26 en producción y US$13 la viabilidad, que ese día pasó a Kimi. El 23-dic desde las 15:24 bajó US$23,7 y la app registró US$6: el resto, unos US$18, fueron pruebas de modelos corridas desde el PC, que **no quedan en `ia_uso`**.
+**Regla que deja:** antes de una prueba con IA, decir cuánto va a costar y leer el saldo antes y después; no usar licitaciones de 237 ítems para probar.
+**Verificado:** visto en local a 1366 y 375 px, claro; pruebas y tipos. NO visto en modo oscuro ni en producción.
+**Multiempresa:** las cuentas son de la plataforma: solo las ve el cliente ICA; el gasto diario suma todas las empresas.
+
+## 2026-12-23 — Diagnóstico para bajar el gasto de IA (pedido del dueño; solo lectura, sin cambios de código)
+`ia_uso`: 30 días US$318,8 en ~22.000 llamadas; diciembre al 23, US$281 (Kimi K3 US$197). El panel no descuenta la entrada en caché: puede marcar de más, falta cuadrarlo con las facturas.
+- **`auditor.costo` (US$29):** corre solo, una vez por opción, y manda la cotización entera cada vez: 583 corridas para unos 115 grupos de documentos distintos. Hecho en código el mismo día (ver `auditor.md`), sin desplegar.
+- **Pareo de Compras (US$64):** repetición ya arreglada en código (`compras-pareo-memoria.ts`); falta ver si está desplegada.
+- **Lector (US$38) y pareo:** candidatos a modelo barato (mediciones de este mismo día, más abajo). Claude Haiku 5.5 cuesta 0,10/0,50 por millón y Sonnet 5.6 2/10 (K3: 3/15): ninguno de los dos está probado aquí.
+- **Comparador (US$51):** 1.587 resultados para 1.034 opciones; no se sabe cuántas repeticiones eran necesarias.
+**OJO:** el 23-dic Kimi respondió 429 por saldo casi agotado.
+**Pendiente (decide el dueño):** orden propuesto: 1) `auditor.costo` por cotización (hecho), 2) reemplazo de K2.6 antes de fin de mes, 3) lector y pareo a modelo barato, 4) probar Claude en el comparador, 5) que el conector de Claude pueda guardar viabilidad y costeo.
+**Multiempresa:** la suscripción de Claude sirve solo a la persona que la usa; para clientes el camino es la API.
+
 ## 2026-12-23 — Gasto de IA por licitación (pedido del dueño)
 Qué pasaba: `ia_uso` solo anotaba la licitación en la viabilidad. Del 6-oct al 23-dic, US$ 419 de US$ 599 quedaron sin licitación (Auditor US$ 285, Compras US$ 78, chat US$ 34).
 Qué se cambió: `ia-uso.ts` saca la licitación de la ruta de la petición (`x-ruta`) o de la pantalla (`referer`); la cola de fichas la fija con `conUsuarioIA({ negocioId })`;
