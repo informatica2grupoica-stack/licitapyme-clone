@@ -36,11 +36,13 @@ export interface LineaOcReal extends LineaObuma { subtotal: number }
 /** Reparte las líneas que la OC tiene HOY en Obuma entre los productos de Licitank.
  *  Un producto sin línea propia sigue en la orden solo si otra línea, al mismo precio, creció justo en su cantidad; si no calza exacto o hay
  *  más de una lectura posible, no se adivina y queda fuera. `cantidadDe`: lo que se compra de cada producto; sin ella no se junta nada nuevo.
- *  `sueltos`: productos que ya habían perdido su línea en una actualización anterior. */
+ *  `sueltos`: productos que ya habían perdido su línea en una actualización anterior.
+ *  Si en Obuma cambiaron el PRODUCTO de una línea (OC 4138: careta → calzado, otro nombre y otro SKU), la línea sigue siendo del producto que se
+ *  quedó sin ella cuando calzan justo la cantidad y el precio. `skuCambiados`: productos cuya línea lleva ahora un SKU que la orden no tenía. */
 export function repartirLineasOc(
   anteriores: ItemOc[], lineas: LineaOcReal[], factor = 1,
   { cantidadDe = new Map<number, number>(), sueltos = [] }: { cantidadDe?: Map<number, number>; sueltos?: ItemOc[] } = {},
-): { grupos: { nueva: boolean; items: ItemOc[] }[]; sinLinea: ItemOc[]; soltados: ItemOc[] } {
+): { grupos: { nueva: boolean; items: ItemOc[] }[]; sinLinea: ItemOc[]; soltados: ItemOc[]; skuCambiados: { productoId: number; antes: string | null; obumaProductoId: string; codigoComercial: string }[] } {
   const principales = anteriores.filter(i => i.unidoA == null);
   const unidos = anteriores.filter(i => i.unidoA != null);
   const calce = emparejarLineasOc(principales, lineas, factor);
@@ -52,21 +54,36 @@ export function repartirLineasOc(
     .filter((c, i, todos) => c.productoId != null && !enOtraLinea.has(c.productoId) && (cantidadDe.get(c.productoId) ?? 0) > 0
       && !unidos.some(u => u.productoId === c.productoId) && todos.findIndex(x => x.productoId === c.productoId) === i);
   const puestos = new Set<ItemOc>();
+  // Los productos sin línea que explican justo `cantidad` unidades a ese precio: uno solo, o todos juntos.
+  const queCalzan = (precio: number, cantidad: number) => {
+    const posibles = candidatos.filter(c => !puestos.has(c) && Math.abs(Number(c.precioUnitario) - precio) < 1).map(c => ({ item: c, cantidad: cantidadDe.get(c.productoId!)! }));
+    const exactos = posibles.filter(p => igual(p.cantidad, cantidad));
+    if (exactos.length === 1) return exactos;
+    return posibles.length > 1 && igual(posibles.reduce((s, p) => s + p.cantidad, 0), cantidad) ? posibles : [];
+  };
 
+  // Líneas que no son de ningún producto conocido. Si dos líneas se disputan el mismo producto, no se adivina.
+  const adoptados = new Map(lineas.map((l, n) => [n, calce[n] >= 0 && principales[calce[n]].productoId != null ? [] : queCalzan(precioDe(l), l.cantidad)] as const));
+  const pedidos = [...adoptados.values()].flat().map(a => a.item);
+  for (const [n, as] of adoptados) if (as.some(a => pedidos.filter(p => p === a.item).length > 1)) adoptados.set(n, []);
+  for (const as of adoptados.values()) for (const a of as) puestos.add(a.item);
+
+  const skuCambiados: { productoId: number; antes: string | null; obumaProductoId: string; codigoComercial: string }[] = [];
+  const skusDeAntes = new Set(anteriores.filter(i => i.productoId != null).map(i => String(i.obumaProductoId ?? '')));
   const grupos = lineas.map((l, n) => {
-    const base: ItemOc = calce[n] >= 0 ? principales[calce[n]] : { descripcion: l.nombre, obumaProductoId: l.productoId, obumaCodigoComercial: l.codigoComercial };
+    const conSku = !!l.productoId && l.productoId !== '0';
+    // El que ya tenía el SKU de la línea queda como principal; los demás van unidos a él.
+    const propios = [...adoptados.get(n)!].sort((a, b) => Number(b.item.obumaProductoId === l.productoId) - Number(a.item.obumaProductoId === l.productoId));
+    const base: ItemOc = propios.length ? propios[0].item : calce[n] >= 0 ? principales[calce[n]] : { descripcion: l.nombre, obumaProductoId: l.productoId, obumaCodigoComercial: l.codigoComercial };
     const precio = precioDe(l), total = Math.round(l.cantidad * l.precio * factor);
-    let juntos: { item: ItemOc; cantidad: number }[] = [];
-    if (base.productoId != null) {
+    let juntos: { item: ItemOc; cantidad: number }[] = propios.slice(1);
+    if (base.productoId != null && !propios.length) {
       juntos = unidos.filter(u => u.unidoA === base.productoId && !puestos.has(u)).map(u => ({ item: u, cantidad: Number(u.cantidad) }));
       if (juntos.reduce((s, j) => s + j.cantidad, 0) > l.cantidad - 0.001) juntos = [];   // la línea bajó: ya no alcanza para todos
       const propia = cantidadDe.get(base.productoId);
       if (!juntos.length && propia != null && conLinea.filter(id => id === base.productoId).length === 1) {
         const falta = l.cantidad - propia;
-        const posibles = falta > 0.001 ? candidatos.filter(c => !puestos.has(c) && Math.abs(Number(c.precioUnitario) - precio) < 1).map(c => ({ item: c, cantidad: cantidadDe.get(c.productoId!)! })) : [];
-        const exactos = posibles.filter(p => igual(p.cantidad, falta));
-        if (exactos.length === 1) juntos = exactos;
-        else if (posibles.length > 1 && igual(posibles.reduce((s, p) => s + p.cantidad, 0), falta)) juntos = posibles;
+        if (falta > 0.001) juntos = queCalzan(precio, falta);
       }
     }
     for (const j of juntos) puestos.add(j.item);
@@ -75,19 +92,25 @@ export function repartirLineasOc(
       obumaProductoId: l.productoId, obumaCodigoComercial: l.codigoComercial, unidoA: base.productoId,
     }));
     const resto = Math.round((l.cantidad - juntos.reduce((s, j) => s + j.cantidad, 0)) * 1000) / 1000;
-    return { nueva: calce[n] < 0, items: [{ ...base, cantidad: resto, precioUnitario: precio, subtotal: total - agregados.reduce((s, a) => s + a.subtotal!, 0) }, ...agregados] };
+    if (conSku && !agregados.length && base.productoId != null && base.obumaProductoId && base.obumaProductoId !== l.productoId && !skusDeAntes.has(l.productoId))
+      skuCambiados.push({ productoId: base.productoId, antes: base.obumaCodigoComercial ?? null, obumaProductoId: l.productoId, codigoComercial: l.codigoComercial });
+    const sku = conSku ? { obumaProductoId: l.productoId, obumaCodigoComercial: l.codigoComercial || base.obumaCodigoComercial } : {};
+    return { nueva: calce[n] < 0 && !propios.length, items: [{ ...base, ...sku, cantidad: resto, precioUnitario: precio, subtotal: total - agregados.reduce((s, a) => s + a.subtotal!, 0) }, ...agregados] };
   });
-  return { grupos, sinLinea: principales.filter((p, i) => !calce.includes(i) && !puestos.has(p)), soltados: unidos.filter(u => !puestos.has(u)) };
+  return { grupos, sinLinea: principales.filter((p, i) => !calce.includes(i) && !puestos.has(p)), soltados: unidos.filter(u => !puestos.has(u)), skuCambiados };
 }
 
-/** ¿La OC que guarda Licitank quedó distinta de la copia de Obuma? Compara el total y las unidades por precio (así una línea que junta dos
- *  productos no cuenta como diferencia). El combustible se guarda en una línea y va en dos a Obuma: ahí solo manda el total. */
+/** ¿La OC que guarda Licitank quedó distinta de la copia de Obuma? Compara el total, las unidades por precio (así una línea que junta dos
+ *  productos no cuenta como diferencia) y si a una línea le cambiaron el producto (sale un SKU y entra otro). El combustible se guarda en una línea y va en dos a Obuma: ahí solo manda el total. */
 export function ocDistintaDeObuma(
-  guardada: { items: ItemOc[]; total: number; conFlete: boolean }, obuma: { lineas: { nombre: string; cantidad: number; precio: number }[]; total: number },
+  guardada: { items: ItemOc[]; total: number; conFlete: boolean }, obuma: { lineas: { nombre: string; cantidad: number; precio: number; productoId?: string | null }[]; total: number },
 ): boolean {
   if (Math.abs(Math.round(obuma.total) - Math.round(guardada.total)) > 1) return true;
   if (!obuma.lineas.length || obuma.lineas.some(l => /impuesto\s+espec/i.test(l.nombre))) return false;
   const sinFlete = (n: string | null | undefined) => !guardada.conFlete || !/^FLETE/i.test(String(n ?? ''));
+  const skus = (xs: { id?: string | null }[]) => new Set(xs.map(x => String(x.id ?? '')).filter(id => id && id !== '0'));
+  const deObuma = skus(obuma.lineas.map(l => ({ id: l.productoId }))), guardados = skus(guardada.items.map(i => ({ id: i.obumaProductoId })));
+  if ([...deObuma].some(id => !guardados.has(id)) && [...guardados].some(id => !deObuma.has(id))) return true;
   const firma = (xs: { cantidad: number; precio: number }[]) => {
     const m = new Map<number, number>();
     for (const x of xs) m.set(Math.round(x.precio), (m.get(Math.round(x.precio)) ?? 0) + x.cantidad);

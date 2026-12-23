@@ -1041,7 +1041,7 @@ async function releerOcEnCopia(obumaCompraOcId: string, licitacionCodigo: string
 
 /** Productos de este proveedor que volvieron a «Pendiente» porque una OC perdió su línea y que siguen sin orden: al actualizar la OC se revisa
  *  si en realidad quedaron juntos en la línea de otro producto. */
-async function productosQuePerdieronSuLinea(negocioId: number, proveedorNombre: string, proveedorRut: string | null): Promise<ItemOc[]> {
+async function productosQuePerdieronSuLinea(negocioId: number, obumaCompraOcId: string, proveedorNombre: string, proveedorRut: string | null): Promise<ItemOc[]> {
   const [rows] = await pool.query(
     `SELECT metadata FROM historial_eventos WHERE tipo = 'COMPRAS_PRODUCTO_REABIERTO' AND licitacion_codigo = ?`, [await licitacionDeNegocio(negocioId)]) as any;
   const ids = new Set<number>();
@@ -1054,7 +1054,8 @@ async function productosQuePerdieronSuLinea(negocioId: number, proveedorNombre: 
   if (!ids.size) return [];
   const rut = esRutGenericoExtranjero(proveedorRut) ? null : rutNormalizado(proveedorRut);
   return (await proveedoresParaOrdenCompra(negocioId, { buscarDuplicados: false }))
-    .filter(g => !g.yaCreada && ((!!rut && rutNormalizado(g.proveedorRut) === rut) || nombreComparable(g.proveedorNombre) === nombreComparable(proveedorNombre)))
+    // La tarjeta de esta misma OC también: con todas sus líneas sin producto, se queda con los que perdieron la suya (OC 4138).
+    .filter(g => (!g.yaCreada || g.yaCreada.obumaCompraOcId === obumaCompraOcId) && ((!!rut && rutNormalizado(g.proveedorRut) === rut) || nombreComparable(g.proveedorNombre) === nombreComparable(proveedorNombre)))
     .flatMap(g => g.items).filter(it => ids.has(it.productoId) && it.estadoLinea !== 'RECHAZADA') as unknown as ItemOc[];
 }
 
@@ -1077,10 +1078,11 @@ export async function sincronizarOcDesdeObuma(
   try { anteriores = JSON.parse(fila.items_json || '[]'); } catch { /* items_json corrupto: se rearma desde Obuma */ }
   // Si en Obuma juntaron en una línea dos productos iguales, los dos siguen en la orden (OC 4169: volvían a «Pendiente» y se podían comprar de nuevo).
   const [cantRows] = await pool.query(`SELECT id, cantidad FROM compras_producto WHERE negocio_id = ?`, [negocioId]) as any;
-  const items = repartirLineasOc(anteriores, oc.lineas, factor, {
+  const reparto = repartirLineasOc(anteriores, oc.lineas, factor, {
     cantidadDe: new Map((cantRows as any[]).map(r => [Number(r.id), Number(r.cantidad) || 0])),
-    sueltos: await productosQuePerdieronSuLinea(negocioId, fila.proveedor_nombre, fila.proveedor_rut),
-  }).grupos.flatMap(g => g.items);
+    sueltos: await productosQuePerdieronSuLinea(negocioId, obumaCompraOcId, fila.proveedor_nombre, fila.proveedor_rut),
+  });
+  const items = reparto.grupos.flatMap(g => g.items);
   const juntos = items.filter(i => i.unidoA != null);
   const flete = oc.lineas.find(l => /^FLETE/i.test(l.nombre));
   const subtotalClp = Math.round(oc.lineas.reduce((s, l) => s + l.subtotal, 0) * factor), totalClp = Math.round(oc.total * factor);
@@ -1088,10 +1090,19 @@ export async function sincronizarOcDesdeObuma(
   await pool.query(
     `UPDATE compras_orden_compra_obuma SET items_json = ?, subtotal_neto = ?, total_neto = ?, flete_monto = ? WHERE id = ?`,
     [JSON.stringify(items), subtotalClp, totalClp, fila.flete_monto != null && flete ? Math.round(flete.subtotal * factor) : fila.flete_monto, fila.id]);
+  // Le cambiaron el producto a la línea: el SKU del producto en Licitank pasa a ser el de la orden (si no, la tarjeta seguía mostrando el viejo).
+  const skuNuevos: string[] = [];
+  for (const s of reparto.skuCambiados) {
+    if (!s.codigoComercial || reparto.skuCambiados.some(o => o !== s && o.productoId === s.productoId)) continue;   // en dos líneas con SKU distintos: no se elige
+    const [u] = await pool.query(
+      `UPDATE compras_sku SET sku_propio = ?, obuma_producto_id = ?, obuma_codigo_comercial = ?, verificado_obuma = 1 WHERE negocio_id = ? AND producto_id = ? AND obuma_producto_id <> ?`,
+      [s.codigoComercial.slice(0, 80), s.obumaProductoId, s.codigoComercial, negocioId, s.productoId, s.obumaProductoId]) as any;
+    if (u.affectedRows) skuNuevos.push(`${s.antes ?? 'sin código'} → ${s.codigoComercial}`);
+  }
   if (cambio) {
     await registrarEvento({
       tipo: 'COMPRAS_OC_OBUMA_MODIFICADA', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
-      mensaje: `Se actualizó la orden de compra ${oc.folio ?? oc.id} (${fila.proveedor_nombre}) con lo que tiene en Obuma: ${oc.lineas.length} línea(s), total ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(totalClp)}.${juntos.length ? ` Siguen comprados en esta orden, juntos en la línea de otro producto igual: ${juntos.map(i => `«${String(i.descripcion).split(' - ')[0].slice(0, 60)}»`).join(', ')}.` : ''}`,
+      mensaje: `Se actualizó la orden de compra ${oc.folio ?? oc.id} (${fila.proveedor_nombre}) con lo que tiene en Obuma: ${oc.lineas.length} línea(s), total ${new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(totalClp)}.${juntos.length ? ` Siguen comprados en esta orden, juntos en la línea de otro producto igual: ${juntos.map(i => `«${String(i.descripcion).split(' - ')[0].slice(0, 60)}»`).join(', ')}.` : ''}${skuNuevos.length ? ` SKU cambiado: ${skuNuevos.join(', ')}.` : ''}`,
       metadata: { negocio_id: negocioId, obuma_compra_oc_id: obumaCompraOcId, origen: 'sincronizacion_desde_obuma' },
     }).catch(() => {});
   }
@@ -1117,7 +1128,7 @@ export async function actualizarOcsEmitidas(negocioId: number, actorId: number, 
       if (String(JSON.parse(r.raw_json || '{}').compra_oc_internacional) === '1') continue;
       const distinta = ocDistintaDeObuma(
         { items: JSON.parse(r.items_json || '[]'), total: Number(r.total_neto), conFlete: r.flete_monto != null },
-        { lineas: (JSON.parse(r.lineas_json || '[]') as any[]).map(l => ({ nombre: String(l.producto_nombre ?? ''), cantidad: Number(l.cantidad) || 0, precio: Number(l.precio) || 0 })), total: Number(r.total) });
+        { lineas: (JSON.parse(r.lineas_json || '[]') as any[]).map(l => ({ nombre: String(l.producto_nombre ?? ''), cantidad: Number(l.cantidad) || 0, precio: Number(l.precio) || 0, productoId: l.producto_id != null ? String(l.producto_id) : null })), total: Number(r.total) });
       if (!distinta) continue;
       if ((await sincronizarOcDesdeObuma(negocioId, String(r.obuma_compra_oc_id), actorId, actorNombre)).cambio) actualizadas.push(folio);
     } catch (e) {

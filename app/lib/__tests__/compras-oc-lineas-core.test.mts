@@ -73,3 +73,51 @@ test('avisa cantidades y montos exagerados, no un cambio normal', () => {
   assert.equal(cambiosExagerados([{ nombre: 'BOMBA', cantidadAntes: 1, cantidad: 1000 }], 100, 100000).length, 2);
   assert.deepEqual(cambiosExagerados([{ nombre: 'BOMBA', cantidadAntes: 1, cantidad: 2 }], 100, 200), []);
 });
+
+// OC 4138 (1191688-50-LE26, negocio 296): el calzado se emitió con el SKU de la careta y en Obuma le cambiaron el producto a la línea.
+const calzado = it(265, 'CALZADO DE SEGURIDAD', 150, 46490, '6026767216');
+const linea4138 = [li('CALZADO DE SEGURIDAD VARIOS', 150, 46490, '60264231414')];
+const conId = (i: ReturnType<typeof it>, id = `9${i.obumaCodigoComercial}`) => ({ ...i, obumaProductoId: id });
+
+test('4138: si en Obuma cambian el producto de la línea, sigue siendo del mismo producto y toma el SKU nuevo', () => {
+  const r = repartirLineasOc([conId(calzado)], linea4138, 1, { cantidadDe: new Map([[265, 150]]) });
+  assert.deepEqual(plano(r), [[265, 150, 6973500, null]]);
+  assert.equal(r.grupos[0].items[0].obumaCodigoComercial, '60264231414');
+  assert.deepEqual(r.skuCambiados, [{ productoId: 265, antes: '6026767216', obumaProductoId: '960264231414', codigoComercial: '60264231414' }]);
+  assert.equal(r.sinLinea.length, 0);
+});
+
+test('4138: también si el producto ya se había soltado, y volver a actualizar no cambia nada', () => {
+  const guardado = { descripcion: 'CALZADO DE SEGURIDAD VARIOS', cantidad: 150, precioUnitario: 46490, subtotal: 6973500, obumaProductoId: '960264231414', obumaCodigoComercial: '60264231414' };
+  const r = repartirLineasOc([guardado], linea4138, 1, { cantidadDe: new Map([[265, 150]]), sueltos: [conId(calzado)] });
+  assert.deepEqual(plano(r), [[265, 150, 6973500, null]]);
+  assert.equal(r.skuCambiados.length, 1);
+  const otra = repartirLineasOc(r.grupos.flatMap(g => g.items), linea4138, 1, { cantidadDe: new Map([[265, 150]]) });
+  assert.deepEqual(otra.grupos, [{ nueva: false, items: r.grupos[0].items }]);
+  assert.equal(otra.skuCambiados.length, 0);
+});
+
+test('4138: con otra cantidad u otro precio, o dos líneas para un producto, no se adivina', () => {
+  const con = (lineas: ReturnType<typeof li>[]) => repartirLineasOc([conId(calzado)], lineas, 1, { cantidadDe: new Map([[265, 150]]) });
+  for (const lineas of [[li('OTRO', 100, 46490, 'Z')], [li('OTRO', 150, 40000, 'Z')], [li('OTRO', 150, 46490, 'Z'), li('OTRO MAS', 150, 46490, 'Y')]]) {
+    const r = con(lineas);
+    assert.deepEqual(r.sinLinea.map(i => i.productoId), [265]);
+    assert.ok(r.grupos.every(g => g.nueva));
+    assert.equal(r.skuCambiados.length, 0);
+  }
+});
+
+test('4170: seis pozómetros de 1 en una línea nueva de 6 siguen los seis en la orden, sin cambiar sus SKU', () => {
+  const ids = [743, 714, 765];
+  const sueltos = ids.map(id => conId(it(id, 'Pozómetro', 1, 536975, id === 714 ? '211' : '209')));
+  const r = repartirLineasOc([], [li('POZÓMETRO 100M', 3, 536975, '211')], 1, { cantidadDe: new Map(ids.map(id => [id, 1])), sueltos });
+  assert.deepEqual(plano(r), [[714, 1, 536975, null], [743, 1, 536975, 714], [765, 1, 536975, 714]]);
+  assert.equal(r.skuCambiados.length, 0);
+});
+
+test('OC distinta de Obuma: también si solo cambió el producto de una línea', () => {
+  const g = { items: [conId(calzado)], total: 8298465, conFlete: false };
+  const con = (productoId: string) => ({ lineas: [{ nombre: 'X', cantidad: 150, precio: 46490, productoId }], total: 8298465 });
+  assert.equal(ocDistintaDeObuma(g, con('96026767216')), false);
+  assert.equal(ocDistintaDeObuma(g, con('960264231414')), true);
+});
