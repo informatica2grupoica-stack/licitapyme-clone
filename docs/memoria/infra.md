@@ -104,12 +104,14 @@ Kimi y DeepSeek lo informan; Z.AI y Claude no tienen consulta que sirva con nues
 
 ## 2026-12-23 — Diagnóstico para bajar el gasto de IA (pedido del dueño; solo lectura, sin cambios de código)
 `ia_uso`: 30 días US$318,8 en ~22.000 llamadas; diciembre al 23, US$281 (Kimi K3 US$197). El panel no descuenta la entrada en caché: puede marcar de más, falta cuadrarlo con las facturas.
-- **`auditor.costo` (US$29):** corre solo, una vez por opción, y manda la cotización entera cada vez: 583 corridas para unos 115 grupos de documentos distintos. Hecho en código el mismo día (ver `auditor.md`), sin desplegar.
+- **`auditor.costo` (US$29):** corre solo, una vez por opción, y manda la cotización entera cada vez: 583 corridas para unos 115 grupos de documentos distintos. Se hizo el mismo día y se revirtió por un caso sin confirmar (ver `auditor.md`).
 - **Pareo de Compras (US$64):** repetición ya arreglada en código (`compras-pareo-memoria.ts`); falta ver si está desplegada.
 - **Lector (US$38) y pareo:** candidatos a modelo barato (mediciones de este mismo día, más abajo). Claude Haiku 5.5 cuesta 0,10/0,50 por millón y Sonnet 5.6 2/10 (K3: 3/15): ninguno de los dos está probado aquí.
 - **Comparador (US$51):** 1.587 resultados para 1.034 opciones; no se sabe cuántas repeticiones eran necesarias.
 **OJO:** el 23-dic Kimi respondió 429 por saldo casi agotado.
-**Pendiente (decide el dueño):** orden propuesto: 1) `auditor.costo` por cotización (hecho), 2) reemplazo de K2.6 antes de fin de mes, 3) lector y pareo a modelo barato, 4) probar Claude en el comparador, 5) que el conector de Claude pueda guardar viabilidad y costeo.
+- **Dónde ahorra el código (medido el 23-dic, 30 días de `ia_uso`):** leer Excel y Word sin IA rinde poco (72 de 978 lecturas; 633 son PDF). Rinde no repetir: llamadas del mismo tamaño el mismo día (techo, no exacto): Compras US$42, comparador 9, costo 8, lector 6, sugerir-linea 3. El chat manda ~43.000 tokens por pregunta (US$15).
+- **Estado:** memoria del pareo y tarjeta de saldos en GitHub (5a2f50cc y e4ea9dfa), sin desplegar según el dueño (23-dic). `auditor.costo` agrupado: revertido hasta repetir el caso P2139.
+**Pendiente (decide el dueño):** orden propuesto: 1) `auditor.costo` por cotización (revertido, falta P2139), 2) reemplazo de K2.6 antes de fin de mes, 3) lector y pareo a modelo barato, 4) probar Claude en el comparador, 5) que el conector de Claude pueda guardar viabilidad y costeo.
 **Multiempresa:** la suscripción de Claude sirve solo a la persona que la usa; para clientes el camino es la API.
 
 ## 2026-12-23 — Gasto de IA por licitación (pedido del dueño)

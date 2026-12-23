@@ -6,7 +6,10 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
-## 2026-12-23 — La revisión de costo con IA va una vez por cotización, no por producto (sin commit ni desplegar)
+## 2026-12-23 — La revisión de costo con IA va una vez por cotización, no por producto (REVERTIDO: no está en el código)
+**Decisión del dueño (23-dic):** sacarlo hasta confirmar el caso P2139. Se subió en e4ea9dfa, no llegó al VPS y se devolvieron sus 7 archivos a la versión anterior. La revisión vuelve a ir una vez por opción (~US$0,049).
+**Para recuperarlo:** tomar de e4ea9dfa `auditor-costo-ia.ts`, `auditor-costo-ia-core.ts`, `auditor-costo-lotes.ts`, `auditor-opciones.ts`, `auditor/route.ts`, `AuditorOpcionesPanel.tsx` y su prueba (revisar antes si cambiaron). Con él se fueron también dos arreglos: las alertas de la IA que desaparecen al volver a verificar y el pago doble con dos pantallas abiertas.
+Lo que sigue describe lo revertido.
 Qué pasaba: `auditor.costo` mandaba la cotización entera por cada opción (583 consultas en diciembre para unos 115 grupos de documentos, US$29).
 Ahora las opciones con los mismos documentos van juntas, de a 10 (`auditor-costo-lotes.ts`, `consultarCostoIA`); lo general (flete, plazo, vigencia) se pide una vez y se reparte a todas.
 La corrida automática se salta lo ya revisado y dos pantallas abiertas no pagan dos veces. «Volver a verificar» revisa solo esa opción.

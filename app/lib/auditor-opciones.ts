@@ -30,7 +30,7 @@ import type { PrecioMercadoPublico } from '@/app/lib/auditor-compras-core';
 import { sugerirLineas, type SugerenciaLinea } from '@/app/lib/auditor-sugerir-linea';
 import { clasificarConjunto } from '@/app/lib/auditor-conjunto';
 import { registrarActividad } from '@/app/lib/actividad';
-import { ultimasCostoIA, verificarCostoIAOpciones, type CorridaCostoIA } from '@/app/lib/auditor-costo-ia';
+import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-ia';
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
 import {
@@ -1651,39 +1651,18 @@ export async function justificarAhorroDeOpcion(negocioId: number, opcionId: numb
   await justificarAhorro(negocioId, opcionId, texto, actor);
 }
 
-// Revisiones de costo en curso, por opción: la pantalla abierta dos veces pagaba dos veces lo mismo (82 repetidas en menos de 2 min en el negocio 1844).
-const costosEnCurso = new Map<number, Promise<Map<number, CorridaCostoIA>>>();
-
-/** Corre el verificador de costo con IA (Prompt 5 v2.0) sobre las opciones pedidas, con lo que el código ya calculó como contexto.
- *  Las que comparten cotización van en una sola consulta. `soloNuevas` (la corrida automática): se salta las que ya tienen revisión. */
-export async function verificarCostoIADeOpciones(negocioId: number, licitacionCodigo: string, opcionIds: number[], actor: Actor, soloNuevas = false): Promise<CorridaCostoIA[]> {
-  const ids = [...new Set(opcionIds)];
-  const ajenas = ids.filter(id => costosEnCurso.has(id)).map(id => costosEnCurso.get(id)!.then(m => m.get(id)));
-  const mias = ids.filter(id => !costosEnCurso.has(id));
-  const correr = async () => {
-    const [panel, previas] = await Promise.all([armarPanelAuditor(negocioId, licitacionCodigo), ultimasCostoIA(negocioId)]);   // el panel solo trae opciones de este negocio
-    // El panel ya trae sumadas las alertas de la revisión anterior: si se pasan como «ya detectadas por código», la nueva las calla y se pierden.
-    const deCodigo = (dto: OpcionDTO) => {
-      const deLaIA = new Set(previas.get(dto.id)?.resultado?.alertas.map(a => a.mensaje));
-      return (dto.verificacion?.alertas ?? []).filter(a => !deLaIA.has(a.mensaje));
-    };
-    const opciones = panel.lineas.flatMap(linea => linea.opciones.filter(dto => mias.includes(dto.id)).map(dto => ({ linea, dto })));
-    if (opciones.length < mias.length && !soloNuevas) throw new Error('La opción no está en el panel (¿su ítem ya no existe en el Costeo?).');
-    return verificarCostoIAOpciones({
-      negocioId, actor: { id: actor.id },
-      opciones: opciones.filter(({ dto }) => !soloNuevas || dto.costoIA == null).map(({ linea, dto }) => ({
-        opcionId: dto.id,
-        linea: { detalle: linea.detalle, unidad: linea.unidad, cantidad: linea.cantidad, costeadoNeto: linea.costeadoNeto },
-        opcion: { marca: dto.marca, modelo: dto.modelo, proveedor: dto.proveedorRazonSocial, veredicto: dto.verificacion?.veredicto ?? 'SIN_RESPALDO' },
-        alertasCodigo: deCodigo(dto), bloqueosCodigo: dto.verificacion?.bloqueos ?? [],
-      })),
-    });
-  };
-  if (!mias.length) return (await Promise.all(ajenas)).filter(r => !!r);
-  const corrida = correr().finally(() => { for (const id of mias) costosEnCurso.delete(id); });
-  for (const id of mias) costosEnCurso.set(id, corrida);
-  const propias = [...(await corrida).values()];
-  return [...propias, ...(await Promise.all(ajenas)).filter(r => !!r)];
+/** Corre el verificador de costo con IA (Prompt 5 v2.0) sobre UNA opción, con lo que el código ya calculó como contexto. */
+export async function verificarCostoIADeOpcion(negocioId: number, licitacionCodigo: string, opcionId: number, actor: Actor) {
+  const o = await opcionDe(negocioId, opcionId);
+  const panel = await armarPanelAuditor(negocioId, licitacionCodigo);
+  const linea = panel.lineas.find(l => l.filaId === o.fila_id), dto = linea?.opciones.find(x => x.id === opcionId);
+  if (!linea || !dto) throw new Error('La opción no está en el panel (¿su ítem ya no existe en el Costeo?).');
+  return verificarCostoIAOpcion({
+    negocioId, opcionId, actor: { id: actor.id },
+    linea: { detalle: linea.detalle, unidad: linea.unidad, cantidad: linea.cantidad, costeadoNeto: linea.costeadoNeto },
+    opcion: { marca: dto.marca, modelo: dto.modelo, proveedor: dto.proveedorRazonSocial, veredicto: dto.verificacion?.veredicto ?? 'SIN_RESPALDO' },
+    alertasCodigo: dto.verificacion?.alertas ?? [], bloqueosCodigo: dto.verificacion?.bloqueos ?? [],
+  });
 }
 
 // ── Verificación técnica: acciones ───────────────────────────────────────────────────────────────

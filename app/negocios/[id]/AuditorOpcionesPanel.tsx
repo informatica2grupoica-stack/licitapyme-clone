@@ -18,7 +18,6 @@ import {
   IconRefresh as Refresh, IconEye as Eye, IconPaperclip as Clip, IconUpload as Upload, IconCopy as Copy, IconDownload as Download, IconTrash as Trash,
 } from '@tabler/icons-react';
 import { pedirJson, ultimoJson } from '@/app/lib/pedir-json';
-import { lotesDeCosto } from '@/app/lib/auditor-costo-lotes';
 import type { PanelAuditorDTO, LineaAuditorDTO, OpcionDTO, DocumentoCotizacionDTO } from '@/app/lib/auditor-opciones';
 import { etiquetasDeItem } from '@/app/lib/auditor-etiquetas';
 import RankingOpcionesAuditor from './RankingOpcionesAuditor';
@@ -539,13 +538,13 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
 
   // Verificador de costo con IA (Prompt 5 v2.0, L1-C): costos ocultos, unidad/empaque, producto distinto, plazo y la ayuda de cinco campos.
   const [verificandoCosto, setVerificandoCosto] = useState<Set<number>>(new Set());
-  const verificarCostoIA = async (ids: number[], silencioso = false) => {
-    setVerificandoCosto(prev => new Set([...prev, ...ids]));
+  const verificarCostoIA = async (opcionId: number, silencioso = false) => {
+    setVerificandoCosto(prev => new Set(prev).add(opcionId));
     try {
-      const r = await post(negocioId, { accion: 'verificar_costo_ia', ...(silencioso ? { opcionIds: ids } : { opcionId: ids[0] }) });
+      const r = await post(negocioId, { accion: 'verificar_costo_ia', opcionId });
       if (!silencioso) toast.success('Verificación de costo lista', `${r.alertas} alerta${r.alertas === 1 ? '' : 's'} nueva${r.alertas === 1 ? '' : 's'}${r.descartados ? ` · ${r.descartados} hallazgo(s) descartado(s) por no tener cita en el documento` : ''}.`);
     } catch (e: any) { if (!silencioso) toast.error('No se pudo verificar el costo con la IA', e.message); }
-    finally { setVerificandoCosto(prev => new Set([...prev].filter(id => !ids.includes(id)))); await cargar(true); }
+    finally { setVerificandoCosto(prev => { const n = new Set(prev); n.delete(opcionId); return n; }); await cargar(true); }
   };
 
   // Mercado (Prompt 5 V9/V10/V10-b/V10-c): busca referencias del MISMO producto en la web, el historial del proveedor en MercadoPúblico y precios de mercado público.
@@ -635,12 +634,10 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     // Sin esperarla: solo agrega avisos (lo que bloquea lo calcula el código). Esperándola, «Aprobar» quedaba apagado unos 8 minutos más con 111 cotizaciones.
     if (!sinCosto.length) return;
     setAvancePrecios(p => ({ hechos: p?.hechos ?? 0, total: (p?.total ?? 0) + sinCosto.length }));
-    // Las opciones de una misma cotización van juntas: la IA la lee una vez, no una vez por producto.
-    void deATres(lotesDeCosto(sinCosto, o => o.respaldos.flatMap(r => r.tipo !== 'ficha_tecnica' && r.extraccionId != null ? [r.extraccionId] : [])), async lote => {
-      const hoy = new Map(panelRef.current?.lineas.flatMap(l => l.opciones).map(x => [x.id, x.estado]));
-      const ids = lote.map(o => o.id).filter(id => hoy.has(id) && !['aprobada', 'en_aprobacion', 'descartada'].includes(hoy.get(id)!));
-      if (ids.length) await verificarCostoIA(ids, true);
-      setAvancePrecios(p => p && (p.hechos + lote.length >= p.total ? null : { ...p, hechos: p.hechos + lote.length }));
+    void deATres(sinCosto, async o => {
+      const hoy = panelRef.current?.lineas.flatMap(l => l.opciones).find(x => x.id === o.id);
+      if (hoy && !['aprobada', 'en_aprobacion', 'descartada'].includes(hoy.estado)) await verificarCostoIA(o.id, true);
+      setAvancePrecios(p => p && (p.hechos + 1 >= p.total ? null : { ...p, hechos: p.hechos + 1 }));
     });
   };
 
@@ -940,7 +937,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       ) : (
         <CuadroLinea opcionVista={opcionVista} onOpcionVista={setOpcionVista} negocioId={negocioId} linea={l} vista={vista} onIrAFicha={() => setPestanaLinea('ficha')} onVerificarSolo={id => verificarTecnico(id, true)} ocupado={ocupado} accionEnCurso={accionEnCurso} onFotoFicha={subirFotoFicha} verificando={verificando} onVerificar={verificarTecnico} puedeAprobar={puedeAprobar}
           subiendoFicha={subiendoFicha} onSubirFicha={(opcionId, f, origen) => subirFichas(f, { opcionId }, origen)} onRespaldarCelda={respaldarCelda}
-          buscandoMercado={buscandoMercado} onMercado={buscarMercado} verificandoCosto={verificandoCosto} onCostoIA={(id) => verificarCostoIA([id])}
+          buscandoMercado={buscandoMercado} onMercado={buscarMercado} verificandoCosto={verificandoCosto} onCostoIA={(id) => verificarCostoIA(id)}
           onAccion={accion} onModal={(tipo, opcionId) => { setTexto(''); setModal({ tipo, ref: opcionId }); }} />
       )}
     </>
