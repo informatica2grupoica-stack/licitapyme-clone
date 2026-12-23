@@ -2,6 +2,28 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-23 · Barra de carga en los 5 pasos de la guía del negocio (el dueño dijo «sí, a los cuatro»; sin commit ni desplegar)
+
+- **Qué cuenta cada barra** (`barrasNegocio`, puro; datos de GET `/api/negocios/[id]/avance`): Cotizar = productos con costo Y cotización · Aprobar = aprobados · Anexos = documentos de la oferta con archivo o aprobados, y no observados · Postular = lista final (productos, presupuesto, anexos, garantía de seriedad si está entre los documentos, cierre).
+- **Regla:** lo marcado «No oferto» en el Auditor NO se cuenta (antes sí, y el paso nunca se completaba). Si todo está aprobado pero el Auditor no deja seguir (global con ítems fuera), se muestra su mismo mensaje (`evaluarAvance`).
+- Con todos los anexos listos pasa solo al paso 5, aunque la etapa siga en «En proceso». «Marcar como postulada» abre la ventana de siempre (monto y empresa) y también se ofrece si ya cerró, por si la subieron a tiempo.
+- Color: rojo si cierra hoy o mañana, ya cerró o el precio pasa el presupuesto; ámbar a 2–3 días. Cada paso se puede pulsar para ver qué lleva.
+- Sin presupuesto escrito en el costeo se dice que no se puede comparar; no se afirma que está dentro.
+- El motivo del rechazo solo lo ve quien tiene permiso del Auditor. La firma de cada anexo no queda registrada como dato: no se puede avisar «falta firmar».
+- El conteo se refresca con `DATOS_NUEVOS` (`pedir-json.ts`), al volver a la ventana y al cambiar de sección.
+- **Multiempresa:** solo datos del negocio (la ruta ya valida empresa y acceso); nada de ICA.
+- Verificado: tsc, batería completa de pruebas y el componente real con datos inventados (~1090 y 800 px, claro y oscuro). **Sin probar:** la consulta nueva contra la base real ni la página completa (túnel cerrado y sesión local vencida).
+
+## 2026-12-22 · No se pasa a «En proceso» sin ver TODA la viabilidad (pedido del dueño; sin commit ni desplegar)
+
+- **Regla del dueño:** hay que abrir las 6 pestañas de Viabilidad (¿Conviene?, Requisitos, Cómo ganar, Qué cotizar, Plazos y multa, Preparar). «Decidir» se llena como barra de carga (n de 6) y, completa, ofrece ahí mismo «Seguir: pasar a «En proceso»» o «Descartar».
+- **Se quitó el paso «Costear»** de la guía: quedan 5 (Decidir, Cotizar, Aprobar, Anexos, Postular). Ponerle costo a los productos se pide dentro de «Cotizar»; el módulo Costeo no cambió.
+- Cuenta por PERSONA (quien decide debe haberla visto), en el historial (`actividad_usuario`, secciones `viab_*`; sin migración). Lista única en `viabilidad-pasos.ts`; bloqueo real en `bloqueoEnProceso` (`viabilidad-vista.ts`), usado por el PATCH del negocio y por los comentarios con etapa, que antes se saltaban hasta la exigencia de tener informe.
+- Solo al salir de «Asignado»; volver a «En proceso» desde una etapa posterior no lo pide. Informes antiguos (sin v4): basta con abrir Viabilidad. Descartar se puede siempre. Los negocios que ya están en «Asignado» parten en 0 de 6.
+- **Ojo:** elegir en el selector una etapa más adelante (Pre-postulación, Visado…) desde «Asignado» no pide la revisión; por decidir con el dueño.
+- **Multiempresa:** la exigencia rige solo donde está la viabilidad de ICA (`usaViabilidadDeICA`), igual que antes; otro cliente ve los 5 pasos sin barra.
+- Verificado: tsc, 1.421 pruebas y pantalla local con datos inventados (1366 claro y oscuro). Sin probar contra la base real (túnel cerrado).
+
 ## 2026-12-17 · Reporte 45: «Asignado» incluye licitaciones cerradas (diagnóstico, sin código)
 
 - Producción: 66 de los negocios en Asignado/En proceso/Pre-postulación ya cerraron (62 de cuentas desactivadas). El pipeline no avanza solo; el cron solo marca el estado de MP.

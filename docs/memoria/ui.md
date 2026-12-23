@@ -217,7 +217,7 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 
 ## 2026-12-22 — La barra de gestión del negocio va siempre desplegada, pero NO fija (pedido del dueño)
 - **Regla del dueño:** Estado, Responsable, Cierre, Fechas e Historial se ven siempre al entrar, sin botón que los esconda o los haga aparecer. Al bajar se van con la página (dejarla pegada arriba quita espacio: rechazado). Solo quedan fijos el título y las pestañas.
-- `uxV2.tsx` y `page.tsx`: fuera el botón «Gestión» y su memoria en el navegador (commit e38db725). `GuiaNegocio.tsx`: el botón «Decidir» solo abría esa barra; ahora dice «Decídelo arriba, con «En proceso» o «Descartar»».
+- `uxV2.tsx` y `page.tsx`: fuera el botón «Gestión» y su memoria en el navegador (commit e38db725). `GuiaNegocio.tsx`: el botón «Decidir» solo abría esa barra; ahora los botones para decidir van en la misma guía (ver `negocios-dashboard.md`, 2026-12-22).
 - Cierre, estado y responsable se repiten a propósito en el renglón del título: son los que quedan a la vista al bajar.
 - Visto en local con un negocio inventado («Asignado», 1500 claro): arriba, al bajar, al volver y con el menú de Estado abierto. Sin ver en oscuro ni en celular.
 - **Decisión del dueño (2026-12-22): por ahora solo web de escritorio; todo lo de celular se ve después, junto.**

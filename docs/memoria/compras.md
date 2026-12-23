@@ -163,13 +163,27 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-05 · (mismo día) **Regla nueva (pedido del dueño):** al crear el SKU en Obuma, si el producto **no está en ningún escenario de compra** (no se cotizó, ej. Vacuolavadora DB51 en 979) el precio de costo neto **se escribe a mano** en el paso 5 (antes decía «Falta elegir el escenario» y no dejaba crear). Si hay escenario, manda el escenario y no se ofrece el campo. Se confirma igual en el paso 6 («Confirmo que este costo puesto a mano…»). Servidor (`crearSku` en `compras-aprobaciones.ts`, campo `costoManual` en la ruta `sku`): sin escenario y sin costo manual → error; con escenario y costo manual sin `costoEsperado` → rechaza («ya tiene costo en el escenario, vuelve a abrir»). El evento `COMPRAS_SKU_CREADO` dice «Costo puesto a mano: $X» y guarda `costo_manual` en metadata. El costo manual NO se guarda en el escenario ni en el costeo (solo va a Obuma). tsc ok; sin probar contra la BD ni creando un producto real en Obuma.
 - 2026-11-19 · **Regla de presión PN:** `conflictosMedibles` ordena PN: una presión MAYOR a la pedida es «superior» (PN16 por PN10: se asigna con aviso «trae más de lo pedido»); una MENOR solo se avisa. Probé hacerla grave (PN10 por PN16 se descarta) y bajó la coincidencia con el Excel del 1356 de 82 a 78 % (gemini) y de 76 a 72 % (glm): el equipo compró válvulas PN10 donde se pedía PN16. Quedó solo la parte «mayor sirve». El caso r118 (copla 110: IA asignó INGAP PN10 y no vio Dicran PN16) lo resuelve el panel a mano, no la regla.
 
-## 2026-12-22 · «El sistema está lento»: la actividad de Compras congelaba LICITANK para todos (arreglado, sin commit ni desplegar)
+## 2026-12-22 · Editar y eliminar un SKU ya creado (probado en Obuma real; sin commit ni desplegar)
+«Deshacer SKU» dejaba el producto activo en Obuma y no se podía editar. Ahora cada fila de la tabla de SKU tiene «Editar» (`EditarSkuModal.tsx`) y «Eliminar» (`compras-sku-editar.ts`, `actualizarProductoObuma` en `obuma.ts`).
+**Decisión (dueño):** al eliminar, el SKU sale de Licitank y se DESACTIVA en Obuma (su API no borra productos ni cambia el código).
+**Reglas:**
+- Con una OC vigente de la licitación (emitida por Licitank, OC propia o hecha a mano en Obuma) no se elimina. Las hechas a mano se ven según la última sincronización.
+- Solo se desactiva lo que creó Licitank y nadie más usa (otra licitación, otra OC, compras o ventas en Obuma). Si no, se quita solo de esta licitación y se dice por qué.
+- Editar un producto compartido pide confirmar. No se acepta un nombre que ya tenga otro producto activo.
+- Primero Obuma y después Licitank: si Obuma falla, no se cambia nada. Se relee para confirmar y se avisa si Obuma cambió otro dato.
+- Un producto desactivado ya no sale como duplicado ni parecido, pero su código sigue ocupado.
+- Obuma ignora un `0` o un texto vacío en `productos.update`: se manda `00` y un espacio. Sin eso, «Eliminar» no desactivaba.
+**Verificado (22-dic):** tsc, 2.731 pruebas y, desde la pantalla con la base local, edición y eliminación REALES en Obuma del producto de prueba TEST00009 (id 1076816): cambió solo lo pedido y quedó desactivado. Se dejó como estaba, salvo la descripción, que quedó con un espacio en vez de vacía.
+**Sin comprobar:** si Obuma borra los campos que no se mandan (por eso se mandan todos). TEST00009 sirve para futuras pruebas.
+**Multiempresa:** usa la cuenta de Obuma de ICA, igual que la creación de SKU.
+
+## 2026-12-22 · «El sistema está lento»: la actividad de Compras congelaba LICITANK para todos (arreglado y desplegado el 22-dic)
 **Causa:** `GET actividad` comparaba cada acción con todos los eventos específicos. Con los 10.000 registros del 1356 ocupaba el único proceso de la app ~4 s, y la ficha abierta
 lo repite cada 30 s: en ese rato `/api/health` pasaba de 16 ms a 4,6 s, en cualquier pantalla. Internet, VPS y MySQL estaban bien.
 **Arreglo:** `sinAccionesRepetidas` (`compras-bitacora.ts`): horas agrupadas por persona y ordenadas. Misma regla (misma persona, 20 s).
 **Regla:** nada de comparar «todos contra todos» sobre el historial: un cálculo largo en una ruta frena a todos los usuarios, no solo a quien la pidió.
-**Verificado:** mismo resultado en las 230 licitaciones reales con actividad (1356: 2.597 → 8,5 ms en el PC), tsc y 592 pruebas de Compras. Falta medirlo en producción tras el despliegue.
-**Pendiente:** la ficha baja la actividad completa (casi 1 MB en el 1356) cada 30 s: pedir solo lo nuevo. Volver a medir `documentos-generados` (1 a 9 s; parte puede ser este congelamiento).
+**Verificado:** mismo resultado en las 230 licitaciones reales con actividad (1356: 2.597 → 8,5 ms en el PC), tsc y 592 pruebas de Compras. En producción: `actividad` 4 s → 0,13-0,22 s, `/api/health` mientras corre 4,6 s → 0,02-0,05 s, ficha 1356 completa 6,8 → 2,1 s.
+**Pendiente:** la ficha baja la actividad completa (casi 1 MB en el 1356) cada 30 s: pedir solo lo nuevo. `documentos-generados` quedó en ~0,8 s y no frena a los demás.
 **Multiempresa:** regla común, sin datos de empresa en el código.
 
 ## 2026-12-22 · La observación de la OC la escribe solo la persona (sin commit ni desplegar)

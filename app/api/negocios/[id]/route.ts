@@ -14,6 +14,7 @@ import { puedeVerNegocioAsignado, tienePermiso } from '@/app/lib/api-auth';
 import { congelarAuditorSiCorresponde } from '@/app/lib/congelamiento';
 import { sincronizarPrecompraConEstado } from '@/app/lib/compras';
 import { ahoraChileSQL } from '@/app/lib/tz';
+import { bloqueoEnProceso } from '@/app/lib/viabilidad-vista';
 
 function getUser(req: NextRequest) {
   const id  = req.headers.get('x-user-id');
@@ -289,40 +290,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
           return NextResponse.json({ error: chequeo.motivo }, { status: 403 });
         }
       }
-      // "En proceso" EXIGE viabilidad IA realizada (mismo guard que el front, pero aquí
-      // es la protección real: cubre lista, selector y llamadas directas a la API).
-      // (La exigencia de análisis de viabilidad IA es de la regla interna de ICA: solo aplica si la empresa tiene ese módulo.)
-      if (normalizarEstado(estado_pipeline) === 'EN_PROCESO'
-          && normalizarEstado(neg.estado_pipeline) !== 'EN_PROCESO'
-          && await usaViabilidadDeICA(Number(neg.cliente_id ?? clienteDeHeader(request)))) {
-        // Fail-closed: si no se puede LEER si hay viabilidad (JOIN roto, JSON corrupto, etc.), no
-        // se asume que sí la hay — antes este catch tragaba el error y dejaba pasar el cambio de
-        // estado sin haber verificado nada (auditoría ago-2026).
-        let tieneViabilidad = false;
-        try {
-          const [vrows] = await pool.query(
-            `SELECT informe_ejecutivo FROM viabilidad_licitacion WHERE licitacion_codigo = ? LIMIT 1`,
-            [neg.licitacion_codigo],
-          );
-          const vr = (vrows as any[])[0];
-          if (vr) {
-            const ie = typeof vr.informe_ejecutivo === 'string' ? JSON.parse(vr.informe_ejecutivo) : vr.informe_ejecutivo;
-            tieneViabilidad = !!(ie?._informe_ia_v3 ?? ie?._informe_ia);
-          }
-        } catch (e) {
-          console.error('[negocios PATCH] no se pudo verificar viabilidad IA, se bloquea el cambio a EN_PROCESO:', String(e).slice(0, 200));
-          return NextResponse.json(
-            { error: 'No se pudo verificar el análisis de viabilidad IA, inténtalo de nuevo.' },
-            { status: 503 },
-          );
-        }
-        if (!tieneViabilidad) {
-          return NextResponse.json(
-            { error: 'Primero realiza el análisis de viabilidad IA antes de pasar la licitación a "En proceso".' },
-            { status: 409 },
-          );
-        }
-      }
+      // «En proceso» exige la viabilidad IA hecha y revisada entera por quien decide (misma regla que el front; aquí es la protección real).
+      const bloqueo = await bloqueoEnProceso({ usuarioId: userId, clienteId: Number(neg.cliente_id ?? clienteDeHeader(request)), codigo: neg.licitacion_codigo, antes: neg.estado_pipeline, despues: estado_pipeline });
+      if (bloqueo) return NextResponse.json({ error: bloqueo.error }, { status: bloqueo.status });
       try {
         // created_at/updated_at/descarte_at EXPLÍCITOS en hora de pared de Chile: el DEFAULT/
         // NOW() del servidor MySQL de Bluehost (UTC-6) queda 2h atrás de Chile.

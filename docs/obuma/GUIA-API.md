@@ -49,7 +49,7 @@ Otros filtros útiles que **sí existen en la spec**: `id_dcto_desde` / `id_desd
 ## 5. Lo que Licitank usa hoy (y cuánto cuesta)
 
 Lectura: `proveedores.list/findById/findByRut`, `comprasOc.list/findById/listItems`, `compras.list`, `comprasDte.list`, `ext-proyectos.list`, `contabilidadCentrosDeCostos.list`, `clientes.list`, `productos.list`, `productosCategorias.list`, `productosSubCategorias.list`, `empresaFormasDePago.list`, `empresaBodegas/Sucursales.list`, `ventas.list`, `ventas.listReferencias`.
-Escritura: `comprasOc.create/update`, `productos.create`, `proveedores.create`, `ventasIntegracionExternas.create` (guías), `ventasConsultaDte.listPdfXml` / `estadoDTEenSII` (consulta).
+Escritura: `comprasOc.create/update`, `productos.create`, `productos.update` (editar o desactivar un SKU; no cambia el código, ignora `0` y vacío —mandar `00` y un espacio—, y no existe `productos.delete`), `proveedores.create`, `ventasIntegracionExternas.create` (guías), `ventasConsultaDte.listPdfXml` / `estadoDTEenSII` (consulta).
 Los puntos caros están en `app/lib/obuma-compras.ts` (cron 07:45) y en las descargas «completas» de `obuma.ts` (`comprasCompleto`, `comprasOcCompleto`, `proveedoresObumaCompleto`, `proyectosExtCompleto`).
 
 ## 6. Lo que sirve (para nosotros)

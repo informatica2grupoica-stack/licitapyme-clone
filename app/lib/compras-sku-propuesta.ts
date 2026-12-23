@@ -7,7 +7,7 @@ import { costeadoPorProducto } from '@/app/lib/compras-auditoria-cotizacion';
 import { costosEscenarioPorProducto, listarSkus, obtenerAprobaciones } from '@/app/lib/compras-aprobaciones';
 import { listarAprobacionesLinea } from '@/app/lib/compras-aprobacion-lineas';
 import { productosConCompraRapidaAprobada } from '@/app/lib/compras-compra-rapida';
-import { catalogoObumaCompleto, listarSubcategoriasProductos, proximoCorrelativo, OBUMA_CATEGORIA_MERCADO_PUBLICO, type ObumaProducto } from '@/app/lib/obuma';
+import { catalogoObumaCompleto, productoActivo, listarSubcategoriasProductos, proximoCorrelativo, OBUMA_CATEGORIA_MERCADO_PUBLICO, type ObumaProducto } from '@/app/lib/obuma';
 import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -64,7 +64,7 @@ export interface VerificacionSku {
 export async function verificarSkus(negocioId: number, pedidas: { productoId: number; nombre: string; subcategoriaId: string }[]): Promise<VerificacionSku> {
   const [skus, catalogoObuma, costo, puede, costeado] = await Promise.all([listarSkus(negocioId), catalogoObumaCompleto(), costosEscenarioPorProducto(negocioId), aprobadosParaSku(negocioId),
     costeadoPorProducto(negocioId).catch(() => ({} as Record<number, number | null>))]);
-  const indice = indexar(catalogoObuma.map(aProducto));
+  const indice = indexar(catalogoObuma.filter(productoActivo).map(aProducto));
   return {
     filas: pedidas.map(f => {
       const v = verificarNombre(f.nombre, indice);
@@ -85,7 +85,7 @@ const pedirJson = async (messages: { role: 'system' | 'user'; content: string }[
 
 /** ¿Alguno de estos productos ya está en Obuma con OTRO nombre? Solo lee. Un producto que no venga en la respuesta quedó sin revisar. */
 export async function buscarMismoArticulo(items: ItemBusqueda[]): Promise<Record<number, Hallazgo[]>> {
-  const indice = indexar((await catalogoObumaCompleto()).map(aProducto));
+  const indice = indexar((await catalogoObumaCompleto()).filter(productoActivo).map(aProducto));
   // Sin otros nombres igual se busca por el nombre propio.
   const otros = await pedirJson(mensajesOtrosNombres(items)).then(leerOtrosNombres).catch(e => { console.error('[compras-sku-propuesta] otros nombres:', String(e).slice(0, 200)); return new Map<number, string[]>(); });
   const conCandidatos: ItemAJuzgar[] = items.map(i => ({ ...i, candidatos: candidatos(i.nombre, otros.get(i.id) ?? [], indice) }));
@@ -108,7 +108,7 @@ export async function proponerSkus(negocioId: number, soloProductoId?: number): 
     .map(s => ({ id: String(s.producto_subcategoria_id), nombre: String(s.producto_subcategoria_nombre) }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre));
   const validas = new Set(subcategorias.map(s => s.id));
-  const catalogo = catalogoObuma.map(aProducto);
+  const catalogo = catalogoObuma.filter(productoActivo).map(aProducto);
   const indice = indexar(catalogo.filter(p => validas.has(p.subcategoriaId)));
 
   const [cots] = await pool.query(

@@ -16,11 +16,11 @@ la entrada más nueva → «Reglas de entradas archivadas» → `historial/` y `
 - [Costeo](costeo.md) — 2026-12-21: el control del costeo solo avisa, nunca bloquea; ni productos de menos ni de más.
 - [Auditor](auditor.md) — 2026-12-22: listas largas y Auditor lento corregidos; los prompts se editan en el `.md` y se generan.
 - [Anexos](anexos.md) — 2026-12-22: filas con el mismo nombre ya no repiten precio. Además: skill `motor-anexos`.
-- [Compras](compras.md) — 2026-12-22: borrador que se pisaba y «Calculando…»; sincronizar la OC emitida; 2026-12-21: ficha obligatoria para aprobar; relevo SKU y OC.
+- [Compras](compras.md) — 2026-12-22: editar y eliminar SKU (Obuma ignora los `0`: mandar `00`); borrador que se pisaba y «Calculando…»; sincronizar la OC emitida; 2026-12-21: ficha obligatoria para aprobar; relevo SKU y OC.
 - [API de Obuma](obuma-api.md) — cupo de 1.500 llamadas al día por método; `docs/obuma/GUIA-API.md` es la referencia.
 - [Bancos](bancos.md) — «Buscar pagos» con Security funciona; BancoEstado bloquea robots: no rodearlo.
 - [Postuladas, adjudicación y alertas](postuladas-alertas.md) — PDF oficial de la OC automático; actas y alertas de ganada.
-- [Negocios, radar y dashboard](negocios-dashboard.md) — etapas, observadas (Región de Aysén), permisos de jefe de área.
+- [Negocios, radar y dashboard](negocios-dashboard.md) — 2026-12-23: barra de carga en los 5 pasos; 2026-12-22: «En proceso» exige ver toda la viabilidad; guía de 5 pasos sin «Costear»; etapas, observadas (Región de Aysén), permisos de jefe de área.
 - [Documentos, OCR y parser](documentos-ocr.md) — 2026-12-21: lectura por capas; falta `.rar`.
 - [Interfaz](ui.md) — decisiones visuales; el sistema de diseño es la skill `licitank-ui`.
 - [Multiempresa](multiempresa.md) — plan por etapas y pendientes del dueño. Además: skill `multiempresa-escalable`.

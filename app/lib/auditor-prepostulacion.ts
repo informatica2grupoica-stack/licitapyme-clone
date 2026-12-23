@@ -105,7 +105,7 @@ export async function anularCompromisosRepetidos(negocioId: number): Promise<num
 }
 
 /** Documentos de la oferta: los puntos de tipo «documento» del checklist (Anexos) con sus archivos. Si el checklist aún no existe, lista vacía. */
-async function documentosDeLaOferta(negocioId: number): Promise<DocumentoOfertaDTO[]> {
+export async function documentosDeLaOferta(negocioId: number): Promise<DocumentoOfertaDTO[]> {
   try {
     const [[items], [docs]] = await Promise.all([
       pool.query(`SELECT id, bloque, titulo, criticidad, estado, ofertamos FROM checklist_comercial WHERE negocio_id = ? AND tipo = 'documento' ORDER BY FIELD(bloque,'ADMINISTRATIVO','TECNICO','COMERCIAL'), orden, id`, [negocioId]) as Promise<any>,

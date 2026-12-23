@@ -465,7 +465,7 @@ const simulados: ObumaProducto[] = [];
 const CACHE_CATALOGO_MS = 60_000; // suficiente para cubrir un flujo de creación de SKU completo sin recargar cuota de más
 
 export async function catalogoObumaCompleto(forzar = false): Promise<ObumaProducto[]> {
-  if (!forzar && cacheCatalogo && Date.now() - cacheCatalogo.en < CACHE_CATALOGO_MS) return [...simulados, ...cacheCatalogo.datos];
+  if (!forzar && cacheCatalogo && Date.now() - cacheCatalogo.en < CACHE_CATALOGO_MS) return conSimulados(cacheCatalogo.datos);
   const todos: ObumaProducto[] = [];
   let pagina = 1;
   for (; pagina <= 10; pagina++) { // tope de seguridad — nunca debería llegar a 10 páginas de 1000
@@ -476,7 +476,18 @@ export async function catalogoObumaCompleto(forzar = false): Promise<ObumaProduc
     if (pagina >= totalPaginas || lote.length === 0) break;
   }
   cacheCatalogo = { en: Date.now(), datos: todos };
-  return [...simulados, ...todos];
+  return conSimulados(todos);
+}
+
+/** Lo simulado manda sobre el mismo producto real (una edición de prueba no debe salir dos veces). */
+const conSimulados = (reales: ObumaProducto[]) => [...simulados, ...reales.filter(p => !simulados.some(s => s.producto_id === String(p.producto_id)))];
+
+/** Un producto desactivado (SKU eliminado) no se ofrece ni cuenta como duplicado. Su código sigue ocupado: el correlativo usa el catálogo completo. */
+export const productoActivo = (p: ObumaProducto) => String(p.producto_activo ?? '1') !== '0';
+
+/** Un producto por id, en vivo. null = ya no existe en Obuma. */
+export async function productoObumaPorId(id: string): Promise<ObumaProducto | null> {
+  return simulados.find(p => p.producto_id === id) ?? (await listarProductosObuma({ id })).data?.[0] ?? null;
 }
 
 function normalizarTexto(s: string): string {
@@ -525,7 +536,7 @@ export async function buscarProductosObumaPorNombre(query: string, limite = 20):
   if (q.length < 3) return []; // evita traer medio catálogo con 1-2 letras
   const catalogo = await catalogoObumaCompleto();
   return catalogo
-    .filter(p => normalizarTexto(String(p.producto_nombre || '')).includes(q))
+    .filter(p => productoActivo(p) && normalizarTexto(String(p.producto_nombre || '')).includes(q))
     .slice(0, limite)
     .map(p => ({
       id: String(p.producto_id), nombre: String(p.producto_nombre),
@@ -667,6 +678,82 @@ export async function crearProductoObuma(datos: DatosCrearProductoObuma): Promis
     throw new Error(`Obuma asignó el código ${codigoReal} (no ${datos.codigoComercial} como se pidió) — probable colisión con otra creación simultánea. Producto ${productoId} quedó creado en Obuma; vuelve a intentar el SKU con la subcategoría para pedir un código nuevo.`);
   }
   return { productoId: String(productoId), codigoComercial: codigoReal };
+}
+
+// Lo que «productos.update.json» documenta y el producto ya trae. Se manda TODO (lo que no cambia, con su valor de hoy) porque no está
+// comprobado si Obuma deja en blanco lo que no se manda. El código comercial y «vender en web» no están entre los campos editables.
+const CAMPOS_PRODUCTO = [
+  'producto_nombre', 'producto_descripcion', 'producto_descripcion_larga', 'producto_activo', 'producto_mostrar', 'producto_categoria', 'producto_subcategoria',
+  'producto_fabricante', 'producto_costo_clp_neto', 'producto_costo_clp_neto_estandar', 'producto_costo_clp_neto_promedio',
+  'producto_precio_clp_neto', 'producto_precio_clp_iva', 'producto_precio_clp_total', 'producto_precio_fijo', 'producto_moneda', 'producto_exento_iva',
+  'producto_para_venta', 'producto_para_compra', 'producto_inventariable', 'producto_unidad_medida', 'producto_stock_minimo', 'producto_stock_ideal',
+  'producto_campoextra1', 'producto_campoextra2', 'producto_campoextra3', 'producto_campoextra4', 'producto_campoextra5',
+];
+const CAMPO_DE_TEXTO = /nombre|descripcion|campoextra|fabricante|unidad_medida/;
+
+export interface CambiosProductoObuma {
+  nombre?: string; descripcion?: string; categoriaId?: string; subcategoriaId?: string; costoClpNeto?: number; precioVentaClpNeto?: number;
+  paraVenta?: boolean; paraCompra?: boolean; inventariable?: boolean; activo?: boolean;
+}
+
+/** Edita un producto que ya existe en Obuma (escritura real) y lo relee: si el cambio no quedó, lanza error.
+ *  `alterados` = datos que NO se pidió cambiar y que Obuma devolvió distintos. */
+export async function actualizarProductoObuma(productoId: string, c: CambiosProductoObuma): Promise<{ producto: ObumaProducto; alterados: string[] }> {
+  const antes = await productoObumaPorId(productoId);
+  if (!antes) throw new Error('Este producto ya no existe en Obuma. Usa «Verificar vínculo» para limpiarlo.');
+  const si = (v: boolean) => (v ? '1' : '0');
+  const cambios: Record<string, string> = {};
+  if (c.nombre != null) cambios.producto_nombre = textoSeguroObuma(c.nombre).toUpperCase().trim().slice(0, 200);
+  if (c.descripcion != null) cambios.producto_descripcion = textoSeguroObuma(c.descripcion).trim().slice(0, 1000);
+  if (c.categoriaId != null) cambios.producto_categoria = c.categoriaId;
+  if (c.subcategoriaId != null) cambios.producto_subcategoria = c.subcategoriaId;
+  if (c.costoClpNeto != null) cambios.producto_costo_clp_neto = cambios.producto_costo_clp_neto_estandar = String(Math.round(c.costoClpNeto));
+  if (c.precioVentaClpNeto != null) {
+    const neto = Math.round(c.precioVentaClpNeto);
+    const iva = String(antes.producto_exento_iva) === '1' ? 0 : Math.round(neto * 0.19);
+    Object.assign(cambios, { producto_precio_clp_neto: String(neto), producto_precio_clp_iva: String(iva), producto_precio_clp_total: String(neto + iva) });
+  }
+  if (c.paraVenta != null) cambios.producto_para_venta = si(c.paraVenta);
+  if (c.paraCompra != null) cambios.producto_para_compra = si(c.paraCompra);
+  if (c.inventariable != null) cambios.producto_inventariable = si(c.inventariable);
+  if (c.activo != null) cambios.producto_activo = si(c.activo);
+
+  const actuales: Record<string, string> = Object.fromEntries(CAMPOS_PRODUCTO.filter(k => antes[k] != null)
+    .map(k => [k, CAMPO_DE_TEXTO.test(k) ? textoSeguroObuma(String(antes[k])) : String(antes[k])]));
+  // Obuma ignora un "0" o un texto vacío, como si no viniera (comprobado el 22-dic-2026 con TEST00009: "0" no desactivó el producto y "00" sí).
+  const enviados = Object.fromEntries(Object.entries(cambios).map(([k, v]) => [k, v === '0' ? '00' : v === '' ? ' ' : v]));
+  const payload = { producto_id: productoId, ...actuales, ...enviados };
+
+  if (simularEscritura()) {
+    console.warn('[obuma][SIMULADO] productos.update', JSON.stringify(payload).slice(0, 500));
+    const producto: ObumaProducto = { ...antes, ...cambios };
+    const i = simulados.findIndex(p => p.producto_id === productoId);
+    if (i >= 0) simulados[i] = producto; else simulados.push(producto);
+    return { producto, alterados: [] };
+  }
+
+  let respondio = true;
+  try {
+    await llamarPost(BASE_V1, '/productos.update.json', payload);
+  } catch (e) {
+    console.error('[obuma] productos.update.json falló:', String(e).slice(0, 400), '| producto:', productoId);
+    if (!sinRespuesta(e)) throw new Error('Obuma rechazó el cambio y no se guardó nada. Revisa que el nombre no tenga caracteres raros y vuelve a intentar; si sigue igual, avísale al equipo técnico.');
+    respondio = false;   // pudo quedar guardado igual: lo dice la relectura
+  } finally { cacheCatalogo = null; }
+
+  const producto = await productoObumaPorId(productoId).catch(() => null);
+  if (!producto) throw new Error('No se pudo confirmar el cambio en Obuma: puede haber quedado guardado. Espera un momento y revísalo con «Ver en Obuma».');
+  const igual = (a: unknown, b: unknown) => {
+    const [x, y] = [a, b].map(v => String(v ?? '').replace(/\s+/g, ' ').trim());
+    return x === y || (x !== '' && y !== '' && Number(x) === Number(y));
+  };
+  if (Object.keys(cambios).some(k => !igual(producto[k], cambios[k]))) {
+    throw new Error(respondio ? 'Obuma recibió el cambio, pero no quedó guardado completo. Revisa el producto con «Ver en Obuma».'
+      : 'Obuma no respondió y el cambio no quedó guardado. Vuelve a intentar.');
+  }
+  const alterados = Object.keys(actuales).filter(k => !(k in cambios) && !igual(producto[k], actuales[k]));
+  if (alterados.length) console.error('[obuma] productos.update cambió datos que no se pidieron:', productoId, alterados.map(k => `${k}: ${antes[k]} → ${producto[k]}`).join(' | '));
+  return { producto, alterados };
 }
 
 // ── Órdenes de Compra a proveedores — sep-2026, spec §11.1 ──────────────────────────────────

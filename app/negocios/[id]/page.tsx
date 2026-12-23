@@ -55,6 +55,8 @@ import { ResumenAuditorPanel } from './ResumenAuditorPanel';
 import { SelectorLineasOferta } from './SelectorLineasOferta';
 import { tieneInformacionComercial } from '@/app/lib/checklist-comercial';
 import { registrarVerSeccion } from '@/app/lib/actividad-cliente';
+import { PASOS_VIABILIDAD } from '@/app/lib/viabilidad-pasos';
+import { abrirPasoViabilidad, usePasosVistos } from '@/app/lib/use-pasos-viabilidad';
 import { ReclamosOrganismo } from '@/app/components/ui/ReclamosOrganismo';
 import { IconArrowLeft as ArrowLeft, IconCalendar as Calendar, IconCurrencyDollar as DollarSign, IconTag as Tag, IconLoader2 as Loader2, IconAlertCircle as AlertCircle, IconFileText as FileText, IconX as X, IconPackage as Package, IconHash as Hash, IconClock as Clock, IconDownload as Download, IconRobot as Bot, IconBrain as Brain, IconRefresh as RefreshCw, IconChartBar as BarChart3, IconBook2 as BookOpen, IconTrendingUp as TrendingUp, IconCircleCheck as CheckCircle, IconUpload as Upload, IconFiles as Files, IconShieldExclamation as ShieldAlert, IconAward as Award, IconTool as Wrench, IconShoppingCart as ShoppingCart, IconArrowUpRight as ArrowUpRight, IconBuilding as Building2, IconCalculator as Calculator } from '@tabler/icons-react';
 
@@ -902,6 +904,10 @@ function DetalleContent() {
     seccionActual: grupoActivo,
     toast,
   });
+  // «En proceso» exige haber visto todas las pestañas de la viabilidad (el servidor aplica la misma regla).
+  const exigePasos = conViabilidad && esICA && estadoNorm === 'ASIGNADO';
+  const pasosVistos = usePasosVistos(negocio?.licitacion_codigo, exigePasos);
+  const cambiarEstadoRef = useRef<((estadoId: string) => void) | null>(null);
 
   // ── Loading / Error ───────────────────────────────────────────────────────────
   if (loading) {
@@ -943,6 +949,9 @@ function DetalleContent() {
 
   // "Información Comercial" (Costeo/Auditor Técnico), hayGanado/hayCompras, hayResultado,
   const faltaInforme = conViabilidad && esICA && estadoNorm === 'ASIGNADO' && !viabIA;   // sin informe no se puede pasar a «En proceso»
+  const conPasos = exigePasos && viabIA?._schema === 'v4';   // los informes antiguos no tienen estas pestañas: basta con abrir Viabilidad
+  const pasosPorVer = conPasos ? PASOS_VIABILIDAD.filter(p => !pasosVistos?.includes(p.id)) : [];
+  const porVer = conPasos ? pasosPorVer.map(p => p.label) : exigePasos && viabIA && !visitados.has('viabilidad') ? ['Viabilidad'] : [];
   // NAV_SECTIONS, grupoActivo y visitados ya se calcularon ANTES del guard de loading/error
   // (useFlujoNegocio es un hook: ver el comentario ahí arriba).
 
@@ -986,6 +995,7 @@ function DetalleContent() {
               gestion={
                 <GestionAside
                   variante="barra"
+                  porVer={porVer} cambiarEstadoRef={cambiarEstadoRef}
                   negocio={negocio}
                   onNegocioChange={patch => setNegocio(prev => prev ? { ...prev, ...patch } : prev)}
                   viabIA={viabIA}
@@ -1007,8 +1017,12 @@ function DetalleContent() {
                 <Banner variante="warning" accion={{ label: 'Actualizar', onClick: actualizarTodo }}>Otra persona hizo cambios en este negocio. Actualiza para ver lo último.</Banner>
               </div>
             )}
-            {uxV2 && seccion !== 'auditor_compra' && !(faltaInforme && seccion === 'viabilidad') && (  /* el Auditor y la viabilidad sin informe ya traen su propio paso */
-              <GuiaNegocio negocioId={negocio.id} etapa={estadoNorm} viabilidadVista={!faltaInforme && (!conViabilidad || visitados.has('viabilidad'))} refresco={seccion}
+            {uxV2 && seccion !== 'auditor_compra' && !(faltaInforme && seccion === 'viabilidad') && !(conPasos && !pasosVistos) && (  /* el Auditor y la viabilidad sin informe ya traen su propio paso */
+              <GuiaNegocio negocioId={negocio.id} etapa={estadoNorm} viabilidadVista={!faltaInforme && (!conViabilidad || (conPasos ? !pasosPorVer.length : visitados.has('viabilidad')))} refresco={seccion}
+                porVer={conPasos ? porVer : undefined}
+                onSeguirViabilidad={() => { if (pasosPorVer[0]) abrirPasoViabilidad(negocio.licitacion_codigo, pasosPorVer[0].id); setSeccion('viabilidad'); }}
+                onDecidir={estado => cambiarEstadoRef.current?.(estado)}
+                cierre={negocio.licitacion_cierre}
                 codigo={negocio.licitacion_codigo}
                 dudosos={Array.isArray(viabIA?.score?.datos_dudosos) ? viabIA.score.datos_dudosos : []}
                 puedeElegirLineas={conViabilidad && conCosteo} lineasVersion={lineasVersion}
@@ -1022,7 +1036,7 @@ function DetalleContent() {
                 puedeIr={d => d === 'costeo' ? hayCosteo : d === 'auditor' ? hayAuditorCompra || hayAuditorTecnico : d === 'anexos' ? hayPrePostulacion : d === 'postulacion' ? isAdmin && hayPrePostulacion : true}
                 onIr={d => {
                   if (d === 'costeo') flot.abrir(negocio.id, negocio.licitacion_codigo);
-                  else if (d === 'gestion') return;   // se decide en la barra de gestión, siempre a la vista
+                  else if (d === 'gestion' || d === 'postular') return;   // se decide con los botones de la misma guía
                   else setSeccion(d === 'auditor' ? primeraTabAuditor : d === 'anexos' ? 'prepostulacion' : d);
                 }} />
             )}
@@ -1094,6 +1108,7 @@ function DetalleContent() {
             {!uxV2 && <div className="sm:sticky top-0 z-20 -mx-1 px-1 pt-1 pb-3 mb-3 bg-slate-50/95 dark:bg-slate-950/95">
               <GestionAside
                 variante="barra"
+                porVer={porVer}
                 negocio={negocio}
                 onNegocioChange={patch => setNegocio(prev => prev ? { ...prev, ...patch } : prev)}
                 viabIA={viabIA}

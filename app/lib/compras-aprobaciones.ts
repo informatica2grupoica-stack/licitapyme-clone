@@ -24,7 +24,7 @@ import { listarAprobacionesLinea } from '@/app/lib/compras-aprobacion-lineas';
 import { productosConCompraRapidaAprobada, listarComprasRapidas, type CompraRapida } from '@/app/lib/compras-compra-rapida';
 import { obtenerAsignacion, listarProductosCompra, sincronizarTareaAprobacion } from '@/app/lib/compras';
 import { obtenerOrigenCompra, calcularCostoAterrizado } from '@/app/lib/compras-importacion';
-import { crearProductoObuma, siguienteSkuMercadoPublico, catalogoObumaCompleto, textoSeguroObuma, listarProductosObuma, listarSubcategoriasProductos, OBUMA_CATEGORIA_MERCADO_PUBLICO } from '@/app/lib/obuma';
+import { crearProductoObuma, siguienteSkuMercadoPublico, catalogoObumaCompleto, productoActivo, textoSeguroObuma, listarProductosObuma, listarSubcategoriasProductos, OBUMA_CATEGORIA_MERCADO_PUBLICO } from '@/app/lib/obuma';
 import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
@@ -581,26 +581,6 @@ export async function listarSkus(negocioId: number): Promise<Sku[]> {
   return skus;
 }
 
-/** Deshace un SKU SOLO en Licitank (el producto creado en Obuma NO se borra: eso se hace en Obuma). Se niega si el producto ya está en una OC emitida. */
-export async function eliminarSkuLocal(negocioId: number, skuId: number, actorId: number, actorNombre: string | null): Promise<{ obumaProductoId: string | null; skuPropio: string }> {
-  const [[sku]]: any = await pool.query(`SELECT id, producto_id, sku_propio, obuma_producto_id FROM compras_sku WHERE id = ? AND negocio_id = ?`, [skuId, negocioId]);
-  if (!sku) throw new Error('Ese SKU no existe en este negocio.');
-  // Una OC que en Obuma quedó ANULADA ya no amarra el SKU (979, 05-nov-2026: la 4038 de General Trade se anuló y no dejaba deshacer el SKU).
-  const [ocs]: any = await pool.query(
-    `SELECT o.items_json, o.obuma_folio FROM compras_orden_compra_obuma o
-       LEFT JOIN obuma_compras c ON c.compra_oc_id = o.obuma_compra_oc_id
-      WHERE o.negocio_id = ? AND (c.estado IS NULL OR UPPER(c.estado) NOT LIKE '%ANULAD%')`, [negocioId]);
-  const enOc = (ocs as any[]).find(o => { try { return (JSON.parse(o.items_json) as any[]).some(it => it.productoId === sku.producto_id); } catch { return false; } });
-  if (enOc) throw new Error(`Este producto está en la orden de compra ${enOc.obuma_folio ? `${enOc.obuma_folio} ` : ''}de Obuma, que sigue vigente: no se puede deshacer su SKU. Si la anulaste recién en Obuma, espera a que se sincronice y vuelve a intentarlo.`);
-  await pool.query(`DELETE FROM compras_sku WHERE id = ? AND negocio_id = ?`, [skuId, negocioId]);
-  await registrarEvento({
-    tipo: 'COMPRAS_SKU_DESHECHO', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
-    mensaje: `Se deshizo el SKU ${sku.sku_propio} en Licitank${sku.obuma_producto_id ? ' (el producto sigue creado en Obuma)' : ''}.`,
-    metadata: { negocio_id: negocioId, producto_id: sku.producto_id, sku_propio: sku.sku_propio, obuma_producto_id: sku.obuma_producto_id ?? null },
-  });
-  return { obumaProductoId: sku.obuma_producto_id ?? null, skuPropio: sku.sku_propio };
-}
-
 export interface DatosSku {
   skuPropio: string; skuProveedor?: string | null; proveedorNombre?: string | null; marca?: string | null; modelo?: string | null;
   // §7.4 — homologación de códigos: el ID del producto en OBUMA, cuando ya se sabe cuál es a mano.
@@ -839,7 +819,7 @@ async function registrarSku(negocioId: number, productoId: number, datos: DatosS
     const nombreObuma = datos.nombreObuma.trim();
     // Última barrera contra duplicados, venga de donde venga la creación: si en Obuma ya hay uno con este nombre, se usa ese.
     const nombreFinal = claveNombre(textoSeguroObuma(nombreObuma).slice(0, 200));
-    const mismo = (await catalogoObumaCompleto(true)).find(p => claveNombre(String(p.producto_nombre || '')) === nombreFinal);
+    const mismo = (await catalogoObumaCompleto(true)).find(p => productoActivo(p) && claveNombre(String(p.producto_nombre || '')) === nombreFinal);
     if (mismo) throw new Error(`Ya existe en Obuma con ese nombre: SKU ${mismo.producto_codigo_comercial} · ${mismo.producto_nombre}. Usa ese en vez de crear otro.`);
     const codigoSugerido = await siguienteSkuMercadoPublico(datos.obumaSubcategoriaId.trim());
     const { productoId: idCreado, codigoComercial } = await crearProductoObuma({

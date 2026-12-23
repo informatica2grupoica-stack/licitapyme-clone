@@ -14,9 +14,12 @@ import { DetalleCompuerta } from './DetalleCompuerta';
 import { CargarCompraAlCosteo } from './ArmarCompra';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Modal } from '@/app/components/ui/Modal';
+import { useConfirm } from '@/app/components/ui/confirm';
+import { EditarSkuModal } from './EditarSkuModal';
 import { CompraAsistida } from './CompraAsistida';
 import { irAFase } from '@/app/compras/[negocioId]/comprasNavegacion';
 import type { Hallazgo } from '@/app/lib/compras-subcategoria-core';
+import type { FichaSku } from '@/app/lib/compras-sku-editar';
 import { IconShieldCheck as ShieldCheck, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconCircleX as XCircle, IconEdit as Edit3, IconAlertTriangle as AlertTriangle, IconTag as Tag, IconPlus as Plus, IconBolt as Zap } from '@tabler/icons-react';
 
 type Estado = 'PENDIENTE' | 'APROBADA' | 'APROBADA_CON_MODIFICACION' | 'RECHAZADA';
@@ -245,6 +248,7 @@ import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
 
 export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' }: { negocioId: number; puedeOperar: boolean; parte?: 'todo' | 'aprobaciones' | 'sku' }) {
   const toast = useToast();
+  const confirmar = useConfirm();
   const { recargar: recargarCompartido, asignacion } = useCompras();
   const [compra, setCompra] = useState<Aprobacion | null>(null);
   const [margen, setMargen] = useState<Aprobacion | null>(null);
@@ -320,8 +324,8 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
   >({ estado: 'idle' });
   const [verificandoObumaId, setVerificandoObumaId] = useState<number | null>(null);
   const [obumaPorSku, setObumaPorSku] = useState<Record<number, 'cargando' | 'error' | 'no_existe' | DatosObuma>>({});
-  const [confirmandoDeshacer, setConfirmandoDeshacer] = useState<number | null>(null);
-  const [deshaciendoSku, setDeshaciendoSku] = useState<number | null>(null);
+  const [editandoSku, setEditandoSku] = useState<Sku | null>(null);
+  const [eliminandoSku, setEliminandoSku] = useState<number | null>(null);
 
   // Nombre para Obuma = Tipo + Atributo + Medida + Marca + Modelo (los tres últimos ya están arriba, en el
   // mismo formulario — no se piden de nuevo). Siempre en MAYÚSCULAS — Obuma lo guarda así igual
@@ -657,17 +661,28 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
       toast.error('No se pudo consultar Obuma', e.message);
     }
   };
-  // Deshace el SKU SOLO en Licitank; el producto de Obuma no se borra desde acá.
-  const deshacerSku = async (sku: Sku) => {
-    setDeshaciendoSku(sku.id);
+  // Quita el SKU de Licitank y lo desactiva en Obuma si nadie más lo usa. Antes de confirmar se dice qué va a pasar con este en particular.
+  const eliminarSku = async (sku: Sku) => {
+    setEliminandoSku(sku.id);
     try {
-      const d = await fetch(`/api/compras/${negocioId}/sku/${sku.id}`, { method: 'DELETE' }).then(r => r.json());
-      if (!d.success) throw new Error(d.error || 'No se pudo deshacer');
-      setConfirmandoDeshacer(null);
-      toast.success('SKU deshecho en Licitank', d.obumaProductoId ? 'El producto sigue creado en Obuma: si no lo quieres, bórralo ahí.' : 'Ya puedes crear o vincular otro.');
+      const url = `/api/compras/${negocioId}/sku/${sku.id}`;
+      const f = await fetch(url).then(r => r.json());
+      if (!f.success) throw new Error(f.error || 'No se pudo revisar el SKU');
+      const { ordenes, obuma, sigueEnObuma } = f.ficha as FichaSku;
+      if (ordenes.length) throw new Error(`Está en la orden de compra ${ordenes.join(', ')}, que sigue vigente. Anúlala primero.`);
+      const ok = await confirmar({
+        titulo: `¿Eliminar el SKU ${sku.skuPropio}?`, confirmarLabel: 'Eliminar', peligro: true,
+        mensaje: !obuma ? 'Se quita de Licitank.'
+          : sigueEnObuma ? `Se quita solo de esta licitación. En Obuma sigue activo porque ${sigueEnObuma}.`
+          : 'Se quita de Licitank y queda desactivado en Obuma. Para volver a activarlo hay que hacerlo en Obuma.',
+      });
+      if (!ok) return;
+      const d = await fetch(url, { method: 'DELETE' }).then(r => r.json());
+      if (!d.success) throw new Error(d.error || 'No se pudo eliminar');
+      toast.success('SKU eliminado', d.desactivado ? 'Quedó desactivado en Obuma.' : d.sigueEnObuma ? 'En Obuma sigue activo.' : undefined);
       await cargar();
-    } catch (e: any) { toast.error('No se pudo deshacer el SKU', e.message); }
-    finally { setDeshaciendoSku(null); }
+    } catch (e: any) { toast.error('No se eliminó el SKU', e.message); }
+    finally { setEliminandoSku(null); }
   };
   const verificarObuma = async (sku: Sku) => {
     setVerificandoObumaId(sku.id);
@@ -870,15 +885,10 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                                   <button type="button" onClick={() => verificarObuma(sku)} disabled={verificandoObumaId === sku.id} className="text-[11px] text-zinc-400 hover:text-teal-700 underline decoration-dotted disabled:opacity-50">{verificandoObumaId === sku.id ? 'Verificando…' : 'Verificar vínculo'}</button>
                                 </div>
                               )}
-                              {confirmandoDeshacer === sku.id ? (
-                                <div className="space-y-1 bg-rose-50 border border-rose-200 rounded-lg p-1.5">
-                                  <p className="text-[10.5px] text-rose-800 leading-snug">Se quita el SKU de Licitank. {sku.obumaProductoId ? 'El producto en Obuma NO se borra: si no lo quieres, bórralo ahí.' : ''}</p>
-                                  <div className="flex items-center gap-1.5">
-                                    <button type="button" onClick={() => deshacerSku(sku)} disabled={deshaciendoSku === sku.id} className="text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-40 px-2 py-0.5 rounded">Sí, deshacer</button>
-                                    <button type="button" onClick={() => setConfirmandoDeshacer(null)} className="text-[11px] text-zinc-500">Cancelar</button>
-                                  </div>
-                                </div>
-                              ) : <button type="button" onClick={() => setConfirmandoDeshacer(sku.id)} className="text-[11px] font-semibold text-rose-700 hover:text-rose-900">Deshacer SKU</button>}
+                              <div className="flex items-center gap-3">
+                                <button type="button" onClick={() => setEditandoSku(sku)} className="text-[11px] font-semibold text-teal-700 hover:text-teal-800">Editar</button>
+                                <button type="button" onClick={() => eliminarSku(sku)} disabled={eliminandoSku != null} className="text-[11px] font-semibold text-rose-700 hover:text-rose-900 disabled:opacity-50">{eliminandoSku === sku.id ? 'Un momento…' : 'Eliminar'}</button>
+                              </div>
                             </div>
                           )}
                         </td>
@@ -888,6 +898,11 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
                 </tbody>
               </table>
             </div>
+          )}
+          {editandoSku && (
+            <EditarSkuModal negocioId={negocioId} skuId={editandoSku.id} producto={(editandoSku.productoDescripcion || '').split(' - ')[0]}
+              costoAprobado={editandoSku.costoNeto ?? null} ventaLicitacion={editandoSku.ventaNeta ?? null} onClose={() => setEditandoSku(null)}
+              onGuardado={() => { setObumaPorSku(({ [editandoSku.id]: _, ...resto }) => resto); setEditandoSku(null); void cargar(); }} />
           )}
           <div className="divide-y divide-linea dark:divide-slate-800">
             {productosSku.map((p, i) => {

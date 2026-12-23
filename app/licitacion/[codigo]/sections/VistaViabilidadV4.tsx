@@ -22,6 +22,8 @@ import { PanelValidador, HintOjo } from './viabilidad-ui-comun';
 import { AdmisibilidadV4, CriteriosEvaluacionV4, GanarV4, PlazosV4, PreparacionV4, ProductosV4 } from './viabilidad-v4-bloques';
 import { AvisosNivel, HeroPro, PresupuestoLineas } from './VistaViabilidadPro';
 import { TabsV2, useUxV2 } from '@/app/negocios/[id]/uxV2';
+import { PASOS_VIABILIDAD, type PasoViabilidad } from '@/app/lib/viabilidad-pasos';
+import { marcarPasoVisto, pasoPorAbrir, useAbrirPaso, usePasosVistos } from '@/app/lib/use-pasos-viabilidad';
 
 // ─── Confirmación de datos dudosos (recalcula el nivel en el servidor, sin IA) ───────────────
 function DatosDudosos({ codigo, score, adjudicacion, onCambio }: { codigo: string; score: any; adjudicacion: any; onCambio: (score: any, adj: any) => void }) {
@@ -76,7 +78,7 @@ function DatosDudosos({ codigo, score, adjudicacion, onCambio }: { codigo: strin
 // ─── Vista principal ───────────────────────────────────────────────────────────────────────
 export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { informe: any; codigo: string; feedbackPanel?: React.ReactNode; onInformeCambio?: (inf: any) => void }) {
   const { usuario } = useSession();
-  const [tab, setTab] = useState<'resumen' | 'admisibilidad' | 'ganar' | 'productos' | 'plazos' | 'preparacion'>('resumen');
+  const [tab, setTab] = useState<PasoViabilidad>(() => pasoPorAbrir(codigo) ?? 'resumen');
 
   const s = informe.score || {};
   const adj = informe.adjudicacion || {};
@@ -89,19 +91,16 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
   const nAdm = Number(adm.conteo ?? requisitos.length) || 0;
 
   // Recorrido en el orden en que se decide: conviene → se puede → cómo se gana → qué se cotiza → riesgos → preparar.
-  const pasos = [
-    { id: 'resumen', label: '¿Conviene?', titulo: '¿Nos conviene?', guia: 'El veredicto, dónde se decide y lo que falta confirmar.' },
-    { id: 'admisibilidad', label: 'Requisitos', titulo: '¿Podemos participar?', guia: 'Marca cada requisito. Si uno no se cumple, la oferta queda fuera.' },
-    { id: 'ganar', label: 'Cómo ganar', titulo: '¿Cómo ganamos?', guia: 'En qué se reparte el puntaje y qué conviene ofertar.' },
-    { id: 'productos', label: 'Qué cotizar', titulo: '¿Qué hay que cotizar?', guia: 'Presupuesto y lista de productos.' },
-    { id: 'plazos', label: 'Plazos y multa', titulo: '¿Cuándo entregamos y qué arriesgamos?', guia: 'Hitos, plazo de entrega y multas.' },
-    { id: 'preparacion', label: 'Preparar', titulo: 'Preparar la oferta', guia: 'Lo que hay que juntar antes de postular.' },
-  ] as const;
+  const pasos = PASOS_VIABILIDAD;
   const v2 = useUxV2();   // variante ?ux=v2: los pasos se ven como pestañas con borde (las mismas del resto de la pantalla)
   const actual = pasos.findIndex(p => p.id === tab);
   const paso = pasos[actual];
   const barra = useRef<HTMLDivElement>(null);
   const ir = (id: typeof tab) => { setTab(id); barra.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  // Cada pestaña abierta llena la barra de «Decidir» de la guía del negocio.
+  const vistos = usePasosVistos(codigo, v2);
+  useEffect(() => { marcarPasoVisto(codigo, tab); }, [codigo, tab]);
+  useAbrirPaso(codigo, ir);
 
   const cambioNivel = (score: any, adjudicacion: any) => {
     onInformeCambio?.({ ...informe, score, ...(adjudicacion ? { adjudicacion } : {}) });
@@ -121,8 +120,8 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
       <HeroPro informe={informe} onVer={ir} sinAccion={v2 && (s.datos_dudosos?.length ?? 0) > 0} pestanas={(
         v2 ? (
           <div ref={barra} className="border-t border-slate-200/75 px-4 pt-3 dark:border-slate-800">
-            <TabsV2 aria="Pasos de la viabilidad" valor={tab as string} onCambio={k => ir(k as typeof tab)} items={pasos.map((p, k) => ({
-              key: p.id as string, label: p.label,
+            <TabsV2 aria="Pasos de la viabilidad" valor={tab as string} onCambio={k => ir(k as typeof tab)} items={pasos.map(p => ({
+              key: p.id as string, label: p.label, visto: !!vistos?.includes(p.id),
               count: p.id === 'admisibilidad' ? (nAdm || null) : p.id === 'productos' ? (items.length || null) : null,
             }))} />
           </div>
@@ -185,6 +184,7 @@ export function VistaV4({ informe, codigo, feedbackPanel, onInformeCambio }: { i
           ? <button type="button" onClick={() => ir(pasos[actual - 1].id)} className="h-9 rounded-lg border border-linea bg-white px-4 text-sm font-medium text-tinta-2 hover:text-tinta dark:border-slate-700 dark:bg-slate-900">← {pasos[actual - 1].label}</button>
           : <span />}
         {actual < pasos.length - 1 && <button type="button" onClick={() => ir(pasos[actual + 1].id)} className="h-9 rounded-lg bg-marca px-4 text-sm font-medium text-white hover:bg-marca-fuerte">Siguiente: {pasos[actual + 1].label} →</button>}
+        {v2 && actual === pasos.length - 1 && <button type="button" onClick={() => document.getElementById('guia-negocio')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} className="h-9 rounded-lg bg-marca px-4 text-sm font-medium text-white hover:bg-marca-fuerte">Ir a decidir ↑</button>}
       </div>
 
       <p className="text-xs text-slate-400 text-center pt-1 tabular-nums">

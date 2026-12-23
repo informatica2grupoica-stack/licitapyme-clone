@@ -47,6 +47,8 @@ export type AccionActividad =
 export const SECCIONES_ACTIVIDAD = [
   'resumen', 'viabilidad', 'criterios', 'fechas', 'items', 'documentos', 'analisis', 'comentarios',
   'costeo', 'comercial', 'auditor_compra',
+  // Pestañas de la Viabilidad: su avance habilita «En proceso» (viabilidad-pasos.ts).
+  'viab_resumen', 'viab_admisibilidad', 'viab_ganar', 'viab_productos', 'viab_plazos', 'viab_preparacion',
 ] as const;
 export type SeccionActividad = (typeof SECCIONES_ACTIVIDAD)[number];
 
@@ -55,6 +57,8 @@ export const LABEL_SECCION: Record<SeccionActividad, string> = {
   fechas: 'Fechas', items: 'Ítems y cantidades', documentos: 'Documentos',
   analisis: 'ankIA', comentarios: 'Comentarios',
   costeo: 'Costeo', comercial: 'Auditor Técnico', auditor_compra: 'Auditor de Compra',
+  viab_resumen: 'Viabilidad · ¿Conviene?', viab_admisibilidad: 'Viabilidad · Requisitos', viab_ganar: 'Viabilidad · Cómo ganar',
+  viab_productos: 'Viabilidad · Qué cotizar', viab_plazos: 'Viabilidad · Plazos y multa', viab_preparacion: 'Viabilidad · Preparar',
 };
 
 export interface EventoActividad {

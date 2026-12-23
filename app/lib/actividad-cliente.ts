@@ -23,7 +23,7 @@ function registrar(accion: AccionCliente, codigo: string, clave: string, extra: 
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ accion, licitacion_codigo: codigo, clave, ...extra }),
-  }).catch(() => { enviados.delete(marca); /* reintentable si falló la red */ });
+  }).then(r => { if (!r.ok) enviados.delete(marca); }).catch(() => { enviados.delete(marca); /* reintentable si falló la red */ });
 }
 
 // Entró a una pestaña del detalle (resumen · documentos · viabilidad · criterios · ítems · fechas…).

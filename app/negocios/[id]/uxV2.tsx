@@ -5,7 +5,7 @@
 
 import Link from 'next/link';
 import { createContext, useContext } from 'react';
-import { IconArrowLeft, IconCalculator, IconChevronDown, IconLayoutDashboard, IconFiles, IconListDetails, IconTargetArrow, IconTrophy, IconMessageQuestion, IconChecklist, IconSend } from '@tabler/icons-react';
+import { IconArrowLeft, IconCalculator, IconCheck, IconChevronDown, IconLayoutDashboard, IconFiles, IconListDetails, IconTargetArrow, IconTrophy, IconMessageQuestion, IconChecklist, IconSend } from '@tabler/icons-react';
 import { Boton } from '@/app/components/ui/kit/Boton';
 
 // Las pantallas internas (Resumen, Documentos, Líneas…) leen aquí si están en la variante v2, sin pasar props por todos lados.
@@ -137,7 +137,7 @@ export const claseTabV2 = (on: boolean) => `relative -mb-px flex shrink-0 items-
 export const claseBarraTabsV2 = 'flex flex-wrap items-end gap-1 border-b border-slate-300 dark:border-slate-600';
 
 export function TabsV2<T extends string>({ items, valor, onCambio, aria, barra = true }: {
-  items: { key: T; label: string; sub?: React.ReactNode; count?: number | null; punto?: string }[];
+  items: { key: T; label: string; sub?: React.ReactNode; count?: number | null; punto?: string; visto?: boolean }[];
   valor: T; onCambio: (k: T) => void; aria: string; barra?: boolean;
 }) {
   return (
@@ -147,7 +147,7 @@ export function TabsV2<T extends string>({ items, valor, onCambio, aria, barra =
         return (
           <button key={it.key} type="button" role="tab" aria-selected={on} onClick={() => onCambio(it.key)} className={claseTabV2(on)}>
             <span className="flex flex-col items-start">
-              <span className="flex items-center gap-1.5"><span className="max-w-[240px] truncate">{it.label}</span>
+              <span className="flex items-center gap-1.5">{it.visto && <IconCheck size={14} stroke={2.5} role="img" aria-label="Ya la viste" className="shrink-0 text-marca dark:text-teal-300" />}<span className="max-w-[240px] truncate">{it.label}</span>
                 {it.count != null && it.count > 0 && <span className={`text-xs font-semibold tabular-nums ${on ? 'text-marca' : 'text-tinta-3'}`}>{it.count}</span>}</span>
               {it.sub != null && <span className="flex items-center gap-1.5 text-xs font-normal tabular-nums text-tinta-2">{it.punto && <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${it.punto}`} />}{it.sub}</span>}
             </span>

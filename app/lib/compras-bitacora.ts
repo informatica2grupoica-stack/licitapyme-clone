@@ -55,7 +55,7 @@ export function describirAccionCompras(metodo: string, ruta: string, cuerpo: Cue
     case 'productos': return c.accion === 'sincronizar_costeo' ? 'Sincronizó los productos con el costeo'
       : c.accion === 'proponer_renuncia' ? 'Propuso renunciar a una línea' : c.accion === 'aprobar_renuncia' ? 'Aprobó la renuncia a una línea'
       : c.accion === 'subestado' ? `Cambió el estado de un producto${c.subestado ? ` a ${String(c.subestado).replace(/_/g, ' ').toLowerCase()}` : ''}` : 'Modificó un producto';
-    case 'sku': return partes[2] === 'verificar-obuma' ? 'Verificó un SKU contra Obuma' : 'Creó un SKU';
+    case 'sku': return partes[2] === 'verificar-obuma' ? 'Verificó un SKU contra Obuma' : m === 'DELETE' ? 'Eliminó un SKU' : m === 'PATCH' ? 'Editó un SKU' : 'Creó un SKU';
     case 'orden-compra': return partes[1] === 'buscar' ? 'Buscó la orden de compra del cliente' : 'Registró la orden de compra del cliente';
     case 'orden-compra-obuma': return partes[1] === 'proveedor' ? 'Creó o verificó un proveedor para la orden de compra' : 'Emitió una orden de compra en Obuma';
     case 'sincronizar-obuma': return 'Sincronizó con Obuma';

@@ -11,6 +11,7 @@ import { registrarEvento } from '@/app/lib/historial';
 import { puedeVerNegocioAsignado } from '@/app/lib/api-auth';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { puedeCambiarEstadoPipeline } from '@/app/lib/pipeline';
+import { bloqueoEnProceso } from '@/app/lib/viabilidad-vista';
 
 function getUser(req: NextRequest) {
   const id  = req.headers.get('x-user-id');
@@ -116,6 +117,12 @@ export async function POST(request: NextRequest, { params }: Params) {
       if (!chequeo.permitido) {
         return NextResponse.json({ error: chequeo.motivo }, { status: 403 });
       }
+    }
+
+    // Comentar con etapa también cambia el negocio: misma exigencia de viabilidad revisada que el PATCH.
+    if (pipeline_estado) {
+      const bloqueo = await bloqueoEnProceso({ usuarioId: userId, clienteId: Number(negocio.cliente_id ?? 1), codigo: negocio.licitacion_codigo, antes: negocio.estado_pipeline, despues: estadoBase });
+      if (bloqueo) return NextResponse.json({ error: bloqueo.error }, { status: bloqueo.status });
     }
 
     // Insertar comentario. created_at EXPLÍCITO en hora de pared de Chile: el DEFAULT

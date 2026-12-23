@@ -5,7 +5,7 @@
 // desalinean (el problema que teníamos con dos menús separados, ahora con dos columnas separadas).
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useImperativeHandle } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useSession } from '@/app/lib/session-context';
@@ -19,6 +19,7 @@ import { esClaveEtapa } from '@/app/lib/etapas-core';
 import { useEtapasPropias } from '@/app/lib/use-etapas-propias';
 import { semaforoRevision } from '@/app/lib/asignacion';
 import { colorUsuario, inicialesUsuario } from '@/app/lib/user-color';
+import { enLista } from '@/app/lib/viabilidad-pasos';
 import { motivosParaEstado, nivelPorEstado, NIVEL_LABEL, componerMotivo } from '@/app/lib/motivos-descarte';
 
 function fmt(n: number | null | undefined): string {
@@ -279,8 +280,12 @@ export interface NegocioGestion {
 
 export function GestionAside({
   negocio, onNegocioChange, viabIA, isAdmin, fechaPublicacion, documentosCount, mpUrl,
-  onDocumentosRefrescar, onEliminado, onIrAViabilidad, variante = 'columna', onIrADocumentos,
+  onDocumentosRefrescar, onEliminado, onIrAViabilidad, variante = 'columna', onIrADocumentos, porVer = [], cambiarEstadoRef,
 }: {
+  /** Pestañas de la viabilidad que faltan por ver: con alguna, «En proceso» queda bloqueado. */
+  porVer?: string[];
+  /** Deja que la guía del negocio cambie la etapa con las mismas confirmaciones y ventanas de aquí. */
+  cambiarEstadoRef?: React.Ref<(estadoId: string) => void>;
   // 'barra': franja horizontal bajo el título (solo /negocios/[id]); 'columna': la lateral de siempre.
   variante?: 'columna' | 'barra';
   onIrADocumentos?: () => void;
@@ -350,6 +355,11 @@ export function GestionAside({
       onIrAViabilidad?.();
       return;
     }
+    if (base === 'EN_PROCESO' && porVer.length && normalizarEstado(negocio.estado_pipeline) === 'ASIGNADO') {
+      toast.error('Termina de revisar la viabilidad', `Te falta ver: ${enLista(porVer)}.`);
+      onIrAViabilidad?.();
+      return;
+    }
     if (estadoId === 'DESCARTADA' && !motivo) { setDescarteOpen(true); return; }
     if (base === 'POSTULADA') {
       setEtapaPostular(estadoId);
@@ -390,6 +400,8 @@ export function GestionAside({
       toast.error('Error al actualizar etapa', e?.message);
     }
   };
+
+  useImperativeHandle(cambiarEstadoRef, () => (estadoId: string) => { cambiarEstado(estadoId); });
 
   const confirmarPostular = async () => {
     const monto = parseInt(String(montoPostular).replace(/\D/g, ''), 10);
@@ -473,8 +485,8 @@ export function GestionAside({
           </Link>
         )}
         {negocio.estado_pipeline !== 'EN_PROCESO' && (
-          <button onClick={() => cambiarEstado('EN_PROCESO')} className={`${btnSec} ${viabIA ? '' : 'opacity-60'}`}
-            title={!viabIA ? 'Bloqueado: primero realiza el análisis de viabilidad IA' : undefined}>
+          <button onClick={() => cambiarEstado('EN_PROCESO')} className={`${btnSec} ${viabIA && !porVer.length ? '' : 'opacity-60'}`}
+            title={!viabIA ? 'Bloqueado: primero realiza el análisis de viabilidad IA' : porVer.length ? `Bloqueado: te falta ver ${enLista(porVer)}` : undefined}>
             <PlayCircle size={13} className="text-teal-600" /> En proceso
           </button>
         )}
