@@ -36,8 +36,8 @@ function numeroDe(texto: string): string | null {
 
 // Anexos identificados con LETRA y sin número («Anexo A: Listado A…», «ANEXO_C_-_EQUIPAMIENTO….xlsx», «Anexo_G_IG.docx»,
 // 1434-38-LE26). Sin esto «Anexo A» y «Anexo C» solo se distinguían por palabras sueltas y se sugería el equivocado. La
-// letra va sola: no vale «Anexo N°1» (la «n» seguida de ° o dígito) ni el comienzo de una palabra.
-const RE_LETRA = /(?:anexo|formulario|formato)(?:\s+(?:administrativ|tecnic|economic)[oa]s?)?[\s_.-]{0,3}([a-z])(?![a-z0-9°º])/i;
+// «s» del plural tampoco es una letra («ANEXOS_Tecnicos.pdf»). La letra va sola: no vale «Anexo N°1» (la «n» seguida de ° o dígito) ni el comienzo de una palabra.
+const RE_LETRA = /(?:anexo|formulario|formato)(?!s)(?:\s+(?:administrativ|tecnic|economic)[oa]s?)?[\s_.-]{0,3}([a-z])(?![a-z0-9°º])/i;
 
 function letraDe(texto: string): string | null {
   return normalizar(texto).match(RE_LETRA)?.[1] ?? null;

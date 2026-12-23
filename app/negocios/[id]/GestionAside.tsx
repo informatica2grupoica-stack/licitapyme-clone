@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { useSession } from '@/app/lib/session-context';
 import { motion, AnimatePresence } from 'framer-motion';
-import { IconChevronDown as ChevronDown, IconChevronUp as ChevronUp, IconCheck as Check, IconPlayerPlay as PlayCircle, IconBan as Ban, IconShoppingCart as ShoppingCart, IconLoader2 as Loader2, IconUserPlus as UserPlus, IconFolderOpen as FolderOpen, IconHistory as History, IconExternalLink as ExternalLink, IconTrash as Trash2, IconSend as Send, IconBuilding as Building2, IconCurrencyDollar as DollarSignIcon, IconDots as Dots, IconX as XIcon, IconCalendar as CalendarIcon } from '@tabler/icons-react';
+import { IconChevronDown as ChevronDown, IconChevronUp as ChevronUp, IconCheck as Check, IconPlayerPlay as PlayCircle, IconBan as Ban, IconShoppingCart as ShoppingCart, IconLoader2 as Loader2, IconUserPlus as UserPlus, IconFolderOpen as FolderOpen, IconHistory as History, IconExternalLink as ExternalLink, IconTrash as Trash2, IconSend as Send, IconBuilding as Building2, IconCurrencyDollar as DollarSignIcon, IconDots as Dots, IconX as XIcon, IconCalendar as CalendarIcon, IconCoin as Coin } from '@tabler/icons-react';
 import { Select } from '@/app/components/ui/Select';
 import { useToast } from '@/app/components/ui/toast';
 import { useConfirm } from '@/app/components/ui/confirm';
@@ -48,14 +48,28 @@ function EnPortal({ children }: { children: React.ReactNode }) {
   return listo ? createPortal(children, document.body) : null;
 }
 
+// Gasto de IA de la licitación (/api/admin/gasto-ia/licitaciones?codigo=…).
+interface GastoIA { total: number; modulos: Record<string, number>; incompleta: boolean }
+const MODULO_GASTO: Record<string, string> = {
+  viabilidad: 'Viabilidad', auditor: 'Auditor', compras: 'Compras', consultas: 'Chat', anexos: 'Anexos',
+  costeo: 'Costeo', prefiltro: 'Prefiltro', ocr: 'Lectura de escaneados', otros: 'Otros',
+};
+const usd = (n: number) => `US$ ${n.toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 // Menú desplegable chico (la barra de gestión lo usa para Reasignar, Fechas y «más»).
 function Desplegable({ boton, ancho = 'w-64', alinear = 'left', children }: {
   boton: (abierto: boolean, alternar: () => void) => React.ReactNode;
-  ancho?: string; alinear?: 'left' | 'right';
+  // 'auto': pegado al botón, corrido lo justo para no salirse de la pantalla (filas que bajan de renglón en celular).
+  ancho?: string; alinear?: 'left' | 'right' | 'auto';
   children: (cerrar: () => void) => React.ReactNode;
 }) {
   const [abierto, setAbierto] = useState(false);
+  const [corrido, setCorrido] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
+  const alternar = () => {
+    if (alinear === 'auto' && ref.current) setCorrido(Math.min(0, window.innerWidth - 20 - ref.current.getBoundingClientRect().left - Number(ancho.slice(2)) * 4));
+    setAbierto(a => !a);
+  };
   useEffect(() => {
     if (!abierto) return;
     // Un <Select> dentro del menú pinta su lista en un portal (fuera de `ref`): sin esta excepción el menú
@@ -72,9 +86,9 @@ function Desplegable({ boton, ancho = 'w-64', alinear = 'left', children }: {
   }, [abierto]);
   return (
     <div ref={ref} className="relative">
-      {boton(abierto, () => setAbierto(a => !a))}
+      {boton(abierto, alternar)}
       {abierto && (
-        <div className={`absolute top-full mt-1.5 ${alinear === 'right' ? 'right-0' : 'left-0'} ${ancho} z-50 bg-white dark:bg-slate-900 border border-linea dark:border-slate-800 rounded-xl shadow-flotante p-3`}>
+        <div style={alinear === 'auto' ? { left: corrido } : undefined} className={`absolute top-full mt-1.5 ${alinear === 'right' ? 'right-0' : alinear === 'left' ? 'left-0' : ''} ${ancho} z-50 bg-white dark:bg-slate-900 border border-linea dark:border-slate-800 rounded-xl shadow-flotante p-3`}>
           {children(() => setAbierto(false))}
         </div>
       )}
@@ -108,6 +122,7 @@ const EVENTO_META: Record<string, { label: string; color: string }> = {
   favorito:              { label: 'Favorito',          color: '#ca8a04' },
   viabilidad:            { label: 'Viabilidad IA',     color: '#d97706' },
   costeo:                { label: 'Costeo',             color: '#0d9488' },
+  auditor_aprobacion:    { label: 'Auditor',            color: '#0d9488' },
   documento:             { label: 'Documento',         color: '#0d9488' },
   estado_mp:             { label: 'Estado en Mercado Público', color: '#dc2626' },
 };
@@ -321,6 +336,19 @@ export function GestionAside({
   const [mostrarReasignar, setMostrarReasignar] = useState(false);
   const [historial, setHistorial] = useState<EventoLic[]>([]);
   const [historialOpen, setHistorialOpen] = useState(false);
+  // Costo de IA de esta licitación: solo lo ve quien entra a «Gasto de IA». Si falla, el botón no aparece.
+  const veGastoIA = variante === 'barra' && (usuario?.rol === 'admin' || !!pc?.soporte_tecnico);
+  const [gastoIA, setGastoIA] = useState<GastoIA | null>(null);
+  useEffect(() => {
+    if (!veGastoIA) return;
+    let vivo = true;
+    fetch(`/api/admin/gasto-ia/licitaciones?codigo=${encodeURIComponent(negocio.licitacion_codigo)}`).then(r => r.json()).then(d => {
+      if (!vivo || !d.success) return;
+      const f = d.licitaciones[0];
+      setGastoIA({ total: f?.costo ?? 0, modulos: f?.modulos ?? {}, incompleta: !!f?.incompleta });
+    }).catch(() => {});
+    return () => { vivo = false; };
+  }, [veGastoIA, negocio.licitacion_codigo]);
 
   useEffect(() => {
     if (!descarteOpen && !postularOpen && !historialOpen) return;
@@ -408,7 +436,7 @@ export function GestionAside({
     if (!monto || monto <= 0) { toast.error('Ingresa el monto que ofertaste'); return; }
     const okPostular = await confirmar({
       titulo: '¿Marcar esta licitación como postulada?',
-      mensaje: `Se registra la oferta por ${fmt(monto)}. Queda en el historial con tu nombre y la fecha.`,
+      mensaje: `Se registra la oferta por ${fmt(monto)} neto (sin IVA). Queda en el historial con tu nombre y la fecha.`,
       confirmarLabel: 'Sí, marcar postulada', cancelarLabel: 'No',
     });
     if (!okPostular) return;
@@ -545,8 +573,8 @@ export function GestionAside({
 
       <div className="flex-1 min-w-0" />
 
-      <div className="flex items-center gap-2">
-        <Desplegable ancho="w-64" alinear="right" boton={(_, alternar) => (
+      <div className="flex flex-wrap items-center gap-2">
+        <Desplegable ancho="w-64" alinear="auto" boton={(_, alternar) => (
           <button onClick={alternar} className={btnSec} title="Fechas de la licitación">
             <CalendarIcon size={13} className="text-slate-400" /> Fechas
           </button>
@@ -568,7 +596,33 @@ export function GestionAside({
         <button onClick={() => setHistorialOpen(true)} className={btnSec}>
           <History size={13} className="text-slate-400" /> Historial
         </button>
-        <Desplegable ancho="w-60" alinear="right" boton={(_, alternar) => (
+        {gastoIA && (
+          <Desplegable ancho="w-64" alinear="auto" boton={(_, alternar) => (
+            <button onClick={alternar} className={btnSec} title="Lo que ha costado la IA en esta licitación">
+              <Coin size={13} className="text-slate-400" /> IA <span className="tabular-nums">{usd(gastoIA.total)}</span>
+            </button>
+          )}>
+            {() => (
+              <div className="text-[13px]">
+                {Object.keys(gastoIA.modulos).length === 0
+                  ? <p className="text-tinta-2 dark:text-slate-400">Aún no hay gasto de IA anotado en esta licitación.</p>
+                  : (
+                    <dl className="space-y-1.5">
+                      {Object.entries(gastoIA.modulos).sort((a, b) => b[1] - a[1]).map(([m, c]) => (
+                        <div key={m} className="flex justify-between gap-3">
+                          <dt className="text-tinta-2 dark:text-slate-400">{MODULO_GASTO[m] ?? m}</dt>
+                          <dd className="font-medium tabular-nums text-tinta dark:text-slate-100">{c < 0.01 ? 'menos de US$ 0,01' : usd(c)}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
+                {gastoIA.incompleta && <p className="mt-2 text-xs text-alerta">Incompleto: antes el Auditor y Compras no anotaban la licitación, así que costó más.</p>}
+                <Link href="/admin/gasto-ia?ver=licitaciones" className="mt-2.5 block border-t border-linea pt-2.5 font-medium text-marca hover:underline dark:border-slate-800">Ver todas las licitaciones</Link>
+              </div>
+            )}
+          </Desplegable>
+        )}
+        <Desplegable ancho="w-60" alinear="auto" boton={(_, alternar) => (
           <button onClick={alternar} aria-label="Más acciones" className={`${btnSec} !px-2`}><Dots size={15} /></button>
         )}>
           {(cerrar) => (
@@ -823,11 +877,11 @@ export function GestionAside({
             </div>
             <div className="p-5 space-y-3">
               <div className="flex items-center justify-between rounded-lg bg-slate-50 border border-slate-200 px-3 py-2.5">
-                <span className="text-[12px] text-slate-500">Presupuesto real de la licitación</span>
+                <span className="text-[12px] text-slate-500">Presupuesto publicado (normalmente con IVA)</span>
                 <span className="text-[14px] font-semibold text-slate-800">{fmt(negocio.licitacion_monto)}</span>
               </div>
               <div>
-                <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">¿Con cuánto postulaste? (monto ofertado)</label>
+                <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">¿Con cuánto postulaste? (neto, sin IVA)</label>
                 <div className="relative">
                   <DollarSignIcon size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
@@ -838,7 +892,7 @@ export function GestionAside({
                     className="w-full text-[13px] rounded-lg border border-slate-200 pl-7 pr-3 py-2.5 focus:ring-2 focus:ring-amber-500/20 focus:border-amber-400 outline-none"
                   />
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">En pesos (CLP). Se verá en el apartado Postuladas.</p>
+                <p className="mt-1 text-[11px] text-slate-400">En pesos (CLP): el total del costeo, sin IVA. Se verá en el apartado Postuladas.</p>
               </div>
               <div>
                 <label className="block text-[12.5px] font-semibold text-slate-700 mb-1">¿Con qué empresa postulaste?</label>

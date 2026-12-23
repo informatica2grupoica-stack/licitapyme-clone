@@ -9,6 +9,7 @@ import { herramientasPdf } from '@/app/lib/anexos-claude-pdf';
 import { herramientasDe, negocioListo } from '@/app/lib/anexos-claude-mcp';
 import { INSTRUCCIONES } from '@/app/lib/anexos-claude-core';
 import { AvisoMcp } from '@/app/lib/mcp-protocolo';
+import { conUsuarioIA, registrarUsoIA } from '@/app/lib/ia-uso';
 import type { UsuarioConector } from '@/app/lib/claude-conexion';
 
 const MODELO = process.env.ANEXOS_API_MODELO || 'claude-sonnet-5-5';
@@ -115,12 +116,17 @@ export async function generarAnexos(usuario: UsuarioConector, p: Pedido, client:
     }];
 
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
+      const t0 = Date.now();
       const respuesta = await client.beta.messages.stream({
         model: MODELO, max_tokens: 32_000, system: INSTRUCCIONES + SIN_CONVERSACION, tools, messages,
         cache_control: { type: 'ephemeral' }, output_config: { effort: 'medium' },
         betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
       }).finalMessage();
-      costo += costoDe(respuesta.usage);
+      const u = respuesta.usage, costoVuelta = costoDe(u);
+      costo += costoVuelta;
+      await conUsuarioIA({ usuarioId: usuario.id, licitacion: p.codigo }, async () => registrarUsoIA({
+        modelo: MODELO, respaldo: false, tokensIn: u.input_tokens + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0),
+        tokensOut: u.output_tokens, costoUSD: costoVuelta, ms: Date.now() - t0, etiqueta: 'anexos.claude' }));
       // Sin tocar los bloques (incluido el razonamiento): la API exige devolverlos tal cual.
       messages.push({ role: 'assistant', content: respuesta.content });
 

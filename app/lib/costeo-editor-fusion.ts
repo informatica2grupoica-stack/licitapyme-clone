@@ -225,6 +225,15 @@ export function separarPorSecciones(estado: EstadoCosteoEditor, nombres: Record<
 /** Palabras que no dicen qué producto es («igual o superior», «o equivalente»…). */
 export const PALABRAS_DE_RELLENO = new Set(['igual', 'equivalente', 'similar', 'superior', 'marca', 'modelo', 'referencia', 'tipo']);
 
+/** «PAR DE BOTAS PARA MOTORISTAS» = «BOTAS PARA MOTORISTA»: el mismo nombre sin plurales ni palabras de relleno. */
+export function sinPlural(x: unknown): string {
+  return (String(x ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9]+/g) || [])
+    .filter(p => !/^(par|pares|de|del|para|el|la|los|las)$/.test(p))
+    .map(p => p.length > 3 ? p.replace(/([^aeiou])es$/, '$1').replace(/s$/, '') : p).join('');
+}
+
+const OTRA_LINEA = 1.5; // puntaje de «mismo nombre, otra línea»: bajo el de la misma línea (2)
+
 /** ¿La fila del costeo y el producto de la viabilidad son el MISMO producto con el nombre reescrito?
  *  Al re-analizar, la IA alarga, acorta o reordena el nombre: «Notebook» ↔ «Notebook - Ryzen 5 3450U»,
  *  «Proyector … igual o superior» ↔ «… o superior» (1028897-42-LP26), «TACA TACA» ↔ «TACA TACA MEDIDAS:
@@ -233,8 +242,15 @@ export const PALABRAS_DE_RELLENO = new Set(['igual', 'equivalente', 'similar', '
  *  por nombre y exige misma línea, misma cantidad, los números del nombre corto dentro del largo
  *  («DN 63» ≠ «DN 75»), la misma primera palabra y la mayoría de las palabras del nombre corto. */
 function puntajeReescrito(f: FilaEditorCosteo, fresca: FilaEditorCosteo): number {
-  if ((f.lineaReal ?? null) !== (fresca.lineaReal ?? null)) return 0;
   if (f.cantidad == null || f.cantidad !== fresca.cantidad) return 0;
+  const mismaLinea = (f.lineaReal ?? null) === (fresca.lineaReal ?? null);
+  // Mismo nombre salvo plurales, «par de» o la marca tras « - »: es el mismo aunque el informe haya cambiado los números de línea
+  // (2446-384-LE26, 23-dic-2026: «PANTALON PARA MOTORISTAS» L2 ↔ «PANTALÓN PARA MOTORISTA - Clover ADV» L1 dejó 7 productos en vez de 5).
+  const [nombreF, ...marcaF] = (f.detalleBase ?? f.detalle).split(' - '), [nombreX, ...marcaX] = fresca.detalle.split(' - ');
+  // En otra línea, un nombre de una sola palabra («Notebook») es muy genérico: sigue siendo otro producto.
+  if (sinPlural(nombreF) && sinPlural(nombreF) === sinPlural(nombreX) && (mismaLinea || palabrasDeProducto(nombreX).size > 1)
+    && (!marcaF.length || !marcaX.length || sinPlural(marcaF.join(' ')) === sinPlural(marcaX.join(' ')))) return mismaLinea ? 2 : OTRA_LINEA;
+  if (!mismaLinea) return 0;
   const a = normDesc(f.detalleBase ?? f.detalle), b = normDesc(fresca.detalle);
   // Sin números: «SET 12 VASOS CORTOS» y «SET COPAS 12» no deben parecerse por compartir el 12.
   const palabras = (s: string) => [...palabrasDeProducto(s)].filter(w => !PALABRAS_DE_RELLENO.has(w) && !/^\d/.test(w));
@@ -256,7 +272,9 @@ export function emparejarReescritos(filas: FilaEditorCosteo[], frescas: FilaEdit
   candidatos.sort((u, v) => v.p - u.p);
   const pares = new Map<FilaEditorCosteo, FilaEditorCosteo>();
   const usadas = new Set<FilaEditorCosteo>();
-  for (const { f, x } of candidatos) if (!pares.has(f) && !usadas.has(x)) { pares.set(f, x); usadas.add(x); }
+  // Entre líneas distintas solo si no hay otro candidato: con dos iguales no se adivina a cuál le toca el precio.
+  const dudoso = (c: { f: FilaEditorCosteo; x: FilaEditorCosteo; p: number }) => c.p === OTRA_LINEA && candidatos.some(o => o !== c && (o.f === c.f || o.x === c.x));
+  for (const c of candidatos) if (!pares.has(c.f) && !usadas.has(c.x) && !dudoso(c)) { pares.set(c.f, c.x); usadas.add(c.x); }
   return pares;
 }
 

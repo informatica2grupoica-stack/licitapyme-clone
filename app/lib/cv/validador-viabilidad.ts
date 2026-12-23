@@ -12,6 +12,7 @@
 // INCONSISTENCIAS INTERNAS del informe, sin necesitar saber la respuesta correcta.
 
 import { esFilaNoProducto } from '@/app/lib/fila-no-producto';
+import { productosSinCaracteristicas } from '@/app/lib/auditor-tecnico-core';
 import { esCero } from '@/app/lib/cv/v4/saneo';
 
 export interface HallazgoValidador {
@@ -387,6 +388,19 @@ function v17_expedienteCompleto(inf: any, push: (h: HallazgoValidador) => void):
   });
 }
 
+// V-28 — hojas leídas a medias: el documento se leyó, pero en esas hojas se ve más texto que el que se pudo sacar.
+function v28_hojasAMedias(inf: any, push: (h: HallazgoValidador) => void): void {
+  const parciales: { nombre: string; paginas: number[] }[] = Array.isArray(inf?._cobertura_lectura?.parciales) ? inf._cobertura_lectura.parciales : [];
+  if (!parciales.length) return;
+  push({ regla: 'V-28', severidad: 'error', mensaje: `Lectura incompleta: ${parciales.map(p => `«${p.nombre}» página(s) ${p.paginas.join(', ')}`).join('; ')}. En esas hojas se ve más texto que el que se pudo leer: revísalas en el documento original antes de cotizar.` });
+}
+
+// V-29 — productos sin ninguna exigencia técnica cuando otros de la misma licitación sí las traen (2446-384-LE26: pantalón y botas).
+function v29_productosSinExigencias(inf: any, push: (h: HallazgoValidador) => void): void {
+  const sin = productosSinCaracteristicas(inf);
+  if (sin.length) push({ regla: 'V-29', severidad: 'error', mensaje: `${sin.length} producto(s) sin ninguna exigencia técnica, aunque otros de esta licitación sí las traen: ${sin.slice(0, 6).join(', ')}${sin.length > 6 ? '…' : ''}. Puede faltar parte de las bases: revisa el documento original antes de cotizar.` });
+}
+
 // ═══ REGLAS v4.0 (02-oct-2026, especificación 1 §7 y especificación 2 §10) ═════════════════════
 // Para informes `_schema: 'v4'`. Ninguna regla escribe el nivel de atractivo: solo calcularNivel
 // (score-viabilidad.ts). V-02, V-06, V-11, V-13 y V-14 se retiran en la v4: reescribían el
@@ -564,6 +578,8 @@ const REGLAS_V4: ReglaFn[] = [
   v24_binarioFalso,
   v25_datoCriticoNoVerificado,
   v26_causalesSinAnalizar,
+  v28_hojasAMedias,
+  v29_productosSinExigencias,
 ];
 
 // Set completo de reglas V-01..V-17. Se agrega una nueva simplemente empujando una función más

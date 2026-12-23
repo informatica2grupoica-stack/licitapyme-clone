@@ -19,7 +19,8 @@ export type AccionActividad =
   | 'radar_nuevas'
   | 'favorito'
   | 'viabilidad'      // corrió el análisis de viabilidad IA
-  | 'costeo'          // generó/regeneró el costeo (con o sin precios de mercado)
+  | 'costeo'          // generó, guardó o regeneró el costeo (con o sin precios de mercado)
+  | 'auditor_aprobacion' // aprobó, rechazó o retiró la aprobación de una opción del Auditor
   | 'documento'       // subió o borró un documento propio
   | 'ver_documento'   // abrió/descargó un documento
   | 'estado_mp'       // Mercado Público cambió el estado (Cerrada/Revocada/Desierta/…)
@@ -46,7 +47,8 @@ export type AccionActividad =
 // Pestañas del detalle de la licitación que se registran como 'ver_seccion'.
 export const SECCIONES_ACTIVIDAD = [
   'resumen', 'viabilidad', 'criterios', 'fechas', 'items', 'documentos', 'analisis', 'comentarios',
-  'costeo', 'comercial', 'auditor_compra',
+  'costeo', 'comercial', 'auditor_compra', 'prepostulacion', 'postulacion', 'resumen_auditor', 'auditor_anexos',
+  'resultado', 'competencia', 'documentos_competencia', 'preguntas', 'compras',
   // Pestañas de la Viabilidad: su avance habilita «En proceso» (viabilidad-pasos.ts).
   'viab_resumen', 'viab_admisibilidad', 'viab_ganar', 'viab_productos', 'viab_plazos', 'viab_preparacion',
 ] as const;
@@ -57,6 +59,8 @@ export const LABEL_SECCION: Record<SeccionActividad, string> = {
   fechas: 'Fechas', items: 'Ítems y cantidades', documentos: 'Documentos',
   analisis: 'ankIA', comentarios: 'Comentarios',
   costeo: 'Costeo', comercial: 'Auditor Técnico', auditor_compra: 'Auditor de Compra',
+  prepostulacion: 'Pre-postulación', postulacion: 'Postulación', resumen_auditor: 'Resumen del Auditor', auditor_anexos: 'Auditor de anexos',
+  resultado: 'Resultado', competencia: 'Competencia', documentos_competencia: 'Documentos de Competencia', preguntas: 'Preguntas', compras: 'Compras',
   viab_resumen: 'Viabilidad · ¿Conviene?', viab_admisibilidad: 'Viabilidad · Requisitos', viab_ganar: 'Viabilidad · Cómo ganar',
   viab_productos: 'Viabilidad · Qué cotizar', viab_plazos: 'Viabilidad · Plazos y multa', viab_preparacion: 'Viabilidad · Preparar',
 };

@@ -133,7 +133,6 @@ function datosViabilidad(viabIA: any, montoMP: number) {
   const adjDudosa = viabIA?.adjudicacion?.estado === 'REVISION_HUMANA' || viabIA?.adjudicacion?.resultado === 'NO_CLARO';
   const adjTitulo = [viabIA?.adjudicacion?.fuente && `Fuente: ${viabIA.adjudicacion.fuente}`, viabIA?.adjudicacion?.evidencia, esV4 && viabIA?.adjudicacion?.motivo, 'Clic para ver la cita en Viabilidad'].filter(Boolean).join('\n');
   const presupuesto = montoMP > 0 ? montoMP : (viabIA?.presupuesto?.bruto ?? viabIA?.presupuesto?.neto);
-  const presupuestoIvaIncl = !(montoMP > 0) && !!viabIA?.presupuesto?.bruto && !viabIA?.presupuesto?.regimen_fora;
   const nProductos = viabIA?.manifiesto_productos?.length || viabIA?.productos?.items?.length || viabIA?.costeo?.items?.length || null;
 
   // El color del nivel va en el texto, el medidor y el ícono; nunca en un bloque sólido.
@@ -143,7 +142,7 @@ function datosViabilidad(viabIA: any, montoMP: number) {
   const nivel = nv ? mayus(nv.label.toLowerCase()) : esV3 && ver3 ? mayus(ver3.label.toLowerCase()) : null;
   const tramos = nv ? ESCALA_V4.indexOf(sc4.nivel) + 1 : esV3 && ver3 ? TRAMOS_V3[t3.veredicto] : Math.max(1, Math.ceil(score / 100 * 7));
 
-  return { nv, esV3, ver3, nReq, score, accion, resumen, motivo, sinReq, adjResultado, adjDudosa, adjTitulo, presupuesto, presupuestoIvaIncl, nProductos, color, nivel, tramos };
+  return { nv, esV3, ver3, nReq, score, accion, resumen, motivo, sinReq, adjResultado, adjDudosa, adjTitulo, presupuesto, nProductos, color, nivel, tramos };
 }
 
 function BloqueViabilidad({ d, onIrViabilidad }: { d: ReturnType<typeof datosViabilidad>; onIrViabilidad?: () => void }) {
@@ -198,7 +197,7 @@ function BloqueOferta({ ofertado, presupuesto, origen, tipo, editor, onEditar }:
   return (
     <section className={BLOQUE}>
       <div className="flex items-center justify-between gap-3">
-        <Rotulo icono={<Wallet size={16} />}>{presupuesto > 0 ? 'Oferta vs. presupuesto' : 'Monto ofertado'}</Rotulo>
+        <Rotulo icono={<Wallet size={16} />}>{presupuesto > 0 ? 'Oferta vs. presupuesto (neto, sin IVA)' : 'Monto ofertado (neto, sin IVA)'}</Rotulo>
         {!editor && <button type="button" onClick={onEditar} className="inline-flex items-center gap-1 text-[13px] font-medium text-marca hover:text-marca-fuerte"><Edit3 size={14} />{ofertado ? 'Editar oferta' : 'Ingresar oferta'}</button>}
       </div>
       {editor ? <div className="mt-4">{editor}</div> : (
@@ -306,17 +305,23 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
 
   const d = viabIA ? datosViabilidad(viabIA, montoMP) : null;
   const presupuestoBarra = Number(d?.presupuesto) || montoMP;
-  const origenPresupuesto = montoMP > 0 ? 'informado por Mercado Público' : d?.presupuestoIvaIncl ? 'estimado de las bases, IVA incl.' : 'estimado de las bases';
+  // El monto ofertado es NETO (el total del costeo) y el presupuesto publicado casi siempre trae IVA: se comparan los dos netos.
+  const presInf = viabIA?.presupuesto;
+  const sinIva = !!presInf?.presupuesto_exento || !!presInf?.regimen_fora || presInf?.con_iva === false
+    || (Number(presInf?.neto) > 0 && Math.abs(presupuestoBarra / Number(presInf.neto) - 1) < 0.01);
+  const topeNeto = sinIva ? presupuestoBarra : Math.round(presupuestoBarra / 1.19);
+  const publicado = sinIva ? '' : ` (${fmtCLP(presupuestoBarra)} con IVA)`;
+  const origenPresupuesto = montoMP > 0 ? 'informado por Mercado Público' : 'estimado de las bases';
   const editorMonto = editMonto ? (
     <div className="flex items-center gap-1.5 max-w-sm">
       <input value={montoTemp} onChange={e => setMontoTemp(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') guardar(); if (e.key === 'Escape') setEditMonto(false); }}
-        autoFocus aria-label="Monto ofertado" placeholder="4500000" className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-slate-300 text-[15px] tabular-nums focus:outline-none focus:border-marca focus:ring-2 focus:ring-marca/15 dark:bg-slate-950 dark:border-slate-700" />
+        autoFocus aria-label="Monto ofertado neto, sin IVA" placeholder="Neto, sin IVA" className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-slate-300 text-[15px] tabular-nums focus:outline-none focus:border-marca focus:ring-2 focus:ring-marca/15 dark:bg-slate-950 dark:border-slate-700" />
       <button type="button" onClick={guardar} aria-label="Guardar monto" className="w-10 h-10 rounded-lg bg-marca text-white flex items-center justify-center hover:bg-marca-fuerte"><Check size={16} /></button>
       <button type="button" onClick={() => setEditMonto(false)} aria-label="Cancelar" className="w-10 h-10 rounded-lg border border-linea text-slate-500 flex items-center justify-center hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><X size={16} /></button>
     </div>
   ) : null;
   const oferta = (
-    <BloqueOferta ofertado={Number(negocio.monto_ofertado) || 0} presupuesto={presupuestoBarra} origen={origenPresupuesto}
+    <BloqueOferta ofertado={Number(negocio.monto_ofertado) || 0} presupuesto={topeNeto} origen={`neto${publicado}, ${origenPresupuesto}`}
       tipo={licitacion?.TipoConvocatoria} editor={editorMonto}
       onEditar={() => { setMontoTemp(String(negocio.monto_ofertado || '')); setEditMonto(true); }} />
   );
@@ -352,16 +357,16 @@ export function ResumenNegocio({ negocio, licitacion, oportunidad, onMontoChange
             <Fila pregunta="¿Cuánto ofertamos?">
               {editorMonto || (() => {
                 const ofertado = Number(negocio.monto_ofertado) || 0;
-                const excede = presupuestoBarra > 0 && ofertado > presupuestoBarra;
+                const excede = topeNeto > 0 && ofertado > topeNeto;
                 return (
                   <>
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <p className={`text-xl font-semibold tracking-tight ${excede ? 'text-urgente' : 'text-tinta dark:text-slate-50'}`}>{ofertado ? fmtCLP(ofertado) : 'Todavía sin ofertar'}</p>
+                      <p className={`text-xl font-semibold tracking-tight ${excede ? 'text-urgente' : 'text-tinta dark:text-slate-50'}`}>{ofertado ? <>{fmtCLP(ofertado)} <span className="text-[13px] font-normal text-tinta-2 dark:text-slate-400">neto</span></> : 'Todavía sin ofertar'}</p>
                       <button type="button" onClick={() => { setMontoTemp(String(negocio.monto_ofertado || '')); setEditMonto(true); }} className="text-[13px] font-medium text-marca hover:text-marca-fuerte">{ofertado ? 'Editar' : 'Ingresar oferta'}</button>
                     </div>
                     <p className="text-[13px] text-tinta-2 dark:text-slate-400">
-                      {presupuestoBarra > 0 ? `Tope ${fmtCLP(presupuestoBarra)}, ${origenPresupuesto}` : 'Presupuesto no publicado'}
-                      {ofertado > 0 && presupuestoBarra > 0 ? excede ? ` · lo excede por ${fmtCLP(ofertado - presupuestoBarra)}` : ` · ${Math.round(ofertado / presupuestoBarra * 100)}% del tope` : ''}
+                      {topeNeto > 0 ? `Tope ${fmtCLP(topeNeto)} neto${publicado}, ${origenPresupuesto}` : 'Presupuesto no publicado'}
+                      {ofertado > 0 && topeNeto > 0 ? excede ? ` · lo excede por ${fmtCLP(ofertado - topeNeto)}` : ` · ${Math.round(ofertado / topeNeto * 100)}% del tope` : ''}
                     </p>
                   </>
                 );

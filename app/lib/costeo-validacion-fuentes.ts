@@ -190,6 +190,26 @@ export function conMedidas(fuentes: FuenteDocumento[], docs: DocumentoTexto[]): 
   }))];
 }
 
+/** Anota en cada ítem su nombre en singular o plural cuando los documentos también lo escriben así: las bases dicen «CASCO PARA MOTORISTA» y el
+ *  formulario «CASCOS PARA MOTORISTAS» (2446-384-LE26). Solo vale lo escrito literal: un plural que ningún documento usa se sigue marcando. */
+export function conVariantes(fuentes: FuenteDocumento[], docs: DocumentoTexto[]): FuenteDocumento[] {
+  const soloPalabras = (s: string) => plano(s).replace(/[^a-z0-9]+/g, ' ').trim();
+  const textos = docs.map(d => ` ${soloPalabras(d.texto)} `);
+  const hallados = new Map<string, string[]>(); // cada documento se lee de varias formas: los nombres se repiten
+  const buscar = (nombre: string): string[] => {
+    const palabras = nombre.split(' ');
+    if (palabras.filter(p => p.length > 3).length < 2) return []; // «CASCO» suelto aparece en cualquier frase
+    const re = new RegExp(` (${palabras.map(p => /^[a-z]{4,}$/.test(p) ? `${p.replace(/([^aeiou])es$/, '$1').replace(/s$/, '')}(?:e?s)?` : p).join(' ')})(?= )`, 'g');
+    return [...new Set(textos.flatMap(t => [...t.matchAll(re)].map(m => m[1])))].filter(x => x !== nombre);
+  };
+  return fuentes.map(f => ({ ...f, items: f.items.map(it => {
+    const nombre = soloPalabras(it.nombre.split(' - ')[0]);
+    if (!hallados.has(nombre)) hallados.set(nombre, buscar(nombre));
+    const tambien = hallados.get(nombre)!;
+    return tambien.length ? { ...it, tambien } : it;
+  }) }));
+}
+
 // ── Lista oficial para el costeo ─────────────────────────────────────────────────────────────────────────
 // El costeo solo lleva lo que la licitación pide: si el anexo económico (propuesta / formulario de oferta) se lee
 // bien, su lista manda sobre la que armó la IA mezclando las bases técnicas (1430525-7-LP26: nombres con

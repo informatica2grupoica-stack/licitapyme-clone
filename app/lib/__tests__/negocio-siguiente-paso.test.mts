@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barrasNegocio, siguientePasoNegocio as paso, tonoBarra, type AvanceNegocio } from '../negocio-siguiente-paso';
+import { barrasNegocio, compararPresupuesto, siguientePasoNegocio as paso, tonoBarra, type AvanceNegocio } from '../negocio-siguiente-paso';
 
-const listo: AvanceNegocio = { productos: 85, sinCosto: 0, sinCotizacion: 0, sinAprobar: 0, sobrePresupuesto: false, cotizados: 85, conPresupuesto: true, enAprobacion: 0, rechazados: 0, motivoRechazo: null, aviso: null, anexos: [] };
+const listo: AvanceNegocio = { productos: 85, sinCosto: 0, sinCotizacion: 0, sinAprobar: 0, presupuesto: 'dentro', cotizados: 85, enAprobacion: 0, rechazados: 0, motivoRechazo: null, aviso: null, anexos: [] };
 const anexo = (titulo: string, ok = true) => ({ titulo, listo: ok, observado: false });
 
 test('cada pendiente lleva a donde se resuelve, en orden', () => {
@@ -24,7 +24,7 @@ test('sin ver toda la viabilidad no se ofrece decidir', () => {
 });
 
 test('pasar el presupuesto se avisa antes de pedir cotizaciones', () => {
-  assert.equal(paso('EN_PROCESO', true, { ...listo, sinCotizacion: 85, sobrePresupuesto: true })?.titulo, 'El precio pasa el presupuesto');
+  assert.equal(paso('EN_PROCESO', true, { ...listo, sinCotizacion: 85, presupuesto: 'pasa' })?.titulo, 'El precio pasa el presupuesto');
 });
 
 test('postulada, cerrada o sin datos: no se guía', () => {
@@ -55,9 +55,27 @@ test('postular: se ofrece marcarla aunque ya haya cerrado, y no si falta algo', 
   assert.match(paso('VISADO', true, { ...listo, anexos: [anexo('A')] }, [], -1)!.titulo, /ya cerró/);
 });
 
-test('sin presupuesto escrito no se afirma que el precio está dentro', () => {
-  const b = barrasNegocio('EN_PROCESO', { ...listo, conPresupuesto: false }, undefined, 5);
-  for (const i of [1, 4]) assert.ok(!b[i].puntos.some(p => /dentro del presupuesto/.test(p.texto)));
+test('solo se afirma que el precio cabe si hay tope, están todos los precios y se oferta todo', () => {
+  for (const presupuesto of [null, 'incompleto', 'parcial'] as const) {
+    const b = barrasNegocio('EN_PROCESO', { ...listo, presupuesto }, undefined, 5);
+    for (const i of [1, 4]) assert.ok(!b[i].puntos.some(p => p.ok && /presupuesto/.test(p.texto)));
+  }
+  const c = { tope: 100, venta: 90, lineaPasa: false, sinPrecio: 0, parcial: false };
+  assert.equal(compararPresupuesto(c), 'dentro');
+  assert.equal(compararPresupuesto({ ...c, venta: 100 }), 'dentro');
+  assert.equal(compararPresupuesto({ ...c, venta: 101, sinPrecio: 3, parcial: true }), 'pasa');
+  assert.equal(compararPresupuesto({ ...c, tope: null, lineaPasa: true }), 'pasa');
+  assert.equal(compararPresupuesto({ ...c, sinPrecio: 1 }), 'incompleto');
+  assert.equal(compararPresupuesto({ ...c, parcial: true }), 'parcial');
+  assert.equal(compararPresupuesto({ ...c, tope: null }), null);
+});
+
+test('anexo reconocido en Documentos: cuenta, dice qué archivo es y pide confirmarlo antes de postular', () => {
+  const a: AvanceNegocio = { ...listo, anexos: [anexo('Anexo 1'), { ...anexo('Anexo 5'), archivo: 'ANEXO N° 5.pdf' }] };
+  assert.equal(paso('ANEXOS', true, a, [], 5)?.titulo, 'Confirma los anexos y postula');
+  const b = barrasNegocio('ANEXOS', a, undefined, 5)[3];
+  assert.equal(b.hechos, 2);
+  assert.match(b.puntos[1].texto, /en Documentos: ANEXO N° 5\.pdf/);
 });
 
 test('barras: cuentan lo hecho; la de decidir va por pestañas', () => {

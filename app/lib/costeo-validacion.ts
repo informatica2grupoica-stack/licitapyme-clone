@@ -2,9 +2,11 @@
 // con lo que costeo-validacion-fuentes.ts leyó (sin IA) del anexo económico y de las bases técnicas:
 // qué falta, qué cantidad no coincide y qué no aparece. Si no logra leer una lista confiable lo dice
 // («sin validar»): nunca da por bueno lo que no pudo comprobar. Puro, se prueba aparte.
-import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
+import { sinPlural, type EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
 
-export interface ItemDocumento { linea: number | null; nombre: string; cantidad: number; unidad?: string | null; cita?: string | null }
+export interface ItemDocumento { linea: number | null; nombre: string; cantidad: number; unidad?: string | null; cita?: string | null;
+  /** El mismo nombre en singular o plural, tal como lo escribe OTRA parte de los documentos (ver conVariantes). */
+  tambien?: string[] }
 /** De dónde sale la cantidad de una fila del costeo. `cita` null = no se encontró la frase: sin verificar. */
 export interface CitaFila { nombre: string; linea: number | null; cantidad: number; documento: string | null; cita: string | null }
 export interface FuenteDocumento { documento: string; items: ItemDocumento[] }
@@ -148,7 +150,10 @@ function objecionesIA(filas: Fila[], items: ItemDocumento[]): string[] {
     if (it.cantidad !== f.cantidad) out.push(`IA: ${L}${nombre}: la IA leyó ${it.cantidad} y el costeo tiene ${f.cantidad}`);
     // La unidad NO se compara con la IA (regla del dueño, 21-dic-2026): solo vale la que escriben los documentos, y la IA la infiere («Saco» para «Cemento de 25 kg.»).
   });
-  items.forEach((it, i) => { if (!c.usados.has(i)) out.push(`IA: ${it.linea == null ? '' : `Línea ${it.linea} · `}${it.nombre} (${it.cantidad}) está en la lectura de la IA y no en el costeo`); });
+  // «BOTAS PARA MOTORISTA» que leyó la IA es «PAR DE BOTAS PARA MOTORISTAS» del costeo: el nombre exacto se compara con los documentos, no con la IA.
+  const sueltas = filas.filter((_, j) => !c.itemDe.has(j));
+  const esta = (it: ItemDocumento) => sueltas.some(f => f.cantidad === it.cantidad && sinPlural(f.detalle.split(' - ')[0]) === sinPlural(it.nombre.split(' - ')[0]));
+  items.forEach((it, i) => { if (!c.usados.has(i) && !esta(it)) out.push(`IA: ${it.linea == null ? '' : `Línea ${it.linea} · `}${it.nombre} (${it.cantidad}) está en la lectura de la IA y no en el costeo`); });
   return out;
 }
 
@@ -275,7 +280,7 @@ export function validarCosteo(estado: EstadoCosteoEditor, fuentes: FuenteDocumen
       unidadDistinta.push({ nombre: f.detalle.split(' - ')[0], linea: f.linea, documento: String(conUnidad.it.unidad), costeo: f.unidad || 'UN', fuente: conUnidad.doc });
     }
     // Basta que UN documento lo escriba igual: otro puede traerlo mal leído.
-    if (pedidos.length && !pedidos.some(p => mismoNombre(f, p.it.nombre))) {
+    if (pedidos.length && !pedidos.some(p => [p.it.nombre, ...(p.it.tambien ?? [])].some(n => mismoNombre(f, n)))) {
       mal = true;
       nombreDistinto.push({ nombre: f.detalle.split(' - ')[0], linea: f.linea, documento: pedidos[0].it.nombre, fuente: pedidos[0].doc });
     }

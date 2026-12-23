@@ -34,6 +34,7 @@ import { obtenerAsignacion, sincronizarProductosConCosteo } from '@/app/lib/comp
 import { fusionarEdicionCompras, cambiosDeCompras, mensajeCambiosCompras } from '@/app/lib/costeo-compras';
 import { auditarFilasCambiadasEnSegundoPlano } from '@/app/lib/auditor-compras';
 import { registrarEvento } from '@/app/lib/historial';
+import { registrarActividad } from '@/app/lib/actividad';
 import { publicarCambio } from '@/app/lib/sse-bus';
 import { mezclarCosteos } from '@/app/lib/costeo-editor-mezcla';
 import { cambiosDeCantidad } from '@/app/lib/costeo-cantidad';
@@ -477,6 +478,11 @@ async function guardarCosteo(request: NextRequest, { params }: Params) {
       tipo: 'COSTEO_GUARDADO', licitacionCodigo: negocio.licitacion_codigo,
       actorId: userId, actorNombre: nombreActor, mensaje: `${nombreActor} guardó el costeo (versión ${version}): ${cambios.slice(0, 3).join("; ")}`.slice(0, 500),
       metadata: { negocio_id: negocio.id, version, cambios },
+    });
+
+    await registrarActividad({
+      usuarioId: Number(userId), accion: 'costeo', entidadTipo: 'licitacion', entidadId: negocio.licitacion_codigo,
+      descripcion: `Guardó el costeo (versión ${version}): ${cambios.slice(0, 3).join('; ')}`.slice(0, 300), metadata: { licitacion_codigo: negocio.licitacion_codigo, version },
     });
 
     // Cambió la cantidad de algún ítem ya guardado: campana a los admin y señal roja arriba del costeo (no crítico).

@@ -41,7 +41,7 @@ import { planillaReconoceElListado } from '@/app/lib/fila-no-producto';
 import { listaDelAnexoEconomico, alinearConAnexo, formulariosPorLinea, igualarAFormularios } from '@/app/lib/costeo-validacion-fuentes';
 import { desplegarItemsDesdeCaracteristicas } from '@/app/lib/manifiesto-desde-caracteristicas';
 import { seccionesDeEquipos } from '@/app/lib/caracteristicas-seccion';
-import { evaluarCoberturaLectura, resumirCobertura, esFormatoLegible, esDocumentoCritico } from '@/app/lib/lectura-documentos';
+import { evaluarCoberturaLectura, resumirCobertura, esFormatoLegible, esDocumentoCritico, faltaSegundaLectura } from '@/app/lib/lectura-documentos';
 import { RE_ADJUDICA_PARCIAL, veredictoModalidadDeterminista } from '@/app/lib/modalidad-costeo';
 import { frasesDeAdjudicacion } from '@/app/lib/adjudicacion-frases';
 import { ocrTieneHuecos, esTextoBasuraOCR, numeracionTablaIncompleta, leidoConOcrLocal, glmOcrDisponible } from '@/app/lib/zai-ocr';
@@ -313,7 +313,7 @@ async function cargarDocumentos(codigo: string): Promise<DocLeido[]> {
       // También se re-lee si quedó por OCR local (Tesseract) o con la numeración de la tabla rota
       // (ítems 1..N que empiezan en 24): ahí el relleno tapó un hueco real. Solo si GLM-OCR responde.
       // Ya leído completo por GLM-OCR: re-leerlo da lo mismo (3712-74-LP26, ver viabilidad-ia.ts).
-      const sospechoso = glmOcrDisponible() && (leidoConOcrLocal(d.metodo_extraccion)
+      const sospechoso = glmOcrDisponible() && (leidoConOcrLocal(d.metodo_extraccion) || faltaSegundaLectura(cacheTxt)
         || (d.metodo_extraccion !== 'pdf-glm-ocr' && numeracionTablaIncompleta(cacheTxt)));
       if (largoTextoReal(cacheTxt) >= 50 && !ocrTieneHuecos(cacheTxt) && !esTextoBasuraOCR(cacheTxt) && !sospechoso) {
         console.log(`[viabilidad-ia] ${codigo}: [${pos}/${docs.length}] "${d.documento_nombre}" — ya está en caché (${cacheTxt.length} chars), no se vuelve a leer.`);

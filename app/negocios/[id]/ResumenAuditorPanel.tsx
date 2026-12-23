@@ -109,7 +109,9 @@ export function ResumenAuditorPanel({ negocioId, onIrAlAuditor, panelInicial, pr
                           <td className="px-3 py-2.5 text-right">{clp(f.venta)}</td>
                           <td className={`px-3 py-2.5 text-right font-semibold ${f.margen != null && f.margen < 20 ? 'text-rose-600' : 'text-zinc-700'}`}>{f.margen != null ? `${f.margen}%` : '—'}</td>
                           <td className="px-3 py-2.5 text-zinc-600">{TEC[f.o.tecnico.estado] || f.o.tecnico.estado}</td>
-                          <td className="px-5 py-2.5"><span className={`text-[10.5px] font-semibold ${ESTADO_OP[f.o.estado]?.cls || 'bg-zinc-100 text-zinc-600'}`}>{ESTADO_OP[f.o.estado]?.label || f.o.estado}</span>{f.o.firmadaPorNombre && <p className="text-[10.5px] text-zinc-400 mt-0.5">{f.o.firmadaPorNombre}</p>}</td>
+                          <td className="px-5 py-2.5"><span className={`text-[10.5px] font-semibold ${ESTADO_OP[f.o.estado]?.cls || 'bg-zinc-100 text-zinc-600'}`}>{ESTADO_OP[f.o.estado]?.label || f.o.estado}</span>{f.o.estado === 'aprobada'
+                            ? f.o.aprobadaPorNombre && <p className="text-[10.5px] text-zinc-400 mt-0.5">por {f.o.aprobadaPorNombre}</p>
+                            : f.o.firmadaPorNombre && <p className="text-[10.5px] text-zinc-400 mt-0.5">elegida por {f.o.firmadaPorNombre}</p>}</td>
                         </>
                       )}
                     </tr>

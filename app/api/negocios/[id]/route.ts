@@ -236,6 +236,9 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     const neg = (rows as any[])[0];
     if (neg.asignado_a !== userId && !(await tienePermiso(request, 'editar_otros_negocios')))
       return NextResponse.json({ error: 'Sin permisos' }, { status: 403 });
+    // Antes se ignoraban en silencio y la respuesta decía «guardado».
+    if (Array.isArray(etiqueta_ids) && !(await tienePermiso(request, 'admin_etiquetas')))
+      return NextResponse.json({ error: 'No tienes permiso para cambiar las etiquetas (líneas de negocio). Pídeselo a un administrador.' }, { status: 403 });
 
     // Etapa PROPIA de la empresa (`E<id>`, migration-199): se guarda su etapa base en estado_pipeline (así toda la lógica sigue igual)
     // y cuál etapa propia es en etapa_id. Una etapa de otra empresa se rechaza.
@@ -438,8 +441,8 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       }
     }
 
-    // Actualizar etiquetas (solo admin)
-    if (Array.isArray(etiqueta_ids) && (await tienePermiso(request, 'admin_etiquetas'))) {
+    // Actualizar etiquetas (el permiso se revisó arriba)
+    if (Array.isArray(etiqueta_ids)) {
       await pool.query(`DELETE FROM negocios_etiquetas WHERE negocio_id = ?`, [id]);
       for (const eId of etiqueta_ids) {
         await pool.query(

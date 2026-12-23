@@ -2,6 +2,14 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-23 — Hojas leídas a medias: segunda lectura y aviso (el dueño dijo «sí, agrégala»; sin commit ni desplegar)
+Caso real: 2446-384-LE26. GLM-OCR devolvió solo la tabla chica de tallas y perdió las exigencias de pantalón y botas (págs. 5 y 6); el informe decía «lectura completa».
+- **Cómo se detecta** (`ocr-paginas-respaldo.ts`): se cuentan las manchas del tamaño de una letra en la hoja y se comparan con las letras leídas. Se relee si faltan 200 o más y se leyó menos del 75 %. Medido en 1.569 hojas de 80 documentos: 9 marcadas (0,6 %), 3 con texto perdido de verdad; el resto, timbres y firmas (solo cuestan una lectura extra).
+- **Qué se hace:** esa hoja se lee también con glm-4.6v y se juntan. Manda la más completa; de la otra solo entra lo que falta, y lo dudoso como texto, no como tabla, para no contar dos veces un producto.
+- Si aún falta, queda la marca `[LECTURA_PARCIAL…]` y el informe lo dice (reglas V-28 hojas a medias y V-29 productos sin exigencias).
+- **Los textos ya guardados no se arreglan solos.** También perdieron texto 1057822-53-LE26 (pág. 13, criterios de evaluación), 4993-72-LE26 (pág. 13) y 759-38-LE26 (pág. 4).
+**Pendiente:** releer y re-analizar las vigentes afectadas en producción (requiere OK del dueño).
+
 ## 2026-12-21 — Lectura por capas: más respaldos antes de Tesseract y más formatos (sin commit ni desplegar)
 - Comparado en 3 bases 100 % escaneadas (44 páginas): GLM-OCR 44/44 (US$0,007 en total); MarkItDown solo, 0 caracteres; MarkItDown + glm-4.6v-flash (gratis), 44 llamadas fallidas por 429 y SIN avisar; glm-4.6v 44/44 (US$0,13). Decisión del dueño: seguir con GLM-OCR; MarkItDown no se usa.
 - Página que falla: GLM-OCR por URL → GLM-OCR sobre la imagen de la página → glm-4.6v → Tesseract → queda marcada como hueco (`ocr-paginas-respaldo.ts`). Sirve también para PDF sin URL pública. `GLM_VISION_MODEL` cambia el modelo. Probado con una página real apagando el primer lector.

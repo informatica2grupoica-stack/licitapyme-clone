@@ -41,7 +41,7 @@ import { candadoDelNegocio } from '@/app/lib/auditor-prepostulacion';
 import { motivoCandado } from '@/app/lib/auditor-prepostulacion-core';
 import { normalizarEstado } from '@/app/lib/pipeline';
 import { recalcularAlertasCosteo } from '@/app/lib/motor-comercial-recalculo';
-import { presupuestoDeLaOferta } from '@/app/lib/motor-comercial';
+import { presupuestoDeLaOferta, lineasConTopeNeto } from '@/app/lib/motor-comercial';
 import { productosCrudosDeLinea } from '@/app/lib/auditor-tecnico-core';
 
 export const runtime = 'nodejs';
@@ -1185,7 +1185,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
         const excluidas = await lineasExcluidasDeNegocio(negocio.id, lineasPublicadas.map(l => l.linea));
         await recalcularAlertasCosteo({
           negocioId: negocio.id,
-          lineasPublicadas,
+          lineasPublicadas: lineasConTopeNeto(informe, lineasPublicadas),
           lineasExcluidas: excluidas,
           presupuestoPublicado: presupuestoDeLaOferta(informe, lineasPublicadas, excluidas),
         });

@@ -43,13 +43,24 @@ export function instalacionDe(salida: SalidaLector, idx: number): number | null 
   return n != null && n > 0 ? n : null;
 }
 
-/** Envío cobrado aparte: el Lector lo deja en «observaciones» (no es un producto). Solo se toma si la frase trae el monto. */
-export function envioDe(salida: SalidaLector): number | null {
+/** Envío cobrado aparte: lo que el Lector dejó en «observaciones» (no es un producto), solo si la frase trae el monto; como la redacta distinto en cada
+ *  lectura, si no calza se busca en la cotización la fila que parte con «Flete…» («Flete Santiago - Coquimbo | 1 | 90000 | 90000»). */
+export function envioDe(salida: SalidaLector, texto = ''): number | null {
   for (const t of salida.observaciones || []) {
-    // Con «$», o tras dos puntos un monto de 4+ cifras («Flete … línea general: 185000»); un plazo («despacho: 10 días») no calza.
-    const m = String(t).match(/(env[ií]o|despacho|flete)[^$\d]{0,80}(?:\$\s?|:\s*(?=\d[\d.]{3}))([\d.,]+)/i);
+    // Con «$», o un monto de 4+ cifras tras dos puntos, «por», «1 x»… («Flete … cobrada aparte por 90000»); un plazo o una distancia
+    // («despacho: 10 días», «flete por 1200 km») no calza.
+    const m = String(t).match(/(env[ií]o|despacho|flete)[^$\d]{0,80}(?:\$\s?|(?::\s*|\b(?:por|valor|monto|total|neto)\s*:?\s*|\b\d{1,2}\s*[x×]\s*\$?\s*)(?=\d[\d.]{3}))([\d.,]+)(?!\d|\s*(?:d[ií]as?|horas?|km|kg|kilos?|kil[oó]metros?)\b)/i);
     const n = m ? parsearMonto(m[2]) : null;
     if (n != null && n > 0) return n;
+  }
+  for (const l of texto.split('\n')) {
+    const celdas = l.split(/[|‖]/).map(x => x.trim()).filter(Boolean);
+    if (!/^(?:env[ií]o|despacho|flete)\b/i.test((/^\d{1,3}$/.test(celdas[0] ?? '') ? celdas[1] : celdas[0]) ?? '')) continue;
+    const montos = celdas.slice(1).filter(x => /^\$?\s*\d[\d.,]*$/.test(x)).map(x => parsearMonto(x) ?? 0);
+    const [neto, iva, total] = montos.slice(-3);
+    // «neto | IVA | total»: vale el neto, que es como vienen los productos de esa cotización.
+    const n = total && Math.abs(neto * 0.19 - iva) <= 2 && Math.abs(neto + iva - total) <= 2 ? neto : montos[montos.length - 1];
+    if (n >= 1000) return n;
   }
   return null;
 }
@@ -79,7 +90,7 @@ export function sugerenciasDeComplementos(data: { salida: SalidaLector; texto: s
       detalle: `${cant > 1 ? `${cant} × ` : ''}${fmt(p.precio)}${inst ? ` + instalación ${fmt(inst)}${cant > 1 ? ' c/u' : ''}` : ''}${unidades > 1 ? `, repartido en ${unidades} unidades` : ''}`,
     });
   }
-  const envio = envioDe(salida);
+  const envio = envioDe(salida, data.texto);
   if (envio != null && !productos.some(p => p.esCargo && /env[ií]o|despacho|flete/i.test(p.nombre)))
     out.push({ clave: 'e:envio', tipo: 'envio', nombre: 'Envío', montoDoc: envio, cantidadDoc: null, porUnidad: envio / unidades, detalle: unidades > 1 ? `${fmt(envio)} repartido en ${unidades} unidades` : fmt(envio) });
   return out.filter(s => !ya.has(s.clave)).map(s => ({ ...s, porUnidad: r0(s.porUnidad) }));

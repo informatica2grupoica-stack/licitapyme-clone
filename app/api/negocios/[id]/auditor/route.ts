@@ -16,6 +16,7 @@ import { aprobacionesAuditorActivas } from '@/app/lib/opciones-empresa';
 import { clienteDeNegocio } from '@/app/lib/auditor-compras-datos';
 import { invalidarEnVuelo } from '@/app/lib/en-vuelo';
 import { contextoAuditor } from '@/app/lib/auditor-acceso';
+import { auditorCongelado } from '@/app/lib/congelamiento';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
   firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
@@ -63,6 +64,8 @@ export async function POST(request: NextRequest, { params }: Params) {
 
   invalidarEnVuelo(negocio.id);
   try {
+    const congelado = await auditorCongelado(negocio, request.headers.get('x-user-rol'));
+    if (congelado) return NextResponse.json({ error: congelado }, { status: 409 });
     // Opción de la empresa «Aprobaciones del Auditor» (migration-200): sin aprobaciones, lo firmado queda aprobado al instante.
     const sinAprobaciones = (accion === 'firmar_y_enviar' || accion === 'solicitar_aprobacion') && !(await aprobacionesAuditorActivas(await clienteDeNegocio(negocio.id)));
     // El costeo sin verificar no pasa a aprobación (app/lib/costeo-control.ts).

@@ -29,6 +29,7 @@ import { evaluarMercado, aplicarEvaluacion, type ReferenciaMercado, type Referen
 import type { PrecioMercadoPublico } from '@/app/lib/auditor-compras-core';
 import { sugerirLineas, type SugerenciaLinea } from '@/app/lib/auditor-sugerir-linea';
 import { clasificarConjunto } from '@/app/lib/auditor-conjunto';
+import { registrarActividad } from '@/app/lib/actividad';
 import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-ia';
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
@@ -51,7 +52,7 @@ export interface OpcionDTO {
   id: number; filaId: string; marca: string | null; modelo: string | null; version: string | null; sku: string | null;
   proveedorRazonSocial: string | null; proveedorRut: string | null;
   via: 'liviana' | 'completa'; estado: EstadoOpcion; motivoDescarte: string | null;
-  firmadaPorNombre: string | null; firmadaAt: string | null; creadoAt: string;
+  firmadaPorNombre: string | null; firmadaAt: string | null; aprobadaPorNombre: string | null; creadoAt: string;
   respaldos: RespaldoDTO[];
   producto: ProductoNormalizado | null;
   verificacion: ResultadoVerificacion | null;
@@ -212,7 +213,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   // Todas las lecturas son independientes: van EN PARALELO (la base es remota, ~155 ms por consulta: una a una el panel tardaba segundos).
   const estadoP = cargarEstadoCosteo(negocioId);
   const [estado, estadosLinea, verifTec, habTec, reqPorLinea, exigenCompleta, costosAsociados, mercados, justificadas, costosIA, opRes, reRes, caRes,
-    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos] = await Promise.all([
+    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos, aprobadores] = await Promise.all([
     estadoP, estadosDeLineas(negocioId), ultimasCorridasV3(negocioId), confirmacionesTecnicas(negocioId),
     estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle), repetida: l.repetida, cantidad: l.cantidad })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
     ultimosMercados(negocioId), opcionesConJustificacion(negocioId), ultimasCostoIA(negocioId),
@@ -232,6 +233,9 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     // Opciones cuya marca o modelo escribió una persona: levantan el bloqueo de identidad (V1).
     (pool.query(`SELECT DISTINCT opcion_id FROM auditor_evento WHERE negocio_id = ? AND tipo = 'producto_corregido'`, [negocioId]) as Promise<any>).then(([r]) => new Set((r as any[]).map(x => x.opcion_id as number))),
     decisionesDeDescuento(negocioId),
+    // Quién aprobó cada opción (lo escribe resolverAprobacion: «Aprobada por Nombre[: comentario]»).
+    (pool.query(`SELECT opcion_id, detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'aprobada' ORDER BY id`, [negocioId]) as Promise<any>)
+      .then(([r]) => new Map((r as any[]).map(x => [x.opcion_id as number, /^Aprobada por ([^:]+)/.exec(String(x.detalle || ''))?.[1].trim() || null]))),
   ]);
   const [opRows] = opRes, [reRows] = reRes, [caRows] = caRes;
   const lineas = lineasAuditables(estado);
@@ -257,6 +261,10 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   const conLineaPropia = new Set<string>();
   for (const o of opRows as any[]) if (o.estado !== 'descartada')
     for (const r of respaldosPorOpcion.get(o.id) || []) if (r.vigente && r.tipo !== 'ficha_tecnica' && r.extraccion_id != null && r.producto_idx != null) conLineaPropia.add(`${r.extraccion_id}:${r.producto_idx}`);
+  // El flete de una cotización se cobra UNA vez: si ya está sumado a una de sus opciones, no se ofrece en las otras.
+  const envioSumadoEn = new Map<number, number>();
+  for (const o of opRows as any[]) if (o.estado !== 'descartada' && complementos.get(o.id)?.some(c => c.clave === 'e:envio'))
+    for (const r of respaldosPorOpcion.get(o.id) || []) if (r.vigente && r.tipo !== 'ficha_tecnica' && r.extraccion_id != null) envioSumadoEn.set(r.extraccion_id, o.id);
   const opcionesPorFila = new Map<string, OpcionDTO[]>();
   // «extracción:producto» de cada producto que se sumó como complemento de una opción: en su cotización ya no cuenta como «sin línea».
   const usadosComoComplemento = new Map<string, { opcionId: number; filaId: string; nombre: string }>();
@@ -309,6 +317,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       } }
     const sugerenciasComplemento = data && sostiene?.producto_idx != null && sostiene.tipo !== 'link_web' && !['descartada', 'en_aprobacion', 'aprobada'].includes(o.estado)
       ? sugerenciasDeComplementos(data, sostiene.producto_idx, new Set(comps.map(c => c.clave)))
+        .filter(sg => sg.clave !== 'e:envio' || !envioSumadoEn.has(sostiene.extraccion_id))
         .filter(sg => !sg.clave.startsWith('p:') || (!conLineaPropia.has(`${sostiene.extraccion_id}:${sg.clave.slice(2)}`) && !yaUnidos.has(`${sostiene.extraccion_id}:${sg.clave.slice(2)}`))) : [];
     if (correccionCosto && productoLeido) correccionCosto.leido = { precio: productoLeido.precio, iva: productoLeido.iva };
     const capturas = capturasPorOpcion.get(o.id) || [];
@@ -320,6 +329,8 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
         documento: manualSinDocumento ? { tipo: 'precio_manual', formalidad: 'informal' } as any : sostiene?.tipo === 'link_web' ? { ...(docBase || {}), tipo: 'link_web' } : docBase,
         proveedor: data?.salida.proveedor ?? null,
         opcion: { marca: o.marca, modelo: o.modelo, declarada: declaradas.has(o.id) }, hoyISO,
+        lecturasPrevias: respaldosRaw.filter(r => !r.vigente && r.tipo !== 'ficha_tecnica' && r.producto_idx != null && r.extraccion_id !== sostiene?.extraccion_id && r.documento_url && r.documento_url === sostiene?.documento_url)
+          .flatMap(r => { const d = ext.get(r.extraccion_id), x = d ? normalizarExtraccion(d)[r.producto_idx] : null; return x ? [{ marca: x.marca, modelo: x.modelo }] : []; }),
         estadoLink: (capSostiene?.estado as any) ?? null, capturadoAt: capSostiene?.capturadoAt ?? null,
       })
       : null;
@@ -383,7 +394,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       id: o.id, filaId: o.fila_id, marca: s(o.marca), modelo: s(o.modelo), version: s(o.version_producto), sku: s(o.sku_proveedor),
       ...(esPropiaEmpresa({ rut: o.proveedor_rut, razon: o.proveedor_razon_social }, propias) ? { proveedorRazonSocial: null, proveedorRut: null } : { proveedorRazonSocial: s(o.proveedor_razon_social), proveedorRut: s(o.proveedor_rut) }),
       via: o.via, estado: estadoOp, motivoDescarte: s(o.motivo_descarte),
-      firmadaPorNombre: s(o.firmada_por_nombre), firmadaAt: fechaS(o.firmada_at), creadoAt: fechaS(o.creado_at) || '',
+      firmadaPorNombre: s(o.firmada_por_nombre), firmadaAt: fechaS(o.firmada_at), aprobadaPorNombre: o.estado === 'aprobada' ? aprobadores.get(o.id) ?? null : null, creadoAt: fechaS(o.creado_at) || '',
       respaldos, producto, verificacion,
       proveedorDatos: data?.salida.proveedor ?? null,
       documentoInfo: data ? { numero: data.salida.documento?.numero || null, fechaEmision: data.salida.documento?.fecha_emision || null, tipo: data.salida.documento?.tipo || null } : null,
@@ -809,14 +820,14 @@ export async function registrarOrigenFichaTexto(negocioId: number, licitacionCod
     [negocioId, JSON.stringify({ ficha: fichaUrl, imagen: imagenUrl, por: actor.nombre }), ahoraChileSQL()]);
 }
 
-export async function crearOpcionesDesdeExtraccion(negocioId: number, extraccionId: number, actor: Actor): Promise<{ creadas: Array<Emparejamiento & { opcionId: number }>; sinEmparejar: number[] }> {
+export async function crearOpcionesDesdeExtraccion(negocioId: number, extraccionId: number, actor: Actor, omitir: Set<number> = new Set()): Promise<{ creadas: Array<Emparejamiento & { opcionId: number }>; sinEmparejar: number[] }> {
   const ex = await extraccionPorId(extraccionId);
   if (!ex?.data || !ex.documentoUrl) throw new Error('La extracción no existe o no se pudo leer.');
   const lineas = await conLoQuePiden(negocioId, lineasAuditables(await cargarEstadoCosteo(negocioId)));
   const productos = normalizarExtraccion(ex.data).filter(p => p.precio != null);
   const [ya] = await pool.query(`SELECT r.producto_idx FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id = ? AND r.vigente = 1 AND o.estado <> 'descartada'`, [extraccionId]) as any;
   const yaAsignados = new Set((ya as any[]).map(r => r.producto_idx));
-  const { asignaciones, sinEmparejar } = emparejarProductos(productos.filter(p => !yaAsignados.has(p.idx)), lineas);
+  const { asignaciones, sinEmparejar } = emparejarProductos(productos.filter(p => !yaAsignados.has(p.idx) && !omitir.has(p.idx)), lineas);
   const creadas: Array<Emparejamiento & { opcionId: number }> = [];
   for (const a of asignaciones.filter(x => x.confianza === 'alta')) {
     const { opcionId } = await crearOpcionDesdeProducto({ negocioId, filaId: a.filaId, extraccionId, productoIdx: a.productoIdx, data: ex.data, documentoUrl: ex.documentoUrl, documentoNombre: ex.documentoNombre || 'documento', actor });
@@ -886,10 +897,11 @@ export async function releerDocumento(negocioId: number, url: string, nombre: st
   if (!nueva?.data) return { ...vacio, error: 'La lectura nueva quedó vacía.' };
   const nuevos = normalizarExtraccion(nueva.data);
   let actualizadas = 0, sinEquivalente = 0;
+  const deDescartadas = new Set<number>(), deVivas = new Set<number>();
 
   if (idsViejos.length) {
     const viejasData = await extraccionesPorIds(idsViejos);
-    const [resp] = await pool.query(`SELECT * FROM auditor_respaldo WHERE extraccion_id IN (?) AND vigente = 1`, [idsViejos]) as any;
+    const [resp] = await pool.query(`SELECT r.*, o.estado AS estado_opcion FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id IN (?) AND r.vigente = 1`, [idsViejos]) as any;
     const ahora = ahoraChileSQL();
     for (const r of resp as any[]) {
       const viejo = viejasData.get(r.extraccion_id)?.data ? normalizarExtraccion(viejasData.get(r.extraccion_id)!.data!)[r.producto_idx] : null;
@@ -897,6 +909,7 @@ export async function releerDocumento(negocioId: number, url: string, nombre: st
       await pool.query(`UPDATE auditor_respaldo SET vigente = 0, sostiene_costo = 0 WHERE id = ?`, [r.id]);   // el viejo se conserva con su precio: historial
       if (idxNuevo == null) { sinEquivalente++; await evento(negocioId, r.opcion_id, 'documento_nuevo', 'lector', `Re-análisis de ${nombre}: el producto ya no aparece en la lectura nueva; el respaldo anterior quedó sin vigencia.`); continue; }
       const p = nuevos[idxNuevo];
+      (r.estado_opcion === 'descartada' ? deDescartadas : deVivas).add(idxNuevo);
       await pool.query(
         `INSERT INTO auditor_respaldo (opcion_id, negocio_id, tipo, url, documento_url, documento_nombre, precio_declarado, precio_iva, vigente, sostiene_costo,
            origen, cargado_por, cargado_por_nombre, cargado_at, extraccion_id, producto_idx)
@@ -907,7 +920,10 @@ export async function releerDocumento(negocioId: number, url: string, nombre: st
       await evento(negocioId, r.opcion_id, 'documento_nuevo', 'lector', `Re-análisis de ${nombre}: ${p.nombre} pasó de ${antes != null ? '$' + Math.round(antes).toLocaleString('es-CL') : 'sin precio'} a ${p.precio != null ? '$' + Math.round(p.precio).toLocaleString('es-CL') : 'sin precio'}.`);
     }
   }
-  const r = await crearOpcionesDesdeExtraccion(negocioId, lectura.id, actor);
+  // Lo que una persona descartó no revive al volver a leer (2422-194-LE26): queda en «no van en ningún ítem», desde donde se puede recuperar.
+  const omitir = new Set([...deDescartadas].filter(i => !deVivas.has(i)));
+  for (const i of omitir) await ignorarProductoSinLinea(negocioId, lectura.id, i, true, actor, 'Su opción ya estaba descartada antes de volver a leer la cotización.');
+  const r = await crearOpcionesDesdeExtraccion(negocioId, lectura.id, actor, omitir);
   return { error: null, extraccionId: lectura.id, actualizadas, sinEquivalente, creadas: r.creadas.length, sinEmparejar: r.sinEmparejar.length, metodo: nueva.data.metodoTexto };
 }
 
@@ -1027,17 +1043,27 @@ export async function solicitarAprobacion(negocioId: number, licitacionCodigo: s
   return { cambios };
 }
 
+/** La decisión queda también en «Actividad» del negocio (antes solo en la bitácora interna del Auditor). */
+async function actividadDelAuditor(negocioId: number, actor: Actor, descripcion: string) {
+  const [rows] = await pool.query('SELECT licitacion_codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
+  const codigo = (rows as any[])[0]?.licitacion_codigo;
+  if (codigo) await registrarActividad({ usuarioId: actor.id, accion: 'auditor_aprobacion', entidadTipo: 'licitacion', entidadId: codigo, descripcion, metadata: { licitacion_codigo: codigo } });
+}
+
 export async function resolverAprobacion(negocioId: number, opcionId: number, decision: 'aprobar' | 'rechazar', comentario: string | null, actor: Actor): Promise<void> {
   const o = await opcionDe(negocioId, opcionId);
   if (o.estado !== 'en_aprobacion') throw new Error('La opción no está en aprobación.');
+  const producto = [o.marca, o.modelo].filter(Boolean).join(' ') || 'una opción';
   if (decision === 'rechazar') {
     if (!comentario?.trim()) throw new Error('El rechazo requiere un comentario.');
     await pool.query(`UPDATE auditor_opcion SET estado = 'verificada', firmada_por = NULL, firmada_por_nombre = NULL, firmada_at = NULL, actualizado_at = ? WHERE id = ?`, [ahoraChileSQL(), opcionId]);
     await evento(negocioId, opcionId, 'rechazada', 'em', `${actor.nombre}: ${comentario.trim().slice(0, 400)}`);
+    await actividadDelAuditor(negocioId, actor, `Rechazó ${producto} en el Auditor: ${comentario.trim().slice(0, 160)}`);
     return;
   }
   await pool.query(`UPDATE auditor_opcion SET estado = 'aprobada', actualizado_at = ? WHERE id = ?`, [ahoraChileSQL(), opcionId]);
   await evento(negocioId, opcionId, 'aprobada', 'em', `Aprobada por ${actor.nombre}${comentario?.trim() ? `: ${comentario.trim().slice(0, 400)}` : ''}`);
+  await actividadDelAuditor(negocioId, actor, `Aprobó ${producto} en el Auditor`);
 }
 
 /** RETIRAR LA APROBACIÓN de una opción ya aprobada (solo EM, con motivo): vuelve a «verificada», sin firma, para poder cambiarle el costo (sumar
@@ -1049,6 +1075,7 @@ export async function retirarAprobacion(negocioId: number, opcionId: number, mot
   if (m.length < 8) throw new Error('Escribe el motivo (por ejemplo: «hay que sumarle los accesorios de otra cotización»).');
   await pool.query(`UPDATE auditor_opcion SET estado = 'verificada', firmada_por = NULL, firmada_por_nombre = NULL, firmada_at = NULL, actualizado_at = ? WHERE id = ?`, [ahoraChileSQL(), opcionId]);
   await evento(negocioId, opcionId, 'aprobacion_retirada', 'em', `${actor.nombre} retiró la aprobación: ${m.slice(0, 400)}`);
+  await actividadDelAuditor(negocioId, actor, `Retiró la aprobación de ${[o.marca, o.modelo].filter(Boolean).join(' ') || 'una opción'}: ${m.slice(0, 160)}`);
 }
 
 // ── Opción manual y ficha técnica ────────────────────────────────────────────────────────────────

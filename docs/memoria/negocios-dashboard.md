@@ -2,19 +2,45 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
-## 2026-12-23 · Barra de carga en los 5 pasos de la guía del negocio (el dueño dijo «sí, a los cuatro»; sin commit ni desplegar)
+## 2026-12-23 · Prueba completa del módulo Negocio en 2446-384-LE26: 168 de 191 (88 %); tras corregir la lectura, 177 (93 %); tras corregir el resto, 191
+
+Caso real: 2446-384-LE26 (negocio 2027), en copia local del VPS (`licitank_vps` en el Docker), viabilidad con Kimi K2.6. Detalle: `documentos-privados/prueba-negocio-2446-384-LE26.md` (solo en este PC).
+- **Causa principal:** el OCR perdió las especificaciones de pantalón y botas (págs. 5 y 6 del PDF) y el informe igual dice «lectura completa». De ahí: el Auditor los da por «Cumple» con 1 requisito, deja enviar a aprobar un producto SIN ficha, el certificado dice 39 de 39 y ankIA dice que las bases no piden botas sin puntera.
+- Presupuesto por canasta puesto en el producto equivocado, y el costeo no alerta si una canasta se pasa (`motor-comercial.ts` solo compara por línea o total). Tope de multa: toma 5 % como 5 días.
+- El Auditor acepta cambios por la API después de postular (el costeo y el Checklist sí se bloquean).
+- Releer una cotización puede bloquear un producto bueno si la IA escribe distinto la marca. El flete de la cotización no se muestra.
+- Menores: falsa alarma por singular/plural en el costeo; «Revisar contra la imagen» no halla las páginas; Excel exportado sin cálculos; el monto ofertado no dice neto o con IVA; etiquetas responde «guardado» sin permiso; la actividad no muestra costeo ni aprobaciones, y da 400 en 5 secciones; en Postulación, bajo «Aprobada» sale quien envió.
+- **Corregido el mismo día (sin commit ni desplegar):** las 14 que quedaban, repetidas con 2422-194-LE26 (negocio 1979) y 2446-384-LE26: 191 de 191. Las otras 177 no se repitieron una por una después de estos cambios. Detalle en `costeo.md` y `auditor.md`.
+- **Regla:** el monto ofertado es NETO y se compara con el presupuesto neto (dato: 90 de 103 calzan con el costeo neto). La página Postuladas todavía lo compara con el presupuesto con IVA: **pendiente**.
+- La actividad registra guardar el costeo y aprobar/rechazar en el Auditor, y acepta todas las secciones. Etiquetas sin permiso: responde 403 con el motivo.
+- Multa: el tope escrito en % ya no se lee como días. Los informes guardados conservan el número viejo hasta re-analizar.
+**Regla / decisión:** los anexos quedan fuera de esta prueba porque el dueño los está puliendo (2026-12-23).
+**Verificado:** 191 comprobaciones por la API y las pantallas (notebook y celular). **Sin verificar:** precios de mercado (falta SERPER), correos, adjudicación real, tiempo del PDF del Auditor en el servidor.
+**Corregido el mismo día (sin commit ni desplegar):** la causa principal, el presupuesto por canasta y los productos duplicados al re-analizar (ver `documentos-ocr.md`, `auditor.md` y `costeo.md`). Repetido con K2.6: certificado 58 de 58 reales.
+**Pendiente:** las otras 14 fallas (el dueño debe decir por dónde). Z.AI ya tiene saldo, y NO era la causa: GLM-OCR relee las págs. 5 y 6 (por PDF y como imagen) y vuelve a devolver solo la tabla chica de tallas cuando hay una tabla dentro de otra; glm-4.6v sí las lee completas (~US$0,001 por página), aunque se salta tallas y cambia alguna palabra: hay que juntar las dos lecturas.
+
+## 2026-12-23 · Guía del negocio: presupuesto del Auditor y anexos que están en Documentos (el dueño dijo «sí, las dos»; sin commit ni desplegar)
+
+- **Presupuesto:** la guía usa el mismo del Auditor (`presupuestoNeto`): el escrito por línea en el costeo o, si no está completo, el total de la licitación. Solo dice «dentro» si están todos los precios y se oferta todo; si faltan precios o se oferta una parte, lo dice y no suma (`compararPresupuesto`, puro).
+- **`presupuestoNeto` ya no arma el Resumen Ejecutivo de Compras:** ese resumen consulta contactos a Mercado Público (3 intentos de 8 s) y abrir el Auditor de los 8 negocios en proceso medidos tardaba ~28 s. Ahora lee solo la base (`presupuestoNetoDeLicitacion`, `informe-viabilidad.ts`). **No volver a llamar el resumen desde pantallas de lectura.**
+- **Anexos:** cuenta también el archivo de Documentos propios con el MISMO número o letra de anexo (`anexosEnDocumentos`, `anexos-traer.ts`); nunca por palabras sueltas, y entre «Formato 9» y «ANEXO N° 9» exige además una palabra en común. Se muestra «en Documentos: archivo» y, antes de postular, pide confirmarlos. No los une a la lista: eso sigue siendo «Traer desde Documentos». No reconoce un solo PDF con varios anexos ni archivos sin número.
+- `anexos-match.ts`: la «s» de «ANEXOS_…» ya no se lee como «Anexo S».
+- **Multiempresa:** informe y documentos se leen por empresa (`leerInformeViabilidad`, `codigoDocsDeNegocio`).
+- Verificado: tsc, 2.710 pruebas; emparejador corrido con archivos de producción (6 postuladas o posibles adjudicadas pasan de 3 a 37 anexos reconocidos) y presupuesto calculado a mano en 27 negocios (26 con presupuesto, ninguno lo pasa). **Sin probar:** la ruta nueva contra la base real.
+
+## 2026-12-23 · Barra de carga en los 5 pasos de la guía del negocio (el dueño dijo «sí, a los cuatro»; en producción desde el 23-dic, commit d797446c)
 
 - **Qué cuenta cada barra** (`barrasNegocio`, puro; datos de GET `/api/negocios/[id]/avance`): Cotizar = productos con costo Y cotización · Aprobar = aprobados · Anexos = documentos de la oferta con archivo o aprobados, y no observados · Postular = lista final (productos, presupuesto, anexos, garantía de seriedad si está entre los documentos, cierre).
 - **Regla:** lo marcado «No oferto» en el Auditor NO se cuenta (antes sí, y el paso nunca se completaba). Si todo está aprobado pero el Auditor no deja seguir (global con ítems fuera), se muestra su mismo mensaje (`evaluarAvance`).
 - Con todos los anexos listos pasa solo al paso 5, aunque la etapa siga en «En proceso». «Marcar como postulada» abre la ventana de siempre (monto y empresa) y también se ofrece si ya cerró, por si la subieron a tiempo.
 - Color: rojo si cierra hoy o mañana, ya cerró o el precio pasa el presupuesto; ámbar a 2–3 días. Cada paso se puede pulsar para ver qué lleva.
-- Sin presupuesto escrito en el costeo se dice que no se puede comparar; no se afirma que está dentro.
 - El motivo del rechazo solo lo ve quien tiene permiso del Auditor. La firma de cada anexo no queda registrada como dato: no se puede avisar «falta firmar».
 - El conteo se refresca con `DATOS_NUEVOS` (`pedir-json.ts`), al volver a la ventana y al cambiar de sección.
 - **Multiempresa:** solo datos del negocio (la ruta ya valida empresa y acceso); nada de ICA.
-- Verificado: tsc, batería completa de pruebas y el componente real con datos inventados (~1090 y 800 px, claro y oscuro). **Sin probar:** la consulta nueva contra la base real ni la página completa (túnel cerrado y sesión local vencida).
+- Verificado: tsc, batería completa de pruebas y el componente real con datos inventados (~1090 y 800 px, claro y oscuro). **Visto en producción (23-dic, solo mirando, ~758 px claro):** los conteos calzan con el Auditor en 9 de 9 negocios comparados y los 5 pasos abren su detalle.
+- Lo que se vio con datos reales (presupuesto casi nunca escrito en el costeo; anexos que quedan solo en Documentos) se corrigió en la entrada de arriba.
 
-## 2026-12-22 · No se pasa a «En proceso» sin ver TODA la viabilidad (pedido del dueño; sin commit ni desplegar)
+## 2026-12-22 · No se pasa a «En proceso» sin ver TODA la viabilidad (pedido del dueño; en producción desde el 23-dic)
 
 - **Regla del dueño:** hay que abrir las 6 pestañas de Viabilidad (¿Conviene?, Requisitos, Cómo ganar, Qué cotizar, Plazos y multa, Preparar). «Decidir» se llena como barra de carga (n de 6) y, completa, ofrece ahí mismo «Seguir: pasar a «En proceso»» o «Descartar».
 - **Se quitó el paso «Costear»** de la guía: quedan 5 (Decidir, Cotizar, Aprobar, Anexos, Postular). Ponerle costo a los productos se pide dentro de «Cotizar»; el módulo Costeo no cambió.

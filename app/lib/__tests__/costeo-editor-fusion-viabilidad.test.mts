@@ -30,6 +30,26 @@ test('3712-74-LP26: coma o punto decimal y &quot; no duplican el producto', () =
   assert.equal(r.estado.grupos[0].filas.length, 3);
 });
 
+test('re-análisis que cambia plurales y números de línea no duplica productos (2446-384-LE26)', () => {
+  const f = (detalle: string, lineaReal: number, valorConIva: number | null = null) => ({ ...fila(detalle, 16), lineaReal, valorConIva });
+  const r = fusionarConViabilidad(
+    estado([f('JOFA PARA MOTORISTA - Jofa bionic', 1), f('PANTALON PARA MOTORISTAS', 2, 90000), f('PAR DE GUANTES PARA MOTORISTA - Alpinestars', 3), f('PAR DE BOTAS PARA MOTORISTAS', 4, 80000)]),
+    estado([f('JOFA PARA MOTORISTA - Jofa bionic', 1), f('PAR DE GUANTES PARA MOTORISTA - Alpinestars', 1), f('PANTALÓN PARA MOTORISTA - Clover ADV o equivalente', 1), f('BOTAS PARA MOTORISTA - Dagoway tipo Corcoran', 2)]),
+  );
+  assert.equal(r.agregados, 0);
+  assert.deepEqual(r.estado.grupos.flatMap(g => g.filas).map(x => [x.lineaReal, x.valorConIva]), [[1, null], [1, 90000], [1, null], [2, 80000]], 'conserva los precios y toma la línea nueva');
+});
+
+test('en otra línea y con dos candidatos iguales no se adivina', () => {
+  const f = (detalle: string, lineaReal: number) => ({ ...fila(detalle, 30), lineaReal });
+  assert.equal(fusionarConViabilidad(estado([f('Sillas escolares', 1)]), estado([f('Silla escolar - roja', 2), f('Silla escolar - azul', 3)])).agregados, 2);
+});
+
+test('mismo nombre con otra marca o medida sigue siendo otra fila', () => {
+  assert.equal(fusionarConViabilidad(estado([fila('Mesa - madera', 5)]), estado([fila('Mesas - metal', 5)])).agregados, 1);
+  assert.equal(fusionarConViabilidad(estado([fila('Tubo 4 mm', 5)]), estado([fila('Tubos 6 mm', 5)])).agregados, 1);
+});
+
 test('medidas distintas siguen siendo productos distintos', () => {
   const r = fusionarConViabilidad(
     estado([fila('Copla de reparación PVC C-10 DN 63', 20)]),

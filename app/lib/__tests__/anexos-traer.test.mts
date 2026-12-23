@@ -2,7 +2,7 @@
 //   npx tsx --test app/lib/__tests__/anexos-traer.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { documentosPropiosDeOferta, esDocumentoSuelto, proponerReparto, tituloDesdeArchivo, type DocPropio } from '../anexos-traer';
+import { anexosEnDocumentos, documentosPropiosDeOferta, esDocumentoSuelto, proponerReparto, tituloDesdeArchivo, type DocPropio } from '../anexos-traer';
 
 const doc = (id: number, nombre: string, subcategoria: string | null = null, categoria = 'DOCUMENTOS_PROPIOS'): DocPropio =>
   ({ id, documento_nombre: nombre, documento_url_local: `https://r2/${id}`, categoria, subcategoria });
@@ -50,4 +50,17 @@ test('un punto ya aprobado no recibe propuestas', () => {
 test('título de un punto nuevo = nombre del archivo sin extensión', () => {
   assert.equal(tituloDesdeArchivo('ANEXO N° 5.pdf'), 'ANEXO N° 5');
   assert.equal(tituloDesdeArchivo('FICHA_TECNICA.pdf'), 'FICHA TECNICA');
+});
+
+// Nombres reales: 759-38-LE26, 703036-19-LP26, 1002588-102-LP26 y 3489-50-LE26 (postuladas que salían con 0 anexos).
+test('la guía reconoce anexos en Documentos solo por su número', () => {
+  const docs = (...n: string[]) => n.map((documento_nombre, id): DocPropio => ({ id, documento_nombre, documento_url_local: 'u' + id }));
+  const puntos = (...t: string[]) => t.map((titulo, id) => ({ id, titulo }));
+  const van = (d: DocPropio[], p: { id: number; titulo: string }[]) => [...anexosEnDocumentos(d, p).keys()].sort();
+  assert.deepEqual(van(docs('ANEXO N° 1 idfentificacion del oferente.pdf', 'ANEXO N° 5 propuesta tecnica.pdf', 'FICHA TECNICA.pdf'), puntos('Anexo N°1: Identificación del Oferente', 'Anexo N°2: Declaración Jurada', 'Anexo N°5: Propuesta Técnica')), [0, 2]);
+  assert.deepEqual(van(docs('ANEXO 5 LINEA 1 EQUIPAMIENTOS.pdf', 'ANEXO 5 LINEA 2 INSTRUMENTOS.pdf'), puntos('Anexo 5 - Equipamientos', 'Anexo 5 - Instrumentos', 'Anexo 5 - Materiales')), [0, 1]);
+  assert.deepEqual(van(docs('ANEXO_N_1-A.pdf'), puntos('Anexo N°1-B o 1-C (Identificación del oferente)')), []);
+  assert.deepEqual(van(docs('ANEXO N° 9 IDENTIFICACIÓN DE LOS SOCIOS.pdf', 'Formulario Nº1 IDENTIFICACIÓN DEL PROPONENTE.pdf'), puntos('Formato 9 Declaracion Jurada', 'Formato 1 - Identificación Proponente')), [1]);
+  // Mismas palabras y otro número, o un archivo con todos juntos: no se da por listo.
+  assert.deepEqual(van(docs('ANEXO N° 6 DECLARACIÓN JURADA SIMPLE.pdf', 'Declaración jurada simple.pdf', 'ANEXOS_Tecnicos.pdf', 'ANEXOS_ADMINISTRATIVOS.pdf'), puntos('Anexo N°2: Declaración Jurada Simple', 'Anexos con características técnicas', 'Anexo S')), []);
 });

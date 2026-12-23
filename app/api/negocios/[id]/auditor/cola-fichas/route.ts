@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { contextoAuditor } from '@/app/lib/auditor-acceso';
+import { auditorCongelado } from '@/app/lib/congelamiento';
 import { encolarFichas, estadoCola, arrancarColaFichas } from '@/app/lib/auditor-cola-fichas';
 
 export const runtime = 'nodejs';
@@ -28,6 +29,8 @@ export async function POST(request: NextRequest, { params }: Params) {
   const c = await contextoAuditor(request, params);
   if (c instanceof NextResponse) return c;
   try {
+    const congelado = await auditorCongelado(c.negocio, request.headers.get('x-user-rol'));
+    if (congelado) return NextResponse.json({ error: congelado }, { status: 409 });
     const body = await request.json().catch(() => ({}));
     const items = Array.isArray(body.items) ? body.items.filter((x: any) => x && typeof x.url === 'string' && x.url) : [];
     if (!items.length) return NextResponse.json({ error: 'No hay fichas para revisar.' }, { status: 400 });

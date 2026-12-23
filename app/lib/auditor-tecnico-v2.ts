@@ -16,7 +16,7 @@ import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'tecnico-v2');
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { MOTOR_KIMI_ESTRICTO, type MotorComparacion } from '@/app/lib/auditor-tecnico';
-import { productosCrudosDeLinea, productoDeInformePorNombre, exigenciasDelNombre, type LineaTecnica } from '@/app/lib/auditor-tecnico-core';
+import { productosDeItem, exigenciasDelNombre, productosSinCaracteristicas, type LineaTecnica } from '@/app/lib/auditor-tecnico-core';
 import { claveNombreItem, type LineaCosteo } from '@/app/lib/auditor-compras-core';
 import { extraccionPorId } from '@/app/lib/auditor-lector';
 import { plegarComplementos } from '@/app/lib/auditor-complementos-core';
@@ -90,6 +90,8 @@ function requisitosGeneralesDelInforme(informe: any): string | null {
 export interface ContextoRequisitos {
   requisitos: RequisitoHeredado[]; nombreLinea: string; criticidadLinea: Criticidad;
   criterios: string | null; requisitosGenerales: string | null; foro: string | null; presupuestoNeto: number | null;
+  /** Todo lo que se tiene de este producto es su nombre, y otros de la misma licitación sí traen exigencias: huele a lectura incompleta. */
+  soloNombre: boolean;
 }
 
 /** Los requisitos que la línea hereda de la fase de análisis. La criticidad de la línea del checklist se traduce al vocabulario del
@@ -110,26 +112,23 @@ export async function conLoQuePiden(negocioId: number, lineas: LineaCosteo[]): P
   const [neg] = await pool.query(`SELECT licitacion_codigo FROM negocios WHERE id = ?`, [negocioId]) as any;
   const informe = await leerInforme(String((neg as any[])[0]?.licitacion_codigo || ''), negocioId);
   if (!informe) return lineas;
-  const deLinea = new Map<number, LineaTecnica[]>();
   return lineas.map(l => {
     if (l.lineaReal == null) return l;
-    if (!deLinea.has(l.lineaReal)) deLinea.set(l.lineaReal, productosCrudosDeLinea(informe, l.lineaReal));
-    const suyos = soloElRepetido(deLinea.get(l.lineaReal)!, l.detalle, l).filter((p, _, t) => t.length === 1 || claveNombreItem(p.nombre) === claveNombreItem(l.detalle));
+    const suyos = soloElRepetido(productosDeItem(informe, l.lineaReal, l.detalle.split(' - ')[0]).productos, l.detalle, l).filter((p, _, t) => t.length === 1 || claveNombreItem(p.nombre) === claveNombreItem(l.detalle));
     const pide = suyos.flatMap(p => p.caracteristicas).join('. ').slice(0, 600);
     return pide ? { ...l, pide } : l;
   });
 }
 
+const FUENTE_NOMBRE = 'Descripción de la línea en las bases';
+
 export async function requisitosDeLinea(negocioId: number, licitacionCodigo: string, lineaReal: number | null, producto?: string, item?: ItemRepetido): Promise<ContextoRequisitos | null> {
   if (lineaReal == null) return null;
   const informe = await leerInforme(licitacionCodigo, negocioId);
   if (!informe) return null;
-  // La línea del costeo puede no existir en el informe (re-análisis que renumeró: ver productoDeInformePorNombre): se busca el producto por nombre.
-  let productos = productosCrudosDeLinea(informe, lineaReal), lineaInforme = lineaReal;
-  if (productos.length === 0 && producto) {
-    const porNombre = productoDeInformePorNombre(informe, producto);
-    if (porNombre) { productos = porNombre.productos; lineaInforme = porNombre.linea; }
-  }
+  // La línea del costeo puede no existir en el informe, o ser otro producto (re-análisis que renumeró): se busca el producto por nombre.
+  const suyo = productosDeItem(informe, lineaReal, producto), lineaInforme = suyo.linea;
+  let productos = suyo.productos;
   if (producto) productos = soloElRepetido(productos, producto, item);
   const [it] = await pool.query(
     `SELECT criticidad FROM checklist_comercial WHERE negocio_id = ? AND tipo = 'linea_tecnica' AND linea_numero = ? LIMIT 1`, [negocioId, lineaInforme]) as any;
@@ -142,7 +141,7 @@ export async function requisitosDeLinea(negocioId: number, licitacionCodigo: str
     if (texto) requisitos.push({ n: requisitos.length + 1, texto, fuente: 'Bases técnicas (informe de viabilidad)', criticidad: criticidadLinea, producto: productos.length > 1 ? p.nombre : undefined });
   }
   for (const p of productos) for (const texto of exigenciasDelNombre(p.nombre, p.caracteristicas)) {
-    requisitos.push({ n: requisitos.length + 1, texto, fuente: 'Descripción de la línea en las bases', criticidad: criticidadLinea, producto: productos.length > 1 ? p.nombre : undefined });
+    requisitos.push({ n: requisitos.length + 1, texto, fuente: FUENTE_NOMBRE, criticidad: criticidadLinea, producto: productos.length > 1 ? p.nombre : undefined });
   }
   const foro = informe?.foro ?? informe?.foro_qa ?? informe?.aclaraciones ?? null;
   const cri = informe?.criterios_evaluacion ?? null;
@@ -150,7 +149,8 @@ export async function requisitosDeLinea(negocioId: number, licitacionCodigo: str
   // (requisitos rotulados) y se indica el producto, se devuelven únicamente los suyos (renumerados); si ninguno calza, [] — nunca los de todos.
   const propios = producto ? requisitosParaLinea(requisitos, producto) : requisitos;
   return {
-    requisitos: propios, nombreLinea: productos.map(p => p.nombre).join(' + ') || `Línea ${lineaReal}`, criticidadLinea,
+    requisitos: propios, soloNombre: propios.length > 0 && propios.every(r => r.fuente === FUENTE_NOMBRE) && productosSinCaracteristicas(informe).length > 0,
+    nombreLinea: productos.map(p => p.nombre).join(' + ') || `Línea ${lineaReal}`, criticidadLinea,
     criterios: cri ? JSON.stringify(cri).slice(0, 6000) : null,
     requisitosGenerales: requisitosGeneralesDelInforme(informe),
     foro: foro ? (typeof foro === 'string' ? foro : JSON.stringify(foro)).slice(0, 6000) : null,
@@ -187,8 +187,7 @@ export async function contarRequisitosPorLinea(negocioId: number, licitacionCodi
   for (const l of lineas) {
     if (l.lineaReal == null) continue;
     const reqs: RequisitoHeredado[] = [];
-    let prods = productosCrudosDeLinea(informe, l.lineaReal);
-    if (prods.length === 0) prods = productoDeInformePorNombre(informe, l.producto)?.productos ?? [];
+    let prods = productosDeItem(informe, l.lineaReal, l.producto).productos;
     prods = soloElRepetido(prods, l.producto, l);
     for (const p of prods) for (const c of p.caracteristicas) {
       const texto = String(c || '').trim();
@@ -201,7 +200,7 @@ export async function contarRequisitosPorLinea(negocioId: number, licitacionCodi
 }
 
 // ── Documentos de la opción (lo que leyó el Lector) ──────────────────────────────────────────────
-export interface DocumentoOpcion { etiqueta: string; texto: string; tipo: string; formalidad: string; nombre: string; resumen: string }
+export interface DocumentoOpcion { etiqueta: string; texto: string; tipo: string; formalidad: string; nombre: string; resumen: string; /** Ficha, catálogo o página del producto (una cotización sola no lo es). */ esFicha: boolean }
 
 /** Prefijo del nombre de los documentos que vienen de una PIEZA de un kit unida a la opción (el comparador avisa al modelo que son piezas de un mismo conjunto). */
 export const PREFIJO_PIEZA_KIT = 'PIEZA DEL KIT: ';
@@ -240,6 +239,7 @@ async function documentosPropiosDeOpcion(opcionId: number): Promise<DocumentoOpc
     const accs = prods.flatMap(p => [...(p.producto?.accesorios_estandar || []).map(a => `estándar: ${s(a.item, 80)}`), ...(p.producto?.accesorios_opcionales || []).map(a => `opcional: ${s(a.item, 80)}`)]);
     out.push({
       etiqueta: `DOC ${out.length + 1}`, texto: ex.data.texto, tipo, formalidad: doc.formalidad === 'informal' ? 'informal' : 'formal', nombre: ex.documentoNombre || 'documento',
+      esFicha: ['link_web', 'ficha_tecnica'].includes(r.tipo) || /ficha|catalogo/.test(tipo),
       resumen: [carac.length ? `CARACTERÍSTICAS EXTRAÍDAS POR EL LECTOR:\n${carac.join('\n')}` : '', accs.length ? `ACCESORIOS: ${accs.join(' · ')}` : ''].filter(Boolean).join('\n'),
     });
   }

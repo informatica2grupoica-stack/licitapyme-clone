@@ -28,8 +28,7 @@ import { puedeVerNegocioAsignado } from '@/app/lib/api-auth';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { bitacora } from '@/app/lib/checklist-comercial-db';
 import { esPorLinea, lineasDelInforme } from '@/app/lib/checklist-comercial';
-import { IVA } from '@/app/lib/costeo-comparativo';
-import { parsearCosteo, calcularAlertasMotorComercial, totalesDeCosteo, totalPrecioDeLinea, presupuestoDeLaOferta, type AlertaMotorComercial } from '@/app/lib/motor-comercial';
+import { parsearCosteo, calcularAlertasMotorComercial, totalesDeCosteo, totalPrecioDeLinea, presupuestoDeLaOferta, lineasConTopeNeto, type AlertaMotorComercial } from '@/app/lib/motor-comercial';
 import { cargarNegocio, leerInforme, leerItems, nombreDe, asesores } from '../route';
 import { yaCongelado } from '@/app/lib/congelamiento';
 import { lineasExcluidasDeNegocio } from '@/app/lib/lineas-oferta';
@@ -120,15 +119,11 @@ export async function ingresarVersionCosteo(
   // celda K14 = F15/1,19). Se normaliza acá, en el borde: el motor sigue comparando neto con neto
   // sin tener que saber de IVA. `presupuestoDeLineaEsUnitario` no se ve afectado — ya prueba contra
   // el global y contra el global × 1,19.
-  const lineaConIva = informe?.presupuesto?.con_iva !== false;
   // Crudas = tal como las publica el informe (topes CON IVA). Las necesita presupuestoDeLaOferta,
   // que hace su propia normalización y además prueba el guardarraíl del "unitario" contra el
   // monto crudo — pasarle las ya divididas restaría el IVA dos veces.
   const lineasPublicadasCrudas = informe ? lineasDelInforme(informe) : [];
-  const lineasPublicadas = lineasPublicadasCrudas.map(l => ({
-    ...l,
-    presupuestoLinea: l.presupuestoLinea != null && lineaConIva ? l.presupuestoLinea / IVA : l.presupuestoLinea,
-  }));
+  const lineasPublicadas = lineasConTopeNeto(informe, lineasPublicadasCrudas);
   const { totalCostoNeto, totalPrecioNeto } = totalesDeCosteo(filas);
 
   // Se necesita ANTES de calcular alertas (no solo para la auto-precarga de más abajo): una

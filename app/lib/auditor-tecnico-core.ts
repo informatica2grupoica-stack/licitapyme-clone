@@ -9,6 +9,8 @@
 // el punto de import seguro para código puro; auditor-tecnico.ts sigue siendo dueño de las
 // funciones que llaman IA y re-exporta lo de aquí para no romper a sus consumidores existentes.
 
+import { sinPlural } from '@/app/lib/costeo-editor-fusion'; // también puro
+
 // CUALITATIVO y NORMATIVO los agrega el comparador de fichas (PROMPT 4): no son numéricos, así que
 // evaluarCaracteristicaDeterminista() los deja pasar sin resolver (cae en su `default: return null`).
 export type TipoRequisitoTecnico = 'PISO' | 'TECHO' | 'EXACTO' | 'RANGO' | 'CUALITATIVO' | 'NORMATIVO';
@@ -166,6 +168,14 @@ function agruparCrudoPorLinea(informe: any): Map<number, any[]> {
   return porLinea;
 }
 
+/** Productos del informe que quedaron SIN ninguna característica cuando otros de la misma licitación sí las traen (3 o más): casi siempre es una hoja
+ *  de las bases que se leyó a medias (2446-384-LE26: pantalón y botas). Si ninguno trae —una lista de ferretería— las bases solo dan el nombre y no hay nada raro. */
+export function productosSinCaracteristicas(informe: any): string[] {
+  const items = [...agruparCrudoPorLinea(informe)].flatMap(([linea, its]) => its.map(it => fusionarProductosDeLinea(linea, [it])));
+  if (!items.some(i => i.caracteristicas.length >= 3)) return [];
+  return items.filter(i => i.caracteristicas.length === 0).map(i => i.nombre);
+}
+
 export function lineasTecnicasDelInforme(informe: any): LineaTecnica[] {
   const out = Array.from(agruparCrudoPorLinea(informe).entries())
     .map(([linea, productos]) => fusionarProductosDeLinea(linea, productos));
@@ -218,13 +228,37 @@ export function productosCrudosDeLinea(informe: any, linea: number): LineaTecnic
  *  tildes, mayúsculas ni signos) con UN solo producto: con 0 o 2+ no se adivina (nunca mezclar los requisitos de otro ítem).
  *  `linea` es el número de línea del informe donde está, para leer su criticidad. */
 export function productoDeInformePorNombre(informe: any, nombre: string): { linea: number; productos: LineaTecnica[] } | null {
-  const k = (x: unknown) => String(x ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '');
-  const buscado = k(nombre);
-  if (!buscado) return null;
-  const hallados: Array<{ linea: number; it: any }> = [];
-  for (const [linea, items] of agruparCrudoPorLinea(informe)) for (const it of items) if (k(it?.nombre) === buscado) hallados.push({ linea, it });
-  if (hallados.length !== 1) return null;
-  return { linea: hallados[0].linea, productos: [fusionarProductosDeLinea(hallados[0].linea, [hallados[0].it])] };
+  for (const [i, k] of NORMALIZAR.entries()) {
+    const hallados = k(nombre) ? indiceDeNombres(informe)[i].get(k(nombre)) ?? [] : [];
+    if (hallados.length > 1) return null;
+    if (hallados.length) return { linea: hallados[0].linea, productos: [fusionarProductosDeLinea(hallados[0].linea, [hallados[0].it])] };
+  }
+  return null;
+}
+
+// La segunda vuelta perdona plurales y «par de»: el costeo dice «PANTALON PARA MOTORISTAS» y el informe «PANTALÓN PARA MOTORISTA».
+const NORMALIZAR = [
+  (x: unknown) => String(x ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ''),
+  sinPlural,
+];
+type Hallado = { linea: number; it: any };
+const indices = new WeakMap<object, Map<string, Hallado[]>[]>(); // una vez por informe: hay listas de cientos de productos
+function indiceDeNombres(informe: any): Map<string, Hallado[]>[] {
+  let ind = informe && indices.get(informe);
+  if (!ind) {
+    const todos = [...agruparCrudoPorLinea(informe)].flatMap(([linea, items]) => items.map(it => ({ linea, it })));
+    ind = NORMALIZAR.map(k => { const m = new Map<string, Hallado[]>(); for (const h of todos) m.set(k(h.it?.nombre), [...(m.get(k(h.it?.nombre)) ?? []), h]); return m; });
+    if (informe) indices.set(informe, ind!);
+  }
+  return ind!;
+}
+
+/** Productos del informe que le tocan a UN ítem del costeo. Manda la línea, salvo que ahí esté otro producto y este aparezca por su nombre en otra:
+ *  al re-analizar, el informe puede renumerar (2446-384-LE26, 23-dic-2026: la línea 2 pasó de pantalón a botas y el pantalón se comparó como bota). */
+export function productosDeItem(informe: any, linea: number, nombre?: string): { linea: number; productos: LineaTecnica[] } {
+  const productos = productosCrudosDeLinea(informe, linea);
+  const porNombre = nombre ? productoDeInformePorNombre(informe, nombre) : null;
+  return porNombre && porNombre.linea !== linea ? porNombre : { linea, productos };
 }
 
 // ─── Conversión de unidades determinista (sin IA) ───────────────────────────────────────────────

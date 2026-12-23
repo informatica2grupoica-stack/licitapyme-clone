@@ -23,6 +23,7 @@ import {
   IconChevronDown as ChevronDown, IconAlertTriangle as Alerta, IconRobot as Robot, IconReceipt2 as Receipt, IconDatabaseOff as SinTabla,
 } from '@tabler/icons-react';
 import { colorUsuario, inicialesUsuario } from '@/app/lib/user-color';
+import { CatastroLicitaciones } from './CatastroLicitaciones';
 
 interface ModuloGasto { modulo: string; llamadas: number; costo: number }
 interface Perfil { usuario_id: number | null; nombre: string; email: string | null; empresa: string | null; rol: string | null; llamadas: number; costo: number; tokens_in: number; tokens_out: number; ultima: string | null; modulos: ModuloGasto[] }
@@ -49,6 +50,8 @@ const NOMBRE_MODULO: Record<string, string> = {
 const colMod = (m: string) => COLOR_MODULO[m] || COLOR_MODULO.otros;
 
 const usd = (n: number) => `US$ ${n >= 100 ? n.toFixed(0) : n >= 1 ? n.toFixed(2) : n.toFixed(3)}`;
+// Indicador redondea a enteros al animar: se le pasan milésimas de dólar para no perder los decimales.
+const usdMil = (n: number) => usd(n / 1000);
 const nf = (n: number) => new Intl.NumberFormat('es-CL').format(Math.round(n));
 const tok = (n: number) => n >= 1e6 ? `${(n / 1e6).toFixed(2)} M` : n >= 1e3 ? `${(n / 1e3).toFixed(0)} k` : String(Math.round(n));
 const fechaHora = (s: string) => new Date(s).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' });
@@ -72,6 +75,9 @@ export default function GastoIAPage() {
   const [faltaMigracion, setFaltaMigracion] = useState(false);
   const [abierto, setAbierto] = useState<string | null>(null);
   const [moduloSel, setModuloSel] = useState<string | null>(null);
+  // Vista: por perfil (con rango de fechas) o catastro por licitación (?ver=licitaciones, todo el historial).
+  const [vista, setVista] = useState<'perfil' | 'licitaciones'>('perfil');
+  useEffect(() => { if (new URLSearchParams(window.location.search).get('ver') === 'licitaciones') setVista('licitaciones'); }, []);
 
   const cargar = useCallback(async () => {
     try {
@@ -105,9 +111,11 @@ export default function GastoIAPage() {
     <AppLayout breadcrumb={[{ label: 'Admin', href: '/admin/usuarios' }, { label: 'Gasto de IA' }]}>
       <div className="@container p-4 sm:p-6 lg:p-8 space-y-5">
         <Encabezado
-          titulo="Gasto de IA por perfil"
-          descripcion="Cuánto consume cada perfil de los modelos de IA (viabilidad, consultas a los documentos, auditor, anexos, compras…). Costo estimado en dólares con las tarifas de cada modelo."
-          acciones={
+          titulo={vista === 'perfil' ? 'Gasto de IA por perfil' : 'Gasto de IA por licitación'}
+          descripcion={vista === 'perfil'
+            ? 'Cuánto consume cada perfil de los modelos de IA (viabilidad, consultas a los documentos, auditor, anexos, compras…). Costo estimado en dólares con las tarifas de cada modelo.'
+            : 'Cuánto ha costado en IA trabajar cada licitación, separado por módulo. Costo estimado en dólares con las tarifas de cada modelo.'}
+          acciones={vista === 'perfil' &&
             <div className="flex flex-wrap items-center gap-2">
               <Pestanas id="gasto-rango" valor={preset as 'x' | '7' | '30' | '90' | 'mes'} onCambio={k => { const p = PRESETS.find(x => x.key === k); if (p) elegirPreset(p); }}
                 opciones={PRESETS.map(p => ({ valor: p.key as 'x' | '7' | '30' | '90' | 'mes', etiqueta: p.label }))} />
@@ -123,6 +131,10 @@ export default function GastoIAPage() {
           }
         />
 
+        <Pestanas id="gasto-vista" valor={vista} onCambio={setVista}
+          opciones={[{ valor: 'perfil', etiqueta: 'Por perfil' }, { valor: 'licitaciones', etiqueta: 'Por licitación' }]} />
+
+        {vista === 'licitaciones' ? <CatastroLicitaciones /> : (<>
         {faltaMigracion && (
           <Banner variante="warning">Falta crear la tabla donde se guarda el gasto. Corre una vez <code className="font-mono">node scripts/aplicar-migration-139.mjs</code> y recarga.</Banner>
         )}
@@ -138,11 +150,11 @@ export default function GastoIAPage() {
             ) : (
               <>
                 <Lista className="grid grid-cols-2 @4xl:grid-cols-5 gap-3">
-                  <Indicador rotulo="Gasto total" valor={t.costo} formato={usd} detalle={`${datos.rango.desde.slice(5)} → ${datos.rango.hasta.slice(5)}`}
+                  <Indicador rotulo="Gasto total" valor={t.costo * 1000} formato={usdMil} detalle={`${datos.rango.desde.slice(5)} → ${datos.rango.hasta.slice(5)}`}
                     info={<MetricInfo spec={{ mide: 'Cuánto costaron en total las llamadas a los modelos de IA en el rango elegido.', calculo: 'Suma, por cada llamada exitosa, tokens de entrada × tarifa de entrada + tokens de salida × tarifa de salida del modelo que respondió (las mismas tarifas que imprime la consola del servidor).', fuente: 'ia_uso.costo_usd', nota: 'Es una estimación con tarifas públicas, no la factura del proveedor. No incluye el OCR de documentos escaneados.' }} />} />
                   <Indicador rotulo="Llamadas a la IA" valor={t.llamadas} detalle={`${t.llamadas_respaldo} con modelo de respaldo`} />
                   <Indicador rotulo="Tokens procesados" valor={t.tokens_in + t.tokens_out} formato={tok} detalle={`${tok(t.tokens_in)} entrada · ${tok(t.tokens_out)} salida`} />
-                  <Indicador rotulo="Costo por llamada" valor={t.costo / Math.max(1, t.llamadas)} formato={usd} detalle={`${t.licitaciones} licitaciones tocadas`} />
+                  <Indicador rotulo="Costo por llamada" valor={(t.costo / Math.max(1, t.llamadas)) * 1000} formato={usdMil} detalle={`${t.licitaciones} licitaciones tocadas`} />
                   <Indicador rotulo="Perfiles que gastaron" valor={t.usuarios} detalle={datos.por_usuario.some(p => p.usuario_id == null) ? 'más procesos automáticos' : 'sin procesos automáticos'} />
                 </Lista>
 
@@ -315,6 +327,7 @@ export default function GastoIAPage() {
             )}
           </>
         )}
+        </>)}
       </div>
     </AppLayout>
   );

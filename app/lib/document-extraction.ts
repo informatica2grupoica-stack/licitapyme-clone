@@ -344,6 +344,10 @@ async function rellenarPaginasVaciasEnTextoPdf(
   }
 
   texto = rellenarHuecos(texto, resueltos);
+  if (ocrProvider !== 'tesseract') {
+    const { completarPaginasPobres } = await import('@/app/lib/ocr-paginas-respaldo');
+    texto = await completarPaginasPobres(buffer, texto, paginasVacias);
+  }
   const siguenVacias = paginasConHueco(texto);
   console.log(siguenVacias.length
     ? `⚠️ ${siguenVacias.length}/${paginasVacias.length} pág(s) siguen sin poderse leer (quedan marcadas OCR_NO_DISPONIBLE, se reintentará solas).`
@@ -629,6 +633,9 @@ async function extraerTextoCrudo(
                 console.warn('[OCR] relleno con Tesseract local falló:', rellenoErr instanceof Error ? rellenoErr.message : rellenoErr);
               }
             }
+            // GLM-OCR puede devolver una hoja a medias sin avisar (tabla dentro de tabla, 2446-384-LE26): esas se leen de nuevo.
+            const { completarPaginasPobres } = await import('@/app/lib/ocr-paginas-respaldo');
+            textoGlm = await completarPaginasPobres(buffer, textoGlm);
             // Si alguna página sigue sin OCR (ni GLM ni Tesseract pudieron — imagen realmente
             // ilegible o página en blanco), lo marcamos como incompleto y confianza BAJA: así el
             // reuso de caché lo reintenta de nuevo la próxima vez (auto-sanación).
@@ -681,7 +688,7 @@ async function extraerTextoCrudo(
 
       // GLM-OCR por URL no entregó nada (URL no pública, PDF rechazado): se leen TODAS las páginas como imagen.
       if (ocrProvider === 'zai') {
-        const { leerPaginasConRespaldo } = await import('@/app/lib/ocr-paginas-respaldo');
+        const { leerPaginasConRespaldo, completarPaginasPobres } = await import('@/app/lib/ocr-paginas-respaldo');
         const { rellenarHuecos, ocrTieneHuecos, paginasConHueco, MAX_PAGINAS_OCR } = await import('@/app/lib/zai-ocr');
         const total = Math.min(pdfData.numpages || 0, MAX_PAGINAS_OCR);
         const paginas = Array.from({ length: total }, (_, i) => i + 1);
@@ -696,6 +703,7 @@ async function extraerTextoCrudo(
               if (locales.size) { texto = rellenarHuecos(texto, locales); conTesseract = true; }
             } catch (e) { console.warn('[OCR] relleno con Tesseract local falló:', String(e).slice(0, 160)); }
           }
+          texto = await completarPaginasPobres(buffer, texto);
           const incompleto = ocrTieneHuecos(texto);
           return {
             texto, numPages: pdfData.numpages,

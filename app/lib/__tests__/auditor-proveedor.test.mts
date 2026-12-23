@@ -22,7 +22,7 @@ const opcion = (id: number, p: ProductoNormalizado, extra: Partial<OpcionDTO> = 
   const l = lineaC();
   return {
     id, filaId: 'f5', marca: p.marca, modelo: p.modelo, version: null, sku: p.sku, proveedorRazonSocial: 'PERSONAL COMPUTER FACTORY S.A.', proveedorRut: '78.885.550-8',
-    via: 'completa', estado: 'formalizada', motivoDescarte: null, firmadaPorNombre: null, firmadaAt: null, creadoAt: '',
+    via: 'completa', estado: 'formalizada', motivoDescarte: null, firmadaPorNombre: null, firmadaAt: null, aprobadaPorNombre: null, creadoAt: '',
     respaldos: [{ id: 1, tipo: 'cotizacion_formal', documentoUrl: 'https://x/c.pdf', documentoNombre: 'c.pdf', url: null, precioDeclarado: p.precio, precioIva: p.iva, vigente: true, sostieneCosto: true, cargadoAt: '', cargadoPorNombre: null, extraccionId: 1, productoIdx: 0 }],
     producto: p,
     verificacion: verificarOpcion({ linea: l, lineasProyecto: [l], producto: p, documento: doc, proveedor: {}, opcion: { marca: p.marca, modelo: p.modelo }, hoyISO: '2026-09-29' }),

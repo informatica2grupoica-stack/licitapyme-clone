@@ -92,6 +92,42 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-06 · **Regla / decisión:** no bajar el Auditor ni el prefiltro de K3 sin repetir estas pruebas. Kimi SÍ permite apagar el razonamiento: `thinking:{type:'disabled'}` con `temperature` 0.6 obligatoria (razonando, solo 1); otro valor = 400. `response_format` se sigue quitando en Kimi (claves rotas en K3).
 - 2026-10-27 · **Regla:** el `TZ: America/Denver` del servicio `db` en `docker-compose.yml` se dejó a propósito (cambiarlo recrea la BD en el próximo deploy); manda el `SET PERSIST`. `ahoraChileSQL()` y la hora chilena escrita a mano siguen siendo correctas. Las fechas leídas con mysql2 desde el PC salen corridas de hora: formatearlas en SQL (`DATE_FORMAT`) para mirarlas.
 
+## 2026-12-23 — Gasto de IA por licitación (pedido del dueño)
+Qué pasaba: `ia_uso` solo anotaba la licitación en la viabilidad. Del 6-oct al 23-dic, US$ 419 de US$ 599 quedaron sin licitación (Auditor US$ 285, Compras US$ 78, chat US$ 34).
+Qué se cambió: `ia-uso.ts` saca la licitación de la ruta de la petición (`x-ruta`) o de la pantalla (`referer`); la cola de fichas la fija con `conUsuarioIA({ negocioId })`;
+«Generar con Claude» ahora también se anota (`anexos.claude`). Se ve en la barra del negocio (botón «IA US$ …») y en `/admin/gasto-ia` → «Por licitación». Permiso `soporte_tecnico`.
+**Regla / decisión:** lo anterior NO se reparte por estimación: se probó con la bitácora contra las huellas del Auditor y Compras y coincidieron solo 54 %. Sale marcado «incompleto».
+Una IA nueva que corra sin petición (cron, cola) tiene que envolverse con `conUsuarioIA({ negocioId })` o `{ licitacion }`, o su gasto queda sin licitación.
+**Multiempresa:** el catastro filtra por `cliente_id` de la sesión.
+**Verificado:** pruebas (`ia-uso-licitacion.test.mts`), tipos y SQL contra la BD (642 licitaciones, US$ 179,83). Visto en navegador (1366 y 375 px, claro; catastro también en oscuro). **NO probado** con una llamada real de IA.
+**Pendiente:** tras desplegar, comprobar en `ia_uso` que Auditor y Compras lleguen con licitación. US$ 2,10 de «Generar con Claude» (negocio 1945) siguen solo en `claude_generacion`.
+
+## 2026-12-23 — GLM contra Kimi: cuál gasta más y cuál sirve para cada tarea
+Pedido del dueño. Gasto de diciembre al 23 (`ia_uso`): Kimi ~US$227 en ~8.300 llamadas; GLM ~US$52 en ~9.300. Kimi por módulo: compras 64, comparador 52, lector 38,
+costo 29, viabilidad 19, chats 13. Casos reales, sin guardar nada, costo a precio oficial (K3 3/15 · GLM-4.7 0,6/2,2 · GLM-5.4 1,4/4,4 · GLM-5.3-Flash 0,15/0,50 por millón):
+- **Pareo de Compras** (40 cotizaciones, 295 precios con respuesta conocida, SIN el negocio 1356, que es el difícil): K3 `low` 96,3 % (US$0,82) · GLM-4.7 95,9 y 96,6 % (US$0,14)
+  · GLM-5.4 94,2 % (US$0,97) · GLM-5.3-Flash 91,9 y 94,2 % (US$0,045). Empate K3 / GLM-4.7.
+- **Lector** (16 documentos, 58 precios): K3 58/58 (US$0,59-0,74) · GLM-5.3-Flash 58/58 (US$0,03, una sola corrida) · GLM-4.7 58/58 pero falla más en el IVA (US$0,06-0,09) · GLM-5.4 perdió un producto en una de dos.
+- **Comparador** (165 celdas, contra lo guardado, hecho por K3: lo favorece): K3 `high` 97 y 92 %, estado final 23 y 22 de 23 · GLM-5.4 95-96 %, final 19-20 · GLM-4.7 95 y 79 %, inestable
+  · GLM-5.3-Flash 87-88 %, final 19-20: si el producto es otro (cable por parlante) responde «falta dato» en vez de «no cumple».
+- **Viabilidad** (6 licitaciones de `gold.json`): empate en aciertos, K2.6 27 de 45, GLM-4.7 y Flash 26, GLM-5.4 25 (el veredicto falla en todos porque el gold es del formato viejo).
+  Por licitación: K2.6 US$0,31 · GLM-4.7 US$0,14 · Flash US$0,035.
+**Trampa al medir viabilidad:** los puntos de control (`viab-ckpt`, 3 h) no distinguen modelo: comparar siempre con `VIABILIDAD_CHECKPOINT=0`.
+**Pendiente (decide el dueño):** pasar lector a GLM-5.3-Flash, Compras a GLM-4.7 (antes, probar el 1356) y viabilidad de K2.6 a GLM; el comparador sigue en K3 `high`. Sin probar: `auditor.costo` y chats.
+Si se usa `glm-5.3-flash`, agregar su tarifa en `gemini.ts`: hoy se contaría como GLM-5. `glm-4.7-flashx` y `glm-4.5-air` ya no salen en la lista de precios de Z.AI.
+
+## 2026-12-23 — Kimi: bajar de versión no sirve, y K2.6 se retira a fines de diciembre
+El dueño pidió bajar de K3 por el gasto (30 días: K3 US$194, K2.6 US$35, según `ia_uso`). Fuente: platform.kimi.ai/docs/pricing/chat, leída hoy.
+- **OJO: Kimi avisa que retira TODA la familia K2 (K2.6 incluido) a fines de diciembre de 2026.** La usan viabilidad, chatbots, lectura con visión y evaluar empresa por RUT
+  (`kimi_rapido`), y es el valor por defecto de `KIMI_MODELO`. Sin K2.6 la viabilidad salta a K3 (~US$0,5-0,6 por parte).
+- Precios US$/M entrada/salida: K3 3/15 · K3.1 Pro 2/10 · K2.6 0,95/4 · K3.2 Flash 0,30/1,20 (nuestra cuenta NO tiene acceso: 404, se pide a ventas de Kimi).
+- **Comparador**, 10 líneas reales y 165 celdas contra lo guardado: K3 `high` 97 % (US$0,78) · K3 `low` 98, 82 y 90 % en tres corridas (US$0,62) · K3 sin razonar 88 % ·
+  K3.1 Pro `high` 88 % (US$0,78 y tres veces más lento) · `low` 86 % (US$0,49) · sin razonar 91 % (US$0,39). Las variantes baratas pasan incumplimientos a «falta dato».
+- **Lector**, 16 documentos: K3 `low` US$0,74; K3.1 Pro US$0,61-0,68, más lento y con cortes por tiempo: escribe ~50 % más.
+- K3.1 Pro solo documenta `low`, `high` y `max`: la prueba del 6-nov fue con `medium`. Sin razonar sí responde (`thinking: disabled`, temperatura 0.6).
+**Regla:** el Auditor sigue en K3 `high`. Una sola corrida no basta para bajar el esfuerzo: la primera de K3 `low` salió perfecta y las otras dos no.
+**Pendiente (decide el dueño):** reemplazo de K2.6 antes de fin de mes; pedir acceso a K3.2 Flash. Script: `scripts/scratch/kimi-versiones-ab.mts` (solo lectura).
+
 ## 2026-12-22 — Limpieza de lo que no se usa (pedido del dueño)
 Borrado: 17 archivos de código sin uso (entre ellos `ModalAuditorLineaTecnica`, `FilaLineaTecnica`, `worker/`), la pantalla `/dev-test-firma`,
 35 pruebas de logo de Claro, `scheduler/node_modules` (Docker lo instala solo), `.playwright-mcp`, prototipos de anexos y 15 dependencias

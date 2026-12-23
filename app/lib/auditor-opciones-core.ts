@@ -260,6 +260,17 @@ export function medidaPorEnvase(p: Pick<ProductoNormalizado, 'nombre' | 'conteni
   return null;
 }
 
+/** «$5,691» deja de ser ambiguo si el propio documento muestra que ese signo separa miles: el precio está escrito así, y todos los montos con «$» que
+ *  llevan ese signo (3 o más distintos) traen justo 3 cifras detrás. La IA a veces lo marca y a veces no, y al volver a leer bloqueaba un precio bueno (2422-194-LE26). */
+export function separadorDeMilesClaro(texto: string, precio: number): boolean {
+  if (!Number.isInteger(precio) || precio < 1000) return false;
+  const montos = [...new Set([...texto.matchAll(/\$\s*(\d[\d.,]*\d|\d)/g)].map(m => m[1]))];
+  return [',', '.'].some(s => {
+    const con = montos.filter(m => m.includes(s)), escrito = String(precio).replace(/\B(?=(\d{3})+$)/g, s);
+    return con.length >= 3 && con.includes(escrito) && con.every(m => new RegExp(`^\\d{1,3}(?:\\${s}\\d{3})+$`).test(m));
+  });
+}
+
 /**
  * REGLA ÚNICA DE IVA (decisión CA, 1-oct-2026). Es la ÚNICA: el comparador técnico v3.0 (Paso 3 del prompt) y el verificador de costo (V3) se rigen por esto,
  * porque el costo sale del código con la extracción del Lector, no del modelo.
@@ -312,7 +323,7 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
       nombre,
       tipo: d.tipo || '', marca: d.marca || '', modelo: d.modelo || '', version: d.version || '',
       sku: d.sku_fabricante || d.sku_proveedor || '',
-      precio, preciosMultiples: otros, precioAmbiguo: pegado ? false : ambiguo,
+      precio, preciosMultiples: otros, precioAmbiguo: ambiguo && !pegado && !(texto && !esWeb && precio != null && monedaDoc === 'CLP' && !conversion && separadorDeMilesClaro(texto, precio)),
       moneda: monedaDoc, conversion,
       preciosDeLaPagina: esWeb && texto ? preciosEstructuradosDeLaPagina(texto) : undefined,
       iva, ivaSupuesto, ivaTexto: ivaPorTotales ?? (c.iva_texto_literal || ''),
@@ -486,6 +497,8 @@ export interface EntradaVerificacion {
   proveedor: SalidaLector['proveedor'] | null;
   /** `declarada`: una persona escribió la marca o el modelo con su motivo («corregir_producto»). */
   opcion: { marca: string | null; modelo: string | null; declarada?: boolean };
+  /** Cómo nombraron este producto las lecturas anteriores del MISMO documento (botón «Volver a leer»). */
+  lecturasPrevias?: MarcaYModelo[];
   hoyISO: string;
   /** Solo si el respaldo que sostiene el costo es un link: cómo lo encontró la última captura del sistema. */
   estadoLink?: 'activo' | 'caido' | 'redirige' | 'login' | 'precio_variable_region' | null;
@@ -572,6 +585,23 @@ export function evaluarAvance(e: EntradaAvance): ResultadoAvance {
   return { ...base, puede: true, mensaje: noOfertadas.length ? `Listo para PRE-POSTULACIÓN con ${ofertadas.length} ítem${ofertadas.length === 1 ? '' : 's'} (no ofertado${noOfertadas.length === 1 ? '' : 's'}: ${txtNoOfertadas}).` : 'Todos los ítems tienen su opción aprobada.' };
 }
 
+const sinTildes = (x: string) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');   // «Volcán» y «Volcan» son la misma marca
+const palabrasDeNombre = (x: string) => sinTildes(x).replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+type MarcaYModelo = { marca?: string | null; modelo?: string | null };
+/** ¿`b` es el producto `a` escrito por otra lectura? Cada una reparte distinto la marca, el modelo y la versión: «jofa RaceGuard» + «RG-20» llega como
+ *  «jofa» + «RaceGuard RG-20 negro» o «RaceGuard» + «RG-20 negro» (2446-384-LE26). «GSB 120-LI» y «GSR 120-LI» siguen siendo distintos. */
+export function mismoProductoReescrito(a: MarcaYModelo, b: MarcaYModelo): boolean {
+  const deA = palabrasDeNombre(`${a.marca || ''} ${a.modelo || ''}`), deB = palabrasDeNombre(`${b.marca || ''} ${b.modelo || ''}`);
+  if (deA.length && deA.join('') === deB.join('')) return true;
+  // Un nombre completo dentro del otro, con algún número.
+  const [corto, largo] = deA.length <= deB.length ? [deA, deB] : [deB, deA];
+  if (corto.length >= 3 && corto.some(t => /\d/.test(t)) && corto.every(t => largo.includes(t))) return true;
+  // Todo el modelo, con su código, más una palabra de la marca.
+  const modelo = palabrasDeNombre(a.modelo || '');
+  const conCodigo = modelo.some(t => t.length >= 3 && /\d/.test(t)) || /[a-z]-\d{2}|\d{2}-[a-z]/.test(sinTildes(a.modelo || ''));
+  return conCodigo && modelo.every(t => deB.includes(t)) && (!a.marca || !b.marca || palabrasDeNombre(a.marca).some(t => t.length >= 4 && deB.includes(t)));
+}
+
 export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
   const { linea, producto: p } = e;
   const bloqueos: Bloqueo[] = [], alertas: Alerta[] = [];
@@ -597,18 +627,27 @@ export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
 
   // ── V1 identidad ──
   const marcaOpc = (e.opcion.marca || '').trim().toLowerCase(), modeloOpc = (e.opcion.modelo || '').trim().toLowerCase();
+  // «Volver a leer» ya reconoció el producto en el mismo documento: si una lectura anterior calzaba con la opción, otra redacción no lo vuelve otro producto
+  // («THHN 14 rojo x100» → «THHN 14 AWG rojo rollo 100 m», 2422-194-LE26).
+  const igualOVacio = (a: string, b?: string | null) => !a || !b || a === b.trim().toLowerCase();
+  const yaIdentificado = (e.lecturasPrevias || []).some(l => mismoProductoReescrito(e.opcion, l) || (!!(l.marca || l.modelo) && igualOVacio(marcaOpc, l.marca) && igualOVacio(modeloOpc, l.modelo)));
   if (!p.marca && !p.modelo && !p.sku && e.opcion.declarada && (marcaOpc || modeloOpc)) {
     alertas.push({ codigo: 'V1', nivel: 'amarillo', mensaje: `El respaldo no dice marca ni modelo: se usan los escritos a mano (${[e.opcion.marca, e.opcion.modelo].filter(Boolean).join(' ')}). Revisa que sea ese producto.`, accion: 'revisar' });
-  } else if (!p.marca && !p.modelo && !p.sku) {
+  } else if (!p.marca && !p.modelo && !p.sku && !yaIdentificado) {
     bloqueos.push({ codigo: 'V1', mensaje: 'El respaldo no identifica marca, modelo ni SKU: no se puede verificar que sea el producto que se evalúa.', salida: 'Escribe la marca y el modelo en la opción (con de dónde lo sabes) o pide al proveedor la cotización que los traiga.', accion: 'pedir_proveedor' });
+  } else if (palabrasDeNombre(`${p.marca || ''} ${p.modelo || ''}`).join('') === palabrasDeNombre(`${marcaOpc} ${modeloOpc}`).join('')) {
+    // Mismo nombre completo: cada lectura reparte distinto la marca y el modelo («jofa RaceGuard» + «RG-20» / «jofa» + «RaceGuard RG-20»).
   } else if ((marcaOpc && p.marca && marcaOpc !== p.marca.trim().toLowerCase()) || (modeloOpc && p.modelo && modeloOpc !== p.modelo.trim().toLowerCase())) {
     // 12-nov-2026 (2981-334-LE26): «TK905 4G LTE» vs «TK905 4G» es el mismo producto con una palabra de más. Si la marca calza y las
     // palabras de un modelo están todas en el otro, solo se avisa (amarillo); bloquea solo cuando de verdad es otro modelo o marca.
-    const tok = (x: string) => x.toLowerCase().replace(/[^a-z0-9áéíóúñ]+/gi, ' ').trim().split(/\s+/).filter(Boolean);
+    const tok = palabrasDeNombre;
     // El modelo más corto tiene que traer un código propio (letras+número, ≥3), para no aceptar «4G» contra cualquier cosa.
-    const contenido = (a: string, b: string) => { const ta = tok(a), tb = tok(b); if (!ta.length || !tb.length) return true; const [c, l] = ta.length <= tb.length ? [ta, new Set(tb)] : [tb, new Set(ta)]; return c.some(t => t.length >= 3 && /\d/.test(t)) && c.every(t => l.has(t)); };
-    const mismaMarca = !marcaOpc || !p.marca || tok(marcaOpc).join('') === tok(p.marca).join('');
-    if (mismaMarca && contenido(e.opcion.modelo || '', p.modelo || '') && (e.opcion.modelo || p.modelo))
+    const contenido = (a: string, b: string) => { const ta = tok(a), tb = tok(b); if (!ta.length || !tb.length || ta.join('') === tb.join('')) return true; const [c, l] = ta.length <= tb.length ? [ta, new Set(tb)] : [tb, new Set(ta)]; return c.some(t => t.length >= 3 && /\d/.test(t)) && c.every(t => l.has(t)); };
+    // «jofa RaceGuard» y «RaceGuard» son la misma marca: todas las palabras de la corta están en la larga (y alguna es un nombre, no una sigla).
+    const marcaEnOtra = (a: string[], b: string[]) => a.some(t => t.length >= 4) && a.every(t => b.includes(t));
+    const mA = tok(marcaOpc), mB = tok(p.marca || '');
+    const mismaMarca = !marcaOpc || !p.marca || mA.join('') === mB.join('') || (mA.length <= mB.length ? marcaEnOtra(mA, mB) : marcaEnOtra(mB, mA));
+    if (yaIdentificado || mismoProductoReescrito(e.opcion, p) || (mismaMarca && contenido(e.opcion.modelo || '', p.modelo || '') && (e.opcion.modelo || p.modelo)))
       alertas.push({ codigo: 'V1', nivel: 'amarillo', mensaje: `El respaldo nombra el producto distinto (${[p.marca, p.modelo].filter(Boolean).join(' ')}) que la opción (${[e.opcion.marca, e.opcion.modelo].filter(Boolean).join(' ')}), pero es el mismo modelo.`, accion: 'revisar' });
     else
       bloqueos.push({ codigo: 'V1', mensaje: `El respaldo es de otro producto (${[p.marca, p.modelo].filter(Boolean).join(' ')}) que el de la opción (${[e.opcion.marca, e.opcion.modelo].filter(Boolean).join(' ')}).`, salida: 'Corrige la opción o crea una opción nueva con este producto (evento producto_cambiado).', accion: 'corregir_costeo' });
@@ -875,6 +914,16 @@ export function emparejarProductoReleido(viejo: Pick<ProductoNormalizado, 'nombr
     const cand = nuevos.filter(x => coincidenciaIdentidad(viejo, x) === 'coincide');
     if (cand.length === 1) return cand[0].idx;
   }
+  // Es el mismo documento: además del nombre reescrito basta con el mismo código («RG-20», no una medida), una palabra en común y el mismo precio.
+  const deNombre = (x: MarcaYModelo) => `${x.marca || ''} ${x.modelo || ''}`;
+  const codigos = (x: MarcaYModelo) => sinTildes(deNombre(x)).match(/\b[a-z]+-?\d{2,}[a-z0-9]*\b/g) as string[] | null || [];
+  // Los números del nombre no pueden contradecirse: «36.000 BTUH» no es «24.000 BTUH» aunque compartan marca, modelo y precio.
+  const numeros = (x: { nombre: string }) => nombreNorm(x.nombre).split(' ').filter(w => /\d/.test(w));
+  const sinContradiccion = (x: { nombre: string }) => { const [c, l] = [numeros(viejo), numeros(x)].sort((p, q) => p.length - q.length); return c.every(w => l.includes(w)); };
+  const comparten = (x: MarcaYModelo) => viejo.precio != null && codigos(viejo).some(c => codigos(x).includes(c))
+    && palabrasDeNombre(deNombre(viejo)).some(w => /^[a-z]{4,}$/.test(w) && palabrasDeNombre(deNombre(x)).includes(w));
+  const reescrito = nuevos.filter(x => sinContradiccion(x) && (mismoProductoReescrito(viejo, x) || mismoProductoReescrito(x, viejo) || comparten(x)) && (viejo.precio == null || x.precio == null || viejo.precio === x.precio));
+  if (reescrito.length === 1) return reescrito[0].idx;
   // La lectura nueva a veces reescribe nombre y marca («Council Tool» → «Coucil Tool (sic…)») o corta el código («FFSHOSS38 FSS» → «FFSHOSS3»):
   // el mismo código del proveedor (igual o uno dentro del otro) con el mismo precio es el mismo producto.
   const sku = idNorm(viejo.sku);

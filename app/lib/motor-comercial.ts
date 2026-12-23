@@ -344,6 +344,12 @@ function normUnidad(u: string | null): string {
 
 const fmtCLP = (n: number) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
 
+/** Las líneas del informe con su tope SIN IVA: el costeo es neto y el tope publicado casi siempre viene con IVA. */
+export function lineasConTopeNeto<T extends { presupuestoLinea: number | null }>(informe: any, lineas: T[]): T[] {
+  if (informe?.presupuesto?.con_iva === false) return lineas;
+  return lineas.map(l => ({ ...l, presupuestoLinea: l.presupuestoLinea != null ? l.presupuestoLinea / IVA : null }));
+}
+
 /**
  * Las 4 alertas obligatorias del motor comercial (spec §7.4). Tolerancia CERO en la
  * discordancia costeo↔anexo (spec §7.3: "no existe rango por redondeo, para eso está la

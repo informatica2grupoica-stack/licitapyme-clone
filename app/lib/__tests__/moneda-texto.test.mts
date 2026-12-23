@@ -23,6 +23,13 @@ test('monedaDeTexto: nombres comunes y vacío', () => {
   assert.equal(monedaDeTexto(undefined), 'CLP');
 });
 
+test('monedaDeTexto: «no declarada» es lo mismo que dejarla vacía, salvo que la frase nombre una moneda', () => {
+  assert.equal(monedaDeTexto('no declarada'), 'CLP');
+  assert.equal(monedaDeTexto('no_declarado'), 'CLP');
+  assert.equal(monedaDeTexto('no declarada en el ítem (totales sin símbolo de moneda)'), 'CLP');
+  assert.equal(monedaDeTexto('no declarada en el ítem; la cotización está en dólares'), 'USD');
+});
+
 test('monedaDeTexto: una moneda desconocida no se supone: se deja el texto', () => {
   assert.equal(monedaDeTexto('Zloty polaco'), 'ZLOTY POLACO');
 });

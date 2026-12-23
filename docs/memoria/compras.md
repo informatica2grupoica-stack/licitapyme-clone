@@ -163,6 +163,15 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-05 · (mismo día) **Regla nueva (pedido del dueño):** al crear el SKU en Obuma, si el producto **no está en ningún escenario de compra** (no se cotizó, ej. Vacuolavadora DB51 en 979) el precio de costo neto **se escribe a mano** en el paso 5 (antes decía «Falta elegir el escenario» y no dejaba crear). Si hay escenario, manda el escenario y no se ofrece el campo. Se confirma igual en el paso 6 («Confirmo que este costo puesto a mano…»). Servidor (`crearSku` en `compras-aprobaciones.ts`, campo `costoManual` en la ruta `sku`): sin escenario y sin costo manual → error; con escenario y costo manual sin `costoEsperado` → rechaza («ya tiene costo en el escenario, vuelve a abrir»). El evento `COMPRAS_SKU_CREADO` dice «Costo puesto a mano: $X» y guarda `costo_manual` en metadata. El costo manual NO se guarda en el escenario ni en el costeo (solo va a Obuma). tsc ok; sin probar contra la BD ni creando un producto real en Obuma.
 - 2026-11-19 · **Regla de presión PN:** `conflictosMedibles` ordena PN: una presión MAYOR a la pedida es «superior» (PN16 por PN10: se asigna con aviso «trae más de lo pedido»); una MENOR solo se avisa. Probé hacerla grave (PN10 por PN16 se descarta) y bajó la coincidencia con el Excel del 1356 de 82 a 78 % (gemini) y de 76 a 72 % (glm): el equipo compró válvulas PN10 donde se pedía PN16. Quedó solo la parte «mayor sirve». El caso r118 (copla 110: IA asignó INGAP PN10 y no vio Dicran PN16) lo resuelve el panel a mano, no la regla.
 
+## 2026-12-23 · El pareo pagaba la misma pregunta a la IA hasta 14 veces al día (arreglado, sin commit ni desplegar)
+Caso real: 727202-72-LP26 (negocio 1356, 86 cotizaciones). Cada cotización subida rehacía el pareo de TODO el negocio (~108 llamadas a K3). En 30 días Compras
+gastó US$64 en K3; unos US$37 parecen repetidos (mismo tamaño de pregunta el mismo día: es una estimación).
+Ahora `compras-pareo-memoria.ts` reutiliza la respuesta si la pregunta es idéntica (texto completo). Pregunta de nuevo si cambia cualquier dato, si el pareo insiste por
+una línea que la IA no nombró, o con el botón «Corregir pareo». Vive en el proceso: al reiniciar o desplegar, la primera corrida se paga entera.
+**Verificado:** contando llamadas con los datos reales y la IA simulada, una cotización más pasa de 108 a 1 (1356), de 77 a 1-2 (751) y de 41 a 1 (772). Pruebas en `compras-pareo-memoria.test.mts`. NO visto en producción.
+**Pendiente:** mirar `ia_uso` una semana después de desplegar. Eliminar una cotización antigua cambia la numeración de las líneas y obliga a preguntar de nuevo.
+**Multiempresa:** la clave es la pregunta completa, no se cruzan datos entre clientes.
+
 ## 2026-12-23 · OC 4138 (1191688-50-LE26, negocio 296): cambiar el PRODUCTO de una línea en Obuma no se reflejaba (arreglado, sin commit ni desplegar)
 
 **Causa:** el calzado (265) se emitió con el SKU de la careta (6026767216, el mismo del producto 263). En Obuma le pusieron «CALZADO DE SEGURIDAD VARIOS» (60264231414). Al «Actualizar desde Obuma» no calzaba ni el nombre ni el SKU: la línea quedó sin producto, el calzado volvió a «Pendiente» y la tarjeta siguió mostrando el SKU viejo (sale de `compras_sku`).
@@ -173,7 +182,7 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 **Verificado:** 2.745 pruebas y tsc ok; función real con datos de producción en solo lectura (escrituras interceptadas) en la 4138 y la 4170; en las otras OC nacionales vigentes no cambia nada. No visto en navegador.
 **Pendiente:**
 - 4138: corregida a mano en producción el 23-dic con OK del dueño (SKU 60264231414, línea enlazada al 265, «Comprado», evento 59527). Respaldo: `scripts/scratch/respaldo-oc4138-antes.json`.
-- Desplegar y pulsar «Actualizar desde Obuma» en la 4170 (1356). En la 4170, seis pozómetros (714, 743, 765, 787, 1154, 1156) van en una línea de 6 y figuran sin comprar: NO emitir otra OC a HidroBytes por ellos ($3.221.850 neto) hasta actualizarla.
+- Desplegado el 23-dic 12:24 (commit dadf3f15). 4138 y 4170 revisadas en la BD: ok. La 4170 (1356) se actualizó con el botón a las 13:42 y los seis pozómetros de 100 m (714, 743, 765, 787, 1154, 1156) quedaron «Comprado». Como van juntos en una línea, cinco conservan su SKU anterior (743, 765, 1154, 1156: 6026427209; 787: 6026427218) y la orden usa 6026427211: por decidir si se igualan.
 - 4138: Obuma sigue con 150 unidades ($8.298.465, ya pagados), pero la factura 3831702 es por $6.583.449 = 119 unidades. Faltan 31 ($1.715.016 con IVA): confirmar si viene otra factura o si hay que bajar la cantidad.
 **Multiempresa:** regla común, sin datos de empresa en el código.
 

@@ -8,11 +8,11 @@ export const PASOS_NEGOCIO = ['Decidir', 'Cotizar', 'Aprobar', 'Anexos', 'Postul
 
 /** Conteos del negocio (GET /api/negocios/[id]/avance), sobre los productos que SÍ se ofertan. Nunca montos. */
 export interface AvanceNegocio {
-  productos: number; sinCosto: number; sinCotizacion: number; sinAprobar: number; sobrePresupuesto: boolean;
+  productos: number; sinCosto: number; sinCotizacion: number; sinAprobar: number;
   /** Con costo Y cotización. */
   cotizados: number;
-  /** El costeo tiene un presupuesto escrito contra el cual comparar. */
-  conPresupuesto: boolean;
+  /** El precio contra el presupuesto; null = no hay presupuesto informado. */
+  presupuesto: EstadoPresupuesto | null;
   /** De los sin aprobar: cuántos esperan respuesta y cuántos fueron rechazados. */
   enAprobacion: number; rechazados: number;
   /** Motivo del último rechazo; null si no hay o si quien mira no tiene permiso del Auditor. */
@@ -22,7 +22,22 @@ export interface AvanceNegocio {
   /** Documentos de la oferta. */
   anexos: AnexoAvance[];
 }
-export interface AnexoAvance { titulo: string; listo: boolean; observado: boolean }
+/** `archivo` = no está unido a la lista de anexos, pero en Documentos hay uno con el mismo número. */
+export interface AnexoAvance { titulo: string; listo: boolean; observado: boolean; archivo?: string }
+
+/** incompleto = faltan precios · parcial = no pasa el total, pero se oferta solo una parte de la licitación: no se afirma que cabe. */
+export type EstadoPresupuesto = 'pasa' | 'dentro' | 'parcial' | 'incompleto';
+export function compararPresupuesto(p: { tope: number | null; venta: number; lineaPasa: boolean; sinPrecio: number; parcial: boolean }): EstadoPresupuesto | null {
+  if (p.lineaPasa || (p.tope && p.venta > p.tope)) return 'pasa';
+  return !p.tope ? null : p.sinPrecio ? 'incompleto' : p.parcial ? 'parcial' : 'dentro';
+}
+function puntoPresupuesto(e: EstadoPresupuesto | null): PuntoPaso {
+  if (e === 'pasa') return { texto: 'El precio pasa el presupuesto', ok: false };
+  if (e === 'dentro') return { texto: 'Precio dentro del presupuesto', ok: true };
+  if (e === 'incompleto') return { texto: 'Hasta ahora no pasa el presupuesto, pero faltan precios', ok: null };
+  if (e === 'parcial') return { texto: 'No pasa el presupuesto total, pero ofertamos solo una parte: compáralo tú', ok: null };
+  return { texto: 'La licitación no informa presupuesto', ok: null };
+}
 export type DestinoPaso = 'viabilidad' | 'gestion' | 'costeo' | 'auditor' | 'anexos' | 'postulacion' | 'postular';
 export interface PasoNegocio { n: number; titulo: string; detalle: string; destino: DestinoPaso; boton: string }
 
@@ -42,7 +57,7 @@ export function siguientePasoNegocio(etapa: string, viabilidadVista: boolean, a:
   if (!['EN_PROCESO', 'ANEXOS', 'ANEXO_LISTO', 'VISADO'].includes(etapa) || !a) return null;
   if (a.productos === 0 && !a.aviso) return { n: 2, titulo: 'Arma la lista de productos', detalle: 'Abre el costeo y trae los productos que piden las bases.', destino: 'costeo', boton: 'Abrir costeo' };
   if (a.sinCosto > 0) return { n: 2, titulo: `Ponle costo a ${cuantos(a.sinCosto)}`, detalle: `De ${a.productos} en total. Busca el precio en tiendas o proveedores y pega el link de donde lo sacaste.`, destino: 'costeo', boton: 'Abrir costeo' };
-  if (a.sobrePresupuesto) return { n: 2, titulo: 'El precio pasa el presupuesto', detalle: 'Así la oferta puede quedar fuera. Busca costos más bajos o ajusta el margen antes de seguir.', destino: 'costeo', boton: 'Ajustar costeo' };
+  if (a.presupuesto === 'pasa') return { n: 2, titulo: 'El precio pasa el presupuesto', detalle: 'Así la oferta puede quedar fuera. Busca costos más bajos o ajusta el margen antes de seguir.', destino: 'costeo', boton: 'Ajustar costeo' };
   if (a.sinCotizacion > 0) return { n: 2, titulo: `Falta cotización para ${cuantos(a.sinCotizacion)}`, detalle: 'Sube todas las cotizaciones juntas: el sistema las lee y las reparte en cada producto.', destino: 'auditor', boton: 'Subir cotizaciones' };
   if (a.rechazados > 0) return { n: 3, titulo: `Rechazaron ${cuantos(a.rechazados)}`, detalle: a.motivoRechazo ?? 'Revisa el motivo en el Auditor, corrígelo y vuelve a mandarlo.', destino: 'auditor', boton: 'Corregir' };
   if (a.sinAprobar > 0 && a.sinAprobar === a.enAprobacion) return { n: 3, titulo: `Esperando la aprobación de ${cuantos(a.enAprobacion)}`, detalle: 'Ya se mandaron a aprobar. Falta la respuesta de quien aprueba.', destino: 'auditor', boton: 'Ver productos' };
@@ -58,7 +73,9 @@ export function siguientePasoNegocio(etapa: string, viabilidadVista: boolean, a:
   if (puntosPostular(a, dias).some(p => p.ok === false)) return { n: 5, titulo: 'Falta poco para postular', detalle: 'Revisa la lista final antes de subir la oferta.', destino: 'postulacion', boton: 'Revisar la oferta' };
   return dias !== null && dias < 0
     ? { n: 5, titulo: 'La licitación ya cerró', detalle: 'Si alcanzaron a subir la oferta, márcala como postulada. Si no, descártala con su motivo.', destino: 'postular', boton: 'Marcar como postulada' }
-    : { n: 5, titulo: 'Todo listo: postula en Mercado Público', detalle: 'Sube la oferta en Mercado Público y después márcala aquí como postulada.', destino: 'postular', boton: 'Marcar como postulada' };
+    : a.anexos.some(x => x.archivo)
+      ? { n: 5, titulo: 'Confirma los anexos y postula', detalle: 'Algunos anexos se reconocieron en Documentos por su número. Ábrelos y confirma que son los finales; después sube la oferta en Mercado Público y márcala aquí.', destino: 'postular', boton: 'Marcar como postulada' }
+      : { n: 5, titulo: 'Todo listo: postula en Mercado Público', detalle: 'Sube la oferta en Mercado Público y después márcala aquí como postulada.', destino: 'postular', boton: 'Marcar como postulada' };
 }
 
 // ── Barra de cada paso ───────────────────────────────────────────────────────
@@ -74,7 +91,7 @@ function puntosPostular(a: AvanceNegocio, dias: number | null): PuntoPaso[] {
   const garantias = a.anexos.filter(x => /garant[ií]a.*seriedad|seriedad.*oferta|boleta/i.test(x.titulo));
   return [
     { texto: 'Productos aprobados', ok: a.sinAprobar === 0 && !a.aviso },
-    { texto: a.conPresupuesto ? 'Precio dentro del presupuesto' : 'El costeo no tiene presupuesto escrito: compáralo tú', ok: a.conPresupuesto ? !a.sobrePresupuesto : null },
+    puntoPresupuesto(a.presupuesto),
     { texto: !a.anexos.length ? 'La lista de anexos aún no se arma' : faltan ? `Anexos con su archivo (${faltan === 1 ? 'falta 1' : `faltan ${faltan}`})` : 'Anexos con su archivo', ok: a.anexos.length > 0 && !faltan },
     ...garantias.map(g => ({ texto: g.titulo, ok: g.listo })),
     { texto: dias === null ? 'Sin fecha de cierre' : cierreEnDias(dias), ok: dias === null || dias < 0 ? null : true },
@@ -93,11 +110,11 @@ export function barrasNegocio(etapa: string, a: AvanceNegocio | null, porVer: st
   return [
     decidir,
     {
-      hechos: a.cotizados, total: n, destino: n === 0 || a.sinCosto || a.sobrePresupuesto ? 'costeo' : 'auditor',
+      hechos: a.cotizados, total: n, destino: n === 0 || a.sinCosto || a.presupuesto === 'pasa' ? 'costeo' : 'auditor',
       puntos: n === 0 ? [{ texto: 'Falta la lista de productos', ok: false }] : [
         { texto: `Con costo: ${de(n - a.sinCosto)}`, ok: !a.sinCosto },
         { texto: `Con cotización: ${de(n - a.sinCotizacion)}`, ok: !a.sinCotizacion },
-        { texto: a.conPresupuesto ? (a.sobrePresupuesto ? 'El precio pasa el presupuesto' : 'Precio dentro del presupuesto') : 'El costeo no tiene presupuesto escrito', ok: a.conPresupuesto ? !a.sobrePresupuesto : null },
+        puntoPresupuesto(a.presupuesto),
       ],
     },
     {
@@ -111,7 +128,7 @@ export function barrasNegocio(etapa: string, a: AvanceNegocio | null, porVer: st
     },
     {
       hechos: a.anexos.filter(x => x.listo).length, total: a.anexos.length, destino: 'anexos',
-      puntos: a.anexos.length ? a.anexos.map(x => ({ texto: x.observado ? `${x.titulo} (observado: hay que corregirlo)` : x.titulo, ok: x.listo })) : [{ texto: 'La lista de anexos aún no se arma', ok: null }],
+      puntos: a.anexos.length ? a.anexos.map(x => ({ texto: x.observado ? `${x.titulo} (observado: hay que corregirlo)` : x.archivo ? `${x.titulo} · en Documentos: ${x.archivo}` : x.titulo, ok: x.listo })) : [{ texto: 'La lista de anexos aún no se arma', ok: null }],
     },
     { ...contar(puntosPostular(a, dias)), destino: 'postulacion' },
   ];

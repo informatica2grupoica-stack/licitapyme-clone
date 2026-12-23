@@ -22,7 +22,7 @@ import { esPorLinea, hayLineasQueElegir, lineasDelInforme, lineasOfertablesDelIn
 import { lineasTecnicasDelInforme } from '@/app/lib/auditor-tecnico-core';
 import { leerDecisionLineas, guardarLineasOfertadas, lineasExcluidasDeNegocio } from '@/app/lib/lineas-oferta';
 import { recalcularAlertasCosteo } from '@/app/lib/motor-comercial-recalculo';
-import { presupuestoDeLaOferta } from '@/app/lib/motor-comercial';
+import { presupuestoDeLaOferta, lineasConTopeNeto } from '@/app/lib/motor-comercial';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -178,7 +178,7 @@ export async function PUT(request: NextRequest, { params }: Params) {
       const excluidas = await lineasExcluidasDeNegocio(negocio.id, lineasPublicadas.map(l => l.linea));
       await recalcularAlertasCosteo({
         negocioId: negocio.id,
-        lineasPublicadas,
+        lineasPublicadas: lineasConTopeNeto(informe, lineasPublicadas),
         lineasExcluidas: excluidas,
         // Cambiar a qué líneas vamos cambia el TOPE, no solo el total: sin esto, sacar una línea
         // de la oferta seguía comparando contra el presupuesto de la licitación entera.

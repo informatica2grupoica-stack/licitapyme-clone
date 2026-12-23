@@ -4,7 +4,7 @@ import pool from '@/app/lib/db';
 import { CLIENTE_ICA } from '@/app/lib/tenant';
 import { leerInformeViabilidad } from '@/app/lib/informe-viabilidad';
 import { alertasIntegridad, referenciaIntegridad } from '@/app/lib/costeo-integridad';
-import { fuentesDeDocumentos, conMedidas, formulariosPorLinea } from '@/app/lib/costeo-validacion-fuentes';
+import { fuentesDeDocumentos, conMedidas, conVariantes, formulariosPorLinea } from '@/app/lib/costeo-validacion-fuentes';
 import { listaSinIA, type ListaSinIA, type ItemMP } from '@/app/lib/costeo-lista-sin-ia';
 import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, CONTROL_SOLO_AVISA, type Confirmacion, type ItemDocumento } from '@/app/lib/costeo-validacion';
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
@@ -56,7 +56,7 @@ export async function documentosDelNegocio(n: NegocioControl) {
   return {
     documentos: [...new Set(docs.map(d => d.nombre))],
     urls: Object.fromEntries(docs.filter(d => d.url).map(d => [d.nombre, d.url as string])),
-    fuentes: conMedidas([...juntos, ...fuentesDeDocumentos(conTexto)], conTexto),
+    fuentes: conVariantes(conMedidas([...juntos, ...fuentesDeDocumentos(conTexto)], conTexto), conTexto),
   };
 }
 

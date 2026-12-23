@@ -37,6 +37,8 @@ export interface CeldaV3 {
   /** Control mínimo del prompt: un número sin unidad que no calza con lo exigido ("4" lúmenes). Se marca para revisión. */
   revisar: boolean;
   origen: OrigenTec | null;
+  /** El comparador dijo CUMPLE, pero no hay con qué darlo por cumplido: no hay ficha del producto, o de las bases solo se tiene el nombre. */
+  sinRespaldo?: 'SIN_FICHA' | 'SOLO_NOMBRE';
 }
 export interface CorridaOpcionV3 {
   opcionId: number; celdas: CeldaV3[]; notas: string[]; preguntas: string[]; sinFicha: boolean;
@@ -63,7 +65,7 @@ export function cierraSoloEM(estado: EstadoCeldaV3, criticidad: string | null | 
 }
 
 export interface DocumentoParaV3 { texto: string; tipo: string }
-export interface OpcionParaV3 { opcionId: number; marca: string | null; modelo: string | null; proveedor: string | null; proveedorRut: string | null; docs: DocumentoParaV3[] }
+export interface OpcionParaV3 { opcionId: number; marca: string | null; modelo: string | null; proveedor: string | null; proveedorRut: string | null; docs: DocumentoParaV3[]; /** false = solo hay cotización: nada queda «Cumple» hasta tener la ficha. */ tieneFicha?: boolean }
 
 const s = (v: unknown, max = 400) => (v == null ? '' : String(v)).trim().slice(0, max);
 
@@ -121,7 +123,7 @@ export function aceroDeFichaDistinto(requisito: string, docs: DocumentoParaV3[])
 }
 
 /** Convierte lo que devolvió el modelo para UNA línea en la corrida de cada opción. Nunca lanza por datos raros: lo que falta queda FALTA_DATO. */
-export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opciones: OpcionParaV3[]): Map<number, CorridaOpcionV3> {
+export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opciones: OpcionParaV3[], soloNombre = false): Map<number, CorridaOpcionV3> {
   const linea = (salida.lineas || [])[0];
   const productos = linea?.productos || [];
   const porOpcion = new Map<number, CorridaOpcionV3>();
@@ -143,11 +145,12 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
       let estado = estadoCeldaDe(c.estado);
       const otroAcero = estado === 'CUMPLE' || estado === 'SOBRECUMPLE' ? aceroDeFichaDistinto(r.texto, o.docs) : null;
       if (otroAcero) { estado = 'FALTA_DATO'; contradicciones.push(`Ítem ${r.n}: la ficha dice AISI ${otroAcero}, distinto de lo exigido.`); }
+      const sinRespaldo = estado !== 'CUMPLE' && estado !== 'SOBRECUMPLE' ? undefined : soloNombre ? 'SOLO_NOMBRE' as const : o.tieneFicha === false ? 'SIN_FICHA' as const : undefined;
       const enDocumento = cita ? o.docs.find(d => citaExiste(d.texto, cita)) : undefined;
       // CUMPLE con el dato vacío pero con una cita que SÍ está en el documento (pistola calafatera, 2446-307-LE26): el dato es lo citado, textual.
       const dato = s(c.dato_ofertado, 200) || ((estado === 'CUMPLE' || estado === 'SOBRECUMPLE') && enDocumento ? s(cita, 200) : '');
       return {
-        n: r.n, estado, datoOfertado: dato, cita,
+        n: r.n, estado: sinRespaldo ? 'FALTA_DATO' as const : estado, ...(sinRespaldo ? { sinRespaldo } : {}), datoOfertado: dato, cita,
         citaNoVerificada: !!cita && !enDocumento && !citaExiste(textoOpcion, cita),
         revisar: estado !== 'FALTA_DATO' && numeroSospechoso(dato, r.texto),
         origen: enDocumento ? origenDeDocumento(enDocumento.tipo) : (estado === 'FALTA_DATO' ? null : origenDeDocumento(o.docs[0]?.tipo || '')),
@@ -155,7 +158,8 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
     });
     const notas = [...contradicciones, ...(p?.notas || []).map(n => s(n, 200)).filter(Boolean)].slice(0, 3);
     if (!p) notas.unshift('El comparador no devolvió esta opción: vuelve a comparar la línea.');
-    const sinFicha = requisitos.length > 0 && (celdas.every(c => c.estado === 'FALTA_DATO') || notas.some(n => /sin ficha/i.test(n)));
+    if (celdas.some(c => c.sinRespaldo === 'SOLO_NOMBRE')) notas.unshift(NOTA_SOLO_NOMBRE);
+    const sinFicha = requisitos.length > 0 && (o.tieneFicha === false || (!soloNombre && celdas.every(c => c.estado === 'FALTA_DATO')) || notas.some(n => /sin ficha/i.test(n)));
     if (sinFicha && !notas.some(n => /sin ficha/i.test(n))) notas.unshift('Sin ficha técnica');
     porOpcion.set(o.opcionId, { opcionId: o.opcionId, celdas, notas: notas.slice(0, 3), preguntas: [], sinFicha, asignacion: asignacionDe.get(o.opcionId) ?? 'segura' });
   }
@@ -193,7 +197,13 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
 // ── De la corrida guardada al resultado que consume el resto del sistema ─────────────────────────
 const RUTA_NO_CUMPLE = 'Cambia de producto, o confirma con el proveedor si la ficha estaba desactualizada.';
 const RUTA_COMPROMISO = 'Es un compromiso nuestro (despacho, instalación…), no un dato del producto: confírmalo con el proveedor o el Encargado de Mercado Público.';
+const NOTA_SOLO_NOMBRE = 'De las bases solo se tiene el nombre de este producto: faltan sus exigencias.';
+const RUTA_SIN_RESPALDO = {
+  SIN_FICHA: 'Lo dice la cotización, pero falta la ficha: sube la ficha técnica o el link del producto y vuelve a comparar.',
+  SOLO_NOMBRE: 'De las bases solo se tiene el nombre de este producto. Revisa la hoja original: si pide algo más, vuelve a analizar la viabilidad; si no pide nada más, lo confirma el Encargado de Mercado Público.',
+};
 const RUTA_FALTA_DATO = 'Confírmalo con un clic («lo confirmo») si sabes que lo cumple, o pregúntale al proveedor.';
+const RUTA_FALTA_DATO_EM = 'Pregúntale al proveedor o sube el respaldo. Este requisito puede dejarnos fuera: lo cierra el Encargado de Mercado Público.';
 
 export function estadoEfectivo(c: CeldaV3, confirmada: boolean, rectificada = false): EstadoCeldaV3 {
   if (confirmada && (c.estado === 'FALTA_DATO' || c.estado === 'NO_CUMPLE' || rectificada)) return 'CUMPLE';   // el EM puede cerrar a mano lo que la segunda pasada tiró abajo
@@ -233,7 +243,7 @@ export function construirResultadoTecnico(g: GuardadaV3, confirmaciones: Map<num
       origen, habilitacion: 'no', habilitado: false, motivoHabilitacion: null,
       cerrada, motivoPendiente: null, ayuda: null, ayudaIncompleta: false,
       valorCorto: conf ? (c.estado === 'NO_CUMPLE' ? 'corregido a mano' : 'confirmado a mano') : c.datoOfertado, sobrecumple: ef === 'SOBRECUMPLE', rojo,
-      rutaCierre: ef === 'NO_CUMPLE' ? RUTA_NO_CUMPLE : ef === 'FALTA_DATO' ? (esCompromisoDelOferente(r.texto) ? RUTA_COMPROMISO : RUTA_FALTA_DATO) : '',
+      rutaCierre: ef === 'NO_CUMPLE' ? RUTA_NO_CUMPLE : ef === 'FALTA_DATO' ? (c.sinRespaldo ? RUTA_SIN_RESPALDO[c.sinRespaldo] : esCompromisoDelOferente(r.texto) ? RUTA_COMPROMISO : cierraSoloEM(ef, r.criticidad) ? RUTA_FALTA_DATO_EM : RUTA_FALTA_DATO) : '',
       cambio: '', rectificacion: sp?.estado === 'rectificada' ? sp.texto : '',
       // Sin segunda pasada (decisión del dueño, 7-dic-2026): el CUMPLE de la comparación vale tal cual.
       reverificado: true,

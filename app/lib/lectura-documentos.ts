@@ -15,6 +15,16 @@
 //
 // Este módulo es determinista y sin dependencias (solo strings) para poder testearlo entero.
 
+// Marca VISIBLE de una hoja que se leyó, pero trajo bastante menos texto que el que se ve en ella (ver completarPaginasPobres en
+// ocr-paginas-respaldo.ts). No es un hueco: el texto que hay sirve. «se reintentará» = falló la segunda lectura, no la hoja.
+export const MARCA_PARCIAL = 'LECTURA_PARCIAL';
+export function paginasLeidasAMedias(texto: string): number[] {
+  return [...String(texto || '').matchAll(/\[\[PÁGINA (\d+)[^\]]*\]\]\n\[LECTURA_PARCIAL/g)].map(m => Number(m[1]));
+}
+export function faltaSegundaLectura(texto: string): boolean {
+  return /\[LECTURA_PARCIAL:[^\]]*se reintentará\]/.test(String(texto || ''));
+}
+
 /** Extensiones que el sistema SABE leer. Si un documento tiene una de estas y quedó sin texto,
  *  es un fallo nuestro — no una limitación del formato. */
 const FORMATOS_LEGIBLES = new Set(['pdf', 'docx', 'dotx', 'doc', 'xlsx', 'xls', 'xlsm', 'ods', 'csv', 'txt', 'rtf', 'pptx']);
@@ -87,6 +97,8 @@ export interface CoberturaLectura {
   criticosFaltantes: string[];
   /** Formatos que no se pueden leer (informativo, nunca cuenta como fallo). */
   noLegibles: string[];
+  /** Leídos, pero con hojas donde se ve bastante más texto que el que se pudo sacar (marca LECTURA_PARCIAL). */
+  parciales: { nombre: string; paginas: number[] }[];
   /** 0..1 sobre los legibles. 1 cuando no hay nada legible que leer. */
   cobertura: number;
   /** ¿Se puede confiar en un informe hecho con esto? */
@@ -121,6 +133,7 @@ export function evaluarCoberturaLectura(docs: DocParaCobertura[]): CoberturaLect
     faltantes: faltantesArr.map(d => d.nombre),
     criticosFaltantes,
     noLegibles,
+    parciales: legiblesArr.map(d => ({ nombre: d.nombre, paginas: paginasLeidasAMedias(d.texto || '') })).filter(p => p.paginas.length),
     cobertura: legiblesArr.length ? leidos / legiblesArr.length : 1,
     completa: criticosFaltantes.length === 0,
   };
@@ -130,7 +143,7 @@ export function evaluarCoberturaLectura(docs: DocParaCobertura[]): CoberturaLect
  *  de que la lectura salió completa vale tanto como el aviso de que no. */
 export function resumirCobertura(c: CoberturaLectura): string {
   if (!c.legibles) return 'sin documentos legibles que leer';
-  const base = `${c.leidos}/${c.legibles} documentos legibles leídos (${Math.round(c.cobertura * 100)}%)`;
+  const base = `${c.leidos}/${c.legibles} documentos legibles leídos (${Math.round(c.cobertura * 100)}%)${c.parciales.length ? ` — a medias: ${c.parciales.map(p => `${p.nombre} pág. ${p.paginas.join(', ')}`).join('; ')}` : ''}`;
   if (c.completa) return c.faltantes.length ? `${base} — faltan ${c.faltantes.length} no críticos` : base;
   return `${base} — FALTAN ${c.criticosFaltantes.length} CRÍTICOS: ${c.criticosFaltantes.slice(0, 5).join(', ')}`;
 }

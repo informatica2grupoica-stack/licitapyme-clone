@@ -10,6 +10,7 @@
 // Multiempresa: cada fila lleva cliente_id (sale del negocio) y todo el gasto de IA se atribuye a ese cliente (conCliente).
 import pool from '@/app/lib/db';
 import { conCliente } from '@/app/lib/medidor-cliente';
+import { conUsuarioIA } from '@/app/lib/ia-uso';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { clienteDeNegocio } from '@/app/lib/auditor-compras-datos';
 import { leerFicha, repartirFicha, verificarTecnicoDeOpcion, esFichaDeTexto } from '@/app/lib/auditor-opciones';
@@ -143,10 +144,13 @@ async function fallar(f: FilaDB, vuelveA: EstadoFicha, mensaje: string, clase: '
     [vuelveA, intentos, mensaje.slice(0, 500), f.id]);
 }
 
+/** Corre una capa anotando su gasto de IA a la empresa y a la licitación de la ficha (la cola no tiene petición de donde sacarlas). */
+const conGastoDe = <T,>(f: FilaDB, fn: () => Promise<T>) => conCliente(f.cliente_id, () => conUsuarioIA({ negocioId: f.negocio_id }, fn));
+
 // ── Las tres capas ───────────────────────────────────────────────────────────────────────────────
 async function capaLeer(f: FilaDB) {
   try {
-    const r = await conCliente(f.cliente_id, () => capas.leer(f.negocio_id, f.documento_url, f.documento_nombre));
+    const r = await conGastoDe(f, () => capas.leer(f.negocio_id, f.documento_url, f.documento_nombre));
     if ('error' in r) return fallar(f, 'EN_COLA', r.error, clasificarError(r.error));
     await avanzar(f, 'LEIDA');
   } catch (e) { await fallar(f, 'EN_COLA', msg(e), clasificarError(msg(e))); }
@@ -155,7 +159,7 @@ async function capaLeer(f: FilaDB) {
 async function capaAsignar(f: FilaDB) {
   negociosAsignando.add(f.negocio_id);
   try {
-    const r = await conCliente(f.cliente_id, () => capas.asignar({ negocioId: f.negocio_id, url: f.documento_url, nombre: f.documento_nombre, actor: { id: f.subido_por, nombre: f.subido_por_nombre } }));
+    const r = await conGastoDe(f, () => capas.asignar({ negocioId: f.negocio_id, url: f.documento_url, nombre: f.documento_nombre, actor: { id: f.subido_por, nombre: f.subido_por_nombre } }));
     if (r.estado === 'asignada') await avanzar(f, 'ASIGNADA', { filaId: r.filaId, opcionIds: r.opcionIds });
     else if (r.estado === 'sin_asignar') await avanzar(f, 'SIN_ASIGNAR', { filaId: r.filaId, motivo: r.motivo.slice(0, 500) });
     else await fallar(f, 'LEIDA', r.error, clasificarError(r.error));
@@ -171,7 +175,7 @@ async function capaComparar(f: FilaDB) {
     const res = sinResultado(); let ultimoTransitorio: string | null = null, ultimoError: string | null = null;
     for (const opcionId of [...new Set(ids)]) {
       try {
-        const r = await conCliente(f.cliente_id, () => capas.comparar(f.negocio_id, neg.licitacion_codigo, opcionId, { id: f.subido_por, nombre: f.subido_por_nombre }, true));
+        const r = await conGastoDe(f, () => capas.comparar(f.negocio_id, neg.licitacion_codigo, opcionId, { id: f.subido_por, nombre: f.subido_por_nombre }, true));
         for (const o of r.opciones) { if (o.opcionId !== opcionId) continue; if (o.estado === 'CUMPLE') res.cumple++; else if (o.estado === 'NO_CUMPLE') res.noCumple++; else res.faltaDato++; }
       } catch (e) {
         const m = msg(e), c = clasificarErrorComparar(m);

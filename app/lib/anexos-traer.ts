@@ -56,5 +56,18 @@ export function proponerReparto(docs: DocPropio[], puntos: PuntoAnexo[]): Propue
   });
 }
 
+/** Para la guía del negocio: qué archivo de Documentos propios corresponde a cada punto que no tiene uno. Solo cuenta el mismo número (o letra)
+ *  de anexo: las palabras sueltas («declaración jurada») se repiten entre anexos y darían por listo uno que falta.
+ *  Entre «Formato 9» y «ANEXO N° 9» el número solo no basta: además tienen que compartir una palabra. */
+export function anexosEnDocumentos(docs: DocPropio[], puntos: { id: number; titulo: string }[]): Map<number, string> {
+  const out = new Map<number, string>();
+  const tipo = (s: string) => /anexo|formulario|formato/i.exec(s)?.[0].toLowerCase();
+  for (const d of docs) {
+    const mejor = ordenarPorCoincidencia(d.documento_nombre, puntos.map(p => ({ id: p.id, nombre: p.titulo })))[0];
+    if (mejor && mejor.puntaje >= (tipo(mejor.nombre) === tipo(d.documento_nombre) ? 100 : 105) && !out.has(Number(mejor.id))) out.set(Number(mejor.id), d.documento_nombre);
+  }
+  return out;
+}
+
 /** Título para un punto nuevo creado desde un archivo: el nombre sin extensión. */
 export const tituloDesdeArchivo = (nombre: string) => nombre.replace(/\.[a-z0-9]+$/i, '').replace(/[_]+/g, ' ').trim();

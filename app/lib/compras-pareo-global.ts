@@ -6,6 +6,7 @@ import pool from '@/app/lib/db';
 import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 import { conCupo } from '@/app/lib/cupo-ia';
+import { conMemoriaDePareo } from '@/app/lib/compras-pareo-memoria';
 import { listarProductosCompra } from '@/app/lib/compras';
 import { esSubestadoFuera } from '@/app/lib/compras-no-adjudicadas';
 import { lineasDesdeTabla, asignacionRespaldadaPorDocumento, factoresPrecioDeCotizacion } from '@/app/lib/compras-cotizacion-lineas';
@@ -38,7 +39,7 @@ async function ejecutar(negocioId: number, actor?: { id: number; nombre: string 
     equivalencias: equivalencias.map(e => ({ patron: e.patron, familia: e.familia })),
     productos: productos.map(p => ({ id: p.id, descripcion: p.descripcion, cantidad: p.cantidad, unidad: p.unidad, montoUnitario: p.montoUnitario })),
     cotizaciones,
-    llamarIA: async (system, user) => {
+    llamarIA: conMemoriaDePareo(async (system, user) => {
       const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
       const salida = (c: any) => ({ content: String(c.choices?.[0]?.message?.content ?? ''), finishReason: c.choices?.[0]?.finish_reason ?? null });
       // 4-dic-2026 (pedido del dueño): el pareo va con Kimi; si falla, un respaldo GLM-5.2. Sin Gemini.
@@ -46,7 +47,7 @@ async function ejecutar(negocioId: number, actor?: { id: number; nombre: string 
         messages, temperature: 0, stream: false, max_tokens: 24_000, response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
       } as any, { ...KIMI_CON_RESPALDO_GLM, timeoutMsPrimario: 420_000, timeoutMs: 180_000 }));
       return salida(completion);
-    },
+    }, quitar),
   });
 
   // Lo que ya hay guardado y quién lo tocó.

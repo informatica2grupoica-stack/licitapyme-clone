@@ -154,8 +154,10 @@ ${bloqueOpciones}`;
 
   const paraCodigo: OpcionParaV3[] = conDocs.map(({ o, docs }) => ({
     opcionId: o.id, marca: o.marca, modelo: o.modelo, proveedor: o.proveedor_razon_social, proveedorRut: o.proveedor_rut, docs: docs.map(d => ({ texto: d.texto, tipo: docOrigen(d) })),
+    // Compras (`soloProducto`) ya exige la ficha por su lado: aquí solo se frena el Auditor.
+    ...(soloProducto ? {} : { tieneFicha: docs.some(d => d.esFicha) }),
   }));
-  const corridas = parsearSalidaV3(salida, requisitos, paraCodigo);
+  const corridas = parsearSalidaV3(salida, requisitos, paraCodigo, !soloProducto && !!ctx.soloNombre);
   const resumen: ResumenCorridaV3 = { opciones: [], preguntas: 0, aviso };
   for (const { o } of conDocs) {
     const c = corridas.get(o.id)!;

@@ -15,7 +15,7 @@ import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'compras');
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
-import { construirResumenEjecutivoCompras } from '@/app/lib/compras';
+import { presupuestoNetoDeLicitacion } from '@/app/lib/informe-viabilidad';
 import { capturarLinks, type CapturaGuardada } from '@/app/lib/auditor-compras-captura';
 import { createHash } from 'node:crypto';
 import { dolarDelDia, esRutPropio, clienteDeNegocio, historialProveedorMP, buscarReferencias, preciosMercadoPublico, type CandidataBusqueda, type HistorialProveedorMP } from '@/app/lib/auditor-compras-datos';
@@ -556,7 +556,7 @@ export async function presupuestoNeto(negocioId: number, estado: EstadoCosteoEdi
   if (grupos.length > 0 && conPres.length === grupos.length) return { neto: Math.round(conPres.reduce((s, g) => s + (g.presupuestoNeto as number), 0)), nivel: 'linea', fuente: 'Presupuesto por línea del costeo (bases de la licitación)' };
   try {
     const cod = await licitacionDeNegocio(negocioId);
-    if (cod) { const r = await construirResumenEjecutivoCompras(negocioId, cod); if (r.presupuestoProyecto) return { neto: Math.round(r.presupuestoProyecto), nivel: 'proyecto', fuente: 'Presupuesto del proyecto (Resumen Ejecutivo: bases o ficha de MercadoPública, neto)' }; }
+    if (cod) { const neto = await presupuestoNetoDeLicitacion(cod, await clienteDeNegocio(negocioId)); if (neto) return { neto: Math.round(neto), nivel: 'proyecto', fuente: 'Presupuesto del proyecto (Resumen Ejecutivo: bases o ficha de MercadoPública, neto)' }; }
   } catch { /* sin presupuesto: se declara */ }
   return { neto: null, nivel: null, fuente: 'No hay presupuesto informado' };
 }

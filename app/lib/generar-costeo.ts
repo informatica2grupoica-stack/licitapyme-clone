@@ -11,6 +11,7 @@
 
 import path from 'path';
 import ExcelJS from 'exceljs';
+import { truncarPrecio } from '@/app/lib/costeo-comparativo';
 import type { ManifiestoLinea, ViabilidadIAResult } from '@/app/lib/viabilidad-ia';
 import { esFilaNoProducto } from '@/app/lib/planilla-costeo-parser';
 import { desplegarItemsDesdeCaracteristicas } from '@/app/lib/manifiesto-desde-caracteristicas';
@@ -365,6 +366,40 @@ export interface HojaExportCosteo {
   filas: FilaExportCosteo[];
 }
 
+// Guarda junto a cada fórmula de los ítems y de la fila de totales su valor ya calculado: sin eso, quien lee el archivo sin
+// abrirlo antes en Excel (nuestro importador, la vista previa del correo) ve los precios en blanco.
+function escribirResultados(ws: ExcelJS.Worksheet, totalsRow: number) {
+  const numero = (ref: string) => {
+    const v = ws.getCell(ref).value as any;
+    return Number(v && typeof v === 'object' ? v.result : v) || 0;
+  };
+  // Las fórmulas se leen todas antes de escribir: algunas son compartidas y dependen de la primera de su columna.
+  const formulas = new Map<string, string>();
+  for (let r = FILA_ITEM_1; r <= totalsRow; r++) for (const c of ['E', 'G', 'H', 'I', 'J', 'K', 'M', 'N']) {
+    const f = ws.getCell(`${c}${r}`).formula;
+    if (f) formulas.set(`${c}${r}`, f);
+  }
+  const poner = (ref: string, result: number | { error: string }) => {
+    const formula = formulas.get(ref);
+    if (formula) ws.getCell(ref).value = { formula, result } as any;
+  };
+  for (let r = FILA_ITEM_1; r < totalsRow; r++) {
+    const recargo = Number(/\*([\d.]+)$/.exec(formulas.get(`I${r}`) || '')?.[1]) || 1;
+    poner(`G${r}`, numero(`F${r}`) / 1.19);
+    poner(`H${r}`, numero(`E${r}`) * numero(`G${r}`));
+    poner(`I${r}`, numero(`G${r}`) * recargo);
+    poner(`J${r}`, truncarPrecio(numero(`I${r}`)));
+    poner(`K${r}`, numero(`J${r}`) * numero(`E${r}`));
+    poner(`M${r}`, numero(`L${r}`) * numero(`E${r}`));
+    poner(`N${r}`, numero(`G${r}`) ? numero(`L${r}`) / numero(`G${r}`) - 1 : { error: '#DIV/0!' });
+  }
+  for (const c of ['E', 'H', 'K', 'M']) {
+    let suma = 0;
+    for (let r = FILA_ITEM_1; r < totalsRow; r++) suma += numero(`${c}${r}`);
+    poner(`${c}${totalsRow}`, suma);
+  }
+}
+
 export async function generarCosteoExcelDesdeEditor(hojasIn: HojaExportCosteo[], multiHoja: boolean): Promise<Buffer> {
   const wb = await cargarPlantilla();
   const hojasDatos = hojasIn.filter(h => h.filas.length > 0);
@@ -406,11 +441,14 @@ export async function generarCosteoExcelDesdeEditor(hojasIn: HojaExportCosteo[],
       const recargo = f?.recargo ?? recargoHoja;
       ws.getCell(`I${r}`).value = { formula: `G${r}*${+(1 + recargo / 100).toFixed(6)}` } as any;
     }
+    escribirResultados(ws, totalsRow);
     escribirPresupuesto(ws, filaPresupuesto, h.presupuestoConIva);
     h.filas.forEach((_, i) => refs.push({ hoja: ws.name, fila: FILA_ITEM_1 + i }));
   });
 
   reconstruirAuditoria(wb, refs);
+  // Lo demás (resumen, AUDITORIA) lo calcula Excel al abrir.
+  wb.calcProperties.fullCalcOnLoad = true;
   const buf = await wb.xlsx.writeBuffer();
   return Buffer.from(buf as ArrayBuffer);
 }

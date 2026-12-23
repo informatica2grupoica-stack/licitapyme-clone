@@ -78,6 +78,14 @@ export async function yaCongelado(negocioId: number, rol?: string | null): Promi
   return (rows as any[]).length > 0;
 }
 
+const POSTULADA = ['POSTULADA', '7POSTULADO_JV', '7POSTULADO_CG'];
+/** Congelamiento del AUDITOR: solo mientras se espera el resultado. Adjudicada se vuelve a abrir, porque Compras lee ahí las cotizaciones
+ *  de la compra real (20 negocios en la práctica, 23-dic-2026). Devuelve el motivo, o null si se puede editar. */
+export async function auditorCongelado(negocio: { id: number; estado_pipeline: string }, rol?: string | null): Promise<string | null> {
+  if (!POSTULADA.includes(negocio.estado_pipeline) || !(await yaCongelado(negocio.id, rol))) return null;
+  return 'Este negocio ya se postuló: el Auditor quedó congelado, de solo lectura. Si hay que corregir algo, pídeselo a un administrador.';
+}
+
 /** Congelamiento del COSTEO digital: igual que yaCongelado, pero quien tenga `costeo_editar_postulado` (02-nov-2026) puede seguir editando un negocio ya postulado/adjudicado. */
 export async function costeoCongelado(negocioId: number, userId: number | null, rol?: string | null): Promise<boolean> {
   if (!(await yaCongelado(negocioId, rol))) return false;

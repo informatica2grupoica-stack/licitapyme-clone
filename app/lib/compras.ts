@@ -23,6 +23,7 @@ import { registrarEvento } from '@/app/lib/historial';
 import { permisosDeUsuario } from '@/app/lib/api-auth';
 import { construirResumenEjecutivo, type ResumenEjecutivo } from '@/app/lib/entrega-proyecto';
 import { obtenerContactosCliente } from '@/app/lib/congelamiento';
+import { netoDelInforme } from '@/app/lib/informe-viabilidad';
 import { enviarAvisoComprasGanado, enviarAvisoOcPorVencer, enviarAvisoPrecompra } from '@/app/lib/email';
 import { publicarCambio } from '@/app/lib/sse-bus';
 import { destinatariosDe } from '@/app/lib/avisos-destinatarios';
@@ -290,12 +291,8 @@ export async function construirResumenEjecutivoCompras(
     // Mismo criterio que motor-comercial.ts (línea ~298): el `.neto` ya viene calculado por la IA
     // que leyó las bases reales; si falta, se deriva del `.bruto` respetando `con_iva`/`regimen_fora`
     // — nunca al revés (preferir `.bruto` sin convertir mezclaba unidades, el bug de arriba).
-    if (nucleo?.presupuesto) {
-      const pres = nucleo.presupuesto;
-      const exento = !!pres.presupuesto_exento || !!pres.regimen_fora || pres.con_iva === false;
-      // Un 0 es «sin presupuesto» (informes guardados): queda vacío para que valga el respaldo de MP.
-      presupuestoProyecto = Number(pres.neto) || (exento ? Number(pres.bruto) : Number(pres.bruto) / IVA) || null;
-    }
+    // Un 0 es «sin presupuesto» (informes guardados): queda vacío para que valga el respaldo de MP.
+    presupuestoProyecto = netoDelInforme(nucleo?.presupuesto);
     if (!adm && !nucleo?.plazos && !nucleo?.linea_tiempo) {
       faltantes.push('Sin informe de viabilidad IA con datos de bases: boleta, contrato e inicio del plazo no se pudieron determinar automáticamente.');
     }

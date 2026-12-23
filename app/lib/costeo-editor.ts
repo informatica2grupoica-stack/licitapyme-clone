@@ -369,13 +369,15 @@ export function fusionarDesdeExcel(actual: EstadoCosteoEditor, excel: FilaExcelI
       && util.filter((e, i) => e.cantidad != null && e.cantidad === filasEditor[i].cantidad).length >= 0.8 * n;
     util.forEach((e, idxExcel) => {
       const nombre = e.detalle?.trim() || '';
+      // 0) el Excel que exporta el propio costeo escribe «nombre + complemento»: igual entero, es esa fila (2422-194-LE26 trae dos «Perno de Anclaje»).
+      const exacta = nombre ? filasEditor.find(f => !usadas.has(f.id) && normDesc(`${f.detalle}\n${f.complemento || ''}`) === normDesc(nombre)) : undefined;
       if (alineado) { const f = filasEditor[idxExcel]; usadas.add(f.id); if (rellenar(f, e)) rellenadas++; return; }
       // 1) por nombre (uno es el comienzo del otro); 2) por palabras en común, solo si hay UNA candidata claramente mejor
       //    (las planillas antiguas pegan "Especificación: …" al nombre); 3) por posición + misma cantidad, cuando el nombre no sirve.
       // Si más de una fila del costeo calza por nombre, solo vale la que es IGUAL; si no, no se adivina cuál.
       const porNombre = nombre ? filasEditor.filter(f => !usadas.has(f.id) && mismoProducto(f.detalle, nombre)) : [];
       const ambiguo = porNombre.length > 1 && !porNombre.some(f => normDesc(f.detalle) === normDesc(nombre));
-      let destino = ambiguo ? undefined : porNombre.length === 1 ? porNombre[0] : porNombre.find(f => normDesc(f.detalle) === normDesc(nombre));
+      let destino = exacta ? exacta : ambiguo ? undefined : porNombre.length === 1 ? porNombre[0] : porNombre.find(f => normDesc(f.detalle) === normDesc(nombre));
       if (!destino && nombre && !ambiguo) {
         const ranking = filasEditor.filter(f => !usadas.has(f.id)).map(f => ({ f, s: similitudProducto(f.detalle, nombre) })).sort((a, b) => b.s - a.s);
         if (ranking[0] && ranking[0].s >= 0.8 && (!ranking[1] || ranking[0].s - ranking[1].s >= 0.15)) destino = ranking[0].f;

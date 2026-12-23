@@ -6,6 +6,24 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-23 — Volver a leer una cotización no bloquea ni revive productos; el Auditor se congela al postular (sin commit ni desplegar)
+Casos: 2446-384-LE26 y 2422-194-LE26. La IA redacta distinto cada lectura, y eso bloqueaba productos buenos:
+- Marca y modelo repartidos distinto («jofa RaceGuard» + «RG-20» / «jofa» + «RaceGuard RG-20 negro») o con otra tilde («Volcán»): mismo producto (`mismoProductoReescrito`, en la verificación y al reconocerlo en la lectura nueva: si no lo reconocía, creaba una opción repetida). No junta números que se contradicen (36.000 y 24.000 BTUH). En 1.588 opciones reales solo 4 dejan de bloquearse.
+- Si una lectura anterior del MISMO documento calzaba con la opción, otra redacción («THHN 14 rojo x100» → «THHN 14 AWG rojo rollo 100 m») avisa, pero no bloquea (`lecturasPrevias`).
+- Moneda «no declarada» vale igual que el campo vacío: pesos (`moneda-texto.ts`). Una cotización formal del negocio 1960 venía igual. Si la frase nombra otra moneda, manda esa.
+- Última ronda: 3 cotizaciones de 2422-194 y 4 lecturas de una de 2446, 0 bloqueos nuevos y 0 opciones repetidas. Cada lectura de la IA puede traer una redacción nueva: si vuelve a pasar, el caso va a `fallas-negocio-2446.test.mts`.
+- «$5,691» marcado ambiguo: se aclara si todos los montos del documento usan ese signo para miles (`separadorDeMilesClaro`, solo CLP). Se aclaran 7 de 47.
+- El flete se busca también en la fila «Flete…» de la cotización, no solo en la frase de la IA; se ofrece una sola vez por cotización.
+- **Regla:** lo que una persona descartó no revive al volver a leer; queda en «no van en ningún ítem».
+- **Regla:** mientras está postulada, el Auditor es de solo lectura (`auditorCongelado`: panel y cola de fichas); el admin puede. Al ganarse se reabre, porque Compras lo usa.
+- «Aprobada» muestra quién aprobó, y al asistente ya no se le ofrece confirmar lo que solo cierra el Encargado de Mercado Público.
+**Pendiente:** «Volver a leer» tarda cerca de 3 minutos en 2422-194 (237 ítems): decenas de preguntas chicas a la IA, una tras otra. No se probó con cotizaciones en foto (la prueba bloqueaba la descarga del segundo lector).
+
+## 2026-12-23 — Sin ficha no hay «Cumple», y cada producto con SUS exigencias (sin commit ni desplegar)
+- **Regla / decisión (dueño, «sí, agrégala»):** un producto sin ficha técnica, o del que solo se conoce el nombre como exigencia, no sale «Cumple»: queda con pendientes. No vale para la vía de Compras (`soloProducto`). No es retroactivo: aplica al volver a comparar. Si la cotización trae la ficha dentro, hay que subirla también como ficha.
+- Impacto en la copia del 23-dic: de 603 opciones en «Cumple», 168 no tienen ficha ni link (96 en negocios vigentes) y 105 solo tienen el nombre como exigencia.
+- Si el re-análisis renumera las líneas, el producto se busca por nombre, perdonando plurales y «par de» (`productosDeItem`). En 2446-384-LE26 el pantalón se comparaba con las exigencias de las botas.
+
 ## Decisiones vigentes del dueño
 
 - **UNA sola pantalla** (2026-09-30), sin pestañas Técnico/Compra. Pestañas finales: Auditor ·

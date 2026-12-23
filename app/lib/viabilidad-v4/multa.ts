@@ -40,6 +40,9 @@ const num = (x: unknown): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
+/** «30%», «0,5 % del contrato»: el número viene con su %, aunque la unidad diga otra cosa. */
+const traePct = (x: unknown) => /^\D*\d[\d.,]*\s*%/.test(String(x ?? ''));
+
 const unidadDe = (u: unknown): 'PORCENTAJE' | 'UF' | 'UTM' | 'PESOS' | null => {
   const s = String(u ?? '').toUpperCase();
   if (/PORC|%/.test(s)) return 'PORCENTAJE';
@@ -61,7 +64,8 @@ export function calcularMulta(
 ): CalculoMulta | null {
   if (!atraso || atraso.existe === false) return null;
   const valor = num(atraso.valor);
-  const unidad = unidadDe(atraso.unidad) ?? unidadDe(atraso.valor);
+  const escrita = unidadDe(atraso.unidad) ?? unidadDe(atraso.valor);
+  const unidad = escrita === 'PESOS' && traePct(atraso.valor) ? 'PORCENTAJE' : escrita;
   const base = /neto|sin\s+iva/i.test(String(atraso.base_calculo || '')) ? 'neto' : 'bruto';
   const monto = base === 'neto' ? (presupuesto.neto ?? null) : (presupuesto.bruto ?? presupuesto.neto ?? null);
   const out: CalculoMulta = {
@@ -85,12 +89,17 @@ export function calcularMulta(
   // Tope: en días (tope × multa diaria), en % (del monto base) o en UF/UTM/pesos.
   const tv = num(atraso.tope?.valor);
   const tu = String(atraso.tope?.unidad || atraso.tope?.valor || '');
+  // «porcentaje del precio neto (10 días hábiles de multa)» es 5 %, no 5 días: manda lo que se nombra primero, y el % escrito junto al número manda siempre.
+  const iPct = tu.search(/porc|%/i), iDia = tu.search(/d[ií]a/i);
+  const enPct = traePct(atraso.tope?.valor) || (iPct >= 0 && (iDia < 0 || iPct < iDia));
   if (tv != null) {
-    if (/d[ií]a/i.test(tu)) out.tope_estimado = out.pesos_dia_estimado != null ? out.pesos_dia_estimado * tv : null;
+    if (enPct) {
+      // Un % de la garantía no es un % del contrato: no se estima.
+      if (monto && !/garant[ií]a/i.test(tu)) out.tope_estimado = Math.round(monto * tv / 100);
+    } else if (iDia >= 0) out.tope_estimado = out.pesos_dia_estimado != null ? out.pesos_dia_estimado * tv : null;
     else {
       const u = unidadDe(tu);
-      if (u === 'PORCENTAJE' && monto != null) out.tope_estimado = Math.round(monto * tv / 100);
-      else if (u === 'PESOS') out.tope_estimado = Math.round(tv);
+      if (u === 'PESOS') out.tope_estimado = Math.round(tv);
       else if ((u === 'UF' || u === 'UTM') && indicador && u === unidad) out.tope_estimado = Math.round(tv * indicador.valor);
     }
   }

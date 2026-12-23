@@ -6,6 +6,17 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 > Historial: `docs/memoria/historial/costeo.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-23 — El control no da falsas alarmas por plural, y el Excel exportado vuelve completo (2446-384-LE26 y 2422-194-LE26, sin commit ni desplegar)
+- **Regla:** el nombre se sigue marcando ante cualquier diferencia con el documento (18-dic). Única salvedad: singular/plural cuando OTRA parte de los documentos lo escribe literal como en el costeo (`conVariantes`: las bases dicen «CASCO PARA MOTORISTA» y el formulario «CASCOS PARA MOTORISTAS»). En 282 costeos reales cambian 4 avisos de 100.
+- Lo que leyó la IA no se da por faltante si está en el costeo con igual cantidad y solo cambia el plural o «par de».
+- Exportar escribe también los resultados de las fórmulas, así se puede importar sin abrirlo en Excel. Al importar, los productos con el mismo nombre se distinguen por el complemento («Cotizado: …»): en 2422-194 vuelven 216 de 216 precios (antes 211).
+- El tope por canasta se compara neto en los tres lugares que recalculan (`lineasConTopeNeto`); dos lo comparaban con IVA y no avisaban.
+- «Revisar con la imagen» encuentra las hojas con un producto por página. Sin hojas escaneadas responde que no hace falta (2422-194).
+**Verificado:** en la app con la copia del VPS y pruebas `fallas-negocio-2446.test.mts`.
+
+## 2026-12-23 — Re-analizar no duplica productos si cambian el plural y la línea (2446-384-LE26, sin commit ni desplegar)
+«PANTALON PARA MOTORISTAS» línea 2 pasó a «PANTALÓN PARA MOTORISTA - Clover ADV» línea 1 y el costeo quedó con 7 productos en vez de 5. Ahora `puntajeReescrito` los une y conserva los precios. Entre líneas distintas exige misma cantidad, nombre de 2 palabras o más, marca que no se contradiga y un solo candidato; si no, no adivina.
+
 ## Decisiones vigentes del dueño
 
 - **El precio web se busca en todo el comercio, no solo en las grandes cadenas** (2026-12-22): gana el más

@@ -81,7 +81,7 @@ export function GuiaNegocio({ negocioId, etapa, viabilidadVista, refresco, puede
   // Hasta saber si faltan las líneas no se muestra nada: si no, la tarjeta cambia sola bajo el cursor.
   if (!paso || (puedeElegirLineas && lineasPorElegir === null)) return null;
   const barras = barrasNegocio(etapa, avance, porVer, dias);
-  const tono = avance?.sobrePresupuesto && paso.n === 2 ? 'rojo' : tonoBarra(dias, paso.destino === 'postular');
+  const tono = avance?.presupuesto === 'pasa' && paso.n === 2 ? 'rojo' : tonoBarra(dias, paso.destino === 'postular');
   return (
     <section id="guia-negocio" aria-label="Siguiente paso" className="@container mb-4 rounded-xl border border-linea bg-white px-4 py-3.5 shadow-tarjeta dark:border-slate-800 dark:bg-slate-900">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">

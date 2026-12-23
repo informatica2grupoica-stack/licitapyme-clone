@@ -1,0 +1,2 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { netoDelInforme as n } from '../informe-viabilidad';
+test('neto', () => { assert.equal(n({ neto: 100, bruto: 119 }), 100); assert.equal(Math.round(n({ neto: 0, bruto: 119 })!), 100); assert.equal(n({ bruto: 119, regimen_fora: true }), 119); assert.equal(n({ bruto: 0 }), null); assert.equal(n({}), null); assert.equal(n(null), null); assert.equal(n(undefined), null); });
