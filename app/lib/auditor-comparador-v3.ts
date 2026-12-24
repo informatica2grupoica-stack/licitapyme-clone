@@ -171,7 +171,7 @@ ${bloqueOpciones}`;
 }
 
 // ── Lectura: última corrida v3 por opción + confirmaciones del asistente ─────────────────────────
-export interface CorridaGuardadaV3 { guardada: GuardadaV3 | null; corridoAt: string; error: string | null }
+export interface CorridaGuardadaV3 { guardada: GuardadaV3 | null; corridoAt: string; error: string | null; fallaPosterior?: string | null }
 
 export async function ultimasCorridasV3(negocioId: number): Promise<Map<number, CorridaGuardadaV3>> {
   const [rows] = await pool.query(
@@ -203,6 +203,14 @@ export async function ultimasCorridasBuenasV3(negocioId: number, opcionIds: numb
   return out;
 }
 
+/** La comparación que manda en el Auditor: la última, o la última buena si el intento más nuevo falló (IA caída). `fallaPosterior` = por qué falló ese intento. */
+export async function corridasVigentesV3(negocioId: number): Promise<Map<number, CorridaGuardadaV3>> {
+  const out = await ultimasCorridasV3(negocioId);
+  const buenas = await ultimasCorridasBuenasV3(negocioId, [...out].filter(([, c]) => c.error).map(([id]) => id));
+  for (const [id, b] of buenas) out.set(id, { ...b, fallaPosterior: out.get(id)!.error });
+  return out;
+}
+
 /** ❓ que el asistente cerró con un clic («lo confirmo»): sin respaldo, y queda quién y cuándo (el EM ve la lista). */
 export async function confirmacionesTecnicas(negocioId: number): Promise<Map<number, Map<number, Confirmacion>>> {
   const [rows] = await pool.query(`SELECT opcion_id, detalle, creado_at FROM auditor_evento WHERE negocio_id = ? AND tipo = 'confirmacion_tecnica' ORDER BY id`, [negocioId]) as any;
@@ -223,7 +231,7 @@ export async function confirmarCelda(negocioId: number, opcionId: number, n: num
   const [ors] = await pool.query(`SELECT estado FROM auditor_opcion WHERE id = ? AND negocio_id = ?`, [opcionId, negocioId]) as any;
   if (!(ors as any[]).length) throw new Error('La opción no existe en este negocio.');
   if (['en_aprobacion', 'aprobada'].includes((ors as any[])[0].estado)) throw new Error('La opción ya está en aprobación: pide rechazarla antes de cambiarle datos.');
-  const corrida = (await ultimasCorridasV3(negocioId)).get(opcionId);
+  const corrida = (await corridasVigentesV3(negocioId)).get(opcionId);
   const celda = corrida?.guardada?.opcion.celdas.find(c => c.n === n);
   if (!celda) throw new Error('Ese requisito no está en la última comparación de la opción.');
   const criticidad = corrida?.guardada?.requisitos.find(r => r.n === n)?.criticidad;
@@ -300,7 +308,7 @@ export async function ultimasSegundasPasadasV3(negocioId: number): Promise<Map<n
 
 /** Cuántos rojos declarados CUMPLE de la última comparación todavía no pasaron por la segunda pasada ni los cerró el EM. */
 export async function rojosPendientesDeSegundaPasada(negocioId: number, opcionId: number): Promise<number[]> {
-  const corrida = (await ultimasCorridasV3(negocioId)).get(opcionId);
+  const corrida = (await corridasVigentesV3(negocioId)).get(opcionId);
   const g = corrida?.guardada; if (!g) return [];
   const conf = (await confirmacionesTecnicas(negocioId)).get(opcionId) ?? new Map();
   const seg = (await ultimasSegundasPasadasV3(negocioId)).get(opcionId)?.celdas ?? new Map();
@@ -314,7 +322,7 @@ export async function segundaPasadaRojosV3(params: { negocioId: number; opcionId
   const { negocioId, opcionId } = params;
   const pend = await rojosPendientesDeSegundaPasada(negocioId, opcionId);
   if (!pend.length) return { revisados: 0, rectificados: 0 };
-  const g = (await ultimasCorridasV3(negocioId)).get(opcionId)!.guardada!;
+  const g = (await corridasVigentesV3(negocioId)).get(opcionId)!.guardada!;
   const docs = await documentosDeOpcion(opcionId);
   if (!docs.length) throw new Error('La opción no tiene documentos para releer en la segunda pasada.');
   const { texto } = bloqueDocumentos(docs);

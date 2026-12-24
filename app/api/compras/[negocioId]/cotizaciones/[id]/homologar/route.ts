@@ -32,7 +32,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     if (!(await puedeOperarPreAprobacion(userId, rol, asignacion.asignadoA, asignacion.coencargados)))
       return NextResponse.json({ error: 'Sin acceso.' }, { status: 403 });
 
-    const resultado = await homologarCotizacionIA(parseInt(cotizacionId));
+    const resultado = await homologarCotizacionIA(parseInt(cotizacionId), { releerSinTabla: true });
     programarPareoGlobal(negId);   // el pareo global rehace el reparto con todas las cotizaciones (sin bloquear la respuesta)
     return NextResponse.json({ success: true, ...resultado });
   } catch (error: any) {

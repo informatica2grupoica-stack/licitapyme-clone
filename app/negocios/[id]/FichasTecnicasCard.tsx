@@ -14,6 +14,7 @@ import {
 } from '@tabler/icons-react';
 import { LinksProducto, type LinksCosteo } from './LinksProducto';
 import { IncidenciaFichaModal } from './IncidenciaFichaModal';
+import { RespuestaCortaLinea } from './RespuestaCortaLinea';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { urlDescarga } from '@/app/lib/descargas-cliente';
@@ -150,6 +151,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
   const procesarCola = useCallback(async (items: ItemCola[]) => {
     setProcesando(true);
     const pendientes = [...items];
+    const fallidas: ItemCola[] = [];
     const actualizar = (id: number, cambio: Partial<ItemCola>) => setCola(c => c.map(x => x.id === id ? { ...x, ...cambio } : x));
     const trabajador = async () => {
       for (let it = pendientes.shift(); it; it = pendientes.shift()) {
@@ -162,10 +164,17 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
           if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo procesar');
           const r: ResultadoRuteo = d.resultado;
           actualizar(it.id, r.error ? { estado: 'error', error: r.error, resultado: r } : { estado: 'listo', resultado: r });
-        } catch (e: any) { actualizar(it.id, { estado: 'error', error: e.message }); }
+          if (r.error) fallidas.push(d.url ? { ...it, file: undefined, url: d.url } : it);   // el archivo ya quedó guardado: se relee ese, sin subirlo de nuevo
+        } catch (e: any) { actualizar(it.id, { estado: 'error', error: e.message }); fallidas.push(it); }
       }
     };
     await Promise.all([trabajador(), trabajador()]);
+    // Ninguna queda sin leer por una falla pasajera: se insiste una vez, de a una, con una pausa por si la IA pidió esperar.
+    if (fallidas.length) {
+      await new Promise(r => setTimeout(r, 15_000));
+      pendientes.push(...fallidas.splice(0));
+      await trabajador();
+    }
     setProcesando(false);
     await cargar();
   }, [negocioId, cargar]);
@@ -412,7 +421,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
     setAsignandoSug(true);
     let ok = 0;
     for (const f of panel?.pendientes ?? []) {
-      if (!f.sugerencia?.productoCompraId) continue;
+      if (!f.sugerencia?.productoCompraId || f.respuesta.luz === 'rojo') continue;   // lo rojo se decide de a uno
       try { if (await postAsignar({ extraccionId: f.extraccionId, productoIdx: f.idx, productoCompraId: f.sugerencia.productoCompraId, proveedor: null, sinMarca: f.sinMarca }, f.documento)) ok++; }
       catch (e: any) { toast.error(`No se pudo asignar «${f.documento}»`, e.message); }
     }
@@ -551,7 +560,7 @@ export function FichasTecnicasCard({ negocioId, puedeOperar, soloLectura = false
 
       {/* 3 · Por asignar */}
       {panel.pendientes.length > 0 && (
-        <PendientesPanel panel={panel} puedeOperar={puedeOperar} onAsignar={asignar} onDescartar={olvidar} onAsignarSugeridas={asignarSugeridas} asignandoSug={asignandoSug} onDescartarSinCoincidencia={descartarSinCoincidencia} />
+        <PendientesPanel negocioId={negocioId} onRecargar={cargar} panel={panel} puedeOperar={puedeOperar} onAsignar={asignar} onDescartar={olvidar} onAsignarSugeridas={asignarSugeridas} asignandoSug={asignandoSug} onDescartarSinCoincidencia={descartarSinCoincidencia} />
       )}
       {panel.noSonFichas.length > 0 && (
         <div className="rounded-xl border border-zinc-200 bg-zinc-50/60 px-3 py-2 space-y-0.5" data-testid="fichas-no-son">
@@ -1072,8 +1081,8 @@ function NivelConfianza({ nivel }: { nivel?: string }) {
 }
 
 /** Por asignar: agrupado por documento (una cotización trae decenas de productos), con la sugerencia ya puesta y un clic para asignar. */
-function PendientesPanel({ panel, puedeOperar, onAsignar, onDescartar, onAsignarSugeridas, asignandoSug, onDescartarSinCoincidencia }: {
-  panel: PanelFichasDTO; puedeOperar: boolean;
+function PendientesPanel({ negocioId, onRecargar, panel, puedeOperar, onAsignar, onDescartar, onAsignarSugeridas, asignandoSug, onDescartarSinCoincidencia }: {
+  negocioId: number; onRecargar: () => Promise<void>; panel: PanelFichasDTO; puedeOperar: boolean;
   onAsignar: (extraccionId: number, idx: number, productoCompraId: number, proveedor: string, sinMarca?: boolean) => Promise<void>;
   onDescartar: (extraccionId: number) => Promise<void>;
   onAsignarSugeridas: () => Promise<void>; asignandoSug: boolean;
@@ -1088,7 +1097,7 @@ function PendientesPanel({ panel, puedeOperar, onAsignar, onDescartar, onAsignar
     const conSug = (g: { filas: PanelFichasDTO['pendientes'] }) => g.filas.filter(f => f.sugerencia?.productoCompraId).length;
     return [...m.values()].sort((a, b) => conSug(b) - conSug(a));
   })();
-  const nSugeridas = panel.pendientes.filter(f => f.sugerencia?.productoCompraId).length;
+  const nSugeridas = panel.pendientes.filter(f => f.sugerencia?.productoCompraId && f.respuesta.luz !== 'rojo').length;
   // Documentos donde NINGUNA ficha tiene producto sugerido: descartarlos de una vez no pierde ninguna sugerencia.
   const sinCoincidencia = grupos.filter(g => !g.filas.some(f => f.sugerencia?.productoCompraId));
   const [abiertos, setAbiertos] = useState<Set<number>>(() => new Set(grupos.filter(g => g.filas.some(f => f.sugerencia?.productoCompraId) || grupos.length <= 2).map(g => g.extraccionId)));
@@ -1131,7 +1140,7 @@ function PendientesPanel({ panel, puedeOperar, onAsignar, onDescartar, onAsignar
               </div>
               {abierto && (
                 <ul className="pb-1.5">
-                  {g.filas.map(f => <PendienteFila key={`${f.extraccionId}:${f.idx}`} f={f} panel={panel} puedeOperar={puedeOperar} onAsignar={onAsignar} />)}
+                  {g.filas.map(f => <PendienteFila key={`${f.extraccionId}:${f.idx}`} f={f} negocioId={negocioId} onRecargar={onRecargar} panel={panel} puedeOperar={puedeOperar} onAsignar={onAsignar} />)}
                 </ul>
               )}
             </div>
@@ -1142,7 +1151,8 @@ function PendientesPanel({ panel, puedeOperar, onAsignar, onDescartar, onAsignar
   );
 }
 
-function PendienteFila({ f, panel, puedeOperar, onAsignar }: {
+function PendienteFila({ f, negocioId, onRecargar, panel, puedeOperar, onAsignar }: {
+  negocioId: number; onRecargar: () => Promise<void>;
   f: PanelFichasDTO['pendientes'][number]; panel: PanelFichasDTO; puedeOperar: boolean;
   onAsignar: (extraccionId: number, idx: number, productoCompraId: number, proveedor: string, sinMarca?: boolean) => Promise<void>;
 }) {
@@ -1150,28 +1160,26 @@ function PendienteFila({ f, panel, puedeOperar, onAsignar }: {
   const [producto, setProducto] = useState<number>(sugeridoId ?? 0);
   const [enviando, setEnviando] = useState(false);
   const nombre = [f.marca, f.modelo].filter(Boolean).join(' ') || f.nombre;
-  const nota = sugeridoId
-    ? `Sugerido (confianza ${f.sugerencia?.confianza || 'media'}): ${f.sugerencia?.motivo ?? ''}`
-    : (f.sugerencia?.motivo ? `Sin coincidencia clara: ${f.sugerencia.motivo}` : 'Sin coincidencia clara con ningún producto: búscalo a mano.');
   return (
     <li className="@container px-4 pl-9 py-1.5" data-testid={`pendiente-${f.extraccionId}-${f.idx}`}>
       <div className="grid grid-cols-1 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_auto] gap-x-3 gap-y-1.5 items-center">
         <div className="min-w-0">
           <p className="text-[13px] text-tinta dark:text-slate-100 truncate" title={f.nombre}>{nombre}{f.sinMarca && <span className="text-tinta-3"> · sin marca ni modelo</span>}</p>
-          <p className="text-xs flex items-center gap-1.5 min-w-0" title={`${f.detalle ? f.detalle + ' — ' : ''}${nota}`}>
-            {sugeridoId && <NivelConfianza nivel={f.sugerencia?.confianza} />}
-            <span className="truncate text-tinta-2 dark:text-slate-400">{f.detalle || (sugeridoId ? '' : 'Sin coincidencia clara: búscalo a mano.')}</span>
+          <p className="text-xs flex items-center gap-1.5 min-w-0" title={f.detalle || undefined}>
+            {sugeridoId && f.respuesta.luz !== 'rojo' && <NivelConfianza nivel={f.sugerencia?.confianza} />}
+            <span className="truncate text-tinta-2 dark:text-slate-400">{f.detalle}</span>
           </p>
         </div>
         {puedeOperar ? (
           <>
             <SelectorProducto productos={panel.productos} valor={producto} sugerido={sugeridoId} onCambio={setProducto} disabled={enviando} />
-            <Boton tamano="sm" variante={sugeridoId && producto === sugeridoId ? "primario" : "secundario"} className="justify-self-start" disabled={!producto || enviando} data-testid={`pendiente-asignar-${f.extraccionId}-${f.idx}`}
+            <Boton tamano="sm" variante={sugeridoId && producto === sugeridoId && f.respuesta.luz !== 'rojo' ? "primario" : "secundario"} className="justify-self-start" disabled={!producto || enviando} data-testid={`pendiente-asignar-${f.extraccionId}-${f.idx}`}
               onClick={async () => { setEnviando(true); await onAsignar(f.extraccionId, f.idx, producto, '', f.sinMarca); setEnviando(false); }}
               icono={enviando ? <Loader2 size={13} className="animate-spin" /> : undefined}>Asignar</Boton>
           </>
         ) : null}
       </div>
+      <div className="mt-1"><RespuestaCortaLinea negocioId={negocioId} r={f.respuesta} cita={sugeridoId ? f.cita : ''} puedeOperar={puedeOperar} onOlvidada={onRecargar} /></div>
     </li>
   );
 }

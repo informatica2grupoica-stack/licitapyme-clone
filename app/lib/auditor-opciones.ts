@@ -14,7 +14,11 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { lineasDelCosteo, precioNetoUnitario, type LineaCosteo, type MargenProyecto } from '@/app/lib/auditor-compras-core';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
 import { compartirEnVuelo } from '@/app/lib/en-vuelo';
+import { textoErrorIA } from '@/app/lib/ia-mensaje';
+import { lecturasVigentes } from '@/app/lib/auditor-lectura-vigente';
 import { leerYGuardarDocumento, leerYGuardarPaginaWeb, extraccionPorId, extraccionesPorIds, type ExtraccionGuardada, type SalidaLector } from '@/app/lib/auditor-lector';
+import { aplicarTabla, corregirAMano, cuentasDeLaLectura, type CuentasLectura, type FilaCorregida } from '@/app/lib/auditor-lector-tabla';
+import { leerTablaCotizacion } from '@/app/lib/cotizacion-cuentas';
 import { visitarLinks, normalizarUrl, buscarFichasEnPagina, urlPublicaSegura, type EnlaceFicha } from '@/app/lib/auditor-compras-captura';
 import { esLinkDeProducto } from '@/app/lib/costeo-comparativo';
 import { createHash } from 'node:crypto';
@@ -22,7 +26,7 @@ import { mensajesUnificadosPorProveedor, type MensajeProveedor } from '@/app/lib
 import {
   contarRequisitosPorLinea, claveReqLinea, conLoQuePiden, ultimasVerificaciones, habilitacionesYDeclaraciones, estadoTecnicoDe,
 } from '@/app/lib/auditor-tecnico-v2';
-import { ultimasCorridasV3, confirmacionesTecnicas, respaldosDeCeldas, agregarRespaldoCelda, type RespaldoCelda, estadoTecnicoV3, verificarLineaV3, confirmarCelda, ultimasSegundasPasadasV3, segundaPasadaRojosV3, type ResumenCorridaV3 } from '@/app/lib/auditor-comparador-v3';
+import { corridasVigentesV3, confirmacionesTecnicas, respaldosDeCeldas, agregarRespaldoCelda, type RespaldoCelda, estadoTecnicoV3, verificarLineaV3, confirmarCelda, ultimasSegundasPasadasV3, segundaPasadaRojosV3, type ResumenCorridaV3 } from '@/app/lib/auditor-comparador-v3';
 import type { ResultadoTecnico } from '@/app/lib/auditor-tecnico-v2-core';
 import { ultimosMercados, opcionesConJustificacion, verificarMercadoOpcion, justificarAhorro } from '@/app/lib/auditor-mercado';
 import { evaluarMercado, aplicarEvaluacion, type ReferenciaMercado, type ReferenciaDescartada, type CompetidorMP, type FuenteComparador } from '@/app/lib/auditor-mercado-core';
@@ -92,6 +96,8 @@ export interface TecnicoDTO {
   estado: ResultadoTecnico['estado'] | 'NO_CORRIDO' | 'SIN_REQUISITOS' | 'NO_APLICA';
   corridoAt: string | null; error: string | null; segundaPasadaAt: string | null; requisitosTotal: number;
   resultado: ResultadoTecnico | null;
+  /** Por qué falló el último intento de volver a comparar, cuando se sigue mostrando la comparación buena anterior. */
+  fallaRecomparar?: string | null;
   /** Documentos o imágenes que subió el asistente para complementar un requisito (n del requisito → respaldos). No cierran nada: los revisa el EM. */
   respaldosCelda?: Record<number, RespaldoCelda[]>;
   /** true = el resultado es de la comparación anterior (prompt v2.0), guardada antes del comparador v3.0: se muestra como historial. */
@@ -110,12 +116,16 @@ export interface LineaAuditorDTO {
 }
 export interface DocumentoCotizacionDTO {
   documentoId: number; nombre: string; url: string; extraccionId: number | null; leido: boolean; error: string | null;
+  /** «Volver a leer» falló después de esta lectura: se sigue mostrando la buena. */
+  fallaRelectura?: string | null;
   /** Quién subió el archivo y cuándo (documentos_cache.usuario_id / created_at). */
   subidoPorNombre?: string | null; subidoAt?: string | null;
   proveedor: string | null; rut: string | null; fechaEmision: string | null; formalidad: string | null;
   /** El Lector había anotado como proveedor a la propia empresa (era el destinatario): se muestra vacío y se pide revisar quién cotiza. */
   proveedorPropio?: boolean;
-  productos: Array<{ idx: number; nombre: string; precio: number | null; iva: string; cantidad: number | null; esCargo: boolean; opcionId: number | null; filaId: string | null;
+  /** ¿Los productos leídos suman lo que dice el documento? (lo calcula el código, sin IA). */
+  cuentas?: CuentasLectura | null;
+  productos: Array<{ idx: number; nombre: string; tipo: string; marca: string; modelo: string; precio: number | null; iva: string; cantidad: number | null; esCargo: boolean; opcionId: number | null; filaId: string | null;
     /** Línea que la IA propone (confianza media) — un clic la acepta. */
     sugerencia?: { filaId: string; item: number; confianza: string; motivo: string } | null;
     /** La IA (o una persona) decidió que no corresponde a ninguna línea. */
@@ -214,7 +224,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   const estadoP = cargarEstadoCosteo(negocioId);
   const [estado, estadosLinea, verifTec, habTec, reqPorLinea, exigenCompleta, costosAsociados, mercados, justificadas, costosIA, opRes, reRes, caRes,
     correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos, aprobadores] = await Promise.all([
-    estadoP, estadosDeLineas(negocioId), ultimasCorridasV3(negocioId), confirmacionesTecnicas(negocioId),
+    estadoP, estadosDeLineas(negocioId), corridasVigentesV3(negocioId), confirmacionesTecnicas(negocioId),
     estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle), repetida: l.repetida, cantidad: l.cantidad })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
     ultimosMercados(negocioId), opcionesConJustificacion(negocioId), ultimasCostoIA(negocioId),
     pool.query(`SELECT * FROM auditor_opcion WHERE negocio_id = ? ORDER BY id`, [negocioId]) as Promise<any>,
@@ -248,8 +258,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     (capturasPorOpcion.get(c.opcion_id) || capturasPorOpcion.set(c.opcion_id, []).get(c.opcion_id)!).push({
       id: c.id, respaldoId: c.respaldo_id, url: c.url, estado: c.estado_link, titulo: s(c.titulo), capturadoAt: fechaS(c.capturado_at) || '', hayImagen: !!c.hay_imagen,
       agotado: !!Number(c.agotado) });
-  const ultimaPorUrl = new Map<string, any>();
-  for (const e of extsRes[0] as any[]) if (!ultimaPorUrl.has(e.documento_url)) ultimaPorUrl.set(e.documento_url, e);
+  const ultimaPorUrl = lecturasVigentes(extsRes[0] as any[]);
   const extIds = (reRows as any[]).map(r => r.extraccion_id).filter((x: any) => x != null);
   const cargadas = await extraccionesPorIds([...extIds, ...[...ultimaPorUrl.values()].filter(e => !e.error).map(e => e.id)]);
   const ext = new Map([...cargadas].map(([id, v]) => [id, v.data]));
@@ -355,7 +364,8 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     }
     const tecnico: TecnicoDTO = {
       estado: o.via === 'liviana' ? 'NO_APLICA' : reqTotal === 0 && !est.resultado ? 'SIN_REQUISITOS' : est.resultado ? est.resultado.estado : 'NO_CORRIDO',
-      corridoAt: est.corridoAt, error: est.error, segundaPasadaAt: segundasPasadas.get(o.id)?.at ?? null, requisitosTotal: reqTotal, resultado: est.resultado, legado,
+      corridoAt: est.corridoAt, error: errorIA(est.error), segundaPasadaAt: segundasPasadas.get(o.id)?.at ?? null, requisitosTotal: reqTotal, resultado: est.resultado, legado,
+      fallaRecomparar: errorIA(verifTec.get(o.id)?.fallaPosterior),
       respaldosCelda: Object.fromEntries(respaldosCeldas.get(o.id) ?? []),
     };
     // Mercado (V9 competidor, V10 referencia más barata ≥ 5% sin justificar, V10-b dispersión): si ya se buscó, suma sus bloqueos y alertas.
@@ -375,7 +385,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     let costoIA: CostoIADTO | null = null;
     if (ci) {
       if (verificacion && ci.resultado?.alertas.length) { const nv = aplicarEvaluacion(verificacion, { bloqueos: [], alertas: ci.resultado.alertas }); verificacion.alertas = nv.alertas; verificacion.veredicto = nv.veredicto; }
-      costoIA = { creadoAt: ci.creadoAt, error: ci.error, ayuda: ci.resultado?.ayuda ?? null, descartados: ci.resultado?.descartados ?? [], noPudeLeer: ci.resultado?.noPudeLeer ?? [], alertas: ci.resultado?.alertas.length ?? 0 };
+      costoIA = { creadoAt: ci.creadoAt, error: errorIA(ci.error), ayuda: ci.resultado?.ayuda ?? null, descartados: ci.resultado?.descartados ?? [], noPudeLeer: ci.resultado?.noPudeLeer ?? [], alertas: ci.resultado?.alertas.length ?? 0 };
     }
 
     let estadoOp: EstadoOpcion = o.estado;
@@ -426,9 +436,8 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   // Fichas técnicas subidas que hoy no respaldan ninguna opción (la lectura pidió elegir el producto, era de otro modelo, o se dejó de usar): se muestran para asignarlas.
   const fichasEnUso = new Set((reRows as any[]).filter(r => r.tipo === 'ficha_tecnica' && r.vigente
     && (opRows as any[]).some(o => o.id === r.opcion_id && o.estado !== 'descartada')).map(r => r.documento_url));
-  const errorPorUrl = new Map((extsRes[0] as any[]).map(e => [e.documento_url, e.error]));
   const fichasSinAsignar: FichaSinAsignarDTO[] = (docsRes[0] as any[]).filter(d => d.subcategoria === 'fichas_tecnicas' && !fichasEnUso.has(d.documento_url_local))
-    .map(d => ({ documentoId: d.id, nombre: d.documento_nombre, url: d.documento_url_local, subidaAt: fechaS(d.created_at), subidoPorNombre: s(d.subido_por_nombre), error: errorPorUrl.get(d.documento_url_local) ?? null }));
+    .map(d => ({ documentoId: d.id, nombre: d.documento_nombre, url: d.documento_url_local, subidaAt: fechaS(d.created_at), subidoPorNombre: s(d.subido_por_nombre), error: errorIA(ultimaPorUrl.get(d.documento_url_local)?.error) }));
   const margen = margenProyectoConOpciones(lineasVivas, lineasDTO.filter(l => !l.noOfertada).flatMap(l => l.opciones
     .filter(o => ['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado) && o.verificacion?.costoNetoUnitario != null)
     .map(o => ({ filaId: l.filaId, neto: o.verificacion!.costoNetoUnitario as number }))), totalAsociados);
@@ -510,6 +519,21 @@ export async function sumarPiezas(negocioId: number, licitacionCodigo: string, o
   return { sumadas: piezas.length };
 }
 
+/** Una lectura guardada no cambia: su comprobación se calcula una vez (el panel se recarga seguido). */
+const cuentasPorExtraccion = new Map<number, CuentasLectura>();
+function cuentasDeExtraccion(id: number, data: ExtraccionGuardada): CuentasLectura {
+  let c = cuentasPorExtraccion.get(id);
+  if (!c) {
+    const crudos = data.salida.productos || [], hayProbados = crudos.some(p => p.probado);
+    c = cuentasDeLaLectura(normalizarExtraccion(data).map(p => ({ precio: p.precio, cantidad: p.cantidadCotizada, cargo: p.esCargo, opcional: hayProbados && !crudos[p.idx].probado })), data.texto || '');
+    if (cuentasPorExtraccion.size > 2000) cuentasPorExtraccion.clear();
+    cuentasPorExtraccion.set(id, c);
+  }
+  return c;
+}
+
+const errorIA = (e: string | null | undefined): string | null => (e ? textoErrorIA(e) : null);
+
 function armarDocumentos(
   docs: any[], ultimaPorUrl: Map<string, any>, cargadas: Awaited<ReturnType<typeof extraccionesPorIds>>,
   decisiones: Map<string, DecisionSinLinea>, opcionesPorFila: Map<string, OpcionDTO[]>,
@@ -524,7 +548,7 @@ function armarDocumentos(
     const base: DocumentoCotizacionDTO = {
       documentoId: d.id, nombre: d.documento_nombre, url: d.documento_url_local, extraccionId: e?.id ?? null,
       subidoPorNombre: d.subido_por_nombre || null, subidoAt: fechaS(d.created_at),
-      leido: !!e && !e.error, error: e?.error ?? null, proveedor: null, rut: null, fechaEmision: null, formalidad: null, productos: [],
+      leido: !!e && !e.error, error: errorIA(e?.error), fallaRelectura: errorIA(e?.fallaPosterior), proveedor: null, rut: null, fechaEmision: null, formalidad: null, productos: [],
     };
     if (e && !e.error) {
       const data = cargadas.get(e.id)?.data ?? null;
@@ -533,11 +557,12 @@ function armarDocumentos(
         base.rut = data.salida.proveedor?.rut?.valor || null;
         base.fechaEmision = data.salida.documento?.fecha_emision || null;
         base.formalidad = data.salida.documento?.formalidad || null;
+        base.cuentas = cuentasDeExtraccion(e.id, data);
         base.productos = normalizarExtraccion(data).map(p => {
           const enlace = opcionPorProducto.get(`${e.id}:${p.idx}`);
           const dec = enlace ? null : decisiones.get(`${e.id}:${p.idx}`) ?? null;
           return {
-            idx: p.idx, nombre: p.nombre, precio: p.precio, iva: p.iva, cantidad: p.cantidadCotizada, esCargo: p.esCargo, opcionId: enlace?.opcionId ?? null, filaId: enlace?.filaId ?? null,
+            idx: p.idx, nombre: p.nombre, tipo: p.tipo, marca: p.marca, modelo: p.modelo, precio: p.precio, iva: p.iva, cantidad: p.cantidadCotizada, esCargo: p.esCargo, opcionId: enlace?.opcionId ?? null, filaId: enlace?.filaId ?? null,
             sugerencia: dec && dec.filaId && dec.tipo === 'sugerida' ? { filaId: dec.filaId, item: dec.item ?? 0, confianza: dec.confianza, motivo: dec.motivo } : null,
             noCorresponde: dec && (dec.tipo === 'ninguna' || dec.tipo === 'ignorado') ? { motivo: dec.motivo, por: dec.por } : null,
           };
@@ -664,7 +689,7 @@ export async function sugerirYAsignarSinLinea(negocioId: number, extraccionId: n
     const proveedor = ex.data.salida.proveedor?.razon_social?.valor || '';
     const sug: SugerenciaLinea[] = await sugerirLineas(
       pend.map(p => ({ idx: p.idx, nombre: p.nombre, precioNeto: p.precio != null ? precioNetoUnitario({ precio: p.precio, iva: p.iva, moneda: p.moneda, factor_unidades: p.unidadesPorEmpaque }).neto : null, cantidad: p.cantidadCotizada, proveedor })),
-      lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.pide ? `${l.detalle} · las bases piden: ${l.pide.slice(0, 250)}` : l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })));
+      lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.pide ? `${l.detalle} · las bases piden: ${l.pide.slice(0, 250)}` : l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })), negocioId);
     for (const x of sug) {
       let guardar: SugerenciaLinea = x;
       if (x.filaId && x.confianza === 'alta') {
@@ -755,6 +780,7 @@ export async function corregirCostoOpcion(negocioId: number, opcionId: number, d
   if (['en_aprobacion', 'aprobada'].includes(o.estado)) throw new Error('La opción ya está en aprobación: pide rechazarla antes de cambiarle el costo.');
   const motivo = (d.motivo || '').trim().slice(0, 500);
   if (motivo.length < 8) throw new Error('Escribe el motivo (por ejemplo: «el proveedor confirmó por correo que el precio es neto»).');
+  if (d.precio != null && !(Number(d.precio) > 0)) throw new Error('El precio debe ser un número mayor que cero.');
   const precio = d.precio != null && Number.isFinite(Number(d.precio)) && Number(d.precio) > 0 ? Math.round(Number(d.precio)) : null;
   const iva = d.iva === 'incluido' || d.iva === 'neto' ? d.iva : null;
   if (precio == null && !iva) throw new Error('Indica el precio correcto o si el precio incluye IVA.');
@@ -820,7 +846,7 @@ export async function registrarOrigenFichaTexto(negocioId: number, licitacionCod
     [negocioId, JSON.stringify({ ficha: fichaUrl, imagen: imagenUrl, por: actor.nombre }), ahoraChileSQL()]);
 }
 
-export async function crearOpcionesDesdeExtraccion(negocioId: number, extraccionId: number, actor: Actor, omitir: Set<number> = new Set()): Promise<{ creadas: Array<Emparejamiento & { opcionId: number }>; sinEmparejar: number[] }> {
+export async function crearOpcionesDesdeExtraccion(negocioId: number, extraccionId: number, actor: Actor, omitir: Set<number> = new Set(), sinIA = false): Promise<{ creadas: Array<Emparejamiento & { opcionId: number }>; sinEmparejar: number[] }> {
   const ex = await extraccionPorId(extraccionId);
   if (!ex?.data || !ex.documentoUrl) throw new Error('La extracción no existe o no se pudo leer.');
   const lineas = await conLoQuePiden(negocioId, lineasAuditables(await cargarEstadoCosteo(negocioId)));
@@ -835,7 +861,8 @@ export async function crearOpcionesDesdeExtraccion(negocioId: number, extraccion
   }
   // Lo que las palabras no resolvieron, o solo a medias, lo mira la IA (asigna sola solo con confianza alta). Si la IA falla, lo «a medias» se asigna igual.
   const aMedias = asignaciones.filter(x => x.confianza !== 'alta');
-  if (sinEmparejar.length || aMedias.length) {
+  // `sinIA` (corregir una lectura): lo que no es seguro queda en «Productos sin ítem» para la persona.
+  if (!sinIA && (sinEmparejar.length || aMedias.length)) {
     const { error, creadas: deLaIA } = await sugerirYAsignarSinLinea(negocioId, extraccionId, actor);
     creadas.push(...deLaIA);
     if (error) for (const a of aMedias) {
@@ -888,13 +915,36 @@ export interface ResultadoReanalisis { error: string | null; extraccionId: numbe
  *  Los respaldos de opciones que salían de la lectura vieja pasan a la nueva cuando el producto se reconoce (el respaldo viejo queda NO vigente, con su precio,
  *  y nace uno nuevo: el costo no se sobrescribe). Lo que no tiene equivalente en la lectura nueva queda como estaba pero sin vigencia, para que se vea. */
 export async function releerDocumento(negocioId: number, url: string, nombre: string, actor: Actor): Promise<ResultadoReanalisis> {
-  const vacio = { extraccionId: null, actualizadas: 0, sinEquivalente: 0, creadas: 0, sinEmparejar: 0, metodo: null as string | null };
   const [viejas] = await pool.query(`SELECT id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL`, [negocioId, url]) as any;
   const idsViejos = (viejas as any[]).map(r => r.id as number);
   const lectura = await leerYGuardarDocumento({ negocioId, url, nombre, modo: 'comercial', combinarOCR: true });
-  if (lectura.error) return { ...vacio, error: lectura.error };
-  const nueva = await extraccionPorId(lectura.id);
-  if (!nueva?.data) return { ...vacio, error: 'La lectura nueva quedó vacía.' };
+  if (lectura.error) return { extraccionId: null, actualizadas: 0, sinEquivalente: 0, creadas: 0, sinEmparejar: 0, metodo: null, error: lectura.error };
+  return pasarALecturaNueva(negocioId, nombre, idsViejos, lectura.id, actor);
+}
+
+/** CORREGIR UNA LECTURA SIN IA (23-dic-2026). Sin `filas`: el código pone los números de la tabla que comprobó en el documento. Con `filas`: como las
+ *  dejó la persona. La lectura anterior queda en el historial y las opciones pasan a la nueva, igual que con «Volver a leer». */
+export async function corregirLectura(negocioId: number, extraccionId: number, filas: FilaCorregida[] | null, iva: 'neto' | 'incluido' | null, actor: Actor): Promise<ResultadoReanalisis> {
+  const ex = await extraccionPorId(extraccionId);
+  if (!ex?.data || ex.negocioId !== negocioId || !ex.documentoUrl) throw new Error('Esa lectura no existe en este negocio.');
+  const [ultima] = await pool.query(`SELECT MAX(id) id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL`, [negocioId, ex.documentoUrl]) as any;
+  if (Number((ultima as any[])[0]?.id) !== extraccionId) throw new Error('La cotización se volvió a leer mientras la corregías: ciérrala y ábrela de nuevo.');
+  const [cerradas] = await pool.query(`SELECT o.id FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id = ? AND r.vigente = 1 AND o.estado IN ('en_aprobacion','aprobada')`, [extraccionId]) as any;
+  if ((cerradas as any[]).length) throw new Error(`Hay productos de esta cotización en aprobación o aprobados (${(cerradas as any[]).map(r => `P${r.id}`).join(', ')}): pide rechazarlos antes de cambiarles el precio.`);
+  const tabla = filas ? null : leerTablaCotizacion(ex.data.texto || '');
+  if (tabla && !tabla.probada) throw new Error('Las cuentas del documento no calzan solas: corrige la tabla a mano.');
+  const { salida, origen } = tabla ? aplicarTabla(ex.data.salida, tabla, true) : corregirAMano(ex.data.salida, filas!, iva, actor.nombre);
+  salida.observaciones = [...(salida.observaciones || []), `Lectura corregida ${tabla ? 'con las cuentas del documento' : 'a mano'} por ${actor.nombre}.`];
+  const [ins] = await pool.query(
+    `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, modo, extraccion_json, motor, creado_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [negocioId, ex.documentoUrl, ex.documentoNombre, ex.data.modo, JSON.stringify({ ...ex.data, salida }), tabla ? 'codigo' : 'manual', ahoraChileSQL()]) as any;
+  return pasarALecturaNueva(negocioId, ex.documentoNombre || 'cotización', [extraccionId], ins.insertId as number, actor, origen);
+}
+
+/** Las opciones que salían de lecturas viejas de un documento pasan a la nueva. `origen[i]` (si se sabe) = producto viejo que ahora es el i. */
+async function pasarALecturaNueva(negocioId: number, nombre: string, idsViejos: number[], nuevaId: number, actor: Actor, origen?: Array<number | null>): Promise<ResultadoReanalisis> {
+  const nueva = await extraccionPorId(nuevaId);
+  if (!nueva?.data) return { extraccionId: null, actualizadas: 0, sinEquivalente: 0, creadas: 0, sinEmparejar: 0, metodo: null, error: 'La lectura nueva quedó vacía.' };
   const nuevos = normalizarExtraccion(nueva.data);
   let actualizadas = 0, sinEquivalente = 0;
   const deDescartadas = new Set<number>(), deVivas = new Set<number>();
@@ -905,7 +955,8 @@ export async function releerDocumento(negocioId: number, url: string, nombre: st
     const ahora = ahoraChileSQL();
     for (const r of resp as any[]) {
       const viejo = viejasData.get(r.extraccion_id)?.data ? normalizarExtraccion(viejasData.get(r.extraccion_id)!.data!)[r.producto_idx] : null;
-      const idxNuevo = viejo ? emparejarProductoReleido(viejo, nuevos) : null;
+      const conocido = origen ? origen.indexOf(r.producto_idx) : -1;
+      const idxNuevo = origen ? (conocido >= 0 ? conocido : null) : viejo ? emparejarProductoReleido(viejo, nuevos) : null;
       await pool.query(`UPDATE auditor_respaldo SET vigente = 0, sostiene_costo = 0 WHERE id = ?`, [r.id]);   // el viejo se conserva con su precio: historial
       if (idxNuevo == null) { sinEquivalente++; await evento(negocioId, r.opcion_id, 'documento_nuevo', 'lector', `Re-análisis de ${nombre}: el producto ya no aparece en la lectura nueva; el respaldo anterior quedó sin vigencia.`); continue; }
       const p = nuevos[idxNuevo];
@@ -914,7 +965,7 @@ export async function releerDocumento(negocioId: number, url: string, nombre: st
         `INSERT INTO auditor_respaldo (opcion_id, negocio_id, tipo, url, documento_url, documento_nombre, precio_declarado, precio_iva, vigente, sostiene_costo,
            origen, cargado_por, cargado_por_nombre, cargado_at, extraccion_id, producto_idx)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'lector', ?, ?, ?, ?, ?)`,
-        [r.opcion_id, negocioId, r.tipo, r.url, r.documento_url, r.documento_nombre, p.precio, p.iva, r.sostiene_costo, actor.id, actor.nombre, ahora, lectura.id, idxNuevo]);
+        [r.opcion_id, negocioId, r.tipo, r.url, r.documento_url, r.documento_nombre, p.precio, p.iva, r.sostiene_costo, actor.id, actor.nombre, ahora, nuevaId, idxNuevo]);
       actualizadas++;
       const antes = num(r.precio_declarado);
       await evento(negocioId, r.opcion_id, 'documento_nuevo', 'lector', `Re-análisis de ${nombre}: ${p.nombre} pasó de ${antes != null ? '$' + Math.round(antes).toLocaleString('es-CL') : 'sin precio'} a ${p.precio != null ? '$' + Math.round(p.precio).toLocaleString('es-CL') : 'sin precio'}.`);
@@ -922,9 +973,20 @@ export async function releerDocumento(negocioId: number, url: string, nombre: st
   }
   // Lo que una persona descartó no revive al volver a leer (2422-194-LE26): queda en «no van en ningún ítem», desde donde se puede recuperar.
   const omitir = new Set([...deDescartadas].filter(i => !deVivas.has(i)));
-  for (const i of omitir) await ignorarProductoSinLinea(negocioId, lectura.id, i, true, actor, 'Su opción ya estaba descartada antes de volver a leer la cotización.');
-  const r = await crearOpcionesDesdeExtraccion(negocioId, lectura.id, actor, omitir);
-  return { error: null, extraccionId: lectura.id, actualizadas, sinEquivalente, creadas: r.creadas.length, sinEmparejar: r.sinEmparejar.length, metodo: nueva.data.metodoTexto };
+  for (const i of omitir) await ignorarProductoSinLinea(negocioId, nuevaId, i, true, actor, 'Su opción ya estaba descartada antes de volver a leer la cotización.');
+  // Al corregir se sabe qué producto es cuál: lo ya decidido (no va, o la sugerencia de la IA) se conserva y no se vuelve a preguntar.
+  if (origen) {
+    const dec = await decisionesSinLinea(negocioId);
+    for (const [i, de] of origen.entries()) {
+      const d = de == null || deVivas.has(i) || omitir.has(i) ? null : dec.get(`${idsViejos[0]}:${de}`);
+      if (!d) continue;
+      omitir.add(i);
+      await evento(negocioId, 0, d.tipo === 'ignorado' ? 'producto_ignorado' : 'sugerencia_linea', 'asistente',
+        JSON.stringify({ extraccionId: nuevaId, idx: i, ...(d.tipo === 'ignorado' ? { ignorado: true, por: d.por } : { filaId: d.filaId, item: d.item, confianza: d.confianza }), motivo: d.motivo }));
+    }
+  }
+  const r = await crearOpcionesDesdeExtraccion(negocioId, nuevaId, actor, omitir, !!origen);
+  return { error: null, extraccionId: nuevaId, actualizadas, sinEquivalente, creadas: r.creadas.length, sinEmparejar: r.sinEmparejar.length, metodo: nueva.data.metodoTexto };
 }
 
 // ── Ciclo de vida: vía, descarte, firma, aprobación ──────────────────────────────────────────────
@@ -992,7 +1054,7 @@ export async function firmarOpcion(negocioId: number, licitacionCodigo: string, 
   const actual = await verificacionActual(negocioId, licitacionCodigo, opcionId);
   const v = actual.verificacion;
   if (!v) throw new Error('La opción no tiene verificación.');
-  if (v.bloqueos.length) throw new Error(`No se puede enviar a aprobar con bloqueos abiertos: ${v.bloqueos.map(b => b.codigo).join(', ')}.`);
+  if (v.bloqueos.length) throw new Error(`No se puede enviar a aprobar con bloqueos abiertos. ${v.bloqueos.map(b => `${b.mensaje} ${b.salida}`.trim()).join(' · ')}`);
   const t = actual.tecnico;
   if (t.estado === 'NO_CORRIDO') throw new Error('La verificación técnica todavía no corrió sobre esta opción: compara el ítem antes de enviarla a aprobar (o pásala a vía liviana si el ítem lo permite).');
   // 12-nov-2026: firmar ya no espera los ❓ (por confirmar): se firma y se siguen respaldando. Solo frena un NO CUMPLE.
@@ -1035,6 +1097,8 @@ export async function solicitarAprobacion(negocioId: number, licitacionCodigo: s
   // Lo técnico se revalida con lo que hay en el cuadro.
   const actual = await verificacionActual(negocioId, licitacionCodigo, opcionId);
   const v = actual.verificacion;
+  // Misma exigencia que al firmar: si la comparación se perdió después (cambió la ficha o los requisitos), no pasa a aprobación sin compararse.
+  if (actual.tecnico.estado === 'NO_CORRIDO') throw new Error('Esta opción no está comparada con las bases: compara el ítem antes de enviarla a aprobar (o pásala a vía liviana si el ítem lo permite).');
   const bloqTec = actual.tecnico.resultado?.bloqueos ?? [];
   if (!v || v.bloqueos.length || bloqTec.length)
     throw new Error(`La pasada final encontró bloqueos: ${[...(v?.bloqueos || []).map(b => `${b.codigo} — ${b.mensaje}`), ...bloqTec.slice(0, 3).map(b => `${b.codigo} ítem ${b.item}`)].join(' | ') || 'sin verificación'}${cambios.length ? ` · ${cambios.join(' ')}` : ''}`);
@@ -1161,7 +1225,7 @@ export async function repartirFicha(params: { negocioId: number; url: string; no
     const p = leida.productos[0];
     const [s] = await sugerirLineas(
       [{ idx: p.idx, nombre: p.nombre, precioNeto: null, cantidad: null, proveedor: '' }],
-      lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto }))).catch(() => []);
+      lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })), negocioId).catch(() => []);
     destino = destinoDeFicha(leida.productos, opciones, s?.confianza === 'alta' ? s.filaId : null);
   }
   if ('motivo' in destino) return { estado: 'sin_asignar', motivo: destino.motivo, filaId: destino.filaId ?? null };

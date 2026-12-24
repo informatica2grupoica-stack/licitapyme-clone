@@ -299,7 +299,7 @@ export async function construirContextoProyecto(codigo: string, clienteId: numbe
   await filas('AUDITOR: VERIFICACIÓN TÉCNICA POR OPCIÓN (última pasada)',
     `SELECT v.opcion_id, v.estado_tecnico, v.pasada, v.creado_at
        FROM auditor_verificacion_tecnica v
-       JOIN (SELECT opcion_id, MAX(id) mid FROM auditor_verificacion_tecnica WHERE negocio_id = ${NEG} GROUP BY opcion_id) u ON u.mid = v.id`, [codigo]);
+       JOIN (SELECT opcion_id, MAX(id) mid FROM auditor_verificacion_tecnica WHERE negocio_id = ${NEG} AND error IS NULL GROUP BY opcion_id) u ON u.mid = v.id`, [codigo]);
 
   await filas('AUDITOR: COSTOS ASOCIADOS QUE EXIGEN LAS BASES',
     `SELECT materia, exige_base_literal, fuente_bases, cuantificacion, criticidad, monto_estimado

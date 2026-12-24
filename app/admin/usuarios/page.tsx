@@ -117,7 +117,7 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
   { key: 'costeo_editar_postulado', label: 'Costeo: editar negocio postulado/adjudicado', desc: 'Puede seguir editando y guardando el Costeo digital cuando el negocio ya se postuló o adjudicó (normalmente queda congelado, de solo lectura). Requiere también el permiso Costeo.', categoria: 'auditor' },
   { key: 'auditor_tecnico',     label: 'Auditor Técnico',              desc: 'Ve y carga el checklist técnico/comercial y el comparador de fichas, Pre-postulación y Postulación. También puede "Enviar al Auditor" desde Documentos.', categoria: 'auditor' },
   { key: 'auditor_compra',      label: 'Auditor de Compra', desc: 'Ve y trabaja la pestaña "Auditor · compra y técnico" (opciones, links, precios, cotizaciones), Pre-postulación y Postulación.', categoria: 'auditor' },
-  { key: 'auditor_aprobar',     label: 'Aprobar en el Auditor',          desc: 'Aprueba, observa o rechaza puntos y opciones del Auditor. NO le abre la bandeja de Aprobaciones ni Compras.', categoria: 'auditor' },
+  { key: 'auditor_aprobar',     label: 'Aprobar en el Auditor',          desc: 'Aprueba, observa o rechaza puntos y opciones del Auditor. En Aprobaciones ve solo esas opciones, nada comercial ni de Compras.', categoria: 'auditor' },
   { key: 'anexos',              label: 'Anexos (generar, separar, rellenar)', desc: 'Usa el creador de anexos en Documentos: separar, rellenar uno o todos, firmar y vista previa. Gasta IA.', categoria: 'auditor' },
   // ── Acceso y visibilidad ──
   { key: 'ver_otros_negocios',  label: 'Ver licitaciones de otros perfiles', desc: 'Sin esto solo ve las suyas y las sin asignar; no puede abrir (ni auditar) las asignadas a otro.', categoria: 'acceso' },

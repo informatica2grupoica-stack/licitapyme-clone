@@ -6,6 +6,15 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 > Historial: `docs/memoria/historial/costeo.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-24 — Diagnóstico: por qué el costeo digital falla donde el manual no (solo lectura, sin cambios de código)
+Pedido del dueño. Medido en la copia local del VPS, sin IA, con los informes desde el 1-oct: 339 listas de 8 o más productos; en 232 la lista final la escribió la IA.
+Contra los documentos: de las 232, 27 cuadran, 84 difieren y 121 no se pueden comprobar; de las 96 copiadas de una tabla, 47 / 42 / 7. Ojo: el control usa el mismo lector que las tablas y da algunas falsas alarmas; no es una revisión a mano.
+- Causa: el documento se aplana a texto, la IA reescribe la lista y al menos 8 pasos de `viabilidad-ia.ts` la reemplazan o corrigen.
+- El lector no usa `colspan` (2427-109-LE26 no se lee); el PDF digital de las bases no se arma por filas (3986-67, 1036569-22); 3797-59-LE26 trae un anexo por línea y solo junta 2 de 5.
+- Errores guardados: 3232-54-LE26 (negocio 1526) tiene 5 cantidades 10 veces menores (1.500 → 150); 997-48-LE26 (negocio 1647) dice 1.000 y se piden 8; el informe de 3695-41-LE26 tiene 156 cantidades × 100 («17.00» → 1700). El lector actual ya lee bien 3232-54 y 3695-41.
+**Propuesta, sin aprobar:** el código copia las filas de la tabla y la IA solo indica cuál es la tabla y a qué línea va cada fila; cada fila guarda documento y texto de origen; probar contra Excel hechos a mano.
+**Pendiente:** decisión del dueño y corregir esos tres. Medición: `scripts/scratch/_diag-costeo-origen.mts`.
+
 ## 2026-12-23 — El control no da falsas alarmas por plural, y el Excel exportado vuelve completo (2446-384-LE26 y 2422-194-LE26, sin commit ni desplegar)
 - **Regla:** el nombre se sigue marcando ante cualquier diferencia con el documento (18-dic). Única salvedad: singular/plural cuando OTRA parte de los documentos lo escribe literal como en el costeo (`conVariantes`: las bases dicen «CASCO PARA MOTORISTA» y el formulario «CASCOS PARA MOTORISTAS»). En 282 costeos reales cambian 4 avisos de 100.
 - Lo que leyó la IA no se da por faltante si está en el costeo con igual cantidad y solo cambia el plural o «par de».

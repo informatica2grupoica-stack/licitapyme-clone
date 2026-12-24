@@ -7,9 +7,9 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 
 ## Decisiones vigentes del dueño
 
-- **Kimi primero en toda la viabilidad** (2026-12-22): K2.6 → K3 → GLM → Gemini; el OCR sigue en
-  GLM-OCR. Reemplaza «GLM para viabilidad» (2026-07-21 y 2026-11-25). Sin DeepSeek. No reabrir
-  sin que el dueño lo pida.
+- **GLM primero en toda la viabilidad, con respaldos** (2026-12-24: «dejamos el GLM con la viabilidad como lo
+  teníamos antes y los respaldos»): GLM de la más barata a la más cara → Kimi → Gemini; el OCR sigue en GLM-OCR.
+  Reemplaza «Kimi primero» del 22-dic. Sin DeepSeek. No reabrir sin que el dueño lo pida.
 - **«CA» en las specs = el perfil del Asesor + el superusuario del dueño.** No es «cualquier
   admin»: permiso propio `reglas_ia`, no heredado por admin (`esCA()` en `api-auth.ts`).
   Solo CA crea reglas de IA (pantalla `/reglas-ia`).
@@ -89,7 +89,14 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-10-28 · **Regla / decisión (dueño, 28-oct):** 1 línea en la API = GLOBAL; con más de una, las bases deciden según el prompt. Esto no cambia: solo filtra qué frases de las bases cuentan.
 - 2026-10-27 · **Regla:** no desplegar con `docker compose up -d --build` a mano; usar `deploy.sh`. Las fechas de la BD leídas con mysql2 desde el PC salen corridas de hora: formatearlas en SQL.
 
-## 2026-12-22 — Kimi primero en toda la viabilidad: K2.6, luego K3, después GLM (en producción)
+## 2026-12-24 — La viabilidad vuelve a GLM con respaldos (sin desplegar)
+- **Decisión del dueño (24-dic).** Solo cambió el valor por defecto de `PROVEEDOR_VIABILIDAD` (`gemini.ts`) a `zai`; la cadena `cfgViabilidadRespaldos` y los tiempos propios de GLM ya existían.
+- **Al desplegar:** si el `.env` del VPS trae `VIABILIDAD_PROVEEDOR=kimi_rapido`, esa línea manda y hay que borrarla o dejarla en `zai` (no se revisó el VPS).
+- **Ojo con el saldo:** GLM quedó sin saldo el 22-dic y ahora dependen de él la viabilidad y el OCR. Kimi, el respaldo, también está casi sin saldo, y K2.6 se retira a fines de diciembre.
+- **Verificado:** prueba `cadena-viabilidad.test.mts`. No se corrió ninguna viabilidad real.
+**Multiempresa:** igual para todos los clientes; la llave es la de .env.
+
+## 2026-12-22 — Kimi primero en toda la viabilidad: K2.6, luego K3, después GLM (REEMPLAZADO el 24-dic, ver arriba)
 - **Verificado en producción (2422-194-LE26, 22-dic, 11:10):** respondió `kimi-k2.6` en unos 4 min, 237 productos, costeo guardado sin cambios, y ahora sí trae Programa de Integridad y Sello Mujer. **GLM quedó sin saldo el mismo día:** el OCR también depende de GLM; no se probó si sigue respondiendo.
 - **Decisión del dueño:** queda más saldo en Kimi (US$91 el 22-dic). Orden: K2.6 sin razonar → K3 (si K2.6 falla o responde mal) → GLM → Gemini. **El OCR sigue en GLM-OCR.** Reemplaza «viabilidad = GLM» del 25-nov.
 - Dónde: `PROVEEDOR_VIABILIDAD` / `IA_VIABILIDAD` en `gemini.ts`; las usan las dos viabilidades (ICA y `cv`), el análisis automático (`llamarGemini`), juicio y riesgo, reglas aprendidas y el dictamen de empresas-cliente. `VIABILIDAD_PROVEEDOR=zai` vuelve a GLM primero. K3 va con razonamiento `low`.

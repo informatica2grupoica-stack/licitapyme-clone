@@ -13,12 +13,16 @@
 // inventa (feedback_datos_reales_nunca_inventados: "un default también desactiva los gates").
 import { transcribirArchivo, leidoDeImagen, tipoDeArchivo } from '@/app/lib/lectura-archivo';
 import { transcribirConVision } from '@/app/lib/lectura-vision';
-import { MAX_TEXTO_IA, turnoDeRevision, precioRebajado } from '@/app/lib/lectura-verificar';
+import { MAX_TEXTO_COTIZACION, textoParaGuardar, turnoDeRevision, precioRebajado, completarProductos } from '@/app/lib/lectura-verificar';
 import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
+import { lectorClaudeActivo, leerConClaude as leerConClaudeBase } from '@/app/lib/lector-claude';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
+const leerConClaude = conModuloIA('compras', leerConClaudeBase, 'lector');
 import { parseJsonIA } from '@/app/lib/json-ia';
+import { AVISO_LECTURA_INCOMPLETA } from '@/app/lib/carga-masiva-core';
 import { juntarMilesConEspacio, normalizarLineas, tablaDeLineas, proveedorDesdeTexto, proveedorDesdeCorreo, esEmpresaPropia, numeroDeTexto, descuentoPctDelTexto, descuentoMontoDelTexto, descuentoGlobalPorAplicar, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
+import { marcarLineasEnDolares } from '@/app/lib/compras-cotizacion-dolares-core';
 import { empresasPropias } from '@/app/lib/auditor-compras-datos';
 import pool from '@/app/lib/db';
 import { conCupo } from '@/app/lib/cupo-ia';
@@ -236,8 +240,15 @@ export async function extraerDatosCotizacionDeDocumento(
   try {
     const propias = await empresasPropias();
     const sistema = SYS_EXTRACCION.replace('{{PROPIAS}}', propias.nombres.length ? propias.nombres.map((n, i) => `${n}${propias.ruts[i] ? ` (RUT ${propias.ruts[i]})` : ''}`).join('; ') : '(no registradas)');
-    const mensajes = [{ role: 'system', content: sistema }, { role: 'user', content: texto.slice(0, MAX_TEXTO_IA) }];
-    const preguntar = async (msgs: Array<{ role: string; content: string }>) => {
+    const mensajes = [{ role: 'system', content: sistema }, { role: 'user', content: texto.slice(0, MAX_TEXTO_COTIZACION) }];
+    let conClaude = lectorClaudeActivo();
+    const unaVez = async (msgs: Array<{ role: string; content: string }>) => {
+      if (conClaude) {
+        try {
+          const c = (await leerConClaude(msgs, { archivo: buffer })).choices[0];
+          return { crudo: c.message.content, json: (parseJsonIA(c.message.content) || null) as any, cortada: c.finish_reason === 'length' };
+        } catch (e) { conClaude = false; console.warn(`[compras-cotizacion-ocr] Claude no pudo leer «${nombre}», se lee con Kimi:`, String(e).slice(0, 200)); }
+      }
       const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
         messages: msgs,
         // Una cotización larga necesita más salida; el razonamiento de Kimi gasta del mismo presupuesto que el JSON.
@@ -245,7 +256,21 @@ export async function extraerDatosCotizacionDeDocumento(
         response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
       } as any, KIMI_CON_RESPALDO_GLM));
       const crudo = String(completion.choices?.[0]?.message?.content ?? '');
-      return { crudo, json: (parseJsonIA(crudo) || null) as any };
+      return { crudo, json: (parseJsonIA(crudo) || null) as any, cortada: completion.choices?.[0]?.finish_reason === 'length' };
+    };
+    // Una cotización muy larga llega cortada y el reparador de JSON la hacía pasar por completa: se piden las líneas que siguen hasta tenerlas todas.
+    let incompleta = false;
+    const preguntar = async (msgs: Array<{ role: string; content: string }>) => {
+      const r = await unaVez(msgs);
+      if (!r.cortada || !Array.isArray(r.json?.lineas) || r.json.lineas.length < 2) return r;
+      try {
+        r.json.lineas = await completarProductos<any>({ productos: r.json.lineas, cortada: true }, async leidas => {
+          const sig = await unaVez([...msgs, { role: 'user', content: `Tu respuesta anterior se cortó por largo. Ya tengo las primeras ${leidas.length} líneas del documento, en orden; la última es «${String(leidas[leidas.length - 1]?.descripcion ?? '').slice(0, 160)}». Responde el mismo JSON, pero en "lineas" pon SOLO las que vienen después de esa, sin repetir ninguna.` }]);
+          for (const k of Object.keys(sig.json ?? {})) if (k !== 'lineas' && r.json[k] == null) r.json[k] = sig.json[k];
+          return { productos: Array.isArray(sig.json?.lineas) ? sig.json.lineas : [], cortada: sig.cortada || !sig.json };
+        });
+      } catch (e) { incompleta = true; console.warn(`[compras-cotizacion-ocr] «${nombre}» quedó incompleta:`, String(e).slice(0, 200)); }
+      return r;
     };
     let primera_ = await preguntar(mensajes);
     let parsed: any = primera_.json || {};
@@ -277,7 +302,7 @@ export async function extraerDatosCotizacionDeDocumento(
         const visto = juntarMilesConEspacio(juntarMontosPartidos(await transcribirConVision(buffer, { esPdf: tipo === 'pdf', mime: mimeType.startsWith('image/') ? mimeType : undefined, modulo: 'compras' })));
         if (visto.length >= 50) {
           try {
-            const otra = await preguntar([mensajes[0], { role: 'user', content: visto.slice(0, MAX_TEXTO_IA) }]);
+            const otra = await preguntar([mensajes[0], { role: 'user', content: visto.slice(0, MAX_TEXTO_COTIZACION) }]);
             if (otra.json) {
               const r = revisar(otra.json, visto);
               if (r.lineas.length >= actual.lineas.length && (r.cuadra === true && actual.cuadra !== true || r.lineas.length > actual.lineas.length && malas(r) <= malas(actual) || malas(r) < malas(actual))) { parsed = otra.json; texto = visto; }
@@ -301,7 +326,7 @@ export async function extraerDatosCotizacionDeDocumento(
     // Si la IA no trajo moneda (o solo detectó "CLP" por defecto sin decirlo explícito), el regex
     // determinístico sobre el texto transcrito es la segunda opinión — barata y no inventa: solo
     // dispara si hay una etiqueta o mención de moneda literal en el documento.
-    const moneda = parsed.moneda || monedaDelTexto(texto);
+    let moneda = parsed.moneda || monedaDelTexto(texto);
     // Un documento sin proveedor ni precio (unas Bases, una carta) no es una cotización: no se le rellena
     // plazo ni notas con lo que dice OTRO documento (auditoría 07-oct-2026: las Bases rellenaban "10 días corridos").
     // PROVEEDOR: nunca una empresa nuestra. Caso real (1552047): "Empresa: INVERSIONES CLARO ARZ SPA" es el CLIENTE de la cotización
@@ -342,9 +367,22 @@ export async function extraerDatosCotizacionDeDocumento(
       descuentoFinal = dg.pct;
       if (dg.aviso) norm.avisos.push(dg.aviso);
     }
+    // Unas líneas en dólares y otras en pesos: la cotización va en pesos y las de dólares quedan marcadas para PREGUNTAR (no se convierten solas).
+    const mezcla = marcarLineasEnDolares(norm.lineas, texto);
+    if (mezcla.mixta) {
+      moneda = 'CLP';
+      norm.lineas = mezcla.lineas;
+      const enPesos = norm.lineas.filter(l => l.moneda !== 'USD');
+      unitFinal = enPesos.find(l => l.precioUnitario != null && l.precioUnitario > 0)?.precioUnitario ?? null;
+      totalFinal = enPesos.reduce((s, l) => s + (l.total ?? 0), 0) || null;
+      norm.avisos = norm.avisos.filter(a => !/no cuadra/i.test(a));   // sumar dólares con pesos no puede cuadrar
+    }
     if (!proveedorNombre && !proveedorRut && unitFinal == null && totalFinal == null && norm.lineas.length === 0) return null;
     norm.avisos.push(...(leido.avisos || []));
-    if (texto.length > MAX_TEXTO_IA) norm.avisos.push('El documento es muy largo y se leyó solo la primera parte: revisa que estén todas las líneas.');
+    if (incompleta) norm.avisos.push(`${AVISO_LECTURA_INCOMPLETA} el documento es muy largo y pueden faltar líneas: divídelo en archivos más cortos o vuelve a leerlo.`);
+    // La tabla de líneas verificadas va ANTES del texto: es lo que lee la homologación para asignar cada línea a su producto.
+    const guardar = textoParaGuardar(tablaDeLineas(norm.lineas), textoLegible(texto));
+    if (texto.length > MAX_TEXTO_COTIZACION || !guardar.cabe) norm.avisos.push(`${AVISO_LECTURA_INCOMPLETA} el documento es demasiado largo y no entró completo: divídelo en archivos más cortos.`);
     return {
       proveedorNombre, proveedorRut,
       precioUnitario: unitFinal,
@@ -352,10 +390,7 @@ export async function extraerDatosCotizacionDeDocumento(
       moneda, plazoEntregaTexto: parsed.plazoEntregaTexto || null,
       direccionBodega: parsed.direccionBodega || null,
       notasAdicionales: Array.isArray(parsed.notasAdicionales) ? parsed.notasAdicionales.filter((n: unknown) => typeof n === 'string' && n.trim()) : [],
-      // Mismo tope que se le pasa a la IA de extracción, para no
-      // guardar un documento gigante entero si alguien sube algo fuera de lo esperado.
-      // La tabla de líneas verificadas va ANTES del texto: es lo que lee la homologación para asignar cada línea a su producto.
-      textoCompleto: (tablaDeLineas(norm.lineas) + textoLegible(texto)).slice(0, MAX_TEXTO_IA),
+      textoCompleto: guardar.texto,
       ivaIncluido: ivaIncl, vigenciaAt: vigenciaDelTexto(texto),
       incluyeFlete: incluyeFleteDelTexto(texto), minimoVenta: minimoDeVentaDelTexto(texto),
       lineas: norm.lineas, lineasCuadran: norm.cuadra, avisosLectura: norm.avisos,
@@ -368,10 +403,10 @@ export async function extraerDatosCotizacionDeDocumento(
       proveedorNombre: null, proveedorRut: null, precioUnitario: null, precioTotal: null,
       descuentoPct: descuentoPctDelTexto(texto), fleteMonto: fleteMontoDelTexto(texto),
       moneda: null, plazoEntregaTexto: null, direccionBodega: null, notasAdicionales: [],
-      textoCompleto: textoLegible(texto).slice(0, MAX_TEXTO_IA),
+      textoCompleto: textoParaGuardar('', textoLegible(texto)).texto,
       ivaIncluido: ivaIncluidoDelTexto(texto), vigenciaAt: vigenciaDelTexto(texto),
       incluyeFlete: incluyeFleteDelTexto(texto), minimoVenta: minimoDeVentaDelTexto(texto),
-      lineas: [], lineasCuadran: null, avisosLectura: ['La IA no pudo estructurar el documento: se guardó el texto para revisarlo.'],
+      lineas: [], lineasCuadran: null, avisosLectura: [`${AVISO_LECTURA_INCOMPLETA} la IA no pudo ordenar el documento; se guardó el texto para revisarlo.`],
     };
   }
 }

@@ -5,15 +5,25 @@ import { juntarMilesConEspacio, numeroApareceEnTexto, numeroDeTexto } from '@/ap
 
 /** Cuánto texto se le pasa a la IA. Antes Compras cortaba en 12.000 y perdía las últimas líneas sin avisar. */
 export const MAX_TEXTO_IA = 40_000;
+/** Una COTIZACIÓN va entera (dueño, 24-dic-2026: «que no deje nada sin leer»): con 40.000 una lista de más de ~250 productos perdía el final. */
+export const MAX_TEXTO_COTIZACION = 200_000;
+
+/** Lo que se guarda de una cotización de Compras: la columna acepta 64 KB. La tabla de líneas va primero y entera; el texto del documento llena lo que quede.
+ *  `cabe` = false: ni la tabla cabe completa (hay que decirlo, no recortar en silencio). */
+export function textoParaGuardar(tabla: string, texto: string, maxBytes = 60_000): { texto: string; cabe: boolean } {
+  const cortar = (s: string, n: number) => Buffer.from(s, 'utf8').subarray(0, Math.max(0, n)).toString('utf8').replace(/\uFFFD+$/, '');
+  const ocupa = Buffer.byteLength(tabla, 'utf8');
+  return { texto: ocupa > maxBytes ? cortar(tabla, maxBytes) : tabla + cortar(texto.slice(0, MAX_TEXTO_IA), maxBytes - ocupa), cabe: ocupa <= maxBytes };
+}
 
 const TITULO_ESPECIFICACIONES = /^[#*\s\d.]*(technical\s+)?(specifications|especificaciones(\s+t[eé]cnicas)?|technical data|datos t[eé]cnicos)[*\s:]*$/gim;
 
 /** Un manual largo trae la tabla de especificaciones al final (DriveRack VENU360, pág. 122 de 127): además del comienzo,
  *  va lo que sigue a cada título de especificaciones que haya quedado después del corte. Sin ese título, se corta igual que siempre. */
-export function textoParaLector(texto: string): string {
-  if (texto.length <= MAX_TEXTO_IA) return texto;
+export function textoParaLector(texto: string, max = MAX_TEXTO_IA): string {
+  if (texto.length <= max) return texto;
   const tramos: string[] = [];
-  let hasta = MAX_TEXTO_IA, quedan = 12_000;
+  let hasta = max, quedan = 12_000;
   for (const m of texto.matchAll(TITULO_ESPECIFICACIONES)) {
     const desde = Math.max(m.index, hasta);
     if (quedan <= 0 || m.index + 6_000 <= desde) continue;
@@ -22,7 +32,7 @@ export function textoParaLector(texto: string): string {
     hasta = desde + tramo.length;
     quedan -= tramo.length;
   }
-  return [texto.slice(0, MAX_TEXTO_IA), ...tramos].join('\n\n[…]\n\n');
+  return [texto.slice(0, max), ...tramos].join('\n\n[…]\n\n');
 }
 
 /** Precios «leídos» que no están escritos en el documento (la IA los calculó, los inventó o los leyó mal). */

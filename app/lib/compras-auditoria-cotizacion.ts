@@ -28,6 +28,7 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { listarProductosCompra, invalidarAprobacionesCompras, obtenerAsignacion, type ProductoCompra } from '@/app/lib/compras';
 import { plazoOfertado, plazoCabe, esPlazoHabil, type PlazoDias } from '@/app/lib/compras-plazo-proveedor';
+import { dolaresDelDetalle } from '@/app/lib/compras-cotizacion-dolares-core';
 import { minimoDeVentaDelTexto, precioONull } from '@/app/lib/compras-cotizacion-lectura';
 import { CRITERIO_FALTANTE } from '@/app/lib/compras-adicionales-ia';
 import { filasDeCotizacion, programarAuditoria, cargarEstadoCosteo } from '@/app/lib/auditor-compras';
@@ -286,8 +287,9 @@ export async function auditarCotizacion(
   const cot = (cotRows as any[])[0];
   if (!cot) throw new Error('Cotización no encontrada.');
 
-  const [itemRows] = await pool.query(`SELECT producto_id, precio_unitario, precio_base, cumple FROM compras_cotizacion_item WHERE cotizacion_id = ?`, [cotizacionId]) as any;
-  let items = itemRows as any[];
+  const [itemRows] = await pool.query(`SELECT producto_id, precio_unitario, precio_base, cumple, detalle_desviacion FROM compras_cotizacion_item WHERE cotizacion_id = ?`, [cotizacionId]) as any;
+  // En dólares y sin que nadie confirme si pasa a pesos: no hay precio que comparar y su aviso no se pisa.
+  let items = (itemRows as any[]).filter(i => !(i.precio_unitario == null && dolaresDelDetalle(i.detalle_desviacion) != null));
   if (opts.productoId != null) items = items.filter(i => i.producto_id === opts.productoId);
   if (items.length === 0) return []; // sin producto asignado no hay contra qué auditar
 

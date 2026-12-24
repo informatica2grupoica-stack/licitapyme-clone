@@ -7,12 +7,12 @@ import pool from '@/app/lib/db';
 import { registrarActividad, registrarActividadDiaria } from '@/app/lib/actividad';
 import { registrarEvento } from '@/app/lib/historial';
 import { publicarCambio } from '@/app/lib/sse-bus';
-import { enviarCorreoCambio, enviarCorreoAsignacion, enviarCorreoEtapaAnexos } from '@/app/lib/email';
-import { getEstadoPipeline, normalizarEstado, puedeCambiarEstadoPipeline } from '@/app/lib/pipeline';
+import { enviarCorreoCambio, enviarCorreoAsignacion } from '@/app/lib/email';
+import { getEstadoPipeline, puedeCambiarEstadoPipeline } from '@/app/lib/pipeline';
 import { resolverClaveEtapa } from '@/app/lib/etapas-cliente';
 import { puedeVerNegocioAsignado, tienePermiso } from '@/app/lib/api-auth';
-import { congelarAuditorSiCorresponde } from '@/app/lib/congelamiento';
-import { sincronizarPrecompraConEstado } from '@/app/lib/compras';
+import { aplicarCambioEtapa } from '@/app/lib/negocio-etapa';
+import { cambioDeDato, montoOfertadoValido } from '@/app/lib/negocio-etapa-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { bloqueoEnProceso } from '@/app/lib/viabilidad-vista';
 
@@ -20,61 +20,6 @@ function getUser(req: NextRequest) {
   const id  = req.headers.get('x-user-id');
   const rol = req.headers.get('x-user-rol');
   return { id: id ? parseInt(id) : null, rol };
-}
-
-/**
- * Avisa (campana + correo) a los perfiles con permiso 'alertas_anexos' (ej. Fernando)
- * que una licitación ENTRÓ a la etapa ANEXOS. Best-effort: nunca lanza ni bloquea el PATCH.
- * No auto-notifica a quien hizo el cambio.
- */
-async function notificarEtapaAnexos(p: {
-  clienteId: number;   // solo se avisa a perfiles de la MISMA empresa
-  actorId: number | null;
-  codigo: string; nombre?: string | null;
-  organismo?: string | null; monto?: number | null; cierre?: string | null;
-}): Promise<void> {
-  try {
-    const [urows] = await pool.query(
-      `SELECT id, nombre, email, permisos FROM usuarios WHERE activo = TRUE AND cliente_id = ?`, [p.clienteId],
-    );
-    const destinatarios = (urows as any[]).filter(u => {
-      if (Number(u.id) === Number(p.actorId)) return false; // no auto-notificar al actor
-      let perm = u.permisos;
-      if (typeof perm === 'string') { try { perm = JSON.parse(perm); } catch { perm = null; } }
-      return !!(perm && perm.alertas_anexos);
-    });
-    if (destinatarios.length === 0) return;
-
-    // Nombre de quién movió la licitación a ANEXOS.
-    let actorNombre = 'Alguien';
-    if (p.actorId) {
-      const [aRows] = await pool.query(`SELECT nombre, email FROM usuarios WHERE id = ?`, [p.actorId]);
-      const a = (aRows as any[])[0];
-      actorNombre = a?.nombre || a?.email || 'Alguien';
-    }
-
-    for (const d of destinatarios) {
-      // Campana en tiempo real (siempre, no requiere SMTP).
-      registrarEvento({
-        tipo: 'ETAPA_ANEXOS',
-        licitacionCodigo: p.codigo, licitacionNombre: p.nombre,
-        usuarioId: d.id, usuarioNombre: d.nombre || d.email || null,
-        actorId: p.actorId, actorNombre,
-        mensaje: `${actorNombre} movió ${p.nombre || p.codigo} a la etapa ANEXOS`,
-        metadata: { licitacion_codigo: p.codigo, etapa: 'ANEXOS' },
-      }).catch(() => {});
-      // Correo (best-effort, si el SMTP está configurado).
-      if (d.email) {
-        enviarCorreoEtapaAnexos({
-          to: d.email, nombre: d.nombre, codigo: p.codigo,
-          licitacionNombre: p.nombre, organismo: p.organismo,
-          monto: p.monto, cierre: p.cierre, actorNombre,
-        }).catch(() => {});
-      }
-    }
-  } catch (e) {
-    console.warn('[negocios:PATCH] notificarEtapaAnexos:', String(e));
-  }
 }
 
 type Params = { params: Promise<{ id: string }> };
@@ -223,11 +168,15 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     if (Array.isArray(etiqueta_ids) && etiqueta_ids.length && !(await registroEsDeMiEmpresa(request, 'etiquetas', etiqueta_ids)))
       return NextResponse.json({ error: 'Etiqueta no válida' }, { status: 400 });
 
+    // Un monto que no es un número (o es negativo) se rechaza ANTES de guardar nada: antes las letras quedaban en $0 diciendo «guardado».
+    const montoNuevo = monto_ofertado === undefined ? null : montoOfertadoValido(monto_ofertado);
+    if (montoNuevo && 'error' in montoNuevo) return NextResponse.json({ error: montoNuevo.error }, { status: 400 });
+
     // Verificar acceso
     const [rows] = await pool.query(
       `SELECT asignado_a, cliente_id, licitacion_codigo, licitacion_nombre,
               licitacion_organismo, licitacion_monto, licitacion_cierre,
-              estado_pipeline
+              estado_pipeline, monto_ofertado, empresa_id
        FROM negocios WHERE id = ?`, [id]
     ) as any;
     if (!(rows as any[]).length)
@@ -257,12 +206,21 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       : null;
 
     // Actualizar monto
-    if (monto_ofertado !== undefined) {
+    // Monto y empresa se pueden corregir aunque ya se haya postulado (para dejar lo que realmente se envió), pero queda quién lo cambió y qué había antes.
+    const registrarCambioDeDato = (campo: string, antes: string, despues: string) => {
+      const c = cambioDeDato({ campo, antes, despues, licitacion: neg.licitacion_nombre || neg.licitacion_codigo, estado: neg.estado_pipeline });
+      if (c) registrarActividad({
+        usuarioId: userId, accion: 'dato_negocio', entidadTipo: 'negocio', entidadId: String(id),
+        descripcion: c.descripcion, metadata: { licitacion_codigo: neg.licitacion_codigo, campo, antes, despues, ya_postulada: c.yaPostulada },
+      });
+    };
+    if (montoNuevo) {
       await pool.query(
         `UPDATE negocios SET monto_ofertado = ? WHERE id = ?`,
-        [monto_ofertado || 0, id]
+        [montoNuevo.monto, id]
       );
-      cambios.push({ tipo: 'Monto', detalle: `Monto ofertado: ${fmtCLP(Number(monto_ofertado)) || '$0'}.` });
+      registrarCambioDeDato('el monto ofertado', fmtCLP(Number(neg.monto_ofertado)) || '$0', fmtCLP(montoNuevo.monto) || '$0');
+      cambios.push({ tipo: 'Monto', detalle: `Monto ofertado: ${fmtCLP(montoNuevo.monto) || '$0'}.` });
     }
 
     // Empresa con la que se postula (NULL para desasignar). Tolerante si la columna
@@ -273,6 +231,10 @@ export async function PATCH(request: NextRequest, { params }: Params) {
           `UPDATE negocios SET empresa_id = ? WHERE id = ?`,
           [empresa_id ? Number(empresa_id) : null, id]
         );
+        const idsEmpresa = [neg.empresa_id, empresa_id].map(Number).filter(Boolean);
+        const [emps] = idsEmpresa.length ? await pool.query(`SELECT id, razon_social FROM empresas WHERE id IN (?)`, [idsEmpresa]) as any : [[]];
+        const nombreEmpresa = (eId: unknown) => (emps as any[]).find(e => Number(e.id) === Number(eId))?.razon_social || 'sin empresa';
+        registrarCambioDeDato('la empresa que postula', nombreEmpresa(neg.empresa_id), nombreEmpresa(empresa_id));
       } catch (colErr: any) {
         if (!String(colErr).toLowerCase().includes('unknown column')) throw colErr;
       }
@@ -297,80 +259,14 @@ export async function PATCH(request: NextRequest, { params }: Params) {
       const bloqueo = await bloqueoEnProceso({ usuarioId: userId, clienteId: Number(neg.cliente_id ?? clienteDeHeader(request)), codigo: neg.licitacion_codigo, antes: neg.estado_pipeline, despues: estado_pipeline });
       if (bloqueo) return NextResponse.json({ error: bloqueo.error }, { status: bloqueo.status });
       try {
-        // created_at/updated_at/descarte_at EXPLÍCITOS en hora de pared de Chile: el DEFAULT/
-        // NOW() del servidor MySQL de Bluehost (UTC-6) queda 2h atrás de Chile.
-        const ahora = ahoraChileSQL();
-        if (estado_pipeline === 'DESCARTADA') {
-          await pool.query(
-            `UPDATE negocios SET estado_pipeline = 'DESCARTADA', etapa_id = NULL, descarte_motivo = ?,
-                    descarte_por = ?, descarte_at = ?, updated_at = ? WHERE id = ?`,
-            [motivo.slice(0, 500), userId, ahora, ahora, id]
-          );
-          // Deja el motivo también en el hilo de comentarios del negocio (best-effort).
-          try {
-            await pool.query(
-              `INSERT INTO comentarios_negocio (negocio_id, usuario_id, comentario, created_at) VALUES (?, ?, ?, ?)`,
-              [id, userId, `Descartada — motivo: ${motivo}`, ahora]
-            );
-          } catch { /* si la tabla no existe, no bloquea el descarte */ }
-        } else {
-          // Cualquier otro estado limpia los metadatos de descarte previos.
-          await pool.query(
-            `UPDATE negocios SET estado_pipeline = ?, etapa_id = ?, descarte_motivo = NULL,
-                    descarte_por = NULL, descarte_at = NULL, updated_at = ? WHERE id = ?`,
-            [estado_pipeline || null, etapaIdNueva, ahora, id]
-          );
-        }
-        registrarActividad({
-          usuarioId: userId, accion: 'cambio_pipeline',
-          entidadTipo: 'negocio', entidadId: String(id),
-          descripcion: estado_pipeline === 'DESCARTADA'
-            ? `Descartó "${neg.licitacion_nombre || neg.licitacion_codigo}": ${motivo}`
-            : `Cambió el estado de "${neg.licitacion_nombre || neg.licitacion_codigo}" a ${estado_pipeline || '—'}`,
-          metadata: { licitacion_codigo: neg.licitacion_codigo, estado_pipeline, motivo: motivo || undefined },
+        await aplicarCambioEtapa({
+          negocioId: Number(id), neg, clienteId: Number(neg.cliente_id ?? clienteDeHeader(request)), estado: estado_pipeline || null, etapaId: etapaIdNueva, motivo,
+          userId, nombreActor: request.headers.get('x-user-nombre') || 'Usuario', comentarMotivo: true,
         });
         const estadoLabel = getEstadoPipeline(estado_pipeline)?.label || estado_pipeline || '—';
         cambios.push(estado_pipeline === 'DESCARTADA'
           ? { tipo: 'Estado', detalle: `Se descartó. Motivo: ${motivo}` }
           : { tipo: 'Estado', detalle: `Ahora está en ${estadoLabel}.` });
-
-        // Alerta a los perfiles con permiso 'alertas_anexos' (ej. Fernando) SOLO en la
-        // transición hacia ANEXOS (no si el negocio ya estaba en esa etapa). Fire-and-forget.
-        if (normalizarEstado(estado_pipeline) === 'ANEXOS'
-            && normalizarEstado(neg.estado_pipeline) !== 'ANEXOS') {
-          notificarEtapaAnexos({
-            clienteId: Number(neg.cliente_id ?? clienteDeHeader(request)),
-            actorId: userId,
-            codigo: neg.licitacion_codigo, nombre: neg.licitacion_nombre,
-            organismo: neg.licitacion_organismo, monto: neg.licitacion_monto,
-            cierre: neg.licitacion_cierre,
-          }).catch(() => {});
-        }
-
-        // Congelamiento del Auditor Técnico al postular (Fase 7, spec §12.1) — fire-and-forget,
-        // idempotente (INSERT IGNORE): nunca bloquea ni retrasa la respuesta de este PATCH.
-        if (normalizarEstado(estado_pipeline) === 'POSTULADA'
-            && normalizarEstado(neg.estado_pipeline) !== 'POSTULADA') {
-          const nombreActor = request.headers.get('x-user-nombre') || 'Usuario';
-          if (await clienteTieneModulo(Number(neg.cliente_id ?? clienteDeHeader(request)), 'auditor'))
-            congelarAuditorSiCorresponde(Number(id), neg.licitacion_codigo, userId, nombreActor).catch(() => {});
-
-          // Sella la FECHA DE POSTULACIÓN (migración 76). Solo la primera vez: si se revierte
-          // y se vuelve a postular, se conserva la original. Tolerante: si la migración aún no
-          // corrió, la columna no existe y el cambio de estado NO debe fallar por eso.
-          try {
-            await pool.query(
-              `UPDATE negocios SET postulada_en = ? WHERE id = ? AND postulada_en IS NULL`,
-              [ahora, id],
-            );
-          } catch { /* columna inexistente → sin fecha, la UI muestra "—" */ }
-        }
-
-        // PRE-COMPRA: POSIBLE ADJ abre Compras antes de la adjudicación firme; ADJUDICADA la confirma
-        // y cualquier otro estado la cierra «sin adjudicar». Fire-and-forget, nunca bloquea el PATCH.
-        if (normalizarEstado(estado_pipeline) !== normalizarEstado(neg.estado_pipeline)) {
-          sincronizarPrecompraConEstado(Number(id), neg.licitacion_codigo, neg.asignado_a ?? null, estado_pipeline || null).catch(() => {});
-        }
       } catch (colErr: any) {
         if (String(colErr).toLowerCase().includes('unknown column')) {
           return NextResponse.json({

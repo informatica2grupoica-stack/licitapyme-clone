@@ -293,9 +293,10 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
     const cantTexto = condiciones.map(t => t.match(/cantidad\s*cotizada\s*[:=]?\s*([\d.,]+)/i)?.[1]).find(Boolean);
     const elegido = elegirPrecio(p, parsearMonto(cantTexto));
     let { precio } = elegido; const { ambiguo, otros } = elegido;
+    if (p.probado) precio = p.probado.precio || null;   // comprobado con las sumas del documento: no se vuelve a interpretar
     let cantidadCorregida: number | null = null, correccion: string | null = null;
     // Solo documentos: en una página web no se pega la cantidad al precio, y el texto trae precios de productos relacionados que "confirman" cualquier partición (donlocker 119.000 → 11 × 9.000, por el 99.000 de otro producto).
-    const pegado = texto && precio != null && !esWeb ? separarPrecioPegadoACantidad(texto, precio) : null;   // si la cuenta cuadra con el total del documento, deja de ser ambiguo
+    const pegado = texto && precio != null && !esWeb && !p.probado ? separarPrecioPegadoACantidad(texto, precio) : null;   // si la cuenta cuadra con el total del documento, deja de ser ambiguo
     if (pegado) {
       correccion = `El precio venía pegado a la cantidad («${precio!.toLocaleString('es-CL')}»): se separó en ${pegado.cantidad} unidades × $${pegado.precioUnitario.toLocaleString('es-CL')}, porque el total del documento ($${pegado.total.toLocaleString('es-CL')}) lo confirma.`;
       precio = pegado.precioUnitario; cantidadCorregida = pegado.cantidad;
@@ -319,17 +320,17 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
     const nombre = [d.tipo, d.marca, d.modelo, d.version].filter(Boolean).join(' ').trim() || d.sku_proveedor || `Producto ${idx + 1}`;
     return {
       idx,
-      esCargo: ES_CARGO.test(nombre) && !d.modelo,
+      esCargo: p.probado?.cargo ?? (ES_CARGO.test(nombre) && !d.modelo),
       nombre,
       tipo: d.tipo || '', marca: d.marca || '', modelo: d.modelo || '', version: d.version || '',
       sku: d.sku_fabricante || d.sku_proveedor || '',
-      precio, preciosMultiples: otros, precioAmbiguo: ambiguo && !pegado && !(texto && !esWeb && precio != null && monedaDoc === 'CLP' && !conversion && separadorDeMilesClaro(texto, precio)),
+      precio, preciosMultiples: otros, precioAmbiguo: ambiguo && !pegado && !p.probado && !(texto && !esWeb && precio != null && monedaDoc === 'CLP' && !conversion && separadorDeMilesClaro(texto, precio)),
       moneda: monedaDoc, conversion,
       preciosDeLaPagina: esWeb && texto ? preciosEstructuradosDeLaPagina(texto) : undefined,
       iva, ivaSupuesto, ivaTexto: ivaPorTotales ?? (c.iva_texto_literal || ''),
       unidadPrecio: c.unidad_precio || '', contenidoEmpaque: c.contenido_empaque || '',
       unidadesPorEmpaque: unidadesPorEmpaqueValidas(parsearMonto(c.unidades_por_empaque), [c.contenido_empaque || '', c.unidad_precio || '', nombre]),
-      cantidadCotizada: parsearMonto(cantTexto) ?? cantidadCorregida, moq: parsearMonto(c.moq), correccion,
+      cantidadCotizada: p.probado?.cantidad ?? parsearMonto(cantTexto) ?? cantidadCorregida, moq: parsearMonto(c.moq), correccion,
       stock: c.stock || '', plazoTexto, plazoDias: diasDelTexto(plazoTexto), tipoDias: c.tipo_dias || 'no_declarado',
       despacho: c.despacho || '', incoterm: (c.incoterm || '').trim(),
       costosAdicionales: (c.costos_adicionales || []).map(x => ({ detalle: x.detalle || '', monto: parsearMonto(x.monto), texto: x.monto || '' })),

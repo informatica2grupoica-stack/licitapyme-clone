@@ -17,9 +17,10 @@ import { clienteDeNegocio } from '@/app/lib/auditor-compras-datos';
 import { invalidarEnVuelo } from '@/app/lib/en-vuelo';
 import { contextoAuditor } from '@/app/lib/auditor-acceso';
 import { auditorCongelado } from '@/app/lib/congelamiento';
+import { textoErrorIA } from '@/app/lib/ia-mensaje';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
-  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento,
+  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento, corregirLectura,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza, sumarPiezas,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto, juntarPiezasDeItems, enFilaDelNegocio,
 } from '@/app/lib/auditor-opciones';
@@ -83,7 +84,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         if (!(rows as any[]).length) return NextResponse.json({ error: 'Ese documento no es una cotización de esta licitación.' }, { status: 404 });
         const r = await leerDocumentoYCrearOpciones(negocio.id, url, (rows as any[])[0].documento_nombre, actor);
         if (!r.error) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));
-        return NextResponse.json({ ...r, success: !r.error });
+        return NextResponse.json({ ...r, error: r.error && textoErrorIA(r.error), success: !r.error });
       }
       case 'releer_documento': {
         // Re-análisis de UNA cotización (botón «Volver a leer»): OCR doble y rehace el emparejamiento sin perder el historial.
@@ -94,6 +95,16 @@ export async function POST(request: NextRequest, { params }: Params) {
         if (!(rows as any[]).length) return NextResponse.json({ error: 'Ese documento no es una cotización de esta licitación.' }, { status: 404 });
         const r = await releerDocumento(negocio.id, url, (rows as any[])[0].documento_nombre, actor);
         if (!r.error) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));   // igual que al leerla la primera vez
+        return NextResponse.json({ ...r, error: r.error && textoErrorIA(r.error), success: !r.error });
+      }
+      case 'corregir_lectura': {
+        // Sin IA: con las cuentas del propio documento (sin `filas`) o con la tabla que dejó la persona.
+        const filas = Array.isArray(body.filas) ? body.filas.slice(0, 600).map((f: any) => ({
+          origen: f.origen == null ? null : Number(f.origen), tipo: String(f.tipo || '').slice(0, 300), marca: String(f.marca || '').slice(0, 120), modelo: String(f.modelo || '').slice(0, 160),
+          cantidad: Number(f.cantidad), precio: Number(f.precio), cargo: f.cargo === true,
+        })) : null;
+        const r = await enFilaDelNegocio(negocio.id, () => corregirLectura(negocio.id, Number(body.extraccionId), filas, body.iva === 'neto' || body.iva === 'incluido' ? body.iva : null, actor));
+        if (!r.error) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));
         return NextResponse.json({ ...r, success: !r.error });
       }
       case 'emparejar_documento': {
@@ -110,7 +121,7 @@ export async function POST(request: NextRequest, { params }: Params) {
       case 'sugerir_lineas': {
         const r = await sugerirLineasDelNegocio(negocio.id, actor);
         await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
-        return NextResponse.json({ success: true, ...r });
+        return NextResponse.json({ success: true, ...r, error: r.error && textoErrorIA(r.error) });
       }
       case 'ignorar_producto':
         await ignorarProductoSinLinea(negocio.id, Number(body.extraccionId), Number(body.productoIdx), body.ignorado !== false, actor); break;
@@ -149,10 +160,12 @@ export async function POST(request: NextRequest, { params }: Params) {
       case 'agregar_costo_asociado': {
         const materia = String(body.materia || '').trim();
         if (!materia) return NextResponse.json({ error: 'Indica la materia del costo (capacitación, instalación, despacho…).' }, { status: 400 });
+        const monto = body.montoEstimado != null && body.montoEstimado !== '' ? Number(body.montoEstimado) : null;
+        if (monto != null && (!Number.isFinite(monto) || monto < 0)) return NextResponse.json({ error: 'El monto estimado debe ser un número mayor o igual a cero.' }, { status: 400 });
         const id = await agregarCostoAsociado(negocio.id, {
           filaId: body.filaId ? String(body.filaId) : null, materia, exigeBaseLiteral: body.exigeBaseLiteral ? String(body.exigeBaseLiteral) : null,
           fuenteBases: body.fuenteBases ? String(body.fuenteBases) : null, cuantificacion: body.cuantificacion ? String(body.cuantificacion) : null,
-          montoEstimado: body.montoEstimado != null && body.montoEstimado !== '' ? Number(body.montoEstimado) : null, origen: 'manual',
+          montoEstimado: monto, origen: 'manual',
         }, actor);
         return NextResponse.json({ success: true, id });
       }
@@ -306,7 +319,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[auditor][POST]', accion, msg);
-    return NextResponse.json({ error: msg }, { status: 400 });
+    return NextResponse.json({ error: textoErrorIA(msg) }, { status: 400 });
   } finally {
     invalidarEnVuelo(negocio.id);
   }

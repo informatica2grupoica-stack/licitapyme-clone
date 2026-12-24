@@ -112,6 +112,7 @@ export interface EventoLic {
 const EVENTO_META: Record<string, { label: string; color: string }> = {
   asignacion:            { label: 'Asignación',        color: '#059669' },
   cambio_pipeline:       { label: 'Cambio de estado',  color: '#0891b2' },
+  dato_negocio:          { label: 'Cambio de dato',    color: '#0891b2' },
   cambio_etiqueta:       { label: 'Líneas de negocio', color: '#0891b2' },
   comentario_negocio:    { label: 'Comentario',        color: '#2563eb' },
   comentario_licitacion: { label: 'Comentario',        color: '#2563eb' },

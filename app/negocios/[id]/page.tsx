@@ -794,10 +794,11 @@ function DetalleContent() {
 
   // ── Acciones ─────────────────────────────────────────────────────────────────
   const guardarMonto = async (monto: number) => {
-    await fetch(`/api/negocios/${id}`, {
+    const res = await fetch(`/api/negocios/${id}`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ monto_ofertado: monto }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) { toast.error('No se guardó el monto', (await res?.json().catch(() => null))?.error || 'Revisa tu conexión y vuelve a intentarlo.'); return; }
     setNegocio(prev => prev ? { ...prev, monto_ofertado: monto } : prev);
     toast.success('Monto guardado');
   };
@@ -1222,7 +1223,7 @@ function DetalleContent() {
                     negocioId={negocio.id}
                     estadoActual={claveVisibleDeNegocio(negocio)}
                     isAdmin={isAdmin}
-                    onEstadoChanged={sincronizarEstadoPipeline}
+                    onEstadoChanged={isAdmin || negocio.asignado_a === usuario?.id || usuario?.permisos?.editar_otros_negocios ? sincronizarEstadoPipeline : undefined}
                   />
                 )}
               </>

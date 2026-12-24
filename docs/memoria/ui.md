@@ -296,3 +296,6 @@ Hecha con el kit. Vista en Chrome a ancho completo (claro y oscuro) y con el pan
 - La franja de 6 pasos (`GuiaNegocio` + `negocio-siguiente-paso.ts`) pide antes, de a uno: elegir líneas y confirmar datos dudosos, con «Saltar paso» (solo oculta en la sesión). Se quitaron los avisos repetidos (franja de líneas cerrada, «Antes de decidir», «Qué hacer» de la portada).
 - Pestañas del análisis sin números; «No quedes fuera» → «Requisitos excluyentes a verificar» en ámbar; validador arriba de las pestañas (solo admin).
 - Visto en local a 1440 (negocio 1844). Probado en local (guardar líneas, «Lo revisé», pestañas, Asignado, 375 px y modo oscuro); se corrigieron dos fallas de carga del selector. Sin probar: adjudicación dudosa (global o por línea).
+
+## 2026-12-24 · Respuesta corta con semáforo (`RespuestaCortaLinea`) en «Por asignar a un producto» y «Por decidir» (sin commit, sin aprobar)
+Punto de color + frase + antecedentes con «No usar más». Vista FUERA de la app (los componentes reales con datos de Vicuña, sin sesión): 1366 claro, 800 y 375 oscuro, sin desbordes. Sin ver dentro de la app ni probado el botón «No usar más» con clic.

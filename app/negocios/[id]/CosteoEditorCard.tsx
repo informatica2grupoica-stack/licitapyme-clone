@@ -192,6 +192,11 @@ function costoRealGrupo(grp: GrupoEditor) {
 // celda, letras de columna + números de fila como en Excel/Sheets, celda activa con borde azul
 // grueso, celdas con fórmula con un tinte gris que las distingue de las que se tipean a mano.
 const GRID_BORDE = '#d0d3d8';
+// Costeo grande. En computador la planilla ocupa el alto que sobra. En el celular la cabecera y el cuadro se comían todo el alto y solo se
+// veían los títulos: ahí la página entera baja con el dedo y la planilla tiene su propio alto.
+const CLS_COSTEO_GRANDE = 'hoja-costeo fixed inset-0 z-[100] bg-zinc-100 flex flex-col max-md:block max-md:overflow-y-auto';
+const CLS_CUERPO_GRANDE = 'flex-1 min-h-0 p-2 flex flex-col gap-2';
+const CLS_HOJA_GRANDE = 'flex-1 min-h-0 min-w-0 flex max-md:flex-none max-md:h-[70vh]';
 const FUENTE_HOJA = "Calibri, 'Segoe UI', Arial, sans-serif";
 const LETRAS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q', 'R', 'S'];
 
@@ -2505,11 +2510,11 @@ export function CosteoEditorCard({
   if (modoFlotanteGlobal) {
     return createPortal(
       flot.modo === 'grande' ? (
-        <div className="hoja-costeo fixed inset-0 z-[100] bg-zinc-100 flex flex-col">
+        <div className={CLS_COSTEO_GRANDE}>
           {Cabecera}
-          <div className="flex-1 min-h-0 p-2 flex flex-col gap-2">
+          <div className={CLS_CUERPO_GRANDE}>
             {/* La planilla toma todo el alto que sobra; el resumen queda fijo debajo. */}
-            <div className="flex-1 min-h-0 min-w-0 flex">{Hoja}</div>
+            <div className={CLS_HOJA_GRANDE}>{Hoja}</div>
             <div className="flex-shrink-0">{juntas ? cuadroJunto(true) : cuadroDeHoja(g, giActivo, true)}</div>
           </div>
         </div>
@@ -2534,7 +2539,7 @@ export function CosteoEditorCard({
   // ahora es SIEMPRE el global de arriba (`abrirCosteoGrande` → modoFlotanteGlobal, modo 'grande').
   if (pantallaCompleta) {
     return createPortal(
-      <div className="hoja-costeo fixed inset-0 z-[100] bg-zinc-100 flex flex-col">
+      <div className={CLS_COSTEO_GRANDE}>
         {Cabecera}
         {/* LA PLANILLA ARRIBA, A TODO EL ANCHO, Y EL CUADRO COMPARATIVO DEBAJO (03-sep-2026).
             Antes el cuadro era una columna fija de 268 px al costado —imitando dónde vive en el
@@ -2543,8 +2548,8 @@ export function CosteoEditorCard({
             POR ENCIMA del cuadro, porque el contenedor de la hoja no tenía `min-w-0` y un flex
             child con una tabla adentro no se encoge sin eso. Abajo, el mismo cuadro se reparte en
             columnas que se adaptan al ancho disponible y ocupa menos alto que la tira vertical. */}
-        <div className="flex-1 min-h-0 p-2 flex flex-col gap-2">
-          <div className="flex-1 min-h-0 min-w-0 flex">{Hoja}</div>
+        <div className={CLS_CUERPO_GRANDE}>
+          <div className={CLS_HOJA_GRANDE}>{Hoja}</div>
           {/* El cuadro de la hoja que se está mirando — el de las otras líneas se ve al cambiar de
               pestaña, para no comparar dos topes distintos en el mismo lugar. */}
           <div className="flex-shrink-0">{juntas ? cuadroJunto(true) : cuadroDeHoja(g, giActivo, true)}</div>

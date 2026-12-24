@@ -5,6 +5,7 @@
 // principal; los montos los calcula el servidor desde la extracción (nunca los manda la pantalla), salvo un cargo manual con su motivo.
 import { parsearMonto, normalizarExtraccion, type ProductoNormalizado } from '@/app/lib/auditor-opciones-core';
 import type { SalidaLector } from '@/app/lib/auditor-lector';
+import { cuentasDe } from '@/app/lib/cotizacion-cuentas';
 import { descuentoPctDelTexto, descuentoMontoDelTexto, pctDeMonto, numeroApareceEnTexto } from '@/app/lib/compras-cotizacion-lineas';
 
 export type TipoComplemento = 'producto' | 'instalacion' | 'envio' | 'manual';
@@ -25,6 +26,14 @@ const r0 = (n: number) => Math.round(n);
  *  `confirmado` = los totales del documento lo prueban (la suma de los ítems menos el descuento está escrita). */
 export function descuentoGlobalDe(data: { salida: SalidaLector; texto: string; metodoTexto?: string }): { pct: number; confirmado: boolean } | null {
   const texto = data.texto || '';
+  // Si los productos leídos ya suman lo que cobra el documento, el único descuento pendiente es el que dejó esa cuenta: el «15 %» de cada fila
+  // ya está en el precio y ofrecerlo de nuevo lo descontaría dos veces.
+  if ((data.salida.productos || []).some(p => p.probado)) {
+    const ps = normalizarExtraccion(data as any).filter(p => data.salida.productos![p.idx].probado);
+    const c = cuentasDe(ps.map(p => ({ precio: p.precio, cantidad: p.cantidadCotizada })), texto);
+    if (c.dctoGlobal) return { pct: pctDeMonto(c.dctoGlobal, c.suma), confirmado: true };
+    if (c.estado === 'calzan' || ps.some(p => data.salida.productos![p.idx].probado!.descuento)) return null;
+  }
   const suma = normalizarExtraccion(data as any).reduce((s, p) => s + (p.esCargo || p.precio == null ? 0 : p.precio * (p.cantidadCotizada || 1)), 0);
   const escrito = (n: number) => suma > 0 && numeroApareceEnTexto(r0(n), texto);
   const pct = descuentoPctDelTexto(texto);

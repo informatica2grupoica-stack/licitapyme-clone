@@ -15,6 +15,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { r2Client } from '@/app/lib/r2';
 import { getClienteId, puedeVerLicitacion } from '@/app/lib/api-auth';
 import { codigoAlmacenDocs } from '@/app/lib/tenant';
+import { errorDeDocumentoLicitacion } from '@/app/lib/subidas';
 import { codigoLicitacionSeguro, MAX_BYTES_DOCUMENTO } from '@/app/lib/validar-entrada';
 
 export async function POST(request: NextRequest) {
@@ -27,6 +28,8 @@ export async function POST(request: NextRequest) {
     if (!codigoLicitacionSeguro(licitacionCodigo) || typeof filename !== 'string') {
       return NextResponse.json({ error: 'licitacionCodigo o filename inválido' }, { status: 400 });
     }
+    const rechazo = errorDeDocumentoLicitacion(filename, size);
+    if (rechazo) return NextResponse.json({ error: rechazo }, { status: 400 });
     if (size && Number(size) > MAX_BYTES_DOCUMENTO) {
       return NextResponse.json({ error: 'El archivo supera el tamaño máximo permitido' }, { status: 413 });
     }

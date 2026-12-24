@@ -22,6 +22,10 @@ export interface LineaCotizacion {
   /** Descuento de la línea tal como lo imprime (solo informativo: el precioUnitario ya lo trae aplicado). */
   descuentoPct: number | null;
   total: number | null;
+  /** Solo en una cotización que mezcla monedas: la línea está en dólares y falta que una persona diga si se pasa a pesos (compras-cotizacion-dolares-core.ts). */
+  moneda?: 'USD';
+  /** Montos en dólares de esa línea; leída de la tabla, su precioUnitario y su total van en null para que nadie los tome por pesos. */
+  precioUsd?: number | null; totalUsd?: number | null;
 }
 
 /** "121.000,85" → 121000.85 · "2,551,206" → 2551206 · "$ 329.990" → 329990 · "1.80" → 1.8. null si no es un número. */
@@ -214,7 +218,7 @@ export function tablaDeLineas(lineas: LineaCotizacion[]): string {
   if (!lineas.length) return '';
   const f = (n: number | null) => (n == null ? '—' : String(Math.round(n * 100) / 100));
   return 'LÍNEAS DEL DOCUMENTO (leídas y verificadas; el precio unitario ya trae el descuento de la línea):\n'
-    + lineas.map((l, i) => `${i + 1}. ${l.descripcion} | cantidad ${f(l.cantidad)}${l.unidad ? ' ' + l.unidad : ''} | precio unitario ${f(l.precioUnitario)} | total ${f(l.total)}`).join('\n')
+    + lineas.map((l, i) => `${i + 1}. ${l.descripcion} | cantidad ${f(l.cantidad)}${l.unidad ? ' ' + l.unidad : ''} | ${l.moneda === 'USD' ? `precio unitario US$ ${l.precioUnitario?.toFixed(4) ?? '—'} | total US$ ${l.total?.toFixed(2) ?? '—'}` : `precio unitario ${f(l.precioUnitario)} | total ${f(l.total)}`}`).join('\n')
     + '\n\n';
 }
 
@@ -357,9 +361,11 @@ export function lineasDesdeTabla(texto: string): LineaCotizacion[] {
   const bloque = String(texto || '').split(/\n\s*\n/)[0] || '';
   if (!/^LÍNEAS DEL DOCUMENTO/i.test(bloque.trim())) return out;
   for (const l of bloque.split('\n')) {
-    const m = l.match(/^\s*\d+\.\s*(.+?)\s*\|\s*cantidad\s+([\d.,—-]+)(?:\s+([^|\s]{1,12}))?\s*\|\s*precio unitario\s+([\d.,—-]+)\s*\|\s*total\s+([\d.,—-]+)\s*$/i);
+    const m = l.match(/^\s*\d+\.\s*(.+?)\s*\|\s*cantidad\s+([\d.,—-]+)(?:\s+([^|\s]{1,12}))?\s*\|\s*precio unitario\s+(US\$ )?([\d.,—-]+)\s*\|\s*total\s+(?:US\$ )?([\d.,—-]+)\s*$/i);
     if (!m) continue;
-    out.push({ descripcion: m[1].trim(), cantidad: numeroDeTexto(m[2]), unidad: m[3] || null, precioUnitario: numeroDeTexto(m[4]), descuentoPct: null, total: numeroDeTexto(m[5]) });
+    const precio = numeroDeTexto(m[5]), total = numeroDeTexto(m[6]);
+    out.push({ descripcion: m[1].trim(), cantidad: numeroDeTexto(m[2]), unidad: m[3] || null, descuentoPct: null,
+      ...(m[4] ? { precioUnitario: null, total: null, moneda: 'USD' as const, precioUsd: precio, totalUsd: total } : { precioUnitario: precio, total }) });
   }
   return out;
 }
@@ -499,13 +505,30 @@ export function conversionDesdeTexto(precioLinea: number | null | undefined, des
 }
 
 /**
+ * CANTIDAD EXACTA: la línea cotiza justo (cantidad del producto × N), con N los metros del rollo o tira que dice el producto (240 m = 40 tiras de 6 m;
+ * 300 = 3 rollos de 100 m). Ahí el precio de la línea es por metro aunque no diga la unidad, y vale lo mismo «precio × N» que «total ÷ cantidad».
+ * Casos reales (727202-72-LP26): Dicran 45003 (sin unidad) y Hoffens «MANGUERA 1/2" (ROLLO 100 m.)» 300 × $228. Si no calza justo, null (lo decide una persona).
+ */
+export function conversionPorCantidadExacta(precioLinea: number | null | undefined, producto: { descripcion: string; cantidad?: number | string | null }, lineas: LineaCotizacion[]): ConversionUnidadIA | null {
+  const cantidad = Number(producto.cantidad);
+  const desc = String(producto.descripcion || '');
+  if (precioLinea == null || !(precioLinea > 0) || !(cantidad > 0) || !RE_ENVASE.test(desc)) return null;
+  const largos = new Set([...desc.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:mts?|mtrs?|metros?|m)(?![a-z0-9²³])|\br\s*\/\s*(\d+)/gi)].map(m => numeroDeTexto(m[1] ?? m[2])).filter((n): n is number => n != null && n > 1));
+  for (const n of largos) {
+    if (lineas.some(l => l.precioUnitario != null && Math.abs(l.precioUnitario - precioLinea) <= Math.min(1.5, precioLinea * 0.005) && l.cantidad != null && Math.abs(l.cantidad - cantidad * n) < 0.01))
+      return { unidadLinea: 'MT', precioLinea, cantidadPorUnidad: n };
+  }
+  return null;
+}
+
+/**
  * Por cuánto hay que multiplicar el precio impreso de una línea para compararlo con el del producto (CLP neto):
  * el tipo de cambio si el documento está en otra moneda, y ÷ 1,19 si se guardó sin IVA. Sin esto, una cotización en USD o con IVA incluido
  * daba todas sus líneas como «no quedó en ningún producto» aunque sí estuvieran (Vorwerk en USD, Makita con IVA; 727202-72-LP26).
  */
 export function factoresPrecioDeCotizacion(c: { moneda?: string | null; tipoCambioUsado?: number | null; notas?: string | null }): number[] {
   const tc = c.moneda && c.moneda !== 'CLP' && c.tipoCambioUsado && c.tipoCambioUsado > 0 ? Number(c.tipoCambioUsado) : 1;
-  const conIva = /se guardaron en neto (÷ 1,19)/.test(String(c.notas || ''));
+  const conIva = /se guardaron en neto \(÷ 1,19\)/.test(String(c.notas || ''));
   return [...new Set([tc, ...(conIva ? [tc / 1.19] : [])])];
 }
 
@@ -527,7 +550,7 @@ export function productoQueCubreLaLinea(l: LineaCotizacion, productos: Array<{ i
   for (const { k, pu } of variantes) {
     // Con varios productos al mismo precio unitario (clavo 3" y 4" a $1.490) se elige el de nombre más parecido.
     const mismos = productos.filter(p => p.precioBase != null && p.precioBase > 0 && Math.abs(p.precioBase - pu) <= (k === 1 ? 1 : Math.max(2, pu * 0.0005)));
-    const nums = (s: string) => new Set(String(s).match(/d+/g) ?? []);
+    const nums = (s: string) => new Set(String(s).match(/\d+/g) ?? []);
     const puntaje = (d: string) => parecido(l.descripcion, d) + [...nums(l.descripcion)].filter(n => nums(d).has(n)).length;   // los números (3" vs 4") desempatan
     if (mismos.length) return { productoId: [...mismos].sort((a, b) => puntaje(b.descripcion) - puntaje(a.descripcion))[0].id, como: 'precio', nota: null };
   }

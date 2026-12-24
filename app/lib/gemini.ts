@@ -597,9 +597,10 @@ export function cfgViabilidadRespaldos(activo: ProveedorTexto, chars = 0): Prove
   return chain;
 }
 
-// Quién parte en TODA la viabilidad (22-dic-2026, pedido del dueño: queda más saldo en Kimi): Kimi K2.6 sin razonar → Kimi K3 →
-// GLM → Gemini. VIABILIDAD_PROVEEDOR=zai vuelve a GLM primero. El OCR no pasa por aquí: sigue en GLM-OCR.
-export const PROVEEDOR_VIABILIDAD = process.env.VIABILIDAD_PROVEEDOR?.trim() || 'kimi_rapido';
+// Quién parte en TODA la viabilidad (24-dic-2026, pedido del dueño: «dejamos el glm con la viabilidad como lo teníamos antes y los
+// respaldos»): GLM de la más barata a la más cara → Kimi → Gemini (cfgViabilidadRespaldos). Reemplaza «Kimi primero» del 22-dic;
+// VIABILIDAD_PROVEEDOR=kimi_rapido vuelve a eso. El OCR no pasa por aquí: sigue en GLM-OCR.
+export const PROVEEDOR_VIABILIDAD = process.env.VIABILIDAD_PROVEEDOR?.trim() || 'zai';
 export const MODELO_VIABILIDAD = (PROVEEDORES_TEXTO[PROVEEDOR_VIABILIDAD] ?? PROVEEDORES_TEXTO.zai).model;
 export const IA_VIABILIDAD = { proveedorPreferido: PROVEEDOR_VIABILIDAD, cadenaViabilidad: true };
 

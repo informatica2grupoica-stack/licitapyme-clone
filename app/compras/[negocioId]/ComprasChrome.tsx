@@ -356,11 +356,12 @@ export function ComprasChrome({ negocioId }: { negocioId: number }) {
       {/* Cabecera + encargado en UNA tarjeta (antes dos cajas apiladas: en un notebook se comían la
           primera pantalla antes de llegar al flujo). */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-linea dark:border-slate-800 shadow-tarjeta overflow-hidden">
-      <div className="flex items-center gap-3 px-4 py-3">
+      {/* En celular el nombre ocupa su línea completa y los botones bajan a la siguiente (antes se encimaban con las fechas). */}
+      <div className="flex flex-wrap @3xl:flex-nowrap items-center gap-x-3 gap-y-2.5 px-4 py-3">
         <div className={`w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 ${asignacion.urgente ? 'bg-rose-50' : 'bg-teal-50'}`}>
           <ShoppingCart size={18} className={asignacion.urgente ? 'text-rose-600' : 'text-teal-600'} />
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-[calc(100%-3.25rem)] @3xl:basis-0">
           <div className="flex items-center gap-2">
             <h2 className="text-[17px] font-semibold tracking-tight text-tinta dark:text-slate-100 leading-tight">
               {licitacionNombre || `Negocio #${negocioId}`}
@@ -525,7 +526,7 @@ export function ComprasChrome({ negocioId }: { negocioId: number }) {
                     {margenBajo && <span className="ml-auto text-xs font-semibold text-rose-700 flex items-center gap-1"><AlertTriangle size={12} /> Bajo el piso</span>}
                   </p>
                   <p className={`text-[21px] leading-tight font-semibold mt-1 tabular-nums ${margenBajo ? 'text-rose-700' : 'text-tinta dark:text-slate-100'}`}>
-                    {r.margenPrevisto != null ? `${r.margenPrevisto}%` : <span className="text-[18px] text-tinta-2">Sin costeo</span>}
+                    {r.margenPrevisto != null ? `${r.margenPrevisto}%` : <span className="text-[18px] text-tinta-2">{r.existeCosteo && r.montoNuestro == null ? 'Falta el acta' : 'Sin costeo'}</span>}
                   </p>
                   {r.margenPrevisto != null && r.margenSobreCosteo && (
                     <p className="text-xs text-amber-700 font-semibold mt-1" title="El costeo no cubre toda la venta adjudicada, así que el margen se calcula solo sobre las líneas costeadas.">

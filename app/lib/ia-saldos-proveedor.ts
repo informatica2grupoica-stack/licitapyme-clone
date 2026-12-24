@@ -36,7 +36,7 @@ export async function saldosDeIA(): Promise<SaldoProveedor[]> {
   return Promise.all(CUENTAS.filter(c => process.env[c.llave]).map(async c => {
     const base = {
       proveedor: c.proveedor, nombre: c.nombre, recarga: c.recarga,
-      sinSaldo: c.proveedor === 'zai' && (cortadaPorSaldo('texto') || cortadaPorSaldo('ocr')),
+      sinSaldo: (c.proveedor === 'zai' && (cortadaPorSaldo('texto') || cortadaPorSaldo('ocr'))) || (c.proveedor === 'anthropic' && cortadaPorSaldo('claude')),
     };
     if (!c.url || !c.leer) return { ...base, saldoUSD: null, motivo: 'No informa su saldo a otros sistemas' };
     try {

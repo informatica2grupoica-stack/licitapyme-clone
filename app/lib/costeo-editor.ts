@@ -199,6 +199,19 @@ export function filasSinLink(estado: EstadoCosteoEditor): { hoja: string; item: 
   return faltan;
 }
 
+/** Cantidad o precio que no se puede guardar (letras o negativo), dicho con el ítem para que se pueda corregir. null = todo bien.
+ *  La casilla de la pantalla no deja escribirlos: esto cubre lo que llega por otro lado (Excel, copia de otra pestaña). */
+export function numeroInvalidoDelCosteo(estado: EstadoCosteoEditor): string | null {
+  for (const g of estado.grupos || []) for (const f of g.filas || []) {
+    for (const [campo, v] of [['la cantidad', f.cantidad], ['el precio con IVA', f.valorConIva]] as const) {
+      if (v == null) continue;
+      const falla = typeof v !== 'number' || !Number.isFinite(v) ? 'no es un número' : v < 0 ? 'está en negativo' : null;
+      if (falla) return `Ítem ${f.item} («${(f.detalle || 'sin nombre').trim().slice(0, 60)}»${(estado.grupos.length > 1 && g.nombre) ? `, ${g.nombre}` : ''}): ${campo} ${falla} (${String(v).slice(0, 30)}). Corrígelo para guardar.`;
+    }
+  }
+  return null;
+}
+
 /** Convierte el estado editable a FilaCosteo[] — MISMA forma que produce parsearCosteo() al leer
  *  un .xlsx subido — para reusar sin cambios calcularAlertasMotorComercial/totalesDeCosteo/el
  *  auto-precarga del checklist. Costo y precio se recalculan acá con calcularFormulas, nunca se

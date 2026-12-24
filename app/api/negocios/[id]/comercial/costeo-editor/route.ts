@@ -18,6 +18,7 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { adaptarViabilidadACosteo } from '@/app/lib/generar-costeo';
 import {
   datosCosteoAEditor, fusionarConViabilidad, editorAFilasCosteo, filasSinLink, resumenCambiosCosteo, MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor,
+  numeroInvalidoDelCosteo,
 } from '@/app/lib/costeo-editor';
 import { itemsEsperadosDelInforme } from '@/app/lib/costeo-editor-fusion';
 import { referenciaIntegridad } from '@/app/lib/costeo-integridad';
@@ -434,6 +435,8 @@ async function guardarCosteo(request: NextRequest, { params }: Params) {
       margenVenta: Number.isFinite(margenVenta) ? margenVenta : MARGEN_VENTA_DEFECTO,
       grupos: Array.isArray(body.grupos) ? body.grupos : [],
     };
+    const invalido = numeroInvalidoDelCosteo(estado);
+    if (invalido) return NextResponse.json({ error: invalido }, { status: 400 });
     const filas = editorAFilasCosteo(estado);
     if (!filas.length) return NextResponse.json({ error: 'No hay ítems con datos para guardar' }, { status: 400 });
 

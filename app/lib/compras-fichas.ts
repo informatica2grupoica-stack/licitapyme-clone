@@ -24,6 +24,11 @@ import { leerYGuardarDocumento, extraccionPorId, extraccionesPorIds } from '@/ap
 import { normalizarExtraccion, emparejarProductos, coincidenciaIdentidad, puntuar, type ProductoNormalizado } from '@/app/lib/auditor-opciones-core';
 import { sugerirLineas } from '@/app/lib/auditor-sugerir-linea';
 import { compartirEnVuelo } from '@/app/lib/en-vuelo';
+import { memoriaDelNegocio } from '@/app/lib/memoria-equipo';
+import { lineaPorMemoria, precedentesDe, textoPrecedente } from '@/app/lib/memoria-equipo-core';
+import { destinosPorCotizacion, PARECIDO_CON_IA } from '@/app/lib/fichas-por-cotizacion-core';
+import { ofertasDelNegocio } from '@/app/lib/fichas-por-cotizacion';
+import { respuestaCorta, type RespuestaCorta } from '@/app/lib/respuesta-corta-core';
 import { requisitosDeLinea, requisitosDelProducto } from '@/app/lib/auditor-tecnico-v2';
 import type { RequisitoHeredado } from '@/app/lib/auditor-tecnico-v2-core';
 import { listarCotizaciones, type CotizacionFila } from '@/app/lib/compras-auditor';
@@ -234,6 +239,69 @@ export async function asignarProductoDeFicha(params: {
   }
 }
 
+// ── UBICAR SOLO: la ficha va a los productos donde un proveedor cotizó ese modelo ─────────────────────────────
+/** Asigna sin preguntar las fichas ya leídas cuyo modelo (o nombre) está en una cotización ya pareada, en TODOS los productos donde se cotizó. Sin IA.
+ *  Corre al leer una ficha y después de cada pareo (la cotización puede llegar después que la ficha). Cada ficha se pone UNA vez en cada producto: si
+ *  una persona la quita o la mueve, no vuelve sola. No toca productos aprobados o comprados. Asignar no aprueba: falta comparar con las bases. */
+const ubicando = new Map<number, Promise<unknown>>();
+export function ubicarFichas(negocioId: number, actor: Actor, soloExtraccion?: number): ReturnType<typeof ubicar> {
+  // De a una por negocio: dos fichas a la vez (o una ficha y el pareo) crearían el mismo modelo dos veces.
+  const turno = (ubicando.get(negocioId) ?? Promise.resolve()).catch(() => {}).then(() => ubicar(negocioId, actor, soloExtraccion));
+  ubicando.set(negocioId, turno);
+  void turno.catch(() => {}).finally(() => { if (ubicando.get(negocioId) === turno) ubicando.delete(negocioId); });
+  return turno;
+}
+async function ubicar(negocioId: number, actor: Actor, soloExtraccion?: number): Promise<Array<{ extraccionId: number; idx: number; productoId: number; proveedor: string | null; opcionId: number; motivo: string }>> {
+  const [rows] = await pool.query(`SELECT id, tipo, detalle FROM auditor_evento WHERE negocio_id = ? AND tipo IN ('ficha_compras','sugerencia_linea','ficha_ubicada') ORDER BY id`, [negocioId]) as any;
+  const evs = rows as Array<{ tipo: string; detalle: string }>;
+  const ids = [...new Set(evs.filter(e => e.tipo === 'ficha_compras').map(e => Number(e.detalle)))].filter(id => !soloExtraccion || id === soloExtraccion);
+  if (!ids.length) return [];
+  const [ofertas, productos, estado, cotizaciones, lecturas, [resp], [quitadas]] = await Promise.all([
+    ofertasDelNegocio(negocioId), listarProductosCompra(negocioId), cargarEstadoCosteo(negocioId), listarCotizaciones(negocioId), extraccionesPorIds(ids),
+    pool.query(`SELECT r.extraccion_id, r.producto_idx, o.fila_id, EXISTS (SELECT 1 FROM auditor_evento e WHERE e.opcion_id = o.id AND e.tipo = 'opcion_movida') AS movida FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE o.negocio_id = ? AND r.tipo = 'ficha_tecnica' AND r.extraccion_id IN (?)`, [negocioId, ids]) as any,
+    pool.query(`SELECT fila_id, marca, modelo, sku_proveedor FROM auditor_opcion WHERE negocio_id = ? AND fila_id LIKE 'cmp:%' AND estado = 'descartada' AND COALESCE(motivo_descarte, '') NOT LIKE 'Se eliminaron sus fichas%'`, [negocioId]) as any,
+  ]);
+  if (!ofertas.length) return [];
+  const lineas = lineasAuditables(estado);
+  const abiertos = new Map(productos.filter(p => !p.esServicio && ['PENDIENTE', 'COTIZANDO'].includes(p.subestado)).map(p => [p.id, filaDeProducto(p, lineas)]));
+  const deProductosAbiertos = ofertas.filter(o => abiertos.get(o.productoId));
+  const urlsDeCotizacion = new Set(cotizaciones.map(c => c.archivoUrl).filter(Boolean));
+  // Lo que ya estuvo puesto alguna vez (aunque lo hayan quitado) y lo que ya se ubicó solo (aunque lo hayan movido).
+  const vistas = new Set([...(resp as any[]).map(r => `${r.extraccion_id}:${r.producto_idx}:${r.fila_id}`), ...evs.filter(e => e.tipo === 'ficha_ubicada').map(e => e.detalle)]);
+  // Una persona la cambió de producto: ya decidió dónde va, no se reparte a otros.
+  const movidas = new Set((resp as any[]).filter(r => Number(r.movida)).map(r => `${r.extraccion_id}:${r.producto_idx}`));
+  const sugerida = new Map<string, string>();
+  for (const e of evs) if (e.tipo === 'sugerencia_linea') { try { const d = JSON.parse(e.detalle); if (d?.ficha && d.filaId) sugerida.set(`${d.extraccionId}:${d.idx}`, String(d.filaId)); } catch { /* evento mal formado */ } }
+
+  const hechas: Awaited<ReturnType<typeof ubicar>> = [];
+  for (const id of ids) {
+    const ex = lecturas.get(id);
+    if (!ex?.data || ex.error) continue;
+    const prods = normalizarExtraccion(ex.data).filter(p => !p.esCargo);
+    const esCotizacion = !!ex.documentoUrl && urlsDeCotizacion.has(ex.documentoUrl);
+    if (!esCotizacion && esSoloComercial(ex.data.salida.documento?.tipo || '', prods)) continue;
+    for (const p of prods) {
+      if (movidas.has(`${id}:${p.idx}`) || (esCotizacion && !productoTraeEspecificaciones(ex.data.salida.productos?.[p.idx]))) continue;
+      const ficha = { marca: p.marca, modelo: p.modelo, sku: p.sku, nombre: p.nombre, archivo: prods.length === 1 && !esCotizacion ? ex.documentoNombre ?? '' : '' };
+      let destinos = destinosPorCotizacion(ficha, deProductosAbiertos);
+      const propuesta = sugerida.get(`${id}:${p.idx}`);
+      if (!destinos.length && propuesta) destinos = destinosPorCotizacion(ficha, deProductosAbiertos, PARECIDO_CON_IA).filter(d => abiertos.get(d.productoId) === propuesta);
+      for (const d of destinos) {
+        const fila = abiertos.get(d.productoId)!, clave = `${id}:${p.idx}:${filaCmp(fila)}`;
+        if (vistas.has(clave) && !hechas.some(h => h.extraccionId === id && h.idx === p.idx && h.productoId === d.productoId)) continue;
+        // Una persona ya quitó este modelo de este producto: no vuelve por otra ficha.
+        if ((quitadas as any[]).some(q => q.fila_id === filaCmp(fila) && coincidenciaIdentidad({ marca: q.marca, modelo: q.modelo, sku: q.sku_proveedor }, p) === 'coincide')) continue;
+        const r = await asignarProductoDeFicha({ negocioId, extraccionId: id, productoIdx: p.idx, filaId: fila, proveedor: d.proveedor, actor, sinMarca: true });
+        if (!r.ok) continue;
+        if (!vistas.has(clave)) await pool.query(`INSERT INTO auditor_evento (negocio_id, opcion_id, tipo, emisor, detalle, creado_at) VALUES (?, ?, 'ficha_ubicada', 'asistente', ?, ?)`, [negocioId, r.opcionId, clave, ahoraChileSQL()]);
+        vistas.add(clave);
+        hechas.push({ extraccionId: id, idx: p.idx, productoId: d.productoId, proveedor: d.proveedor, opcionId: r.opcionId!, motivo: `${d.proveedor || 'Un proveedor'} cotizó ${d.clave === 'nombre' ? 'lo mismo' : `el modelo ${p.modelo || p.sku}`} para este producto.` });
+      }
+    }
+  }
+  return hechas;
+}
+
 // ── RUTEO: una ficha (PDF/imagen) → producto + proveedor ───────────────────────────────────────────
 export interface ProductoRuteado {
   idx: number; nombre: string; marca: string; modelo: string;
@@ -299,12 +367,22 @@ export async function procesarFicha(params: { negocioId: number; url: string; no
   const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
   if (lineas.length === 0) return vacio('Este negocio no tiene un costeo con líneas: no hay a qué producto asignar la ficha.', extraccionId);
   const productosCompra = await listarProductosCompra(negocioId);
+  const ubicarEsta = async () => (await ubicarFichas(negocioId, actor, extraccionId).catch(e => { console.warn('[compras-fichas] no se pudo ubicar por cotización:', String(e).slice(0, 200)); return []; }));
+  const ubicadas = await ubicarEsta();
   const yaAsignados = await productosYaAsignados(negocioId, extraccionId);
   const sinIdentidad = new Set(desdeCotizacion ? [] : productos.filter(p => !identificable(p)).map(p => p.idx));   // cotización de un proveedor conocido: el nombre del producto hace de identidad
 
   const salida: ProductoRuteado[] = productos.map(p => ({ idx: p.idx, nombre: p.nombre, marca: p.marca, modelo: p.modelo, resultado: 'sin_producto' as const }));
   const de = (idx: number) => salida.find(s => s.idx === idx)!;
+  const anotarUbicadas = (lista: typeof ubicadas) => { for (const u of lista) {
+    const s = salida.find(x => x.idx === u.idx);
+    if (!s || s.resultado === 'asignada') continue;
+    const otros = new Set(lista.filter(x => x.idx === u.idx).map(x => x.productoId)).size - 1;
+    Object.assign(s, { resultado: 'asignada', productoCompraId: u.productoId, productoNombre: corto(String(productosCompra.find(x => x.id === u.productoId)?.descripcion ?? '')), proveedor: u.proveedor, opcionId: u.opcionId, confianza: 'alta', motivo: `${u.motivo}${otros > 0 ? ` También quedó en ${otros} producto(s) más donde se cotizó.` : ''}` });
+  } };
+  anotarUbicadas(ubicadas);
   for (const p of productos) {
+    if (de(p.idx).resultado === 'asignada') continue;
     if (yaAsignados.has(p.idx)) de(p.idx).resultado = 'ya_asignada';
     else if (sinIdentidad.has(p.idx)) { const s = de(p.idx); s.resultado = 'sin_identificar'; s.motivo = 'No trae marca ni un modelo identificable: puede ser una ficha sin marca (mueble o producto a medida) o la propuesta técnica. Queda abajo, en «por asignar», para que lo confirmes.'; }
   }
@@ -324,7 +402,7 @@ export async function procesarFicha(params: { negocioId: number; url: string; no
     try {
       const sug = await sugerirLineas(
         dudosos.map(idx => { const p = productos.find(x => x.idx === idx)!; return { idx, nombre: `${p.nombre || `${p.marca} ${p.modelo}`}${resumenCaracteristicas(ex.data!.salida.productos?.[idx])}`, precioNeto: null, cantidad: null, proveedor: '' }; }),
-        lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })));
+        lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })), negocioId);
       for (const x of sug) {
         if (x.filaId && x.confianza === 'alta') decision.set(x.idx, { filaId: x.filaId, confianza: 'alta', motivo: x.motivo });
         else {
@@ -335,6 +413,8 @@ export async function procesarFicha(params: { negocioId: number; url: string; no
           await guardarSugerencia(negocioId, extraccionId, x.idx, x.filaId, x.item, x.confianza, x.motivo);
         }
       }
+      // La IA propuso con duda, pero un proveedor cotizó algo de ese nombre para ese mismo producto: las dos señales coinciden.
+      if (sug.some(x => x.filaId && x.confianza !== 'alta')) anotarUbicadas(await ubicarEsta());
     } catch (e) {
       for (const idx of dudosos) { const s = de(idx); s.resultado = 'sin_producto'; s.motivo = `No se pudo decidir con la IA (${(e instanceof Error ? e.message : String(e)).slice(0, 120)}): asígnala a mano.`; }
     }
@@ -432,6 +512,10 @@ export interface FichaPendienteDTO {
   /** No trae marca ni modelo: puede ser una ficha de fabricación propia o la propuesta técnica; lo decide la persona al asignar. */
   sinMarca: boolean;
   sugerencia: { filaId: string | null; productoCompraId: number | null; confianza: string; motivo: string } | null;
+  /** Semáforo, una frase y lo que el equipo ya decidió: lo que se lee para confirmar. */
+  respuesta: RespuestaCorta;
+  /** Dónde lo dice la ficha («p.1 tabla técnica»), si el Lector lo anotó. */
+  cita: string;
 }
 export interface PanelFichasDTO {
   productos: ProductoFichasDTO[]; pendientes: FichaPendienteDTO[]; conError: Array<{ extraccionId: number; documento: string; error: string; url: string | null }>;
@@ -633,6 +717,8 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
   // Un documento que es una COTIZACIÓN registrada solo aporta como ficha los productos que traen especificaciones: el resto sirve para el precio y no es «pendiente».
   const urlsDeCotizacion = new Set(cotizaciones.map(c => c.archivoUrl).filter((u): u is string => !!u));
   const pendientes: FichaPendienteDTO[] = []; const conError: PanelFichasDTO['conError'] = []; const noSonFichas: PanelFichasDTO['noSonFichas'] = [];
+  const memoria = lecturas.size ? await memoriaDelNegocio(negocioId) : [];
+  const lineasMemoria = lineas.map(l => ({ filaId: l.id, detalle: l.detalle }));
   for (const ex of lecturas.values()) {
     if (!ex) continue;
     if (ex.error) { conError.push({ extraccionId: ex.id, documento: ex.documentoNombre || 'documento', error: ex.error, url: ex.documentoUrl }); continue; }
@@ -651,6 +737,11 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
         const igual = salida.filter(x => x.opciones.some(o => coincidenciaIdentidad({ marca: o.marca, modelo: o.modelo, sku: '' }, p) === 'coincide'));
         if (igual.length === 1) s = { filaId: igual[0].filaId, confianza: 'alta', motivo: `Es el mismo modelo (${[p.marca, p.modelo].filter(Boolean).join(' ')}) que ya está en «${igual[0].descripcion}». Confírmalo.` };
       }
+      const ofrecido = [p.marca, p.modelo, p.nombre].filter(Boolean).join(' ');
+      if (!s?.filaId) {
+        const m = lineaPorMemoria(ofrecido, lineasMemoria, memoria);
+        if (m) s = { filaId: m.filaId, confianza: 'media', motivo: `${textoPrecedente(m.decision)} Confírmalo.` };
+      }
       if (!s) {
         // Sin las características el nombre solo dice «Manguera/Tubería PERFECO»: el diámetro y la presión (75 mm, PN10) son los que distinguen la línea.
         const conDatos = { ...p, nombre: `${p.nombre}${resumenCaracteristicas(ex.data.salida.productos?.[p.idx]).replace(/^ — según la ficha: /, ' ')}` };
@@ -660,9 +751,17 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
           s = { filaId: ranking[0].l.id, confianza: 'media', motivo: `Por el nombre de la ficha se parece a «${corto(ranking[0].l.detalle)}» (${ranking[0].motivos[0] || 'nombre'}). Confírmalo.` };
       }
       const linea = s?.filaId ? lineas.find(l => l.id === s.filaId) : null;
+      const detalle = resumenCaracteristicas(ex.data.salida.productos?.[p.idx], 160).replace(/^ — según la ficha: /, '');
+      const precedentes = precedentesDe({ pedido: linea?.detalle ?? null, ofrecido }, memoria);
+      const motivo = String(s?.motivo || '');
       pendientes.push({
         extraccionId: ex.id, idx: p.idx, documento: ex.documentoNombre || 'documento', url: ex.documentoUrl, nombre: corto(p.nombre || `${p.marca} ${p.modelo}`), marca: p.marca, modelo: p.modelo, sinMarca: !identificable(p),
-        detalle: resumenCaracteristicas(ex.data.salida.productos?.[p.idx], 160).replace(/^ — según la ficha: /, ''),
+        detalle, cita: String(ex.data.salida.productos?.[p.idx]?.caracteristicas?.find(c => c.cita)?.cita || '').slice(0, 80),
+        respuesta: respuestaCorta({
+          pedido: linea?.detalle ?? null, ofrecido: `${ofrecido} ${detalle}`, nombre: ofrecido,
+          precedentes: precedentes.filter(d => !motivo.startsWith(textoPrecedente(d))),   // el motivo ya lo dice
+          duda: motivo || 'No se parece con claridad a ningún producto: búscalo a mano.',
+        }),
         sugerencia: s ? { filaId: s.filaId ?? null, productoCompraId: linea ? (productoDeLinea(linea, productos, lineas)?.id ?? null) : null, confianza: String(s.confianza || ''), motivo: String(s.motivo || '') } : null,
       });
     }

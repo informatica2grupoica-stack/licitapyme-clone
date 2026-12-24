@@ -25,12 +25,14 @@ import { CompraDirectaPanel,type InicialDirecta } from './CompraDirectaPanel';
 import { ListaCotizaciones, agregarLineaComoAdicional } from './ListaCotizaciones';
 import { CoberturaCotizaciones } from './CoberturaCotizaciones';
 import { EquivalenciasPareo } from './EquivalenciasPareo';
+import { PreguntaDolares } from './PreguntaDolares';
 import { PorDecidirPareo } from './PorDecidirPareo';
 import type { LinksCosteo } from './LinksProducto';
 import { useLinksLeidos } from './LinksLeidos';
 import { useFichasCompras, tecnicoPorCelda, TecnicoDeCelda } from './FichasEnCotizacion';
 import { ArmarCompra, type Comb, type Recomendada, type EvaluacionCompra } from './ArmarCompra';
 import { lineasDesdeTabla } from '@/app/lib/compras-cotizacion-lineas';
+import { dolaresPorConfirmar, fleteEnDolares } from '@/app/lib/compras-cotizacion-dolares-core';
 import { FletesCompra } from './FletesCompra';
 import { DESPACHO_OPCIONES, condicionesPara, condicionDesdeLegacy, aplicarDespacho } from '@/app/lib/compras-despacho';
 import { IconGavel as Gavel, IconLoader2 as Loader2, IconPlus as Plus, IconX as X, IconTrendingDown as TrendingDown, IconTruck as Truck, IconBolt as Zap, IconScale as Scale, IconCurrencyDollar as DollarSign, IconCircleCheck as CheckCircle2, IconPaperclip as Paperclip, IconListCheck as ListChecks, IconDeviceFloppy as Save, IconAlertTriangle as AlertTriangle, IconLink as Link2, IconShieldCheck as ShieldCheck, IconPencil as Pencil, IconTrash as Trash2, IconRobot as Bot, IconEye as Eye } from '@tabler/icons-react';
@@ -43,7 +45,7 @@ interface Cotizacion {
   id: number; proveedorNombre: string; proveedorRut: string | null; proveedorNuevo: boolean | null;
   origen: Origen; descripcionLibre: string | null; precioUnitario: number | null; precioTotal: number | null; precioTotalClp?: number | null;
   precioUnitarioBruto: number | null; descuentoPct: number | null; descuentoSobreTotal?: boolean; vigenciaAt?: string | null;
-  moneda: string; tipoCambioUsado: number | null; precioUnitarioClp: number | null;
+  moneda: string; tipoCambioUsado: number | null; notas?: string | null; precioUnitarioClp: number | null;
   plazoEntregaTexto: string | null; incluyeFlete: boolean | null; fleteMonto: number | null; despachoModalidad?: string | null; fleteCondicion?: string | null; homologadaAt: string | null; archivoUrl: string | null;
   items: Array<{ productoId: number; precioUnitario: number | null; precioBase: number | null; adicionales: Array<{ id: number; concepto: string; cantidad: number; precioUnitario: number }>; cumple: Cumple; detalleDesviacion: string | null; set?: { unidadesPorSet: number; precioSet: number; modo: 'pieza' | 'sobrante' | 'no' } | null }>;
 }
@@ -582,7 +584,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
   const iniciarEdicion = (c: Cotizacion) => {
     // El formulario lee en formato chileno («1187.5» sería 11875): decimales con coma. El flete se guarda en pesos y se edita en la moneda de la cotización.
     const campo = (n: number) => String(n).replace('.', ',');
-    const flete = c.fleteMonto != null && c.moneda !== 'CLP' && c.tipoCambioUsado ? Math.round(c.fleteMonto / c.tipoCambioUsado * 100) / 100 : c.fleteMonto;
+    const flete = c.fleteMonto != null && c.moneda !== 'CLP' && c.tipoCambioUsado ? Math.round(c.fleteMonto / c.tipoCambioUsado * 100) / 100 : c.fleteMonto ?? fleteEnDolares(c.notas);
     setForm({
       proveedorNombre: c.proveedorNombre, proveedorRut: c.proveedorRut || '',
       origen: c.origen, descripcionLibre: c.descripcionLibre || '',
@@ -775,6 +777,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
   const [guardandoAsignacion, setGuardandoAsignacion] = useState(false);
 
   const abrirAsignacion = (c: Cotizacion) => {
+    if (dolaresPorConfirmar(c)) { toast.info('Esta cotización está en dólares', 'Primero responde si se pasa a pesos; después se asigna a los productos.'); return; }
     setAsignandoId(c.id);
     const draft: typeof borradorAsignacion = {};
     for (const p of productos) {
@@ -1067,7 +1070,9 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
                 Bruto {fmtCLP(parsearMontoCL(form.precioUnitario))} − {form.descuentoPct}% de descuento = <b>neto {fmtCLP(Math.round((parsearMontoCL(form.precioUnitario) || 0) * (1 - (parsearMontoCL(form.descuentoPct) || 0) / 100)))}</b> por unidad — este es el precio que entra al cuadro comparativo y los escenarios.
               </p>
             )}
-            {form.moneda !== 'CLP' && (
+            {editandoId == null && form.moneda === 'USD' ? (
+              <p className="text-xs text-amber-600">Se guarda en dólares y te pregunta si la pasas a pesos.</p>
+            ) : form.moneda !== 'CLP' && (
               <p className="text-xs text-amber-600">Se convierte a CLP con el tipo de cambio del día (fuente: mindicador.cl) al guardar — la ficha del cuadro comparativo usa el valor convertido.</p>
             )}
             {/* Despacho/flete — REDISEÑADO (pedido explícito, 15-sep-2026: "en ningún lado me
@@ -1275,6 +1280,9 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
             <p className="text-xs text-tinta-3">Después de leer cada cotización, el sistema reparte sus líneas entre los productos mirando todas juntas. Si quedó mal, vuelve a repartir. No toca lo que asignaste a mano ni lo ya aprobado o comprado.</p>
           </div>
         )}
+        {puedeOperar && <div className="space-y-2 px-4 py-2 border-b border-zinc-100 empty:hidden">
+          {cotizaciones.map(c => <PreguntaDolares key={c.id} negocioId={negocioId} cotizacion={c} soloPendientes onCambio={async () => { await cargar(); recargarCompartido(); }} />)}
+        </div>}
         {puedeOperar && cotizaciones.length > 0 && <PorDecidirPareo negocioId={negocioId} onCambio={async () => { await cargar(); recargarCompartido(); }} />}
         {puedeOperar && cotizaciones.length > 0 && <EquivalenciasPareo negocioId={negocioId} />}
         {puedeOperar && <div className="px-4 py-2 empty:hidden"><RevisionCotizaciones negocioId={negocioId} cotizaciones={cotizaciones} productos={productos}

@@ -96,7 +96,7 @@ async function __POST(request: NextRequest, { params }: Params) {
       if (file.size > MAX_SUBIDA_BYTES) return NextResponse.json({ error: `La ficha pesa más de ${MAX_SUBIDA_MB} MB.` }, { status: 400 });
       if (!EXTENSIONES.test(file.name)) return NextResponse.json({ error: 'Formato no soportado. Sube PDF, imagen (PNG/JPG), Word, Excel o texto (TXT).' }, { status: 400 });
       const url = await subirDocumentoR2(`compras/${c.codigo}/fichas`, file.name, Buffer.from(await file.arrayBuffer()), file.type);
-      return NextResponse.json({ success: true, resultado: await procesarFicha({ negocioId: c.id, url, nombre: file.name, actor: c.actor }) });
+      return NextResponse.json({ success: true, url, resultado: await procesarFicha({ negocioId: c.id, url, nombre: file.name, actor: c.actor }) });
     }
     const body = await request.json();
     switch (body.accion) {

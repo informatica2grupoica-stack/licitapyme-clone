@@ -45,6 +45,13 @@ function cerrarSiNadieEscucha() {
   if (oyentes.size === 0 && fuente) { fuente.close(); fuente = null; }
 }
 
+// Al salir de la página (F5, abrir otra dirección) hay que cerrar la conexión A MANO: Chrome guarda la página para el botón «Atrás» con el
+// stream abierto, y a la séptima carga no quedan conexiones libres: «Cargando…» por ~50 s (visto el 23-dic-2026). Si se vuelve con «Atrás», se reabre.
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => { fuente?.close(); fuente = null; });
+  window.addEventListener('pageshow', e => { if (e.persisted && oyentes.size) abrir(); });
+}
+
 /** Suscribe un oyente al stream. Abre la conexión si es el primero; la cierra si es el último. */
 export function suscribirRealtime(fn: Oyente): () => void {
   oyentes.add(fn);

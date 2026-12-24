@@ -8,8 +8,9 @@
 // (docs/diseno-pareo-global-cotizaciones.md §5). Nada de una empresa o licitación está escrito aquí: las equivalencias propias de una empresa
 // (modelo → familia) entran por parámetro.
 import {
-  lineasDesdeTabla, numeroApareceEnTexto, precioPorUnidadDeProducto, conversionDesdeTexto, conversionCoherenteConLinea, type LineaCotizacion,
+  lineasDesdeTabla, numeroApareceEnTexto, precioPorUnidadDeProducto, conversionDesdeTexto, conversionPorCantidadExacta, conversionCoherenteConLinea, type LineaCotizacion,
 } from '@/app/lib/compras-cotizacion-lineas';
+import { dolaresPorConfirmar } from '@/app/lib/compras-cotizacion-dolares-core';
 import { conflictosMedibles, lineaConElMismoModelo, productosCandidatos, puntajeLineaProducto, type ConflictoMedible } from '@/app/lib/compras-cotizacion-emparejar';
 import { netoDesdeBruto, conDescuento } from '@/app/lib/compras-cotizacion-lectura';
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -44,6 +45,7 @@ const esIvaIncluido = (c: CotizacionPareo) => /se guardaron en neto \(÷ 1,19\)/
 /** Precio impreso → CLP neto efectivo (IVA fuera, descuento de la cotización aplicado, moneda extranjera × tipo de cambio). */
 export function precioNetoClp(precioDoc: number | null, c: CotizacionPareo): number | null {
   if (precioDoc == null || !Number.isFinite(precioDoc) || precioDoc <= 0) return null;
+  if (dolaresPorConfirmar({ moneda: c.moneda, tipoCambioUsado: c.tipo_cambio_usado })) return null;   // un dólar sin convertir no es un peso
   let x = esIvaIncluido(c) ? netoDesdeBruto(precioDoc) : precioDoc;
   const d = c.descuento_pct != null ? Number(c.descuento_pct) : null;
   if (d != null && d > 0 && d < 100) x = conDescuento(x, d, 'unitario');
@@ -141,7 +143,7 @@ export function conEquivalenciaNominal(texto: string): string {
 /** Grupos de palabras que se excluyen entre sí: si el producto dice una y la línea dice otra del mismo grupo, son productos distintos. */
 const FAMILIAS: Array<Array<[string, RegExp]>> = [
   [['electrofusión', /electro\s*-?\s*fusi[oó]n|electrofusora|electrosoldadora/i], ['termofusión', /termo\s*-?\s*fusi[oó]n|termofusora|termofusionadora|soldadura a tope|socket/i]],
-  [['sumergible', /sumergible|de pozo|pozo profundo/i], ['centrífuga', /centr[ií]fuga/i], ['periférica', /perif[eé]rica/i]],
+  [['sumergible', /sumergible|de pozo|pozo profundo/i], ['centrífuga', /centr[ií]fuga/i], ['periférica', /perif[eé]rica/i], ['dosificadora', /dosificadora/i]],
   [['diésel', /di[eé]sel|petr[oó]leo/i], ['gasolina', /gasolina|bencin/i]],
   [['monofásico', /monof[aá]sic/i], ['trifásico', /trif[aá]sic/i]],
   [['PVC', /\bpvc\b/i], ['HDPE', /\b(hdpe|pead|pe100|pe80|polietileno)\b/i], ['cobre', /\bcobre\b/i], ['galvanizado', /galvaniz/i]],
@@ -244,16 +246,18 @@ interface Ctx { productos: ProductoPareo[]; lineas: LineaPareo[]; cotizaciones: 
 
 /** Precio por unidad del PRODUCTO desde la línea: con la conversión rollo/caja solo si se sostiene (factor escrito en el producto, línea por metro
  *  o cantidad múltiplo, y si hay precio de venta, el costo más parecido a la venta). Reusa las piezas del motor por cotización. */
-function precioDeLinea(p: ProductoPareo, l: LineaPareo, c: CotizacionPareo, conversionIA: unknown): { precio: number; factor: number; nota: string | null } | null {
+export function precioDeLinea(p: ProductoPareo, l: LineaPareo, c: CotizacionPareo, conversionIA: unknown): { precio: number; factor: number; nota: string | null } | null {
   if (l.precioNeto == null) return null;
   const texto = String(c.descripcion_libre || '');
   const nIA = Number(conversionIA);
-  const conv = (Number.isFinite(nIA) && nIA > 1 ? precioPorUnidadDeProducto({ unidadLinea: l.unidad && /^(m|mt|mts|mtr|metros?|kg|kgs|kilos?|lt|lts|litros?)\.?$/i.test(l.unidad) ? l.unidad : 'MT', precioLinea: l.precioDoc, cantidadPorUnidad: nIA }, p.descripcion, texto) : null)
+  const exacta = precioPorUnidadDeProducto(conversionPorCantidadExacta(l.precioDoc, p, [l.linea]), p.descripcion, texto);
+  const conv = exacta ?? (Number.isFinite(nIA) && nIA > 1 ? precioPorUnidadDeProducto({ unidadLinea: l.unidad && /^(m|mt|mts|mtr|metros?|kg|kgs|kilos?|lt|lts|litros?)\.?$/i.test(l.unidad) ? l.unidad : 'MT', precioLinea: l.precioDoc, cantidadPorUnidad: nIA }, p.descripcion, texto) : null)
     ?? precioPorUnidadDeProducto(conversionDesdeTexto(l.precioDoc, p.descripcion, texto), p.descripcion, texto);
   if (!conv) return { precio: l.precioNeto, factor: 1, nota: null };
   const conPor = l.precioNeto * conv.factor;
   const venta = Number(p.montoUnitario);
-  if (Number.isFinite(venta) && venta > 0) {
+  if (exacta) { /* la cantidad calza justo: no hay nada que comparar */ }
+  else if (Number.isFinite(venta) && venta > 0) {
     if (Math.abs(Math.log(l.precioNeto / venta)) < Math.abs(Math.log(conPor / venta))) return { precio: l.precioNeto, factor: 1, nota: null };
   } else if (!conversionCoherenteConLinea(l.linea, conv.factor)) return { precio: l.precioNeto, factor: 1, nota: null };
   return { precio: Math.round(conPor * 100) / 100, factor: conv.factor, nota: `$${Math.round(l.precioNeto).toLocaleString('es-CL')} por ${l.unidad || 'unidad de línea'} × ${conv.factor}` };
@@ -646,6 +650,8 @@ export function reparacionesDeUnidad(e: {
       if (l.cantidad! + 1e-6 < p.cantidad || l.cantidad! + 1e-6 >= p.cantidad * k) continue;
       const puntaje = puntajeLineaProducto(l.linea, { id: p.id, descripcion: p.descripcion, cantidad: p.cantidad }, undefined, { penalizar: false }).puntaje;
       if (puntaje < UMBRAL_PARECIDO) continue;
+      // Otra línea de la misma cotización, al mismo precio, trae justo cantidad × k: la conversión está bien (Dicran 45003: 240 m = 40 tiras de 6 m).
+      if (candidatas.some(o => Math.abs(o.precioNeto! * k - it.precioBase!) <= Math.max(1, it.precioBase! * 0.001) && Math.abs(o.cantidad! - p.cantidad! * k) < 0.01)) continue;
       if (!mejor || puntaje > mejor.puntaje) mejor = { l, k, puntaje };
     }
     if (mejor) out.push({ cotizacionId: it.cotizacionId, productoId: it.productoId, precioAnterior: it.precioBase, precio: mejor.l.precioNeto!,

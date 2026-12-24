@@ -7,6 +7,7 @@ import { getClienteId, puedeVerLicitacion } from '@/app/lib/api-auth';
 import { codigoAlmacenDocs, clienteTieneModulo } from '@/app/lib/tenant';
 import { registrarActividad } from '@/app/lib/actividad';
 import { ahoraChileSQL } from '@/app/lib/tz';
+import { errorDeDocumentoLicitacion } from '@/app/lib/subidas';
 import { r2Client, contentDispositionInline } from '@/app/lib/r2';
 import { leerDocumentoSubido } from '@/app/lib/leer-documento-subido';
 
@@ -40,6 +41,8 @@ export async function POST(request: NextRequest) {
     if (!licitacionCodigo || !documentoNombre || !url) {
       return NextResponse.json({ error: 'Faltan campos requeridos' }, { status: 400 });
     }
+    const rechazo = errorDeDocumentoLicitacion(String(documentoNombre), size);
+    if (rechazo) return NextResponse.json({ error: rechazo }, { status: 400 });
     // El externo solo puede subir documentos a SUS licitaciones asignadas.
     if (!(await puedeVerLicitacion(request, String(licitacionCodigo))))
       return NextResponse.json({ error: 'Sin acceso a esta licitación' }, { status: 403 });

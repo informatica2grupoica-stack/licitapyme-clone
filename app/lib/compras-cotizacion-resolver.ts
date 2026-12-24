@@ -7,10 +7,11 @@
 // el mismo código: lo que mide el banco es lo que pasa en producción.
 import { precioClpDeItemIA } from '@/app/lib/compras-precio-homologacion';
 import {
-  precioPorUnidadDeProducto, conversionDesdeTexto, numeroApareceEnTexto, lineasDesdeTabla, corregirAdicionalesConLineas, lineaDelProducto,
+  precioPorUnidadDeProducto, conversionDesdeTexto, conversionPorCantidadExacta, numeroDeTexto, numeroApareceEnTexto, lineasDesdeTabla, corregirAdicionalesConLineas, lineaDelProducto,
   desajustesProductoLinea, sinComponentesDeLaLineaPropia, conversionCoherenteConLinea, productoQueCubreLaLinea, lineasSinAsignar, factoresPrecioDeCotizacion, lineasAlternativas, type LineaCotizacion,
 } from '@/app/lib/compras-cotizacion-lineas';
 import { productosCandidatos, tandasDeLineas, lineaDeLaAsignacion, conflictosMedibles, respaldoDelPrecio, lineaConElMismoModelo, puntajeLineaProducto } from '@/app/lib/compras-cotizacion-emparejar';
+import { detalleEnDolares } from '@/app/lib/compras-cotizacion-dolares-core';
 import { netoDesdeBruto, conDescuento } from '@/app/lib/compras-cotizacion-lectura';
 import { adicionalesDesdeIA, cotizacionEsPorUnidad, baseDeCotizacionPorUnidad, incluidosDesdeIA, citaVerificada } from '@/app/lib/compras-adicionales-ia';
 import { parseJsonIA } from '@/app/lib/json-ia';
@@ -58,7 +59,18 @@ export async function resolverCotizacion(e: { productos: ProductoResolver[]; cot
   const { productos, cotiz, systemPrompt, llamarIA } = e;
   const textoDocumento = String(cotiz.descripcion_libre || '');
   const sufijoMoneda = cotiz.moneda && cotiz.moneda !== 'CLP' ? ` ${cotiz.moneda}` : '';
-  const lineasDelDoc = lineasDesdeTabla(textoDocumento);
+  // Las líneas en dólares de una cotización mixta se emparejan con su monto en dólares; el precio en pesos queda vacío hasta que alguien confirme.
+  const lineasDelDoc = lineasDesdeTabla(textoDocumento).map(l => l.moneda === 'USD' ? { ...l, precioUnitario: l.precioUsd ?? null, total: l.totalUsd ?? null } : l);
+  const esDolar = (precio: number) => {
+    const cerca = lineasDelDoc.filter(l => [l.precioUnitario, l.total].some(n => n != null && Math.abs(n - precio) <= Math.min(1.5, precio * 0.005)));
+    return cerca.length > 0 && cerca.every(l => l.moneda === 'USD');
+  };
+  /** Lo mismo cuando la IA ya multiplicó por los metros del rollo (US$ 0,3164 × 100 = 31,64, sin avisar la conversión). */
+  const esDolarPorRollo = (precio: number, desc: string) => lineasDelDoc.some(l => {
+    const k = l.moneda === 'USD' && l.precioUnitario ? Math.round(precio / l.precioUnitario) : 0;
+    return k > 1 && Math.abs(precio - k * l.precioUnitario!) <= precio * 0.002 && numeroApareceEnTexto(k, desc);
+  });
+  const enDolares = (doc: number, conv: ReturnType<typeof precioPorUnidadDeProducto>, desc: string) => doc > 0 && (esDolar(conv ? conv.precioLinea : doc) || (!conv && esDolarPorRollo(doc, desc)));
   const conPrecio = lineasDelDoc.filter(l => (l.total ?? l.precioUnitario ?? 0) !== 0);
   // EMPAREJAR A ESCALA (18-nov-2026, 727202-72-LP26: 141 productos). Antes se mandaban TODOS los productos y toda la cotización en una sola
   // llamada con tope de 3.000 tokens: no cabía una cotización larga y la IA confundía tamaños parecidos. Ahora, con muchos productos, a la IA
@@ -183,12 +195,13 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
     // "Va incluido en otro producto" sin cita literal verificada = invento: ese producto no se asigna a esta cotización.
     if (it.incluidoEn != null && !citaVerificada(it.citaIncluido, textoDocumento)) return null;
     // Línea por METRO/KILO y producto por ROLLO/CAJA (2736-44, MCT 621206): el código multiplica, con el factor sacado de la descripción del producto.
-    let conv = precioPorUnidadDeProducto(it.conversionUnidad, producto.descripcion, textoDocumento)
+    const exacta = precioPorUnidadDeProducto(conversionPorCantidadExacta(numeroDeTexto(it.precioUnitarioAsignado) ?? numeroDeTexto(it.conversionUnidad?.precioLinea), producto, lineasDelDoc), producto.descripcion, textoDocumento);
+    let conv = exacta ?? precioPorUnidadDeProducto(it.conversionUnidad, producto.descripcion, textoDocumento)
       ?? precioPorUnidadDeProducto(conversionDesdeTexto(Number(it.precioUnitarioAsignado), producto.descripcion, textoDocumento), producto.descripcion, textoDocumento);
     // La medida del producto puede ser un ATRIBUTO (basurero de 1.100 litros) y no un envase: solo se multiplica si la línea del precio se cobra por esa medida.
-    if (conv) {
+    if (conv && !exacta) {
       const c = conv;
-      const venta = Number(producto.montoUnitario);
+      const venta = esDolar(c.precioLinea) ? NaN : Number(producto.montoUnitario);   // dólares contra una venta en pesos no se comparan
       if (Number.isFinite(venta) && venta > 0) {
         // Con precio de VENTA adjudicado: entre multiplicar o no, gana el costo más parecido a la venta (un saco de carbón que se vende a $6.978 no
         // cuesta $46.218; un rollo de nylon que se vende a $215.701 no cuesta $2.000). Banco de cotizaciones reales: termo × 20, carbón × 10, basurero × 1.100.
@@ -199,13 +212,16 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
         // Sin precio de venta: solo si la línea se cobra por la medida (su unidad, o una cantidad múltiplo exacto de N).
         const lineasDelPrecio = lineasDelDoc.filter(l => l.precioUnitario != null && Math.abs(l.precioUnitario - c.precioLinea) <= 1.5);
         if (lineasDelPrecio.length && !lineasDelPrecio.some(l => conversionCoherenteConLinea(l, c.factor))) conv = null;
+        // En dólares, 100 cotizados para 100 pedidos: se pide en la misma unidad que se cotiza (metros), no hay rollo que multiplicar.
+        else if (esDolar(c.precioLinea) && lineasDelPrecio.some(l => l.moneda === 'USD' && Math.abs(l.precioUnitario! - c.precioLinea) <= c.precioLinea * 0.005 && l.cantidad === Number(producto.cantidad))) conv = null;
       }
       // Conversión rechazada: el precio es el de la línea tal cual. La IA deja «precioUnitarioAsignado» vacío cuando informa una conversión
       // (así se lo pide el prompt), y sin esto el producto se quedaba sin precio y desaparecía.
       if (!conv && (it.precioUnitarioAsignado == null || it.precioUnitarioAsignado === '')) it.precioUnitarioAsignado = c.precioLinea;
     }
     if (conv) it.detalle = [it.detalle, `Precio por ${conv.unidadLinea} $${Math.round(conv.precioLinea).toLocaleString('es-CL')} × ${conv.factor} por unidad del producto = $${Math.round(conv.precio).toLocaleString('es-CL')} (la cotización cobra por ${conv.unidadLinea}, el producto se compra por rollo/caja).`].filter(Boolean).join(' · ');
-    const precioClp = precioClpDeItemIA({
+    const doc = conv ? conv.precio : Number(it.precioUnitarioAsignado);
+    const precioClp = enDolares(doc, conv, producto.descripcion) ? doc : precioClpDeItemIA({
       // El precio que la IA lee de una línea tiene que EXISTIR en el documento: "121.000,85" se leyó como 121,00085 y quedó en $109.
       // Si no aparece (ni como número), se ignora y se usa el precio de la cotización en vez de guardar un valor inventado.
       precioUnitarioAsignado: aNeto(conv ? conv.precio : precioEnDocumento(it.precioUnitarioAsignado, textoDocumento) ? it.precioUnitarioAsignado : null), tipoCambio,
@@ -423,6 +439,15 @@ ${cotiz.descripcion_libre || '(sin descripción libre — usar solo el precio si
       compartidas.push(f.producto.id);
       desajustes.push(`«${f.producto.descripcion.slice(0, 45)}» quedó sin precio de esta cotización: la línea «${linea.descripcion.slice(0, 45)}» (cotiza ${linea.cantidad}) se usó en «${mejor.producto.descripcion.slice(0, 45)}». Si es el mismo producto, confírmalo en «Por decidir»`);
     }
+  }
+
+  // EN DÓLARES (cotización que mezcla dólares y pesos): sin precio en pesos y con el aviso, hasta que una persona diga si se pasa a pesos.
+  for (const f of finales) {
+    const doc = f.conv ? f.conv.precio : Number(f.it.precioUnitarioAsignado);
+    if (f.esIncluido || !enDolares(doc, f.conv, f.producto.descripcion)) continue;
+    f.it.detalle = detalleEnDolares(Number(aNeto(doc)));
+    f.it.cumple = 'INFERIOR_NEGOCIABLE';
+    f.precioClp = null; f.adic = [];
   }
 
   return { compartidas, lineasDelDoc, respuestaIA, items, faltantes, puntosCriticos, finales, resueltos, cruzados, porMedida, desajustes, incluidos, hayConPrecio, tandas: tandas.length, productosPorTanda };

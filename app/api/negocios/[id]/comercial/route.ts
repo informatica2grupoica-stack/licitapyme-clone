@@ -92,7 +92,7 @@ export async function esAsesor(userId: number, rol: string | null): Promise<bool
 }
 
 /** ¿Puede aprobar DENTRO del Auditor? Quien visa (esAsesor) o quien tenga solo `auditor_aprobar`
- *  (05-oct-2026): aprueba en el Auditor sin abrirse la bandeja de Aprobaciones ni Compras. */
+ *  (05-oct-2026): aprueba en el Auditor sin abrirse lo comercial ni Compras; en Aprobaciones ve solo las opciones del Auditor. */
 export async function puedeAprobarAuditor(userId: number, rol: string | null): Promise<boolean> {
   if (rol === 'admin') return true;
   const p = await permisosDeUsuario(userId, rol);

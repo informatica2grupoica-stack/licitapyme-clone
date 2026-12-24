@@ -2,6 +2,30 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-23 · Corregidas las fallas de 1274565-23-LE26 y test repetido: 201 de 201 (sin commit ni desplegar)
+
+El dueño dijo «si es una mejora que realmente funcione, realízalas y repite el test». Mismo negocio 1994, copia aislada (borrada), sin IA.
+- **Regla: la etapa se cambia por UN solo camino**, `aplicarCambioEtapa` (`negocio-etapa.ts`), sea por selector o por comentario: guarda `postulada_en`, congela, abre la pre-compra y avisa. No volver a hacer un UPDATE de `estado_pipeline` aparte. Al descartar desde un comentario, el comentario queda como motivo.
+- **Regla: monto y empresa se pueden cambiar después de postular, pero queda quién y de cuánto a cuánto** (`dato_negocio` en el historial). Líneas ofertadas y compromisos quedan congelados (409).
+- **Regla (el dueño dijo «sí, ciérralo»):** ver un negocio ajeno (`ver_otros_negocios`) permite comentar, pero no cambiarle la etapa: eso pide ser el asignado o `editar_otros_negocios`, igual que el selector. La fila «Pasar a etapa» no se muestra a quien no puede. Probado en la ruta con 6 casos; la fila oculta no se miró en pantalla.
+- Números: monto, costeo, costo asociado y costo corregido rechazan letras y negativos, y dicen qué ítem. Documentos rechaza .exe y archivos de 0 bytes.
+- `auditor_aprobar` entra a Aprobaciones, pero solo ve las opciones del Auditor.
+- En celular el costeo muestra los productos (la página se desplaza). Compras dice «Falta el acta» en vez de «Sin costeo».
+- **Encontrado al repetir:** el canal de avisos en vivo no se cerraba al salir de la página; por HTTP/1.1, a la séptima carga la pantalla quedaba ~50 s en «Cargando…». Se cierra en `pagehide` (`use-realtime.ts`). En licitank.cl afecta menos porque usa HTTP/2.
+**Verificado:** 201 comprobaciones por API y pantalla (1366 y 390 px), tsc y 2.812 pruebas automáticas. La comparación técnica de 2 ítems se simuló (IA cortada). **Sin verificar:** lectura y comparación con IA real; los cambios de Compras en dólares de otra sesión.
+**Fechas antiguas (2026-12-23, el dueño dijo «reparalas»; escrito en producción):** `postulada_en` de 1994, 1957, 1891, 1631 y 1555, con la fecha del comentario que las marcó postuladas. **Pendiente:** 598 (3682-7-LE26) no tiene de dónde sacarla. Seguirá pasando con cada una que se postule por comentario hasta desplegar.
+
+## 2026-12-23 · Prueba de uso + QA del módulo Negocio en 1274565-23-LE26 (ya trabajada): 175 de 196 (89 %)
+
+Caso real: negocio 1994, commit 904d297f, copia aislada en Docker (borrada), sin IA. Detalle: `documentos-privados/prueba-negocio-1274565-23-LE26.md` (solo en este PC).
+- **Cambiar la etapa desde un comentario** (`comentarios/route.ts`) solo cambia el estado: no guarda `postulada_en`, no congela el costeo, no abre la pre-compra y deja descartar sin motivo. Así se postuló esta licitación; 5 de las 19 postuladas están sin fecha.
+- **Una opción elegida que pierde su comparación** (p. ej. al subirle otra ficha) se puede aprobar igual y el Auditor dice «ya cumplen todo» (`solicitarAprobacion` y `listasParaEnviar`).
+- Quien tiene `auditor_aprobar` sin `aprobar_comercial` recibe el aviso de Aprobaciones pero no puede entrar.
+- Si «Volver a leer» falla, la cotización bien leída queda como «no se pudo leer», sin productos (la opción conserva su precio).
+- Postulada: el asistente aún puede cambiar monto, empresa, líneas y compromisos. Monto acepta negativos y letras (queda 0). Se aceptan .exe y archivos vacíos. En celular el costeo no muestra los productos.
+**Verificado:** API y pantallas (1366 y 390 px). La comparación técnica de 2 ítems se simuló copiando otra guardada, porque la IA estaba cortada.
+**Pendiente:** nada; corregido el mismo día (entrada de arriba).
+
 ## 2026-12-23 · Prueba completa del módulo Negocio en 2446-384-LE26: 168 de 191 (88 %); tras corregir la lectura, 177 (93 %); tras corregir el resto, 191
 
 Caso real: 2446-384-LE26 (negocio 2027), en copia local del VPS (`licitank_vps` en el Docker), viabilidad con Kimi K2.6. Detalle: `documentos-privados/prueba-negocio-2446-384-LE26.md` (solo en este PC).

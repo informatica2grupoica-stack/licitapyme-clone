@@ -6,6 +6,7 @@ import pool from '@/app/lib/db';
 import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 import { conCupo } from '@/app/lib/cupo-ia';
+import { claudeORespaldo, leerConClaude as leerConClaudeBase } from '@/app/lib/lector-claude';
 import { conMemoriaDePareo } from '@/app/lib/compras-pareo-memoria';
 import { listarProductosCompra } from '@/app/lib/compras';
 import { esSubestadoFuera } from '@/app/lib/compras-no-adjudicadas';
@@ -16,18 +17,34 @@ import { marcarCotizandoSiHayCotizacion } from '@/app/lib/compras-avance-estados
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { listarEquivalencias } from '@/app/lib/compras-equivalencias';
+import { completarPareo, type Completado, type EntradaCompletar } from '@/app/lib/compras-pareo-completar-core';
 import { clienteDeNegocio } from '@/app/lib/tenant';
 import { reparacionesDeUnidad, parearNegocio, planificarEscrituraPareo, precioBaseAGuardar, netoDeBaseGuardada, type CotizacionPareo, type ItemGuardado } from '@/app/lib/compras-pareo-global-core';
 
 const crearChatIA = conModuloIA('compras', crearChatIABase);
+const leerConClaude = conModuloIA('compras', leerConClaudeBase, 'pareo');
 
 export interface ResumenPareo { ejecutado: boolean; motivo?: string; asignados: number; quitados: number; sinRespaldo: number; saltados: number; llamadas: number; sinCuadrar: string[]; sinRespuestaIA?: string[] }
+
+/** Agrega los precios que no necesitan IA ni persona (compras-pareo-completar-core.ts). INSERT IGNORE: si alguien puso ese precio mientras tanto, manda el suyo. */
+async function completarSolo(negocioId: number, e: Omit<EntradaCompletar, 'items' | 'noSirve'>): Promise<Completado[]> {
+  const ids = e.cotizaciones.map(c => c.id);
+  const [rows]: any = await pool.query(`SELECT cotizacion_id, producto_id, precio_base, cumple, detalle_desviacion FROM compras_cotizacion_item WHERE cotizacion_id IN (?)`, [ids]);
+  const [no]: any = await pool.query(`SELECT cotizacion_id, producto_id FROM compras_pareo_decision WHERE negocio_id = ? AND decision = 'NO_SIRVE'`, [negocioId]).catch(() => [[]]);   // sin la tabla: nadie ha decidido nada
+  const lista = completarPareo({ ...e, noSirve: new Set((no as any[]).map(r => `${r.cotizacion_id}:${r.producto_id}`)),
+    items: (rows as any[]).map(r => ({ cotizacionId: Number(r.cotizacion_id), productoId: Number(r.producto_id), precioBase: r.precio_base == null ? null : Number(r.precio_base), cumple: r.cumple, detalle: r.detalle_desviacion })) });
+  for (const c of lista) await pool.query(`INSERT IGNORE INTO compras_cotizacion_item (cotizacion_id, producto_id, precio_unitario, precio_base, cumple, detalle_desviacion) VALUES (?,?,?,?,?,?)`,
+    [c.cotizacionId, c.productoId, c.precioBase, c.precioBase, c.cumple, c.detalle]);
+  return lista;
+}
 
 async function ejecutar(negocioId: number, actor?: { id: number; nombre: string | null }, quitar = false): Promise<ResumenPareo> {
   const vacio = (motivo: string): ResumenPareo => ({ ejecutado: false, motivo, asignados: 0, quitados: 0, sinRespaldo: 0, saltados: 0, llamadas: 0, sinCuadrar: [] });
   const [cotRows]: any = await pool.query(
     `SELECT id, proveedor_nombre, moneda, tipo_cambio_usado, notas, descuento_pct, precio_total, flete_monto, descripcion_libre, archivo_nombre
-       FROM compras_cotizacion WHERE negocio_id = ? AND descripcion_libre IS NOT NULL AND descripcion_libre <> '' ORDER BY created_at, id`, [negocioId]);
+       FROM compras_cotizacion WHERE negocio_id = ? AND descripcion_libre IS NOT NULL AND descripcion_libre <> ''
+        AND NOT (COALESCE(moneda, 'CLP') = 'USD' AND COALESCE(tipo_cambio_usado, 0) <= 0)   -- en dólares y sin responder: no se reparte
+      ORDER BY created_at, id`, [negocioId]);
   const cotizaciones = cotRows as CotizacionPareo[];
   if (cotizaciones.length === 0) return vacio('el negocio no tiene cotizaciones leídas');
   const productos = (await listarProductosCompra(negocioId)).filter(p => !esSubestadoFuera(p.subestado) && !p.esServicio);
@@ -42,10 +59,10 @@ async function ejecutar(negocioId: number, actor?: { id: number; nombre: string 
     llamarIA: conMemoriaDePareo(async (system, user) => {
       const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
       const salida = (c: any) => ({ content: String(c.choices?.[0]?.message?.content ?? ''), finishReason: c.choices?.[0]?.finish_reason ?? null });
-      // 4-dic-2026 (pedido del dueño): el pareo va con Kimi; si falla, un respaldo GLM-5.2. Sin Gemini.
-      const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
+      // 24-dic-2026 (pedido del dueño): el pareo va con Claude (esfuerzo `medium`, el que se midió con Vicuña); si falla, Kimi y después GLM-5.2.
+      const completion: any = await claudeORespaldo<any>(() => leerConClaude(messages, { esfuerzo: 'medium' }), () => conCupo('compras-lectura', 3, () => crearChatIA({
         messages, temperature: 0, stream: false, max_tokens: 24_000, response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
-      } as any, { ...KIMI_CON_RESPALDO_GLM, timeoutMsPrimario: 420_000, timeoutMs: 180_000 }));
+      } as any, { ...KIMI_CON_RESPALDO_GLM, timeoutMsPrimario: 420_000, timeoutMs: 180_000 })), 'pareo-global');
       return salida(completion);
     }, quitar),
   });
@@ -107,24 +124,37 @@ async function ejecutar(negocioId: number, actor?: { id: number; nombre: string 
       [precioBaseAGuardar(r.precio, sobreTotal.get(r.cotizacionId)), precioBaseAGuardar(r.precio, sobreTotal.get(r.cotizacionId)), `Pareo global: ${r.motivo}`.slice(0, 480), r.cotizacionId, r.productoId]);
     tocadas.add(r.cotizacionId);
   }
+  const completados = await completarSolo(negocioId, { productos, cotizaciones, lineas: R.lineas, alternativas: R.alternativas, cotizacionesDeUnaPersona, equivalencias, descuentoSobreTotal: sobreTotal });
+  for (const c of completados) tocadas.add(c.cotizacionId);
   for (const id of tocadas) {
     await recalcularPreciosDeCotizacion(id);   // los adicionales ya cargados se vuelven a sumar al base nuevo
     await cargarFleteAProductos(id).catch(() => {});
     auditarCotizacionEnSegundoPlano(negocioId, id, actor);
   }
-  if (plan.escribir.length > 0) await marcarCotizandoSiHayCotizacion(negocioId);
+  if (plan.escribir.length + completados.length > 0) await marcarCotizandoSiHayCotizacion(negocioId);
+  // Las fichas que llegaron antes que la cotización encuentran ahora su producto. Un fallo aquí no rompe el pareo.
+  await import('@/app/lib/compras-fichas').then(m => m.ubicarFichas(negocioId, { id: actor?.id ?? null, nombre: actor?.nombre ?? 'Sistema' } as any))
+    .catch(e => console.warn(`[pareo-global] no se pudieron ubicar las fichas del negocio ${negocioId}:`, String(e).slice(0, 200)));
 
   const sinCuadrar = R.cuadres.filter(q => q.cuadraLectura === false).map(q => `${q.proveedor}: las líneas leídas suman $${q.sumaLineas.toLocaleString('es-CL')} y el documento dice $${q.netoDocumento?.toLocaleString('es-CL')}`);
   await registrarEvento({
     tipo: 'COMPRAS_PAREO_GLOBAL', licitacionCodigo: (await pool.query('SELECT licitacion_codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]).then(([r]: any) => r?.[0]?.licitacion_codigo).catch(() => null)) ?? undefined,
     actorId: actor?.id, actorNombre: actor?.nombre ?? undefined,
-    mensaje: `Pareo global de ${cotizaciones.length} cotización(es): ${plan.escribir.length} asignación(es) escritas, ${reparaciones.length} precios de unidad corregidos, ${plan.quitar.length} quitadas, ${plan.saltados.length} no se tocaron.`,
-    metadata: { negocio_id: negocioId, escritas: plan.escribir.length, reparadas: reparaciones.length, quitadas: plan.quitar.length, saltadas: plan.saltados.length, llamadas: R.llamadas, sin_cuadrar: sinCuadrar, sin_respuesta_ia: R.sinRespuesta },
+    mensaje: `Pareo global de ${cotizaciones.length} cotización(es): ${plan.escribir.length} asignación(es) escritas, ${completados.length} completadas solas (otra opción, mismo modelo o ítem repetido), ${reparaciones.length} precios de unidad corregidos, ${plan.quitar.length} quitadas, ${plan.saltados.length} no se tocaron.`,
+    metadata: { negocio_id: negocioId, escritas: plan.escribir.length, completadas: completados.length, reparadas: reparaciones.length, quitadas: plan.quitar.length, saltadas: plan.saltados.length, llamadas: R.llamadas, sin_cuadrar: sinCuadrar, sin_respuesta_ia: R.sinRespuesta },
   } as any).catch(() => {});
-  return { ejecutado: true, asignados: plan.escribir.length, quitados: plan.quitar.length, sinRespaldo: plan.sinRespaldo.length, saltados: plan.saltados.length, llamadas: R.llamadas, sinCuadrar, sinRespuestaIA: R.sinRespuesta };
+  return { ejecutado: true, asignados: plan.escribir.length + completados.length, quitados: plan.quitar.length, sinRespaldo: plan.sinRespaldo.length, saltados: plan.saltados.length, llamadas: R.llamadas, sinCuadrar, sinRespuestaIA: R.sinRespuesta };
 }
 
 // Un negocio a la vez; varias subidas seguidas se juntan en una sola corrida (espera corta) y, si llega otra durante la corrida, se repite una vez.
+/** Lecturas de cotizaciones en curso por negocio: el pareo automático espera a que terminen (carga masiva). */
+const leyendo = new Map<number, number>();
+export async function conLecturaEnCurso<T>(negocioId: number, fn: () => Promise<T>): Promise<T> {
+  leyendo.set(negocioId, (leyendo.get(negocioId) ?? 0) + 1);
+  try { return await fn(); }
+  finally { const n = (leyendo.get(negocioId) ?? 1) - 1; if (n > 0) leyendo.set(negocioId, n); else leyendo.delete(negocioId); }
+}
+
 const estado = new Map<number, { corriendo: boolean; repetir: boolean; quitarAlRepetir: boolean; timer: ReturnType<typeof setTimeout> | null; terminan: Array<() => void> }>();
 const ESPERA_MS = 10_000;
 const est = (n: number) => { let e = estado.get(n); if (!e) { e = { corriendo: false, repetir: false, quitarAlRepetir: false, timer: null, terminan: [] }; estado.set(n, e); } return e; };
@@ -146,6 +176,7 @@ export function programarPareoGlobal(negocioId: number): void {
   if (e.timer) clearTimeout(e.timer);
   e.timer = setTimeout(() => {
     e.timer = null;
+    if (leyendo.has(negocioId)) return programarPareoGlobal(negocioId);   // aún se están leyendo cotizaciones: se reparte cuando estén todas
     correrSerializado(negocioId).catch(err => console.error(`[pareo-global] falló para el negocio ${negocioId}:`, String(err).slice(0, 300)));
   }, ESPERA_MS);
 }

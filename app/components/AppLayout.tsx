@@ -456,7 +456,8 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       const permisoNav = PERMISO_DE_NAV[i.href];
       if (permisoNav && usuario?.permisos?.[permisoNav]) return true;
       if (i.href === '/radar' && usuario?.permisos?.acceso_radar) return true;
-      if (i.href === '/aprobaciones' && puedeAprobar) return true;
+      // `auditor_aprobar` entra también: ahí ve solo las opciones del Auditor (el aviso que recibe lo manda a esta pantalla).
+      if (i.href === '/aprobaciones' && (puedeAprobar || (!!usuario?.permisos?.auditor_aprobar && tieneModulo(usuario, 'compras')))) return true;
       if (i.href === '/puente' && puedeRepartir) return true;
       if (i.href === '/compras' && puedeVerCompras) return true;
       if (i.href === '/logistica/fleteros' && puedeVerCompras) return true;

@@ -6,6 +6,10 @@ import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'sugerir-linea');
 import { parseJsonIA } from '@/app/lib/json-ia';
+import { lectorClaudeActivo, leerConClaude as leerConClaudeBase } from '@/app/lib/lector-claude';
+import { memoriaDelNegocio } from '@/app/lib/memoria-equipo';
+import { memoriaParaIA, mismoOfrecido } from '@/app/lib/memoria-equipo-core';
+const leerConClaude = conModuloIA('auditor', leerConClaudeBase, 'sugerir-linea');
 
 export interface ProductoParaSugerir { idx: number; nombre: string; precioNeto: number | null; cantidad: number | null; proveedor: string }
 export interface LineaParaSugerir { item: number; filaId: string; detalle: string; cantidad: number | null; costoNeto: number | null }
@@ -47,13 +51,31 @@ export function interpretarSugerencias(raw: unknown, productos: ProductoParaSuge
   return out;
 }
 
-export async function sugerirLineas(productos: ProductoParaSugerir[], lineas: LineaParaSugerir[]): Promise<SugerenciaLinea[]> {
+/** Regla extra cuando se le pasan decisiones del equipo (solo con el lector de Claude encendido). */
+const REGLA_MEMORIA = `
+- (C) trae lo que esta empresa ya decidió con ese mismo producto. Es una PISTA: si algo parecido se aceptó, propón esa línea con confianza «media» aunque la marca o el modelo sean otros, y dilo en el motivo. Si se descartó, no lo propongas para algo igual. Nunca uses (C) para poner «alta».`;
+
+/** `negocioId`: con el lector de Claude encendido, le pasa a la IA lo que el equipo ya decidió. */
+export async function sugerirLineas(productos: ProductoParaSugerir[], lineas: LineaParaSugerir[], negocioId?: number): Promise<SugerenciaLinea[]> {
   if (!productos.length || !lineas.length) return [];
   // Con 2+ grupos (Línea 1, Línea 2…) el «item» se repite (1.3 y 2.3) y una respuesta «línea 3» caía en la última: al modelo se le da un número único por línea.
   const numeradas = lineas.map((l, i) => ({ ...l, item: i + 1 }));
   const real = (n: number | null) => n == null ? null : lineas[n - 1]?.item ?? null;
+  const usuario = construirUsuarioSugerir(productos, numeradas);
+  if (lectorClaudeActivo()) {
+    try {
+      const decisiones = negocioId ? await memoriaDelNegocio(negocioId) : [];
+      const memoria = memoriaParaIA(productos.map(p => p.nombre), decisiones);
+      const r = await leerConClaude([{ role: 'system', content: SISTEMA_SUGERIR + (memoria ? REGLA_MEMORIA : '') }, { role: 'user', content: memoria ? `${usuario}\n\n(C) LO QUE LA EMPRESA YA DECIDIÓ\n${memoria}` : usuario }], { esfuerzo: 'medium' });
+      const leido = parseJsonIA<any>(r.choices[0].message.content);
+      if (!leido) throw new Error('respuesta no interpretable');
+      // Lo aprendido sugiere, nunca asigna: si había una decisión sobre ese producto, la confirma una persona.
+      const conMemoria = new Set(productos.filter(p => decisiones.some(d => d.tipo !== 'CORRECCION' && mismoOfrecido(d.ofrecido, p.nombre))).map(p => p.idx));
+      return interpretarSugerencias(leido, productos, numeradas).map(s => ({ ...s, item: real(s.item), confianza: s.confianza === 'alta' && conMemoria.has(s.idx) ? 'media' : s.confianza }));
+    } catch (e) { console.warn('[sugerir-linea] Claude falló, se decide con Kimi:', String(e).slice(0, 200)); }
+  }
   const completion: any = await crearChatIA({
-    messages: [{ role: 'system', content: SISTEMA_SUGERIR }, { role: 'user', content: construirUsuarioSugerir(productos, numeradas) }],
+    messages: [{ role: 'system', content: SISTEMA_SUGERIR }, { role: 'user', content: usuario }],
     temperature: 0, stream: false, max_tokens: 8_000, response_format: { type: 'json_object' },
   }, { timeoutMs: 150_000, proveedorPreferido: MODELO });
   const parsed = parseJsonIA<any>(String(completion.choices?.[0]?.message?.content ?? ''));

@@ -21,6 +21,7 @@ import { cargarNegocio, leerInforme, sincronizar, sanarChecklistDeLicitacion } f
 import { esPorLinea, hayLineasQueElegir, lineasDelInforme, lineasOfertablesDelInforme } from '@/app/lib/checklist-comercial';
 import { lineasTecnicasDelInforme } from '@/app/lib/auditor-tecnico-core';
 import { leerDecisionLineas, guardarLineasOfertadas, lineasExcluidasDeNegocio } from '@/app/lib/lineas-oferta';
+import { costeoCongelado } from '@/app/lib/congelamiento';
 import { recalcularAlertasCosteo } from '@/app/lib/motor-comercial-recalculo';
 import { presupuestoDeLaOferta, lineasConTopeNeto } from '@/app/lib/motor-comercial';
 
@@ -125,6 +126,9 @@ export async function PUT(request: NextRequest, { params }: Params) {
     if (!negocio) return NextResponse.json({ error: 'No encontrado' }, { status: 404 });
     if (!(await puedeVerNegocioAsignado(userId, rol, negocio.asignado_a)))
       return NextResponse.json({ error: 'Sin permisos' }, { status: 403 });
+    // Mismo bloqueo que el costeo (que también decide las líneas con el interruptor de cada hoja).
+    if (await costeoCongelado(negocio.id, userId, rol))
+      return NextResponse.json({ error: 'Este negocio ya se postuló: las líneas ofertadas quedaron congeladas, de solo lectura.' }, { status: 409 });
 
     const body = await request.json().catch(() => ({}));
     const enviadas: Array<{ linea: number; ofertamos: boolean }> =

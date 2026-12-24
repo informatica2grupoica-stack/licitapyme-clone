@@ -15,6 +15,7 @@ export type AccionActividad =
   | 'comentario_negocio'
   | 'cambio_etiqueta'
   | 'cambio_pipeline'
+  | 'dato_negocio'    // cambió el monto ofertado o la empresa que postula (guarda antes → después)
   | 'asignacion'
   | 'radar_nuevas'
   | 'favorito'

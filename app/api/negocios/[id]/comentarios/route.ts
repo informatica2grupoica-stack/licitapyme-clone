@@ -8,10 +8,11 @@ import { negocioEsDeMiEmpresa } from '@/app/lib/tenant';
 import pool from '@/app/lib/db';
 import { registrarActividad } from '@/app/lib/actividad';
 import { registrarEvento } from '@/app/lib/historial';
-import { puedeVerNegocioAsignado } from '@/app/lib/api-auth';
+import { puedeVerNegocioAsignado, tienePermiso } from '@/app/lib/api-auth';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { puedeCambiarEstadoPipeline } from '@/app/lib/pipeline';
 import { bloqueoEnProceso } from '@/app/lib/viabilidad-vista';
+import { aplicarCambioEtapa } from '@/app/lib/negocio-etapa';
 
 function getUser(req: NextRequest) {
   const id  = req.headers.get('x-user-id');
@@ -93,13 +94,18 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     // Verificar acceso
     const [negRows] = await pool.query(
-      `SELECT asignado_a, cliente_id, licitacion_codigo, licitacion_nombre, estado_pipeline FROM negocios WHERE id = ? AND activo = TRUE`, [id]
+      `SELECT asignado_a, cliente_id, licitacion_codigo, licitacion_nombre, licitacion_organismo, licitacion_monto, licitacion_cierre, estado_pipeline
+         FROM negocios WHERE id = ? AND activo = TRUE`, [id]
     ) as any;
     if (!(negRows as any[]).length)
       return NextResponse.json({ error: 'No encontrado' }, { status: 404 });
     const negocio = (negRows as any[])[0];
     if (!(await puedeVerNegocioAsignado(userId, rol, negocio.asignado_a)))
       return NextResponse.json({ error: 'Sin permisos' }, { status: 403 });
+
+    // Ver un negocio ajeno alcanza para comentar, no para moverlo de etapa: misma regla que el PATCH.
+    if (pipeline_estado && Number(negocio.asignado_a) !== userId && !(await tienePermiso(request, 'editar_otros_negocios')))
+      return NextResponse.json({ error: 'Este negocio está asignado a otra persona: puedes comentar, pero no cambiarle la etapa.' }, { status: 403 });
 
     // Etapa propia de la empresa (`E<id>`, migration-199): la lógica usa su etapa BASE; el comentario guarda la clave tal cual para mostrarla.
     let estadoBase: string | null = pipeline_estado || null;
@@ -112,7 +118,7 @@ export async function POST(request: NextRequest, { params }: Params) {
 
     // Los asistentes (no admin) solo pueden AVANZAR en el pipeline al comentar — misma regla
     // que el PATCH de /api/negocios/[id] (ver puedeCambiarEstadoPipeline).
-    if (pipeline_estado && rol !== 'admin') {
+    if (pipeline_estado && !(await tienePermiso(request, 'retroceder_pipeline'))) {
       const chequeo = puedeCambiarEstadoPipeline(negocio.estado_pipeline, estadoBase, false);
       if (!chequeo.permitido) {
         return NextResponse.json({ error: chequeo.motivo }, { status: 403 });
@@ -123,6 +129,17 @@ export async function POST(request: NextRequest, { params }: Params) {
     if (pipeline_estado) {
       const bloqueo = await bloqueoEnProceso({ usuarioId: userId, clienteId: Number(negocio.cliente_id ?? 1), codigo: negocio.licitacion_codigo, antes: negocio.estado_pipeline, despues: estadoBase });
       if (bloqueo) return NextResponse.json({ error: bloqueo.error }, { status: bloqueo.status });
+    }
+
+    // El cambio de etapa va primero y por el mismo camino que el selector (fecha de postulación, congelamiento, Compras, avisos): si falla, no queda
+    // un comentario diciendo que se cambió. Al descartar, el comentario ES el motivo.
+    let nuevoEstado: string | null = null;
+    if (pipeline_estado) {
+      await aplicarCambioEtapa({
+        negocioId: Number(id), neg: negocio, clienteId: Number(negocio.cliente_id ?? 1), estado: estadoBase, etapaId: etapaIdNueva,
+        motivo: estadoBase === 'DESCARTADA' ? comentario.trim() : '', userId, nombreActor: request.headers.get('x-user-nombre') || 'Usuario', comentarMotivo: false,
+      });
+      nuevoEstado = pipeline_estado;
     }
 
     // Insertar comentario. created_at EXPLÍCITO en hora de pared de Chile: el DEFAULT
@@ -145,20 +162,6 @@ export async function POST(request: NextRequest, { params }: Params) {
       insertId = (result as any).insertId;
     }
 
-    // Si se indicó un pipeline_estado, actualizar el negocio
-    let nuevoEstado: string | null = null;
-    if (pipeline_estado) {
-      try {
-        await pool.query(
-          `UPDATE negocios SET estado_pipeline = ?, etapa_id = ?, updated_at = ? WHERE id = ?`,
-          [estadoBase, etapaIdNueva, ahoraChileSQL(), id]
-        );
-        nuevoEstado = pipeline_estado;
-      } catch {
-        // No bloquear si falla (migration-4 no ejecutada)
-      }
-    }
-
     // Actualizar updated_at del negocio (hora de pared de Chile, no NOW() del servidor MySQL)
     await pool.query(`UPDATE negocios SET updated_at = ? WHERE id = ?`, [ahoraChileSQL(), id]);
 
@@ -168,14 +171,6 @@ export async function POST(request: NextRequest, { params }: Params) {
       descripcion: `Comentó en "${negocio.licitacion_nombre || negocio.licitacion_codigo}"`,
       metadata: { licitacion_codigo: negocio.licitacion_codigo, comentario: comentario.trim().slice(0, 200), pipeline_estado: estadoBase && nuevoEstado ? estadoBase : nuevoEstado },
     });
-    if (nuevoEstado) {
-      registrarActividad({
-        usuarioId: userId, accion: 'cambio_pipeline',
-        entidadTipo: 'negocio', entidadId: String(id),
-        descripcion: `Cambió el estado de "${negocio.licitacion_nombre || negocio.licitacion_codigo}" a ${estadoBase}`,
-        metadata: { licitacion_codigo: negocio.licitacion_codigo, estado_pipeline: estadoBase },
-      });
-    }
 
     // Campana: avisar al perfil asignado que comentaron su licitación (si no es él mismo).
     if (Number(negocio.asignado_a) !== Number(userId)) {

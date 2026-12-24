@@ -6,9 +6,10 @@ test('cadena de viabilidad: orden, y air se salta con bases grandes', async () =
   process.env.ZAI_API_KEY ||= 'x';
   process.env.KIMI_API_KEY ||= 'x';
   delete process.env.GEMINI_API_KEY;
-  for (const k of ['GLM_TEXT_MODEL', 'GLM_TEXT_MODEL_FALLBACK', 'GLM_TEXT_MODEL_FALLBACK2', 'KIMI_MODELO']) delete process.env[k];
+  for (const k of ['GLM_TEXT_MODEL', 'GLM_TEXT_MODEL_FALLBACK', 'GLM_TEXT_MODEL_FALLBACK2', 'KIMI_MODELO', 'VIABILIDAD_PROVEEDOR']) delete process.env[k];
   process.env.KIMI_MODELO = 'kimi-k3';
-  const { cfgViabilidadRespaldos } = await import('../gemini');
+  const { cfgViabilidadRespaldos, PROVEEDOR_VIABILIDAD } = await import('../gemini');
+  assert.equal(PROVEEDOR_VIABILIDAD, 'zai');   // la viabilidad parte con GLM (dueño, 24-dic-2026)
   const activo = { baseURL: '', keyEnv: 'ZAI_API_KEY', model: 'glm-4.7-flashx', sinThinking: true };
   const modelos = (chars: number) => cfgViabilidadRespaldos(activo, chars).map((c) => c.model);
   assert.deepEqual(modelos(50_000).slice(0, 3), ['glm-4.5-air', 'glm-4.7', 'glm-5']);

@@ -15,6 +15,8 @@ import { puedeOperarPreAprobacion, puedeVerPreAprobacion } from '@/app/api/compr
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { extraerDatosCotizacionDeDocumento } from '@/app/lib/compras-cotizacion-ocr';
+import { conLecturaEnCurso } from '@/app/lib/compras-pareo-global';
+import { monedaDelDocumento, motivoSinLeer } from '@/app/lib/carga-masiva-core';
 import { ErrorLectura } from '@/app/lib/lectura-archivo';
 import { parsearMontoCL, TOPE_MONTO_CLP } from '@/app/lib/numeros';
 import { fusionarDirectasDelNegocio } from '@/app/lib/compras-directas';
@@ -71,6 +73,7 @@ async function __POST(request: NextRequest, { params }: Params) {
 
     const contentType = request.headers.get('content-type') || '';
     let datos: DatosCotizacion;
+    let sinLeer: string | null = null;   // por qué el documento quedó sin leer: la pantalla lo dice y ofrece leerlo de nuevo
 
     if (contentType.includes('multipart/form-data')) {
       const form = await request.formData();
@@ -149,12 +152,15 @@ async function __POST(request: NextRequest, { params }: Params) {
           motivo = e instanceof ErrorLectura ? e.message : null;
           return null;
         });
-        let extraido = await leer();
-        if (!extraido && !motivo) {
+        // El pareo del negocio espera a que termine esta lectura: así reparte con todas las cotizaciones de la carga a la vista.
+        const extraido = await conLecturaEnCurso(id, async () => {
+          const primera = await leer();
+          if (primera || motivo) return primera;
           await new Promise(r => setTimeout(r, 4000));
-          extraido = await leer();
-        }
-        if (motivo) datos.notas = [datos.notas, `Lectura: ${motivo}`].filter(Boolean).join(' · ');
+          return leer();
+        });
+        sinLeer = motivoSinLeer(extraido, motivo);
+        if (!extraido) datos.notas = [datos.notas, `Lectura: ${sinLeer}`].filter(Boolean).join(' · ');
         if (extraido) {
           if (!datos.proveedorNombre && !datos.proveedorId && extraido.proveedorNombre) datos.proveedorNombre = extraido.proveedorNombre;
           if (!datos.proveedorRut && extraido.proveedorRut) datos.proveedorRut = extraido.proveedorRut;
@@ -172,10 +178,7 @@ async function __POST(request: NextRequest, { params }: Params) {
             // BUG REAL (15-sep-2026, cotización de un proveedor italiano): esto solo reconocía
             // USD/dólar y forzaba cualquier otra moneda a CLP — una cotización en euros se guardaba
             // como si fuera pesos chilenos, sin convertir nada.
-            const m = extraido.moneda.toUpperCase();
-            datos.moneda = m.includes('USD') || m.includes('DOLAR') || m.includes('DÓLAR') ? 'USD'
-              : m.includes('EUR') || m.includes('€') ? 'EUR'
-              : 'CLP';
+            datos.moneda = monedaDelDocumento(extraido.moneda);
           }
           if (!datos.plazoEntregaTexto && extraido.plazoEntregaTexto) datos.plazoEntregaTexto = extraido.plazoEntregaTexto;
           if (!datos.direccionBodega && extraido.direccionBodega) datos.direccionBodega = extraido.direccionBodega;
@@ -235,7 +238,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     }
     // Cotización con especificaciones técnicas: sus productos también quedan como ficha (en segundo plano; nunca rompe la carga).
     if (datos.origen !== 'directa' && datos.archivoUrl) fichasDesdeCotizacionEnSegundoPlano({ negocioId: id, cotizacionId, actor: { id: userId, nombre: nombre || 'Compras' } });
-    return NextResponse.json({ success: true, id: cotizacionId, fichaTecnica: esFichaTecnica });
+    return NextResponse.json({ success: true, id: cotizacionId, fichaTecnica: esFichaTecnica, sinLeer: esFichaTecnica ? null : sinLeer });
   } catch (error: any) {
     console.error('[compras/cotizaciones][POST]', String(error));
     return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo registrar la cotización.') }, { status: 500 });

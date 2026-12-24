@@ -3,7 +3,9 @@
 // OTRO modelo o marca (la Aqua HC151+ de Koslan frente a la ProMinent BETA que piden las bases). Esa equivalencia la decide una persona: aquí solo se arma el
 // caso para que decida rápido (lo pedido y lo ofrecido lado a lado, qué cambia y cuánto se ahorra).
 import { conflictosMedibles, puntajeLineaProducto } from '@/app/lib/compras-cotizacion-emparejar';
-import { conEquivalenciaNominal, choqueDeFamilia, type LineaPareo, type ProductoPareo } from '@/app/lib/compras-pareo-global-core';
+import { conEquivalenciaNominal, choqueDeFamilia, esRepuestoDelProducto, type LineaPareo, type ProductoPareo } from '@/app/lib/compras-pareo-global-core';
+import { mismaMedida, mismoItem } from '@/app/lib/compras-pareo-completar-core';
+import { choqueDeMaterial } from '@/app/lib/respuesta-corta-core';
 
 export type Decision = 'SI_SIRVE' | 'NO_SIRVE' | 'SOLO_AQUI';
 
@@ -24,6 +26,8 @@ export interface CasoPorDecidir {
   puntaje: number;
   /** lo que cambia entre lo pedido y lo ofrecido, en palabras */
   diferencias: string[];
+  /** otros ítems que piden exactamente lo mismo y no tienen precio en esta cotización: la decisión vale también para ellos */
+  iguales: number[];
 }
 
 export interface EntradaPorDecidir {
@@ -37,11 +41,18 @@ export interface EntradaPorDecidir {
   umbral?: number;
 }
 
-export const UMBRAL_POR_DECIDIR = 0.25;
+export const UMBRAL_POR_DECIDIR = 0.3;
+/** Por debajo de esta parte del mejor precio no es otro modelo: es un accesorio o un precio mal leído (el juego de terminales de $7.183 por el medidor de $469.600). */
+export const PARTE_MINIMA_DEL_PRECIO = 0.1;
+const RE_KIT_REPUESTO = /\b(?:kit|set|juego)\s+de\s+(?:repuesto|recambio)s?\b/i;
 const SE_PUEDE_MOVER = new Set(['PENDIENTE', 'COTIZANDO']);
 
 export const claveCaso = (cotizacionId: number, productoId: number, lineaTexto: string) =>
   `${cotizacionId}:${productoId}:${String(lineaTexto).toLowerCase().replace(/[^a-z0-9áéíóúñ]+/g, ' ').trim().slice(0, 80)}`;
+
+/** La clave que tendría el mismo caso en otro producto. */
+export const claveDe = (c: Pick<CasoPorDecidir, 'tipo' | 'cotizacionId' | 'lineaTexto'>, productoId: number) =>
+  `${c.tipo === 'OTRO_MODELO' ? '' : `${c.tipo}:`}${claveCaso(c.cotizacionId, productoId, c.lineaTexto)}`;
 
 /** ¿La línea ya es el precio de algún producto de su cotización? (mismo precio neto guardado) */
 const yaAsignada = (l: LineaPareo, items: EntradaPorDecidir['itemsGuardados']) =>
@@ -69,6 +80,7 @@ export function detectarPorDecidir(e: EntradaPorDecidir): CasoPorDecidir[] {
       const { puntaje, choca } = puntajeLineaProducto(l.linea, { id: p.id, descripcion: p.descripcion, cantidad: p.cantidad }, undefined, { penalizar: false });
       if (choca || puntaje < umbral) continue;
       if (choqueDeFamilia(p.descripcion, l.descripcion)) continue;   // diésel ≠ gasolina, sumergible ≠ centrífuga…: eso no es una equivalencia que se decida
+      if (esRepuestoDelProducto(p.descripcion, l.descripcion) || (RE_KIT_REPUESTO.test(l.descripcion) && !RE_KIT_REPUESTO.test(p.descripcion))) continue;   // «Kit de repuesto beta/X» no es la dosificadora
       if (!mejor || puntaje > mejor.puntaje) mejor = { p, puntaje };
     }
     if (!mejor) continue;
@@ -80,13 +92,14 @@ export function detectarPorDecidir(e: EntradaPorDecidir): CasoPorDecidir[] {
     const ahorro = actual ? Math.round(actual.precio - l.precioNeto) : null;
     // Solo vale la pena decidir si el producto no tiene precio o si esta línea es más barata que la mejor que ya tiene.
     if (ahorro != null && ahorro <= 0) continue;
+    if (actual && l.precioNeto < actual.precio * PARTE_MINIMA_DEL_PRECIO) continue;
     const diferencias = conflictosMedibles(conEquivalenciaNominal(mejor.p.descripcion), conEquivalenciaNominal(l.descripcion)).map(c => c.texto);
     out.push({
       tipo: 'OTRO_MODELO', clave, cotizacionId: l.cotizacionId, proveedor: e.proveedorDe?.(l.cotizacionId) ?? l.proveedor,
       lineaTexto: l.descripcion, lineaCantidad: l.cantidad, lineaUnidad: l.unidad, precioNeto: Math.round(l.precioNeto),
       productoId: mejor.p.id, productoDescripcion: mejor.p.descripcion, productoCantidad: mejor.p.cantidad,
       precioActual: actual ? Math.round(actual.precio) : null, proveedorActual: actual ? (e.proveedorDe?.(actual.cotizacionId) ?? null) : null,
-      ahorro, puntaje: Math.round(mejor.puntaje * 100) / 100, diferencias,
+      ahorro, puntaje: Math.round(mejor.puntaje * 100) / 100, diferencias, iguales: [],
     });
   }
   // DUDAS DE CÁLCULO Y DE REPARTO: el sistema no elige por su cuenta, lo pregunta (18-dic-2026, pedido del dueño).
@@ -99,7 +112,7 @@ export function detectarPorDecidir(e: EntradaPorDecidir): CasoPorDecidir[] {
       lineaTexto: l.descripcion, lineaCantidad: l.cantidad, lineaUnidad: l.unidad, precioNeto: Math.round(precio),
       productoId: p.id, productoDescripcion: p.descripcion, productoCantidad: p.cantidad,
       precioActual: actual ? Math.round(actual.precio) : null, proveedorActual: actual ? (e.proveedorDe?.(actual.cotizacionId) ?? null) : null,
-      ahorro: null, puntaje: Math.round(puntaje * 100) / 100, diferencias: [],
+      ahorro: null, puntaje: Math.round(puntaje * 100) / 100, diferencias: [], iguales: [],
     });
   };
   const precioDe = (cotizacionId: number, productoId: number) => e.itemsGuardados.find(i => i.cotizacionId === cotizacionId && i.productoId === productoId)?.precioBase ?? null;
@@ -120,11 +133,23 @@ export function detectarPorDecidir(e: EntradaPorDecidir): CasoPorDecidir[] {
       // Con descuento global lo guardado es el precio impreso, no el neto: vale cualquiera de los dos.
       if (!yaAsignada(l, e.itemsGuardados) && !(l.precioDoc != null && yaAsignada({ ...l, precioNeto: l.precioDoc }, e.itemsGuardados))) continue;
       const { puntaje, choca } = parecido();
-      if (!choca && puntaje >= 0.4 && contenido(p.descripcion, l.descripcion) && !choqueDeFamilia(p.descripcion, l.descripcion)) caso('MISMA_LINEA', l, p, l.precioNeto, puntaje);
+      if (!choca && puntaje >= 0.4 && contenido(p.descripcion, l.descripcion) && !choqueDeFamilia(p.descripcion, l.descripcion)
+        // «¿Es el mismo producto?» solo se pregunta si la medida y el material calzan: la tubería de 75 mm no es la de 90.
+        && mismaMedida(p.descripcion, l.descripcion) && !choqueDeMaterial(p.descripcion, l.descripcion)) caso('MISMA_LINEA', l, p, l.precioNeto, puntaje);
     }
   }
+  // Una sola pregunta por línea para los ítems que piden lo mismo (y para la misma cotización subida dos veces).
+  const libre = (cotizacionId: number, productoId: number) => !e.itemsGuardados.some(i => i.cotizacionId === cotizacionId && i.productoId === productoId);
+  const unicos: CasoPorDecidir[] = [];
+  for (const c of out) {
+    const suyo = movibles.find(p => p.id === c.productoId)!;
+    const igualQue = (x: CasoPorDecidir) => x.tipo === c.tipo && x.proveedor === c.proveedor && x.lineaTexto === c.lineaTexto && x.precioNeto === c.precioNeto && mismoItem(movibles.find(p => p.id === x.productoId)!, suyo);
+    if (unicos.some(igualQue)) continue;
+    if (c.tipo !== 'POR_METRO') c.iguales = movibles.filter(p => p.id !== c.productoId && mismoItem(p, suyo) && libre(c.cotizacionId, p.id) && !e.decididas.has(claveDe(c, p.id))).map(p => p.id);
+    unicos.push(c);
+  }
   // Primero lo que más ahorra; después lo que no tiene precio; dentro de cada grupo, lo más parecido.
-  return out.sort((a, b) => (b.ahorro ?? -1) - (a.ahorro ?? -1) || b.puntaje - a.puntaje);
+  return unicos.sort((a, b) => (b.ahorro ?? -1) - (a.ahorro ?? -1) || b.puntaje - a.puntaje);
 }
 
 /** Modelo para la equivalencia de la empresa: el primer código con letras y números («HC151+», «6SR27-10»); si no hay, las 3 primeras palabras. */

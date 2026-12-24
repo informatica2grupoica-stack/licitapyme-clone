@@ -6,9 +6,11 @@
 //   GET  → tablero: líneas, certificado por línea, ítems técnico-administrativos y candado con sus causales.
 //   POST → { accion, ... }: revisar_linea · revisar_todas · confirmar · desconfirmar · confirmar_varios · no_aplica · restaurar · agregar_item · segunda_pasada
 import { mensajeSeguro } from '@/app/lib/errores-api';
+import { textoErrorIA } from '@/app/lib/ia-mensaje';
 import { NextRequest, NextResponse } from 'next/server';
 import { contextoAuditor } from '@/app/lib/auditor-acceso';
 import { invalidarEnVuelo } from '@/app/lib/en-vuelo';
+import { auditorCongelado } from '@/app/lib/congelamiento';
 import {
   migracionAplicada, armarPrePostulacionCompartida, revisarCompromisosDeLinea, revisarTodasLasLineas, confirmarItem, confirmarItems,
   marcarItemNoAplica, agregarItemManual, correrSegundaPasada,
@@ -43,6 +45,8 @@ export async function POST(request: NextRequest, { params }: Params) {
   invalidarEnVuelo(negocio.id);
   try {
     if (!(await migracionAplicada())) return NextResponse.json({ error: 'Falta aplicar la migración 135 (node scripts/aplicar-migration-135.mjs).' }, { status: 409 });
+    const congelado = await auditorCongelado(negocio, request.headers.get('x-user-rol'));   // ya postulada: solo lectura, igual que el Auditor
+    if (congelado) return NextResponse.json({ error: congelado }, { status: 409 });
     switch (accion) {
       case 'revisar_linea': {
         const r = await revisarCompromisosDeLinea({ negocioId: negocio.id, licitacionCodigo: negocio.licitacion_codigo, filaId: String(body.filaId || ''), actor });
@@ -78,7 +82,7 @@ export async function POST(request: NextRequest, { params }: Params) {
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.error('[prepostulacion][POST]', accion, msg);
-    return NextResponse.json({ error: msg }, { status: 400 });
+    return NextResponse.json({ error: textoErrorIA(msg) }, { status: 400 });
   } finally {
     invalidarEnVuelo(negocio.id);
   }

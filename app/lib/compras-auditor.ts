@@ -14,7 +14,7 @@
 import { fetchConTimeout } from '@/app/lib/fetch-timeout';
 import { precioClpDeItemIA } from '@/app/lib/compras-precio-homologacion';
 import { marcarCotizandoSiHayCotizacion } from '@/app/lib/compras-avance-estados';
-import { programarPareoGlobal } from '@/app/lib/compras-pareo-global';
+import { programarPareoGlobal, conLecturaEnCurso } from '@/app/lib/compras-pareo-global';
 import pool from '@/app/lib/db';
 import { descuentoDelDocumento, estadoDelDescuento, clasificarPrecio, type EstadoDescuento } from '@/app/lib/compras-descuento-core';
 import { setsDeCotizaciones, setVigente } from '@/app/lib/compras-sets';
@@ -24,6 +24,7 @@ import type { SetGuardado } from '@/app/lib/compras-sets-core';
 import { precioPorUnidadDeProducto, conversionDesdeTexto, productoQueCubreLaLinea, numeroApareceEnTexto, lineasDesdeTabla, corregirAdicionalesConLineas, lineasSinAsignar, lineaDelProducto, desajustesProductoLinea, sinComponentesDeLaLineaPropia, factoresPrecioDeCotizacion, lineasAlternativas, asignacionRespaldadaPorDocumento, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 import { resolverCotizacion } from '@/app/lib/compras-cotizacion-resolver';
 import { conCupo } from '@/app/lib/cupo-ia';
+import { claudeORespaldo, leerConClaude as leerConClaudeBase } from '@/app/lib/lector-claude';
 import { esRutPropio } from '@/app/lib/auditor-compras-datos';
 import { filasDeCotizacion, programarAuditoria } from '@/app/lib/auditor-compras';
 import { adicionalesDeCotizaciones, recalcularPreciosDeCotizacion, cargarFleteAProductos, type AdicionalFila } from '@/app/lib/compras-adicionales';
@@ -32,14 +33,19 @@ import { registrarEvento } from '@/app/lib/historial';
 import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('compras', crearChatIABase);
+const leerConClaude = conModuloIA('compras', leerConClaudeBase, 'pareo');
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { proveedorPorRut, listarComprasOc, listarComprasDte } from '@/app/lib/obuma';
 import { listarProductosCompra, invalidarAprobacionesCompras, type ProductoCompra } from '@/app/lib/compras';
 import { obtenerOCrearProveedor } from '@/app/lib/compras-proveedores';
+import { dolaresDelDetalle, detalleEnDolares, dolaresPorConfirmar, fleteEnDolares, lineasEnDolares, notaFleteEnDolares, notasSinMarcasDeDolares, pasarTextoAPesos, MARCA_DOLARES_SIN_PASAR } from '@/app/lib/compras-cotizacion-dolares-core';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 import { parsearDiasDeTexto } from '@/app/lib/numeros';
 import { auditarCotizacionEnSegundoPlano, rutValido } from '@/app/lib/compras-auditoria-cotizacion';
-import { netoDesdeBruto, precioONull, conDescuento } from '@/app/lib/compras-cotizacion-lectura';
+import { netoDesdeBruto, precioONull, conDescuento, ivaIncluidoDelTexto } from '@/app/lib/compras-cotizacion-lectura';
+import { AVISO_LECTURA_INCOMPLETA, monedaDelDocumento, motivoSinLeer } from '@/app/lib/carga-masiva-core';
+import { ErrorLectura } from '@/app/lib/lectura-archivo';
+import type { DatosExtraidosCotizacion } from '@/app/lib/compras-cotizacion-ocr';
 import { vaIncluidoEnOtro, incluidosSinSuProducto, CONCEPTO_DESPACHO } from '@/app/lib/compras-precio-vs-costeo';
 import { adicionalesDesdeIA, cotizacionEsPorUnidad, baseDeCotizacionPorUnidad, faltantesDesdeIA, incluidosDesdeIA, citaVerificada, baseAlReleer } from '@/app/lib/compras-adicionales-ia';
 import { recomendarCombinaciones, type EtiquetaRecomendada } from '@/app/lib/compras-recomendaciones';
@@ -179,8 +185,10 @@ export async function registrarCotizacion(
   // `flete_monto` se guarda SIEMPRE en CLP (es lo que `calcularEscenarios` suma directo al costo del
   // escenario, que ya trabaja 100% en CLP) — mismo criterio de conversión que precioUnitario/Total.
   let fleteMontoClp = datos.fleteMonto ?? null;
+  // En dólares no se convierte sola: se PREGUNTA (regla del dueño, 23-dic-2026). La compra directa sí: necesita su precio en pesos para la aprobación.
+  const preguntarDolares = moneda === 'USD' && datos.origen !== 'directa';
   if (moneda !== 'CLP') {
-    const tc = await obtenerTipoCambio(moneda);
+    const tc = preguntarDolares ? null : await obtenerTipoCambio(moneda);
     if (tc) {
       tipoCambioUsado = tc.valor;
       precioUnitarioClp = datos.precioUnitario != null ? Math.round(datos.precioUnitario * tc.valor) : null;
@@ -218,7 +226,7 @@ export async function registrarCotizacion(
       datos.plazoEntregaTexto || null, plazoEntregaDias,
       datos.incluyeFlete == null ? null : (datos.incluyeFlete ? 1 : 0), fleteMontoClp, datos.direccionBodega || null,
       datos.fichaTecnicaUrl || null, datos.archivoUrl || null, datos.archivoNombre || null,
-      actorId, actorNombre, datos.tomadaAt || ahora, datos.vigenciaAt || null, [datos.notas, notaIva].filter(Boolean).join(' · ') || null, ahora,
+      actorId, actorNombre, datos.tomadaAt || ahora, datos.vigenciaAt || null, [datos.notas, notaIva, preguntarDolares && datos.fleteMonto ? notaFleteEnDolares(datos.fleteMonto) : null].filter(Boolean).join(' · ') || null, ahora,
     ],
   ) as any;
   const id = r.insertId as number;
@@ -255,15 +263,16 @@ export async function registrarCotizacion(
         ? precioUnitarioClp // sin precio propio tipeado: usa el de la cotización completa (ya en CLP)
         : moneda === 'CLP' ? it.precioUnitario
         : (tipoCambioUsado ? Math.round(it.precioUnitario * tipoCambioUsado) : null), // sin tipo de cambio, no se inventa
-      cumple: it.cumple, detalleDesviacion: it.detalleDesviacion || null,
+      cumple: it.cumple,
+      detalleDesviacion: preguntarDolares && (it.precioUnitario ?? datos.precioUnitario) ? detalleEnDolares((it.precioUnitario ?? datos.precioUnitario)!) : it.detalleDesviacion || null,
     }));
     await asignarItemsCotizacion(negocioId, id, itemsClp, actorId, actorNombre).catch(e =>
       console.error(`[compras-auditor] asignación manual al crear falló para cotización ${id}:`, String(e).slice(0, 200)));
-  } else {
+  } else if (!preguntarDolares) {   // en dólares: se empareja recién cuando respondan si se pasa a pesos (convertirPrimeraVez)
     // Agente activo (§19.1): homologa sola, sin que nadie la dispare. Fire-and-forget — si la IA
     // falla o tarda, la cotización ya quedó registrada y el botón "Homologar con IA" sigue
     // disponible para reintentar a mano.
-    homologarCotizacionIA(id)
+    conLecturaEnCurso(negocioId, () => homologarCotizacionIA(id))
       .then(() => programarPareoGlobal(negocioId))   // con todas las cotizaciones a la vista (cantidad repartida, comparación entre proveedores)
       .catch(e => console.error(`[compras-auditor] homologación automática falló para cotización ${id}:`, String(e).slice(0, 200)));
   }
@@ -325,7 +334,14 @@ export async function actualizarCotizacion(
   if (moneda !== 'CLP') {
     // El tipo de cambio ya guardado se mantiene (el del día en que se subió, o el puesto a mano): editar datos no lo cambia por el de hoy.
     const [[guardado]]: any = await pool.query(`SELECT moneda, tipo_cambio_usado FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]);
-    const tc = guardado?.moneda === moneda && Number(guardado.tipo_cambio_usado) > 0 ? { valor: Number(guardado.tipo_cambio_usado) } : await obtenerTipoCambio(moneda);
+    const tc = guardado?.moneda === moneda && Number(guardado.tipo_cambio_usado) > 0 ? { valor: Number(guardado.tipo_cambio_usado) }
+      : guardado?.moneda === moneda && moneda === 'USD' ? null   // sigue en dólares: editar sus datos no responde la pregunta
+      : await obtenerTipoCambio(moneda);
+    if (!tc && moneda === 'USD') {   // su flete en dólares vive en las notas hasta que se pase a pesos
+      const [[n]]: any = await pool.query(`SELECT notas FROM compras_cotizacion WHERE id = ?`, [cotizacionId]);
+      const dejada = String(n?.notas || '').split(' · ').filter(t => t.startsWith(MARCA_DOLARES_SIN_PASAR));
+      datos.notas = [...notasSinMarcasDeDolares(datos.notas ?? n?.notas), ...dejada, ...(datos.fleteMonto ? [notaFleteEnDolares(datos.fleteMonto)] : [])].join(' · ');
+    }
     if (tc) {
       tipoCambioUsado = tc.valor;
       precioUnitarioClp = datos.precioUnitario != null ? Math.round(datos.precioUnitario * tc.valor) : null;
@@ -350,7 +366,7 @@ export async function actualizarCotizacion(
        proveedor_id = ?, proveedor_nombre = ?, proveedor_rut = ?, descripcion_libre = ?,
        precio_unitario = ?, precio_total = ?, precio_unitario_bruto = ?, descuento_pct = ?,
        moneda = ?, tipo_cambio_usado = ?, precio_unitario_clp = ?, precio_total_clp = ?,
-       plazo_entrega_texto = ?, plazo_entrega_dias = ?, incluye_flete = ?, flete_monto = ?, vigencia_at = ?, notas = ?
+       plazo_entrega_texto = ?, plazo_entrega_dias = ?, incluye_flete = ?, flete_monto = ?, vigencia_at = ?, notas = COALESCE(?, notas)
      WHERE id = ? AND negocio_id = ?`,
     [
       proveedorId || null, proveedorNombre.slice(0, 300), proveedorRut || null, datos.descripcionLibre || null,
@@ -434,11 +450,43 @@ export async function cambiarDescuentoDocumento(
   });
 }
 
+/** Los productos que esperaban con el aviso «En dólares: US$ X» toman su precio en pesos (o, sin tipo de cambio, quedan con el motivo). */
+async function resolverProductosEnDolares(cotizacionId: number, tipoCambio: number | null, quien: string): Promise<number> {
+  const [items] = await pool.query(`SELECT producto_id, detalle_desviacion FROM compras_cotizacion_item WHERE cotizacion_id = ? AND precio_unitario IS NULL`, [cotizacionId]) as any;
+  let productos = 0;
+  for (const it of items as any[]) {
+    const usd = dolaresDelDetalle(it.detalle_desviacion);
+    if (usd == null) continue;
+    const precio = tipoCambio ? Math.round(usd * tipoCambio) : null;
+    await pool.query(`UPDATE compras_cotizacion_item SET precio_unitario = ?, precio_base = ?, detalle_desviacion = ? WHERE cotizacion_id = ? AND producto_id = ?`,
+      [precio, precio, tipoCambio ? `US$ ${usd.toLocaleString('es-CL', { maximumFractionDigits: 4 })} × $${tipoCambio.toLocaleString('es-CL')} por dólar.` : detalleEnDolares(usd, `${quien} decidió no pasarlo a pesos.`), cotizacionId, it.producto_id]);
+    productos++;
+  }
+  return productos;
+}
+
+/** Una cotización entera en moneda extranjera recibe su PRIMER tipo de cambio: ahora tiene precios en pesos, así que se reparte el flete y se empareja. */
+async function convertirPrimeraVez(negocioId: number, cotizacionId: number, tipoCambio: number, quien: string): Promise<number> {
+  const [[c]]: any = await pool.query(`SELECT notas FROM compras_cotizacion WHERE id = ?`, [cotizacionId]);
+  const flete = fleteEnDolares(c?.notas);
+  await pool.query(`UPDATE compras_cotizacion SET notas = ?, flete_monto = COALESCE(?, flete_monto) WHERE id = ?`,
+    [[...notasSinMarcasDeDolares(c?.notas), `Pasada a pesos a $${tipoCambio.toLocaleString('es-CL')} por dólar (confirmado por ${quien}).`].join(' · '), flete ? Math.round(flete * tipoCambio) : null, cotizacionId]);
+  let productos = await resolverProductosEnDolares(cotizacionId, tipoCambio, quien);
+  if (productos) {   // los productos los eligió una persona al registrarla: no se le encima la IA
+    await recalcularPreciosDeCotizacion(cotizacionId);
+    await cargarFleteAProductos(cotizacionId).catch(() => {});
+  } else {
+    productos = await homologarCotizacionIA(cotizacionId).then(r => r.items).catch(e => { console.error(`[compras-auditor] emparejar al pasar a pesos falló para cotización ${cotizacionId}:`, String(e).slice(0, 200)); return 0; });
+  }
+  programarPareoGlobal(negocioId);
+  return productos;
+}
+
 /** Cambia a mano el tipo de cambio de UNA cotización en moneda extranjera y recalcula en pesos todo lo que salió de él:
  *  cabecera, flete, precio de cada producto, extras, líneas repartidas y sets. Todo o nada. */
 export async function cambiarTipoCambio(
   negocioId: number, cotizacionId: number, valor: number, actorId: number, actorNombre: string | null,
-): Promise<void> {
+): Promise<number> {
   const nuevo = Math.round(valor * 100) / 100;
   if (!Number.isFinite(nuevo) || nuevo <= 0) throw new Error('Escribe cuántos pesos vale 1 unidad de la moneda (con coma para los decimales).');
   const conn = await pool.getConnection();
@@ -474,6 +522,8 @@ export async function cambiarTipoCambio(
     throw e;
   } finally { conn.release(); }
 
+  // Sin tipo de cambio anterior y en dólares: poner uno (a mano o al responder la pregunta) es decir «sí, pásala a pesos».
+  const productos = !anterior && moneda === 'USD' ? await convertirPrimeraVez(negocioId, cotizacionId, nuevo, actorNombre || 'el equipo') : 0;
   await invalidarAprobacionesCompras(negocioId, 'Cambió el tipo de cambio de una cotización.');
   auditarCotizacionEnSegundoPlano(negocioId, cotizacionId, { id: actorId, nombre: actorNombre });
   await registrarEvento({
@@ -481,6 +531,7 @@ export async function cambiarTipoCambio(
     mensaje: `Cambió el tipo de cambio (${moneda}) de la cotización de "${proveedor}": ${anterior ? `$${anterior.toLocaleString('es-CL')}` : 'sin valor'} → $${nuevo.toLocaleString('es-CL')}.`,
     metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId, anterior, nuevo, moneda },
   });
+  return productos;
 }
 
 /** ¿La compra elegida usaba esta cotización? Una combinación lo dice en su `clave` («producto:cotización|…»); un escenario clásico solo guarda el
@@ -672,7 +723,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
             DATE_FORMAT(vigencia_at, '%Y-%m-%d') AS vigencia_at,
             DATE_FORMAT(homologada_at, '%Y-%m-%d %H:%i:%s') AS homologada_at,
             DATE_FORMAT(tomada_at, '%Y-%m-%d %H:%i:%s') AS tomada_at,
-            registrado_por_nombre, archivo_nombre, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS registrado_at,
+            registrado_por_nombre, archivo_nombre, notas, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS registrado_at,
             (SELECT CONCAT(DATE_FORMAT(t.fecha, '%Y-%m-%d'), '|', t.fuente) FROM compras_tipo_cambio t
               WHERE t.moneda = compras_cotizacion.moneda AND t.valor = compras_cotizacion.tipo_cambio_usado
               ORDER BY ABS(DATEDIFF(t.fecha, compras_cotizacion.created_at)) LIMIT 1) AS tc_origen
@@ -761,6 +812,10 @@ export async function asignarItemsCotizacion(
   const [cotizRows] = await pool.query(`SELECT id, precio_unitario_clp, precio_unitario_bruto, descuento_sobre_total FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]).catch(() => pool.query(`SELECT id, precio_unitario_clp FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId])) as any;
   const cotiz = (cotizRows as any[])[0];
   if (!cotiz) throw new Error('Cotización no encontrada para este negocio.');
+  if (items.some(i => i.precioUnitario != null)) {   // el formulario propone el precio del documento: en dólares, quedaría US$ 100 como $100
+    const [[d]]: any = await pool.query(`SELECT moneda, tipo_cambio_usado FROM compras_cotizacion WHERE id = ?`, [cotizacionId]);
+    if (dolaresPorConfirmar({ moneda: d?.moneda, tipoCambioUsado: d?.tipo_cambio_usado })) throw new Error('Esta cotización está en dólares. Primero responde si se pasa a pesos.');
+  }
 
   const productos = await listarProductosCompra(negocioId);
   const idsValidos = new Set(productos.map(p => p.id));
@@ -850,7 +905,43 @@ function precioEnDocumento(v: unknown, texto: string): boolean {
   return numeroApareceEnTexto(n, texto) || numeroApareceEnTexto(n * 1.19, texto) || numeroApareceEnTexto(n / 1.19, texto);
 }
 
-export async function homologarCotizacionIA(cotizacionId: number): Promise<{ items: number }> {
+/** Las notas sin los avisos de la lectura anterior (al releer se ponen los nuevos). */
+const notasSinLectura = (notas: unknown): string[] => String(notas || '').split(' · ').filter(t => t && !t.startsWith('Lectura: '));
+
+/** Datos de cabecera de una cotización que quedó sin leer y ahora sí se leyó: mismas reglas que `registrarCotizacion` (neto, descuento, dólares por confirmar). */
+async function completarCotizacionReleida(cotizacionId: number, cotiz: any, x: DatosExtraidosCotizacion): Promise<void> {
+  const moneda = (cotiz.moneda || 'CLP') === 'CLP' ? monedaDelDocumento(x.moneda) : cotiz.moneda;
+  // Pesos: factor 1. Dólares: se pregunta antes de pasarlos (null). Euros: tipo de cambio del día; sin él queda sin convertir, nunca como pesos.
+  const tc = moneda === 'EUR' ? await obtenerTipoCambio(moneda) : null;
+  const factor = moneda === 'CLP' ? 1 : tc?.valor ?? null;
+  const enPesos = (n: number | null) => n == null || factor == null ? null : factor === 1 ? n : Math.round(n * factor);
+  const conIva = !!x.ivaIncluido && moneda === 'CLP';
+  const pct = cotiz.descuento_pct != null ? Number(cotiz.descuento_pct) : x.descuentoPct != null && x.descuentoPct > 0 && x.descuentoPct < 100 ? x.descuentoPct : null;
+  const neto = (n: number | null) => { const v = precioONull(n); return v != null && conIva ? netoDesdeBruto(v) : v; };
+  const bruto = neto(x.precioUnitario), total = neto(x.precioTotal);
+  const unitario = bruto != null && pct != null ? conDescuento(bruto, pct, 'unitario') : bruto;
+  const totalFinal = total != null && pct != null ? conDescuento(total, pct, 'total') : total;
+  const sinNombre = String(cotiz.proveedor_nombre || '').startsWith('(por completar)') && !!x.proveedorNombre;
+  const rut = sinNombre && !(await esRutPropio(x.proveedorRut)) ? x.proveedorRut : null;
+  const notas = [
+    ...notasSinLectura(cotiz.notas).filter(t => !(sinNombre && t.startsWith('No se pudo leer el proveedor'))),
+    x.avisosLectura.length ? `Lectura: ${x.avisosLectura.join(' ')}` : '',
+    conIva ? `El documento informa precios con IVA incluido; ${MARCA_IVA_NETO}.` : '',
+    !x.ivaIncluido && moneda === 'CLP' && ivaIncluidoDelTexto(x.textoCompleto || '') == null ? `${AVISO_IVA_SIN_CONFIRMAR} el documento no dice si sus precios son netos o con IVA; se tomaron como NETOS.` : '',
+    moneda === 'USD' && x.fleteMonto && cotiz.flete_monto == null ? notaFleteEnDolares(x.fleteMonto) : '',
+  ].filter(Boolean).join(' · ') || null;
+  await pool.query(
+    `UPDATE compras_cotizacion SET proveedor_nombre = ?, proveedor_rut = COALESCE(?, proveedor_rut), precio_unitario = ?, precio_total = ?, precio_unitario_bruto = ?, descuento_pct = ?, moneda = ?,
+       tipo_cambio_usado = COALESCE(tipo_cambio_usado, ?), precio_unitario_clp = ?, precio_total_clp = ?, flete_monto = COALESCE(flete_monto, ?), incluye_flete = COALESCE(incluye_flete, ?),
+       plazo_entrega_texto = COALESCE(plazo_entrega_texto, ?), plazo_entrega_dias = COALESCE(plazo_entrega_dias, ?), vigencia_at = COALESCE(vigencia_at, ?), notas = ? WHERE id = ?`,
+    [sinNombre ? x.proveedorNombre!.slice(0, 300) : cotiz.proveedor_nombre, rut || null, unitario, totalFinal, pct != null ? bruto : null, pct, moneda,
+      tc?.valor ?? null, enPesos(unitario), enPesos(totalFinal), enPesos(x.fleteMonto), x.incluyeFlete != null && x.fleteMonto == null ? (x.incluyeFlete ? 1 : 0) : null,
+      x.plazoEntregaTexto?.slice(0, 200) ?? null, parsearDiasDeTexto(x.plazoEntregaTexto), x.vigenciaAt ?? null, notas, cotizacionId]);
+  Object.assign(cotiz, { proveedor_nombre: sinNombre ? x.proveedorNombre : cotiz.proveedor_nombre, precio_unitario: unitario, precio_total: totalFinal, precio_unitario_bruto: pct != null ? bruto : null,
+    descuento_pct: pct, moneda, tipo_cambio_usado: cotiz.tipo_cambio_usado ?? tc?.valor ?? null, precio_unitario_clp: enPesos(unitario), flete_monto: cotiz.flete_monto ?? enPesos(x.fleteMonto), notas });
+}
+
+export async function homologarCotizacionIA(cotizacionId: number, opts: { releerSinTabla?: boolean } = {}): Promise<{ items: number; sinLeer?: string | null }> {
   const [rows] = await pool.query(
     `SELECT negocio_id, proveedor_nombre, descripcion_libre, archivo_url, precio_unitario, precio_total, moneda, tipo_cambio_usado, precio_unitario_clp, precio_unitario_bruto, descuento_pct, notas, flete_monto
        FROM compras_cotizacion WHERE id = ? LIMIT 1`,
@@ -858,32 +949,47 @@ export async function homologarCotizacionIA(cotizacionId: number): Promise<{ ite
   ) as any;
   const cotiz = (rows as any[])[0];
   if (!cotiz) throw new Error('Cotización no encontrada.');
+  if (dolaresPorConfirmar({ moneda: cotiz.moneda, tipoCambioUsado: cotiz.tipo_cambio_usado })) throw new Error('Esta cotización está en dólares. Primero responde si se pasa a pesos.');
 
   // 16-nov (INSTRU #324): una cotización leída ANTES del arreglo de tablas en imagen solo guardó el membrete (sin un solo precio) y
   // «Volver a leer» no podía hacer nada porque relee ese texto guardado. Si el texto no trae precios y hay archivo, se lee el
   // archivo de nuevo (con OCR de la imagen) y se guarda el texto completo antes de homologar.
-  if (cotiz.archivo_url && /\.(pdf|jpe?g|png|webp)(?:\?|$)/i.test(String(cotiz.archivo_url))) {
+  let sinLeer: string | null = null;   // el documento sigue sin poder leerse (o a medias): la pantalla lo dice
+  const incompleta = String(cotiz.notas || '').includes(AVISO_LECTURA_INCOMPLETA);
+  if (cotiz.archivo_url && (opts.releerSinTabla || /\.(pdf|jpe?g|png|webp)(?:\?|$)/i.test(String(cotiz.archivo_url)))) {
     const { textoPdfSinPrecios, extraerDatosCotizacionDeDocumento } = await import('@/app/lib/compras-cotizacion-ocr');
-    if (textoPdfSinPrecios(String(cotiz.descripcion_libre || ''))) {
+    if (textoPdfSinPrecios(String(cotiz.descripcion_libre || '')) || (opts.releerSinTabla && (incompleta || !lineasDesdeTabla(String(cotiz.descripcion_libre || '')).length))) {
       try {
         const resp = await fetchConTimeout(String(cotiz.archivo_url));
-        if (resp.ok) {
+        if (!resp.ok) sinLeer = 'no se pudo abrir el archivo guardado. Vuelve a intentarlo en un momento.';
+        else {
           const url = String(cotiz.archivo_url);
-          const mime = /\.pdf(?:\?|$)/i.test(url) ? 'application/pdf' : /\.png(?:\?|$)/i.test(url) ? 'image/png' : /\.webp(?:\?|$)/i.test(url) ? 'image/webp' : 'image/jpeg';
+          const mime = /\.pdf(?:\?|$)/i.test(url) ? 'application/pdf' : /\.png(?:\?|$)/i.test(url) ? 'image/png' : /\.webp(?:\?|$)/i.test(url) ? 'image/webp' : /\.jpe?g(?:\?|$)/i.test(url) ? 'image/jpeg' : 'application/octet-stream';
           const extraido = await extraerDatosCotizacionDeDocumento(url, Buffer.from(await resp.arrayBuffer()), mime);
+          sinLeer = motivoSinLeer(extraido, null);
           if (extraido?.textoCompleto && !textoPdfSinPrecios(extraido.textoCompleto)) {
             await pool.query(`UPDATE compras_cotizacion SET descripcion_libre = ? WHERE id = ?`, [extraido.textoCompleto, cotizacionId]);
             cotiz.descripcion_libre = extraido.textoCompleto;
+            // Nunca se había leído (sin precio): además del texto se completa lo que la primera lectura no sacó. Lo escrito por una persona no se toca.
+            if (cotiz.precio_unitario == null && cotiz.precio_total == null) await completarCotizacionReleida(cotizacionId, cotiz, extraido);
+            else if (incompleta) {
+              cotiz.notas = [...notasSinLectura(cotiz.notas), extraido.avisosLectura.length ? `Lectura: ${extraido.avisosLectura.join(' ')}` : ''].filter(Boolean).join(' · ') || null;
+              await pool.query(`UPDATE compras_cotizacion SET notas = ? WHERE id = ?`, [cotiz.notas, cotizacionId]);
+            }
           }
         }
       } catch (e) {
+        sinLeer = motivoSinLeer(null, e instanceof ErrorLectura ? e.message : null);
         console.warn('[compras-auditor] no se pudo releer el archivo de la cotización', cotizacionId, String(e).slice(0, 150));
       }
     }
   }
 
+  // Recién leída y resultó estar en dólares: se guarda, pero no se reparte hasta que respondan (misma regla que al subirla).
+  if (dolaresPorConfirmar({ moneda: cotiz.moneda, tipoCambioUsado: cotiz.tipo_cambio_usado })) return { items: 0, sinLeer };
+
   const productos = (await listarProductosCompra(cotiz.negocio_id)).filter(p => !esSubestadoFuera(p.subestado));
-  if (productos.length === 0) return { items: 0 };
+  if (productos.length === 0) return { items: 0, sinLeer };
 
   const dscto = cotiz.descuento_pct != null ? Number(cotiz.descuento_pct) : null;
   // DESCUENTO SOBRE EL TOTAL (migration-195, 16-nov-2026): con descuento global, la base y las piezas se guardan a PRECIO DE LISTA y el %
@@ -906,11 +1012,12 @@ export async function homologarCotizacionIA(cotizacionId: number): Promise<{ ite
     productos: productos as any, cotiz, sobreTotal, systemPrompt: SYS_HOMOLOGACION, preciosPrevios,
     // Con cupo: al subir varias cotizaciones juntas las llamadas hacen fila en vez de saturar al proveedor de IA (429).
     llamarIA: async (system, user) => {
-      const completion: any = await conCupo('compras-lectura', 3, () => crearChatIA({
-        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+      const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+      const completion: any = await claudeORespaldo<any>(() => leerConClaude(messages, { esfuerzo: 'medium' }), () => conCupo('compras-lectura', 3, () => crearChatIA({
+        messages,
         temperature: 0, stream: false, max_tokens: 14_000, // el razonamiento de Kimi gasta del mismo presupuesto que el JSON
         response_format: { type: 'json_object' }, _esfuerzoKimi: 'low',
-      } as any, KIMI_CON_RESPALDO_GLM));
+      } as any, KIMI_CON_RESPALDO_GLM)), 'homologar');
       return { content: String(completion.choices?.[0]?.message?.content ?? ''), finishReason: completion.choices?.[0]?.finish_reason ?? null };
     },
   });
@@ -1055,7 +1162,7 @@ export async function homologarCotizacionIA(cotizacionId: number): Promise<{ ite
   }
   if (escritos > 0) auditarCotizacionEnSegundoPlano(cotiz.negocio_id, cotizacionId, undefined, { faltantes: faltantesPorProducto });
   if (escritos > 0) await marcarCotizandoSiHayCotizacion(cotiz.negocio_id);
-  return { items: escritos };
+  return { items: escritos, sinLeer };
 }
 
 export interface EspacioNegociacion { productoId: number; descripcion: string; minimo: number; maximo: number; diferencia: number; proveedorMasCaro: string }
@@ -1648,6 +1755,47 @@ export async function confirmarIvaCotizacion(negocioId: number, cotizacionId: nu
   ].join(' · ');
   await pool.query(`UPDATE compras_cotizacion SET notas = ? WHERE id = ?`, [notas, cotizacionId]);
   return { productos: 0 };
+}
+
+/**
+ * Respuesta a «esta cotización trae dólares, ¿los paso a pesos?». Entera en dólares: «pesos» le pone el dólar del día y la empareja (cambiarTipoCambio).
+ * Si mezcla dólares y pesos, convierte SOLO esas líneas al
+ * dólar del día y les pone precio a sus productos; «dejar» las deja en dólares, sin precio en pesos (no compiten), y se puede cambiar de opinión.
+ */
+export async function confirmarDolaresCotizacion(negocioId: number, cotizacionId: number, modo: 'pesos' | 'dejar', actorId: number, actorNombre: string | null): Promise<{ productos: number; tipoCambio: number | null }> {
+  const [rows] = await pool.query(`SELECT proveedor_nombre, notas, descripcion_libre, moneda, tipo_cambio_usado FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]) as any;
+  const c = (rows as any[])[0];
+  if (!c) throw new Error('Cotización no encontrada.');
+  const entera = dolaresPorConfirmar({ moneda: c.moneda, tipoCambioUsado: c.tipo_cambio_usado });
+  const lineas = lineasEnDolares(c.descripcion_libre).length;
+  if (!entera && !lineas) throw new Error('Esta cotización ya no tiene líneas en dólares por confirmar.');
+  const quien = actorNombre || 'el equipo';
+  const tc = modo === 'pesos' ? await obtenerTipoCambio('USD') : null;
+  if (modo === 'pesos' && !tc) throw new Error('No se pudo obtener el dólar de hoy. Inténtalo de nuevo en unos minutos.');
+  if (entera && tc) return { productos: await cambiarTipoCambio(negocioId, cotizacionId, tc.valor, actorId, actorNombre), tipoCambio: tc.valor };
+  const notas = [
+    ...String(c.notas || '').split(' · ').filter(t => t && !t.startsWith(MARCA_DOLARES_SIN_PASAR)),
+    tc ? `${lineas} línea(s) en dólares pasadas a pesos a $${tc.valor.toLocaleString('es-CL')} por dólar (confirmado por ${quien}).` : `${MARCA_DOLARES_SIN_PASAR} lo decidió ${quien}.`,
+  ].join(' · ');
+  // El texto que se leyó va en la condición: dos clics seguidos no convierten dos veces.
+  const [upd] = await pool.query(`UPDATE compras_cotizacion SET descripcion_libre = ?, notas = ? WHERE id = ? AND descripcion_libre = ?`,
+    [tc ? pasarTextoAPesos(c.descripcion_libre, tc.valor) : c.descripcion_libre, notas, cotizacionId, c.descripcion_libre]) as any;
+  if (!upd.affectedRows) throw new Error('La cotización cambió mientras respondías. Vuelve a intentarlo.');
+  const productos = await resolverProductosEnDolares(cotizacionId, tc?.valor ?? null, quien);
+  if (tc) {
+    await recalcularPreciosDeCotizacion(cotizacionId);
+    await cargarFleteAProductos(cotizacionId).catch(() => {});   // el flete se reparte de nuevo: ahora hay más productos con precio
+    await invalidarAprobacionesCompras(negocioId, 'Se pasaron a pesos las líneas en dólares de una cotización: cambia el costo.');
+    auditarCotizacionEnSegundoPlano(negocioId, cotizacionId, { id: actorId, nombre: actorNombre });
+    programarPareoGlobal(negocioId);   // esas líneas no habían entrado al reparto: no tenían precio en pesos
+  }
+  await registrarEvento({
+    tipo: 'COMPRAS_COTIZACION_DOLARES', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
+    mensaje: tc ? `Se pasaron a pesos (dólar a $${tc.valor.toLocaleString('es-CL')}) ${lineas} línea(s) de la cotización de "${c.proveedor_nombre}".`
+      : `Se decidió no pasar a pesos ${entera ? '' : `${lineas} línea(s) en dólares de `}la cotización${entera ? ' en dólares' : ''} de "${c.proveedor_nombre}".`,
+    metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId, modo, tipo_cambio: tc?.valor ?? null },
+  });
+  return { productos, tipoCambio: tc?.valor ?? null };
 }
 
 /** «Quitar el flete» de una cotización en un clic: borra el monto y la condición de flete (queda como si el documento no dijera nada).

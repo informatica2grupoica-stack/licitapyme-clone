@@ -28,8 +28,8 @@
 - Los scripts que leen `.env.local` deben ignorar el comentario `# …` al final de la línea.
 - Al 2026-10-27 todas las migraciones del repo están aplicadas en el VPS
   (`node scripts/scratch/chequear-migraciones.mjs` no reporta faltantes).
-- IA: la viabilidad y el Auditor van con Kimi primero (viabilidad desde el 2026-12-22, ver
-  `viabilidad.md`); el OCR va con Z.AI (GLM-OCR). Gemini solo como último respaldo tras `geminiHabilitado()`. El OCR de PDF con GLM necesita URL pública (R2), nunca
+- IA (2026-12-24): cotizaciones, fichas y su pareo van con Claude Haiku → Kimi → GLM (`lector-claude.ts`, ver `compras.md`);
+  la viabilidad con GLM → Kimi (`viabilidad.md`); el comparador ficha ↔ bases y el auditor de costos siguen con Kimi. El OCR va con Z.AI (GLM-OCR). Gemini solo como último respaldo tras `geminiHabilitado()`. El OCR de PDF con GLM necesita URL pública (R2), nunca
   base64. Document AI se probó y se descartó: no reactivar sin pedido. `getGemini()` en realidad
   apunta a DeepSeek (`model: 'deepseek-chat'`). `soloGlm` en `crearChatIA` evita caer a DeepSeek.
 - `gemini.ts` es server-only (`node:async_hooks`): un módulo «universal» que lo arrastre rompe el
@@ -106,7 +106,7 @@ Kimi y DeepSeek lo informan; Z.AI y Claude no tienen consulta que sirva con nues
 `ia_uso`: 30 días US$318,8 en ~22.000 llamadas; diciembre al 23, US$281 (Kimi K3 US$197). El panel no descuenta la entrada en caché: puede marcar de más, falta cuadrarlo con las facturas.
 - **`auditor.costo` (US$29):** corre solo, una vez por opción, y manda la cotización entera cada vez: 583 corridas para unos 115 grupos de documentos distintos. Se hizo el mismo día y se revirtió por un caso sin confirmar (ver `auditor.md`).
 - **Pareo de Compras (US$64):** repetición ya arreglada en código (`compras-pareo-memoria.ts`); falta ver si está desplegada.
-- **Lector (US$38) y pareo:** candidatos a modelo barato (mediciones de este mismo día, más abajo). Claude Haiku 5.5 cuesta 0,10/0,50 por millón y Sonnet 5.6 2/10 (K3: 3/15): ninguno de los dos está probado aquí.
+- **Lector (US$38) y pareo:** candidatos a modelo barato (mediciones de este mismo día, más abajo). Claude Haiku 5.5 cuesta 0,10/0,50 por millón y Sonnet 5.6 2/10 (K3: 3/15): Haiku se probó el mismo 23-dic con Vicuña completa (ver `compras.md`).
 - **Comparador (US$51):** 1.587 resultados para 1.034 opciones; no se sabe cuántas repeticiones eran necesarias.
 **OJO:** el 23-dic Kimi respondió 429 por saldo casi agotado.
 - **Dónde ahorra el código (medido el 23-dic, 30 días de `ia_uso`):** leer Excel y Word sin IA rinde poco (72 de 978 lecturas; 633 son PDF). Rinde no repetir: llamadas del mismo tamaño el mismo día (techo, no exacto): Compras US$42, comparador 9, costo 8, lector 6, sugerir-linea 3. El chat manda ~43.000 tokens por pregunta (US$15).

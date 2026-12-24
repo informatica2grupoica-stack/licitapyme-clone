@@ -15,6 +15,8 @@ import { fichaPorValidar } from '@/app/lib/compras-cotizacion-specs-core';
 import type { SetGuardado } from '@/app/lib/compras-sets-core';
 import { numerosDeCotizacion, textoDescuento } from '@/app/lib/compras-vinculos-core';
 import { parsearMontoCL } from '@/app/lib/numeros';
+import { PreguntaDolares } from './PreguntaDolares';
+import { dolaresPorConfirmar, MARCA_DOLARES_SIN_PASAR } from '@/app/lib/compras-cotizacion-dolares-core';
 import { useToast } from '@/app/components/ui/toast';
 import { IconEye as Eye, IconListCheck as ListChecks, IconWand as Sparkles, IconPencil as Pencil, IconTrash as Trash, IconLoader2 as Loader2, IconAlertTriangle as Alerta, IconChevronRight as Flecha, IconCheck as Check, IconFileText as Doc } from '@tabler/icons-react';
 
@@ -41,11 +43,18 @@ const repartidaEn = (c: Pick<CotizacionFilaUI, 'items'>, l: LineaCotizacion): nu
   return c.items.find(i => i.vinculos?.some(v => v.texto === t))?.productoId ?? null;
 };
 
+/** Por cuánto multiplicar el precio impreso para compararlo con el guardado: moneda, IVA y también el descuento general. Sin el descuento, una
+ *  línea que no se usó quedaba tapada por el nombre («silla adulto» como «silla párvulo», 772). */
+const factoresDe = (c: { moneda: string; tipoCambioUsado?: number | null; notas?: string | null; descuentoPct?: number | null }): number[] => {
+  const fs = factoresPrecioDeCotizacion(c), d = Number(c.descuentoPct);
+  return d > 0 && d < 100 ? [...new Set([...fs, ...fs.map(f => f * (1 - d / 100))])] : fs;
+};
+
 interface AdicionalFila { concepto: string; cantidad: number; precioUnitario: number }
 
 /** Líneas del documento que no calzan con ningún producto asignado ni adicional. Con flete aparte ya cargado, su línea de flete no se ofrece (se suma sola). */
-export function lineasPendientes(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcionLibre' | 'fleteMonto' | 'items' | 'notas' | 'tipoCambioUsado'>, productos: Array<{ id: number; descripcion: string }>, opts?: { todasLasMonedas?: boolean; lineas?: LineaCotizacion[] }): LineaCotizacion[] {
-  // El panel «Agregar» guarda precios en CLP: con otra moneda no se ofrece. La explicación línea por línea sí la calcula (con el tipo de cambio),
+export function lineasPendientes(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcionLibre' | 'fleteMonto' | 'items' | 'notas' | 'tipoCambioUsado'> & { descuentoPct?: number | null }, productos: Array<{ id: number; descripcion: string }>, opts?: { todasLasMonedas?: boolean; lineas?: LineaCotizacion[] }): LineaCotizacion[] {
+  // El botón «Agregar» del comparador guarda precios en CLP: con otra moneda no se ofrece. La lista de cotizaciones sí las muestra todas (con el tipo de cambio),
   // si no, una cotización en USD (Vorwerk) mostraba sus opciones sin usar como «→ EURO-JUNIOR».
   if (c.moneda !== 'CLP' && !opts?.todasLasMonedas) return [];
   // Quien ya leyó las líneas las pasa: se comparan por objeto (Set), y leerlas dos veces daba objetos distintos que nunca coincidían.
@@ -61,7 +70,7 @@ export function lineasPendientes(c: Pick<CotizacionFilaUI, 'moneda' | 'descripci
   const tapadas = new Set<LineaCotizacion>(lineas.filter(l => repartidaEn(c, l) != null));
   for (const a of c.items.flatMap(i => i.adicionales as AdicionalFila[])) {
     const parecidas = lineas.filter(l => !tapadas.has(l) && lineasSinAsignar([l], [String(a.concepto)]).length === 0);
-    const fs = factoresPrecioDeCotizacion(c);
+    const fs = factoresDe(c);
     // Sin precio igual (adicional que solo trae la diferencia de un tramo): la línea cuyo texto completo está en el concepto.
     const l = parecidas.find(x => x.precioUnitario != null && fs.some(f => Math.abs((x.precioUnitario as number) * f - Number(a.precioUnitario)) <= Math.max(1, Number(a.precioUnitario) * 0.0005)))
       ?? parecidas.find(x => String(a.concepto).startsWith(x.descripcion)) ?? parecidas[0];
@@ -69,7 +78,7 @@ export function lineasPendientes(c: Pick<CotizacionFilaUI, 'moneda' | 'descripci
   }
   const fleteAparte = c.fleteMonto != null && c.fleteMonto > 0;
   const prods = productosDeItems(c, productos);
-  const factoresPrecio = factoresPrecioDeCotizacion(c);
+  const factoresPrecio = factoresDe(c);
   const pendientes = lineasSinAsignar(lineas.filter(l => !tapadas.has(l)), asignados)
     .filter(l => !(fleteAparte && /flete|transport|despacho|env[ií]o/i.test(l.descripcion)))
     // Segunda red: la línea con el mismo precio que un producto asignado, o con ese precio × N (metro × 68 = rollo), es ese producto aunque el nombre difiera.
@@ -90,7 +99,7 @@ const setArmado = (i: CotizacionFilaUI['items'][number] | undefined): SetGuardad
 export interface LineaExplicada { linea: LineaCotizacion; destino: string | null; tipo: 'producto' | 'adicional' | 'doble' | 'sin'; nota: string | null; pedido?: number | null; cotizado?: number | null; productoId?: number | null; /** el flete que se suma aparte (no va en ningún producto) */ esFlete?: boolean }
 
 /** Cómo se leyó el documento, línea por línea: a qué producto fue (y por qué), si es adicional de alguno, o si quedó sin asignar. */
-export function explicarLineas(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcionLibre' | 'fleteMonto' | 'items' | 'notas' | 'tipoCambioUsado'>, productos: Array<{ id: number; descripcion: string; cantidad?: number | string | null }>): LineaExplicada[] {
+export function explicarLineas(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcionLibre' | 'fleteMonto' | 'items' | 'notas' | 'tipoCambioUsado'> & { descuentoPct?: number | null }, productos: Array<{ id: number; descripcion: string; cantidad?: number | string | null }>): LineaExplicada[] {
   const lineas = lineasDesdeTabla(String(c.descripcionLibre || ''));
   if (!lineas.length) return [];
   // Mismas líneas (mismos objetos) que se recorren abajo: antes se leían dos veces y `pend.has(l)` nunca era cierto (las opciones sin usar salían «→ producto»).
@@ -103,8 +112,10 @@ export function explicarLineas(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcion
     if (enReparto != null) return { linea: l, destino: prods.find(p => p.id === enReparto)?.descripcion ?? null, tipo: 'producto' as const, nota: 'repartida a mano en este producto', cotizado: l.cantidad, productoId: enReparto };
     // El flete que la cotización cobra aparte se suma una vez al total: no es «sin asignar».
     if (fleteAparte && /flete|transport|despacho|env[ií]o|shipping|freight/i.test(l.descripcion)) return { linea: l, destino: 'Flete del proveedor', tipo: 'producto' as const, nota: 'se suma aparte, una vez, al total', esFlete: true };
-    if (pend.has(l)) return { linea: l, destino: null, tipo: 'sin' as const, nota: null };
-    const cob = productoQueCubreLaLinea(l, prods, { factoresPrecio: factoresPrecioDeCotizacion(c) });
+    const cob = productoQueCubreLaLinea(l, prods, { factoresPrecio: factoresDe(c) });
+    const cubierto = cob ? prods.find(p => p.id === cob.productoId) : undefined;
+    // Una cotización guarda UN precio por producto: la otra opción del proveedor se muestra igual, con el producto al que se parece.
+    if (pend.has(l)) return { linea: l, destino: null, tipo: 'sin' as const, nota: cubierto ? `otra opción para «${corto(cubierto.descripcion, 50)}», que en esta cotización quedó con ${cubierto.precioBase ? clp(cubierto.precioBase) : 'otro precio'}` : null };
     if (cob) {
       const destino = prods.find(p => p.id === cob.productoId)?.descripcion ?? null;
       // El precio del producto YA incluye esta línea y además hay un adicional con su mismo precio: se está contando dos veces.
@@ -115,7 +126,7 @@ export function explicarLineas(c: Pick<CotizacionFilaUI, 'moneda' | 'descripcion
       const notaSet = set ? `set de ${set.unidadesPorSet}${cotizado != null ? `: ${l.cantidad} sets = ${cotizado} piezas` : ''}` : null;
       // Un set se compra entero: que sobren piezas de uno para llegar a lo pedido no es una diferencia.
       const sobraDeUnSet = !!set && cotizado != null && cotizado >= pedido && cotizado - pedido < set.unidadesPorSet;
-      return { linea: l, destino, tipo: dup ? 'doble' as const : 'producto' as const, nota: dup ? 'ya está dentro del precio del producto y además va sumada como adicional: se cuenta DOS veces, quita ese adicional' : notaSet ?? cob.nota, pedido: Number.isFinite(pedido) && pedido > 0 && !sobraDeUnSet ? pedido : null, cotizado, productoId: cob.productoId };
+      return { linea: l, destino, tipo: dup ? 'doble' as const : 'producto' as const, nota: dup ? 'ya está dentro del precio del producto y además va sumada como adicional: se cuenta DOS veces, quita ese adicional' : notaSet ?? cob.nota ?? (cob.como === 'nombre' && l.precioUnitario != null && cubierto?.precioBase ? `⚠ el precio guardado es ${clp(cubierto.precioBase)}, no el de esta línea` : null), pedido: Number.isFinite(pedido) && pedido > 0 && !sobraDeUnSet ? pedido : null, cotizado, productoId: cob.productoId };
     }
     const ad = adics.find(x => lineasSinAsignar([l], [String(x.a.concepto)]).length === 0);
     if (ad) return { linea: l, destino: prods.find(p => p.id === ad.productoId)?.descripcion ?? null, tipo: 'adicional' as const, nota: 'va sumada como adicional de ese producto', productoId: ad.productoId };
@@ -386,7 +397,8 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
     ? cotizaciones.filter(c => `${c.proveedorNombre} ${c.proveedorRut ?? ''} ${c.items.map(i => productos.find(p => p.id === i.productoId)?.descripcion ?? '').join(' ')}`.toLowerCase().includes(q))
     : cotizaciones;
   // Una sola plantilla de columnas para encabezado y filas (denso: ~44 px por fila; el detalle se abre con la flecha).
-  const COLS = 'grid-cols-[minmax(0,1fr)_auto_auto] @3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_96px_92px_40px_108px_84px]';
+  // En celular el proveedor ocupa su propia línea: con las tres columnas juntas quedaban cortados el nombre y el aviso («Sin as…»).
+  const COLS = 'grid-cols-[minmax(0,1fr)_auto] @3xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1.5fr)_96px_92px_40px_108px_84px]';
   return (
     <div className="@container border-t border-zinc-100">
       <div className="flex items-center gap-3 px-3 py-2 border-b border-zinc-100">
@@ -421,11 +433,16 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
           // Lo que DICE el documento (suma de sus líneas, tal cual) frente a lo que se compara (precio por unidad × lo que pide la licitación).
           const explicadas = explicarLineas(c, productos);
           // Si el flete se suma desde la cabecera, la línea de flete del documento no se cuenta además.
-          const totalDoc = explicadas.length
+          const enDolares = dolaresPorConfirmar(c);   // sin responder: sus montos son dólares, no se muestran como pesos
+          const totalDoc = explicadas.length && !enDolares
             ? netoDelDocumento(explicadas.filter(x => !(x.esFlete && fleteDelDocumento > 0)).reduce((a, x) => a + (x.linea.total ?? 0), 0) * (factoresPrecioDeCotizacion(c).slice(-1)[0] ?? 1), c.descuentoPct, fleteDelDocumento).neto
             : null;
           const lineaDeProducto = (id: number) => explicadas.find(x => x.productoId === id && x.tipo !== 'adicional')?.linea;
-          const pendientes = lineasPendientes(c, productos).filter(l => !ignoradas.has(`${c.id}|${l.descripcion}`));
+          const pendientes = lineasPendientes(c, productos, { todasLasMonedas: true }).filter(l => !ignoradas.has(`${c.id}|${l.descripcion}`));
+          // Lo que el proveedor puso sin precio tampoco se esconde: se avisa junto a lo que quedó sin asignar.
+          const sinPrecio = explicadas.filter(x => x.tipo === 'sin' && x.linea.total == null && x.linea.precioUnitario == null).length;
+          const avisoLineas = pendientes.length + sinPrecio > 0
+            ? <span className="block text-amber-700 font-medium" title="El documento trae líneas que no están en ningún producto o que vienen sin precio">⚠ {[pendientes.length ? `${pendientes.length} sin asignar` : '', sinPrecio ? `${sinPrecio} sin precio` : ''].filter(Boolean).join(' · ')}</span> : null;
           const vencida = c.vigenciaAt != null && c.vigenciaAt < h;
           const avisos = avisosPorCotizacion[c.id] ?? 0;
           const abierta = abiertas.has(c.id);
@@ -434,13 +451,13 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
           const precioPrimero = itPrimero ? (itPrimero.precioBase === 0 && !itPrimero.adicionales.length ? 'incluido' : itPrimero.precioUnitario != null ? clp(itPrimero.precioUnitario) : 'sin precio') : '';
           const esFicha = cubiertos.length === 0 && fichaPorValidar(c.descripcionLibre, c.notas);   // parece una ficha técnica y nadie ha contestado la pregunta
           const resumenCubre = cubiertos.length === 0
-            ? <span className="text-amber-600">{esFicha ? 'Parece una ficha técnica, no una cotización: ¿lo es?' : 'Sin asignar a ningún producto'}</span>
+            ? <span className="text-amber-600">{enDolares ? (String(c.notas || '').includes(MARCA_DOLARES_SIN_PASAR) ? 'Se dejó en dólares: no entra a la comparación' : 'En dólares: falta decir si se pasa a pesos') : esFicha ? 'Parece una ficha técnica, no una cotización: ¿lo es?' : 'Sin asignar a ningún producto'}</span>
             : <><span className="text-zinc-600" title={cubiertos.map(p => p.descripcion).join('\n')}>{corto(primero.descripcion, 34)}</span> <b className="font-semibold text-zinc-900 tabular-nums">{precioPrimero}</b>{cubiertos.length > 1 && <span className="text-zinc-400"> +{cubiertos.length - 1} más</span>}</>;
           return (
             <div key={c.id} className="border-b border-zinc-100 last:border-0">
               <div className={`grid ${COLS} items-center gap-x-3 px-3 py-1.5 hover:bg-zinc-50/70`}>
                 <button type="button" onClick={() => alternar(c.id)} aria-expanded={abierta} title={abierta ? 'Ocultar el detalle' : 'Ver el detalle'} data-testid={`cotizacion-fila-${c.id}`}
-                  className="flex items-center gap-1.5 min-w-0 text-left">
+                  className="col-span-full @3xl:col-span-1 flex items-center gap-1.5 min-w-0 text-left">
                   <Flecha size={14} className={`flex-shrink-0 text-zinc-400 transition-transform ${abierta ? 'rotate-90' : ''}`} />
                   <span className="min-w-0">
                     <span className="block text-[13px] font-semibold text-zinc-900 truncate leading-tight"><span className="tabular-nums text-zinc-500 mr-1.5">{numeroDe.get(c.id)}.</span>{c.proveedorNombre}{c.proveedorNuevo != null && <span className="ml-1.5 text-[10px] font-medium text-zinc-400">{c.proveedorNuevo ? 'nuevo' : 'antiguo'}</span>}</span>
@@ -448,14 +465,14 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                     {c.descuentoDoc
                       ? <span className={`flex items-center gap-1 text-[11px] leading-tight font-semibold ${ESTADO_DESCUENTO[c.descuentoDoc.estado].tono}`}><span aria-hidden className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${ESTADO_DESCUENTO[c.descuentoDoc.estado].punto}`} /><span className="truncate">Trae descuento {enMoneda(c.descuentoDoc.monto, c.moneda)} · {ESTADO_DESCUENTO[c.descuentoDoc.estado].corto}</span></span>
                       : <span className={`block text-[11px] truncate leading-tight ${c.descuentoPct ? 'font-semibold text-emerald-700' : 'text-zinc-400'}`}>{c.descuentoPct ? `Descuento ${textoDescuento(c.descuentoPct, (c as { descuentoSobreTotal?: boolean }).descuentoSobreTotal)}` : textoDescuento(null)}</span>}
-                    <span className="block @3xl:hidden text-[11.5px] truncate leading-tight mt-0.5">{resumenCubre}</span>
+                    <span className="block @3xl:hidden text-[11.5px] leading-tight mt-0.5"><span className="block truncate">{resumenCubre}</span>{avisoLineas}</span>
                   </span>
                 </button>
-                <div className="hidden @3xl:block min-w-0 text-[12px] truncate">
-                  {resumenCubre}
-                  {pendientes.length > 0 && <span className="ml-2 text-amber-700 font-medium" title="El documento trae líneas que no están en ningún producto">⚠ {pendientes.length} sin asignar</span>}
+                <div className="hidden @3xl:block min-w-0 text-[12px]">
+                  <div className="truncate">{resumenCubre}</div>
+                  {avisoLineas}
                 </div>
-                <div className="text-right text-[13px] font-semibold text-zinc-900 tabular-nums whitespace-nowrap">{totalDoc != null && totalDoc > 0 && Math.abs(totalDoc - total) >= 1
+                <div className="pl-5 @3xl:pl-0 @3xl:text-right text-[13px] font-semibold text-zinc-900 tabular-nums whitespace-nowrap">{totalDoc != null && totalDoc > 0 && Math.abs(totalDoc - total) >= 1
                   ? <><div title="Neto del documento: sus líneas, menos el descuento general, más el flete (sin IVA)">{clp(totalDoc)}</div><div className="text-[10.5px] font-normal text-zinc-400" title="Precio por unidad de cada producto × la cantidad que pide la licitación">licitación {clp(total)}</div></>
                   : total > 0 ? clp(total) : <span className="text-zinc-300">—</span>}</div>
                 <div title={vencida ? 'Vencida' : undefined} className={`hidden @3xl:block text-[12px] tabular-nums whitespace-nowrap ${vencida ? 'font-semibold text-rose-600' : 'text-zinc-600'}`}>{c.vigenciaAt ? fmtFecha(c.vigenciaAt) : <span className="text-zinc-300">—</span>}</div>
@@ -536,6 +553,8 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                       )}
                     </div>
                   )}
+
+                  {puedeOperar && negocioId != null && onCambio != null && <PreguntaDolares negocioId={negocioId} cotizacion={c} onCambio={onCambio} />}
 
                   {String(c.notas || '').includes('IVA sin confirmar:') && !String(c.notas || '').includes('÷ 1,19') && (
                     <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2" data-testid={`cotizacion-iva-aviso-${c.id}`}>
@@ -631,7 +650,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                     const sumaLineas = expl.reduce((a, x) => a + (x.linea.total ?? 0), 0);
                     return (
                       <details open className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5" data-testid={`cotizacion-lectura-${c.id}`}>
-                        <summary className="cursor-pointer text-[11.5px] font-semibold text-zinc-700">Cómo se leyó el documento, línea por línea ({expl.length} líneas · suma {clp(sumaLineas)})</summary>
+                        <summary className="cursor-pointer text-[11.5px] font-semibold text-zinc-700">Cómo se leyó el documento, línea por línea ({expl.length} líneas · suma {enMoneda(sumaLineas, c.moneda)})</summary>
                         <ul className="mt-1.5 space-y-1">
                           {expl.map((x, i) => (
                             <li key={i} className="grid grid-cols-[1fr_auto] gap-x-3 text-[11.5px] border-t border-zinc-100 pt-1 first:border-0 first:pt-0">
@@ -644,7 +663,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                                     ? <span className="text-amber-700"> · ⚠ el documento cotiza {x.cotizado.toLocaleString('es-CL', { maximumFractionDigits: 1 })} y la licitación pide {x.pedido.toLocaleString('es-CL')}</span> : null}
                                 </div>
                               </div>
-                              <span className="text-right text-zinc-500 tabular-nums whitespace-nowrap">{x.linea.cantidad != null && x.linea.precioUnitario != null ? `${x.linea.cantidad.toLocaleString('es-CL')}${x.linea.unidad ? ' ' + x.linea.unidad : ''} × ${clp(x.linea.precioUnitario)}${x.linea.unidad ? ' el ' + x.linea.unidad : ''} = ` : ''}<b className="text-zinc-900">{x.linea.total != null ? clp(x.linea.total) : '—'}</b></span>
+                              <span className="text-right text-zinc-500 tabular-nums whitespace-nowrap">{x.linea.cantidad != null && x.linea.precioUnitario != null ? `${x.linea.cantidad.toLocaleString('es-CL')}${x.linea.unidad ? ' ' + x.linea.unidad : ''} × ${enMoneda(x.linea.precioUnitario, c.moneda)}${x.linea.unidad ? ' el ' + x.linea.unidad : ''} = ` : ''}<b className="text-zinc-900">{x.linea.total != null ? enMoneda(x.linea.total, c.moneda) : '—'}</b></span>
                             </li>
                           ))}
                         </ul>
@@ -704,7 +723,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                           return (
                             <li key={clave} className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-white border border-amber-200 rounded-md px-2 py-1">
                               <span className="font-semibold text-zinc-800" title={l.descripcion}>{corto(l.descripcion, 40)}</span>
-                              <span className="text-zinc-500 tabular-nums">{l.cantidad != null && l.precioUnitario != null ? `${l.cantidad.toLocaleString('es-CL')}${l.unidad ? ' ' + l.unidad : ''} × ${clp(l.precioUnitario)} = ` : ''}<b className="text-zinc-900">{l.total != null ? clp(l.total) : '—'}</b></span>
+                              <span className="text-zinc-500 tabular-nums">{l.cantidad != null && l.precioUnitario != null ? `${l.cantidad.toLocaleString('es-CL')}${l.unidad ? ' ' + l.unidad : ''} × ${enMoneda(l.precioUnitario, c.moneda)} = ` : ''}<b className="text-zinc-900">{l.total != null ? enMoneda(l.total, c.moneda) : '—'}</b></span>
                               {puedeAsignar && (
                                 <span className="ml-auto flex flex-wrap items-center gap-1.5">
                                   <select value={elegido || ''} onChange={e => setDestino(d => ({ ...d, [clave]: Number(e.target.value) }))} aria-label={`Producto para ${l.descripcion}`}
@@ -720,7 +739,7 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                                     className="text-[11.5px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-md px-2.5 py-1">
                                     {agregando === clave ? 'Guardando…' : `Es su precio (${clp(neto!)} c/u)`}
                                   </button>
-                                  {yaCubre && l.cantidad != null && (
+                                  {yaCubre && l.cantidad != null && c.moneda === 'CLP' && (
                                     <button type="button" onClick={() => agregar(c, l, elegido)} disabled={agregando != null}
                                       className="text-[11.5px] font-semibold text-teal-700 border border-teal-200 hover:bg-teal-50 disabled:opacity-50 rounded-md px-2 py-0.5">Sumar como agregado</button>
                                   )}

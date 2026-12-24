@@ -11,14 +11,18 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
+import { lectorClaudeActivo, leerConClaude as leerConClaudeBase, MODELO_LECTOR_CLAUDE } from '@/app/lib/lector-claude';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'lector');
+const leerConClaude = conModuloIA('auditor', leerConClaudeBase, 'lector');
 import { parseJsonIA, parseJsonIAConTraza, sacarCaracteresSueltos } from '@/app/lib/json-ia';
 import { transcribirArchivo, leidoDeImagen, tipoDeArchivo, MARCA_OCR_COMBINADO } from '@/app/lib/lectura-archivo';
 import { transcribirConVision } from '@/app/lib/lectura-vision';
 import * as P from '@/app/lib/auditor-lector-prompts';
 import { limpiarProveedorPropio } from '@/app/lib/auditor-complementos-core';
 import { monedaDeTexto } from '@/app/lib/moneda-texto';
-import { textoParaLector, preciosAusentes, turnoDeRevision, completarProductos } from '@/app/lib/lectura-verificar';
+import { textoParaLector, MAX_TEXTO_COTIZACION, preciosAusentes, turnoDeRevision, completarProductos } from '@/app/lib/lectura-verificar';
+import { leerTablaCotizacion, type LecturaTabla } from '@/app/lib/cotizacion-cuentas';
+import { aplicarTabla, armarDesdeRotulos, sirveSoloConRotulos, listaDeFilas, INSTRUCCION_ROTULOS, FORMATO_ROTULOS, type RotulosIA } from '@/app/lib/auditor-lector-tabla';
 
 export type ModoLector = 'completo' | 'comercial';
 // Kimi en todo el Auditor (26-oct-2026). NO usar K2.6 sin razonar (kimi_rapido): probado 06-nov-2026 contra 8 cotizaciones ya
@@ -46,6 +50,8 @@ export interface ProductoLector {
     normas?: Array<{ norma?: string; texto_original?: string; cita?: string }>;
   };
   caracteristicas?: Array<{ nombre?: string; valor?: string; unidad?: string; texto_original?: string; cita?: string }>;
+  /** Números de su fila comprobados con las sumas del documento (o corregidos por una persona): mandan sobre lo que diga la IA. */
+  probado?: { cantidad: number; precio: number; lista?: number; descuento?: number; cargo?: boolean };
 }
 export interface SalidaLector {
   modo?: string;
@@ -92,7 +98,7 @@ export { MARCA_OCR_COMBINADO };
 /** @param opts.combinar re-análisis: para imágenes y PDFs escaneados junta GLM-OCR y Tesseract, porque cada uno pierde cosas distintas
  *  (caso real: una lista de precios donde GLM-OCR perdió los precios vigentes y Tesseract los tenía todos).
  *  La lectura de cada formato vive en lectura-archivo.ts, compartida con Compras. */
-export async function transcribirDocumento(url: string, opts: { combinar?: boolean } = {}): Promise<{ texto: string; metodo: string; avisos?: string[]; releerConVision?: () => Promise<string> }> {
+export async function transcribirDocumento(url: string, opts: { combinar?: boolean } = {}): Promise<{ texto: string; metodo: string; avisos?: string[]; releerConVision?: () => Promise<string>; archivo?: Buffer }> {
   const res = await fetchSeguro(url);   // la dirección puede venir de un link que trajo una persona (SSRF, QA 2026-11-27)
   if (!res.ok) throw new Error(`no se pudo descargar el documento (HTTP ${res.status})`);
   const buffer = Buffer.from(await res.arrayBuffer());
@@ -100,8 +106,8 @@ export async function transcribirDocumento(url: string, opts: { combinar?: boole
   const archivo = { buffer, nombre, mime: res.headers.get('content-type'), url };
   const leido = await transcribirArchivo(archivo, { combinar: opts.combinar, ocrSiTextoEscaso: true, modulo: 'auditor' });
   const tipo = tipoDeArchivo(archivo);
-  if (!leidoDeImagen(leido.metodo) || (tipo !== 'pdf' && tipo !== 'imagen')) return leido;
-  return { ...leido, releerConVision: () => transcribirConVision(buffer, { esPdf: tipo === 'pdf', mime: archivo.mime?.startsWith('image/') ? archivo.mime : undefined, modulo: 'auditor' }) };
+  if (!leidoDeImagen(leido.metodo) || (tipo !== 'pdf' && tipo !== 'imagen')) return { ...leido, archivo: buffer };
+  return { ...leido, archivo: buffer, releerConVision: () => transcribirConVision(buffer, { esPdf: tipo === 'pdf', mime: archivo.mime?.startsWith('image/') ? archivo.mime : undefined, modulo: 'auditor' }) };
 }
 
 // ── 2) Prompt + llamada ──────────────────────────────────────────────────────────────────────────
@@ -151,10 +157,10 @@ export const filasConNumero = (texto: string): number => texto.split('\n').filte
 
 type ParamsLector = { messages: Array<{ role: string; content: string }>; temperature: number; stream: boolean; max_tokens: number; response_format: { type: string } };
 
-async function llamarLector(texto: string, nombre: string, modo: ModoLector, esWeb = false): Promise<{ salida: SalidaLector; motor: string }> {
+async function llamarLector(texto: string, nombre: string, modo: ModoLector, esWeb = false, archivo?: Buffer): Promise<{ salida: SalidaLector; motor: string }> {
   const system = promptSistema(modo, esWeb);
   const combinado = texto.includes(MARCA_OCR_COMBINADO);
-  const user = `${esWeb ? 'PÁGINA WEB' : 'DOCUMENTO'}: ${nombre}\n\n${combinado ? NOTA_OCR_COMBINADO + '\n\n' : ''}${esWeb ? 'TEXTO CAPTURADO DE LA PÁGINA' : 'TEXTO TRANSCRITO DEL DOCUMENTO'}:\n${textoParaLector(texto)}`;
+  const user = `${esWeb ? 'PÁGINA WEB' : 'DOCUMENTO'}: ${nombre}\n\n${combinado ? NOTA_OCR_COMBINADO + '\n\n' : ''}${esWeb ? 'TEXTO CAPTURADO DE LA PÁGINA' : 'TEXTO TRANSCRITO DEL DOCUMENTO'}:\n${textoParaLector(texto, modo === 'comercial' ? MAX_TEXTO_COTIZACION : undefined)}`;
   const params: ParamsLector = {
     messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
     temperature: 0, stream: false, max_tokens: 12_000, response_format: { type: 'json_object' },
@@ -162,8 +168,12 @@ async function llamarLector(texto: string, nombre: string, modo: ModoLector, esW
   // Kimi manda en todo el Auditor (pedido 26-oct-2026). El Lector solo transcribe datos: Kimi con razonamiento 'low' (con 'high' una ficha
   // tardó 3 min). Si Kimi falla (caída, tiempo), se lee con GLM; el motor que leyó queda guardado en auditor_extraccion.motor.
   // GLM como respaldo puede rechazar un documento por su filtro de contenido (falso positivo, ficha Getac B360): ese error se explica claro.
-  let motor = MOTOR_LECTOR;
+  let motor = lectorClaudeActivo() ? MODELO_LECTOR_CLAUDE : MOTOR_LECTOR;
   const pedir = async (params: ParamsLector): Promise<any> => {
+    if (motor === MODELO_LECTOR_CLAUDE) {
+      try { return await leerConClaude(params.messages, { archivo }); }
+      catch (e) { motor = MOTOR_LECTOR; console.warn(`[auditor-lector] Claude no pudo leer «${nombre}», se lee con Kimi:`, String(e).slice(0, 200)); }
+    }
     if (motor !== MOTOR_LECTOR) return crearChatIA(params, { timeoutMs: 240_000, modeloPreferido: MODELO_RESPALDO_GLM, soloGlm: true });
     // max_tokens 16k: el razonamiento de Kimi gasta del MISMO presupuesto que el JSON (margen como el del comparador).
     try { return await crearChatIA({ ...params, max_tokens: 16_000, _esfuerzoKimi: 'low' }, { timeoutMs: topeKimiMs(texto.length, modo === 'comercial' && !esWeb ? filasConNumero(texto) : 0), proveedorPreferido: MOTOR_LECTOR, sinRespaldo: true }); }
@@ -207,17 +217,44 @@ async function llamarLector(texto: string, nombre: string, modo: ModoLector, esW
     const completion: any = await pedir(params);
     const contenido = String(completion.choices?.[0]?.message?.content ?? '');
     const { parsed, cortada } = interpretar(completion);
-    if (parsed && cortada && modo === 'comercial' && !esWeb && (parsed.productos?.length ?? 0) > 1) parsed.productos = await completarProductos({ productos: parsed.productos!, cortada }, async leidos => {
+    // Una ficha larga (catálogo) cortada solo se completa con Claude: con Kimi queda como estaba.
+    if (parsed && cortada && (modo === 'comercial' || motor === MODELO_LECTOR_CLAUDE) && !esWeb && (parsed.productos?.length ?? 0) > 1) parsed.productos = await completarProductos({ productos: parsed.productos!, cortada }, async leidos => {
       const ult = leidos[leidos.length - 1];
       const c: any = await pedir({ ...params, messages: [...params.messages, { role: 'user', content: `Tu respuesta anterior se cortó por largo. Ya tengo los primeros ${leidos.length} productos del documento, en orden; el último que tengo es «${[ult.producto?.tipo, ult.producto?.marca, ult.producto?.modelo, ult.producto?.sku_proveedor].filter(Boolean).join(' ')}» a ${ult.comercial?.precios?.[0]?.valor ?? 'sin precio'}. Responde SOLO {"productos":[…]} con los que vienen DESPUÉS de ese, en el mismo orden y formato, sin repetir ninguno. Si no queda ninguno: {"productos":[]}.` }] });
       const sig = interpretar(c);
       return { productos: sig.parsed?.productos ?? [], cortada: sig.cortada || !sig.parsed };
+    }).catch(e => {
+      if (modo === 'comercial') throw e;
+      // Una ficha a medias sirve más que ninguna, pero se dice que quedó incompleta.
+      parsed.observaciones = [...(parsed.observaciones || []), 'El documento es muy largo y la lectura quedó incompleta: revisa la ficha original.'];
+      return parsed.productos!;
     });
     if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) return { salida: await verificar(parsed, contenido), motor };
     ultimo = `finish=${completion.choices?.[0]?.finish_reason} largo=${contenido.length}`;
     console.warn(`[auditor-lector] intento ${intento}: respuesta no interpretable (${ultimo})`);
   }
   throw new Error(`el modelo no devolvió una respuesta interpretable (${ultimo})`);
+}
+
+/** La tabla ya se comprobó con código: la IA solo nombra las filas. null = respuesta no confiable, se hace la lectura completa. */
+async function nombrarFilas(tabla: LecturaTabla, texto: string, nombre: string): Promise<{ salida: SalidaLector; motor: string } | null> {
+  const system = [P.PARTE_I, `LOS BLOQUES QUE EXTRAES (PARTE III del prompt):\n${P.PARTE_III}`, `FORMATO COMPLETO (para "documento", "proveedor" y "otros_productos"):\n${P.JSON_COMPLETO_COMERCIAL}`,
+    INSTRUCCION_ROTULOS, `FORMATO DE SALIDA — responde SOLO con este objeto JSON, omitiendo los campos vacíos:\n${FORMATO_ROTULOS}`].join('\n\n');
+  const user = `DOCUMENTO: ${nombre}\n\nFILAS YA LEÍDAS (${tabla.filas.length}):\n${listaDeFilas(tabla)}\n\nTEXTO TRANSCRITO DEL DOCUMENTO:\n${textoParaLector(texto, MAX_TEXTO_COTIZACION)}`;
+  try {
+    const messages = [{ role: 'system', content: system }, { role: 'user', content: user }];
+    let motor = MODELO_RESPALDO_GLM;
+    const conGlm = () => crearChatIA({ messages, temperature: 0, stream: false, max_tokens: 12_000, response_format: { type: 'json_object' } },
+      { timeoutMs: 150_000, modeloPreferido: MODELO_RESPALDO_GLM, soloGlm: true });
+    const c: any = lectorClaudeActivo()
+      ? await leerConClaude(messages).then(r => { motor = MODELO_LECTOR_CLAUDE; return r; }).catch(e => { console.warn(`[auditor-lector] Claude no pudo nombrar las filas de «${nombre}»:`, String(e).slice(0, 200)); return conGlm(); })
+      : await conGlm();
+    const { valor, reparado } = parseJsonIAConTraza<RotulosIA>(String(c.choices?.[0]?.message?.content ?? ''));
+    const r = !valor || reparado || c.choices?.[0]?.finish_reason === 'length' ? { error: 'respuesta cortada o no interpretable' } : armarDesdeRotulos(tabla, valor, texto);
+    if ('salida' in r) return { salida: r.salida, motor: `codigo+${motor}` };
+    console.warn(`[auditor-lector] «${nombre}»: nombres descartados (${r.error}), se lee completo`);
+  } catch (e) { console.warn(`[auditor-lector] «${nombre}»: no se pudieron nombrar las filas (${String(e).slice(0, 150)}), se lee completo`); }
+  return null;
 }
 
 /** Lee un texto con el Lector SIN guardar nada (diagnóstico desde scripts/scratch: probar un documento que falló sin tocar la BD). */
@@ -228,13 +265,22 @@ export const leerSinGuardar = (texto: string, nombre: string, modo: ModoLector =
 export async function leerDocumento(url: string, nombre: string, modo: ModoLector = 'comercial', combinar = false): Promise<{ salida: SalidaLector; motor: string; texto: string; metodo: string }> {
   const t = await transcribirDocumento(url, { combinar });
   let { texto, metodo } = t;
-  let { salida, motor } = await llamarLector(texto, nombre, modo);
+  if (modo === 'comercial' && texto.length > MAX_TEXTO_COTIZACION) t.avisos = [...(t.avisos || []), 'El documento es demasiado largo y no entró completo: divídelo en archivos más cortos.'];
+  // Primero el código: si la tabla de la cotización se comprueba con sus propias sumas, los números quedan fijos y la IA solo nombra las filas.
+  const tabla = modo === 'comercial' ? leerTablaCotizacion(texto) : null;
+  if (tabla?.probada) {
+    const leida = (sirveSoloConRotulos(tabla, texto) ? await nombrarFilas(tabla, texto, nombre) : null) ?? await llamarLector(texto, nombre, modo, false, t.archivo);
+    const salida = aplicarTabla(leida.salida, tabla).salida;
+    if (t.avisos?.length) salida.observaciones = [...(salida.observaciones || []), ...t.avisos];
+    return { salida, motor: leida.motor, texto, metodo };
+  }
+  let { salida, motor } = await llamarLector(texto, nombre, modo, false, t.archivo);
   const malos = (s: SalidaLector, doc: string) => preciosAusentes((s.productos || []).flatMap(p => (p.comercial?.precios || []).map(x => x.valor)), doc).length;
   if (t.releerConVision && (malos(salida, texto) > 0 || !(salida.productos || []).length)) {
     const visto = await t.releerConVision();
     if (visto.length >= 50) {
       try {
-        const otra = await llamarLector(visto, nombre, modo);
+        const otra = await llamarLector(visto, nombre, modo, false, t.archivo);
         const n = (otra.salida.productos || []).length;
         if (n >= (salida.productos || []).length && n > 0 && malos(otra.salida, visto) <= malos(salida, texto)) { salida = otra.salida; motor = otra.motor; texto = visto; metodo = 'vision'; }
       } catch (e) { console.warn('[auditor-lector] relectura con visión falló:', String(e).slice(0, 150)); }
@@ -262,7 +308,7 @@ export async function leerYGuardarDocumento(params: {
       const [propias] = await pool.query(`SELECT e.rut, e.razon_social FROM empresas e JOIN negocios n ON n.cliente_id = e.cliente_id WHERE n.id = ?`, [negocioId]) as any;
       limpiarProveedorPropio(salida, propias as any[]);
     } catch { /* sin tabla de empresas: se guarda tal cual */ }
-    const guardada: ExtraccionGuardada = { modo, salida, texto: textoParaLector(texto), metodoTexto: metodo, tiposCambio: await tiposCambioDeLaLectura(salida) };
+    const guardada: ExtraccionGuardada = { modo, salida, texto: textoParaLector(texto, modo === 'comercial' ? MAX_TEXTO_COTIZACION : undefined), metodoTexto: metodo, tiposCambio: await tiposCambioDeLaLectura(salida) };
     const [ins] = await pool.query(
       `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, opcion_id, respaldo_id, modo, extraccion_json, motor, creado_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

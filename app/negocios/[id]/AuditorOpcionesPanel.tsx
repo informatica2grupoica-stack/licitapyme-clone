@@ -21,6 +21,7 @@ import { pedirJson, ultimoJson } from '@/app/lib/pedir-json';
 import type { PanelAuditorDTO, LineaAuditorDTO, OpcionDTO, DocumentoCotizacionDTO } from '@/app/lib/auditor-opciones';
 import { etiquetasDeItem } from '@/app/lib/auditor-etiquetas';
 import RankingOpcionesAuditor from './RankingOpcionesAuditor';
+import { EditorLectura, EstadoCuentas, ResumenCuentas } from './CorregirLectura';
 import { Plegable, useUxV2, TabsV2, claseTabV2, claseBarraTabsV2 } from './uxV2';
 
 // Formatos de una ficha técnica (26-oct-2026: cuando la página del link no trae la ficha, se adjunta foto, PDF, Word, Excel o el texto).
@@ -128,19 +129,25 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   }, [negocioId, toast]);
   useEffect(() => { if (!panelInicial) cargar(); }, [cargar, panelInicial]);
 
-  const leerDocumento = async (d: DocumentoCotizacionDTO, auto = true) => {
+  // Devuelve cómo quedó según el servidor (no según la pantalla, que se actualiza un instante después). `error` null = leída.
+  const leerDocumento = async (d: DocumentoCotizacionDTO, auto = true): Promise<{ error: string | null; doc?: DocumentoCotizacionDTO }> => {
+    let falla: string | null = null;
+    let data: PanelAuditorDTO | null = null;
     setLeyendo(prev => new Set(prev).add(d.url));
     try {
       const r = await post(negocioId, { accion: 'leer_documento', url: d.url });
       const n = (r.creadas || []).length, sin = (r.sinEmparejar || []).length;
       toast.success(`"${d.nombre}" leída`, `${n} producto${n === 1 ? '' : 's'} emparejado${n === 1 ? '' : 's'} con su ítem${sin ? ` · ${sin} sin emparejar (asígnalos a mano)` : ''}.`);
     } catch (e: any) {
+      falla = e?.message || 'no se pudo leer';
       toast.error(`No se pudo leer "${d.nombre}"`, e.message);
     } finally {
       setLeyendo(prev => { const n = new Set(prev); n.delete(d.url); return n; });
-      const data = await cargar(true);
+      data = await cargar(true);
       if (auto) await autoVerificar(data);
     }
+    const doc = data?.documentos.find(x => x.url === d.url);
+    return { doc, error: doc ? doc.error || (doc.leido ? null : falla || 'no se pudo leer') : falla };
   };
 
   // «Volver a leer»: análisis nuevo de UNA cotización con los dos OCR juntos (para cuando el Lector leyó mal, p. ej. una imagen con precios grandes).
@@ -178,13 +185,27 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     finally { await cargar(true); }
   };
 
+  // Corregir una lectura sin IA: con los números del documento o con la tabla que dejó la persona.
+  const [editandoLectura, setEditandoLectura] = useState(false);
+  const corregirLectura = async (d: DocumentoCotizacionDTO, cuerpo: Record<string, unknown>) => {
+    if (d.extraccionId == null) return;
+    setLeyendo(prev => new Set(prev).add(d.url));
+    try {
+      const r = await post(negocioId, { accion: 'corregir_lectura', extraccionId: d.extraccionId, ...cuerpo });
+      setEditandoLectura(false);
+      toast.success('Lectura corregida', r.actualizadas ? `${r.actualizadas} producto${r.actualizadas === 1 ? '' : 's'} en sus ítems quedaron con el precio nuevo.` : undefined);
+      await cargar(true);
+    } catch (e: any) { toast.error('No se pudo corregir la lectura', e.message); }
+    finally { setLeyendo(prev => { const n = new Set(prev); n.delete(d.url); return n; }); }
+  };
+
   // De a 3: el Lector es lo lento; el emparejado lo ordena el servidor (no se duplican opciones).
   const deATres = async <T,>(lista: T[], hacer: (x: T) => Promise<void>) => {
     const cola = [...lista];
     await Promise.all(Array.from({ length: Math.min(3, cola.length) }, async () => { for (let x = cola.shift(); x; x = cola.shift()) await hacer(x); }));
   };
   const leerTodas = async () => {
-    await deATres((panel?.documentos || []).filter(x => !x.leido), d => leerDocumento(d, false));
+    await deATres((panel?.documentos || []).filter(x => !x.leido), async d => { await leerDocumento(d, false); });
     await autoVerificar(await cargar(true));
   };
 
@@ -255,19 +276,29 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     setSubiendo(null);
     if (!subidos.length) return;
     toast.success(subidos.length === 1 ? 'Cotización subida' : `${subidos.length} cotizaciones subidas`, 'Leyéndolas: cada producto se va solo a su ítem…');
-    await deATres(subidos, async d => {
+    let fallidas: DocumentoCotizacionDTO[] = [];
+    const leerSubida = async (d: DocumentoCotizacionDTO) => {
       fase(d.nombre, 'leyendo');
-      await leerDocumento(d, false);
-      const err = panelRef.current?.documentos.find(x => x.url === d.url)?.error;
+      const { error: err, doc } = await leerDocumento(d, false);
+      if (err) fallidas.push(d);
       if (err) fase(d.nombre, 'error', err); else fase(d.nombre, 'listo');
       // Subida desde un ítem: si tras leerla queda UN solo producto sin ítem, es de este ítem; si hay varios, quedan en «Productos sin ítem» para repartirlos.
       if (filaDestino && !err) {
-        const doc = panelRef.current?.documentos.find(x => x.url === d.url);
         const sueltos = (doc?.productos ?? []).filter(x => !x.esCargo && !x.filaId && !x.complementoDe && x.precio != null && !x.noCorresponde);
         if (doc && sueltos.length === 1) await asignar(doc, sueltos[0].idx, filaDestino);
         else if (doc && sueltos.length > 1) toast.info(`${sueltos.length} productos de la cotización quedaron sin ítem`, 'Asígnalos en «Productos sin ítem», arriba.');
       }
-    });
+    };
+    await deATres(subidos, leerSubida);
+    // Nada queda sin leer: lo que falló se intenta otra vez, de a una y con una pausa por si el proveedor de IA pidió esperar.
+    if (fallidas.length) {
+      const otraVez = fallidas;
+      fallidas = [];
+      await new Promise(r => setTimeout(r, 15_000));
+      for (const d of otraVez) await leerSubida(d);
+      const quedan = fallidas.length;
+      if (quedan) toast.error(quedan === 1 ? 'Quedó 1 cotización sin leer' : `Quedaron ${quedan} cotizaciones sin leer`, 'El archivo está guardado: ábrela para ver el motivo o usa el botón amarillo «Leer … sin leer».');
+    }
     setAnalizando(true);
     try { await autoVerificar(await cargar(true)); } finally { setAnalizando(false); }
     setTimeout(() => setTrabajo(prev => prev.filter(t => t.fase === 'error')), 8000);   // lo terminado se esconde solo; los errores quedan
@@ -804,7 +835,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   // líneas con UNA opción que ya cumple todo (comparada, sin ❓ ni bloqueos de costo); con dos o más candidatas se elige a mano.
   const listasParaEnviar = panel.lineas.filter(l => !l.noOfertada).flatMap(l => {
     const elegida = l.opciones.find(o => o.estado === 'definitiva');
-    if (elegida) return (elegida.tecnico.resultado?.bloqueos.length ?? 0) === 0 && !(elegida.verificacion?.bloqueos.length) ? [{ opcionId: elegida.id, accion: 'solicitar_aprobacion' }] : [];
+    // Elegida pero sin comparar (la comparación quedó desactualizada): no cuenta como «cumple».
+    if (elegida) return elegida.tecnico.estado !== 'NO_CORRIDO' && (elegida.tecnico.resultado?.bloqueos.length ?? 0) === 0 && !(elegida.verificacion?.bloqueos.length) ? [{ opcionId: elegida.id, accion: 'solicitar_aprobacion' }] : [];
     if (l.opcionDefinitivaId != null) return [];
     const listas = l.opciones.filter(o => ['tanteo', 'formalizada', 'verificada'].includes(o.estado) && !motivoNoFirmable(o) && !precioPendiente(o)
       // Sin requisitos sacados de las bases no hay nada comparado: en 1945 eran justo las de pintura (spray por esmalte, galón por tarro de 1 L): van a mano.
@@ -1332,6 +1364,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               // «No va» = la IA (o una persona) ya decidió que no corresponde a ninguna línea: no es un pendiente, no se cuenta como «sin línea».
               const sinLinea = productos.filter(p => !p.filaId && !p.complementoDe && p.precio != null && !p.noCorresponde).length;
               const noVan = productos.filter(p => !p.filaId && !p.complementoDe && p.precio != null && !!p.noCorresponde).length;
+              // Leído sin precio: tampoco se esconde (el dueño: «no debe esconder precios ni nada»).
+              const sinPrecio = productos.filter(p => !p.filaId && !p.complementoDe && p.precio == null).length;
               const leyendoEste = leyendo.has(d.url);
               return (
                 <li key={d.documentoId} className="flex items-center gap-2">
@@ -1352,8 +1386,11 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                         : d.error ? <span className="font-medium text-red-600">No se pudo leer</span>
                         : !d.leido ? <span className="font-medium text-amber-700">Sin leer</span>
                         : <>{productos.length} producto{productos.length === 1 ? '' : 's'}
-                            {sinLinea > 0 ? <b className="text-amber-700"> · {sinLinea} sin ítem</b> : noVan > 0 ? ` · ${noVan} no va${noVan === 1 ? '' : 'n'}` : ''}
+                            {sinLinea > 0 && <b className="text-amber-700"> · {sinLinea} sin ítem</b>}
+                            {noVan > 0 && ` · ${noVan} no va${noVan === 1 ? '' : 'n'}`}
+                            {sinPrecio > 0 && <b className="text-amber-700"> · {sinPrecio} sin precio</b>}
                             {d.formalidad === 'informal' && ' · informal'}</>}
+                      {!leyendoEste && <span className="block"><EstadoCuentas d={d} /></span>}
                     </span>
                   </button>
                   <button data-no-pdf onClick={() => eliminarDocumento(d)} title="Eliminar esta cotización y lo que se leyó de ella" disabled={leyendoEste}
@@ -1781,7 +1818,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         </div>
       </details>}
 
-      <Modal open={docAbierto !== null} onClose={() => setDocAbierto(null)} size="xl" title={panel.documentos.find(x => x.documentoId === docAbierto)?.nombre || 'Cotización'}
+      <Modal open={docAbierto !== null} onClose={() => { setDocAbierto(null); setEditandoLectura(false); }} size="xl" title={panel.documentos.find(x => x.documentoId === docAbierto)?.nombre || 'Cotización'}
         subtitle={(() => { const d = panel.documentos.find(x => x.documentoId === docAbierto); return d ? [d.proveedor, d.rut, d.fechaEmision, d.formalidad === 'informal' ? 'informal' : d.leido ? 'formal' : ''].filter(Boolean).join(' · ') : undefined; })()}
         footer={(() => {
           const d = panel.documentos.find(x => x.documentoId === docAbierto);
@@ -1794,7 +1831,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               {d.leido && <button onClick={() => releerDocumento(d)} disabled={ocupadaDoc} title="Analiza de nuevo esta cotización con los dos lectores de texto a la vez (útil cuando el Lector leyó mal)" className="px-3 py-1.5 rounded-lg border border-teal-200 text-teal-700 text-[13.5px] font-semibold hover:bg-teal-50 disabled:opacity-60">Volver a leer</button>}
               {d.leido && d.productos.some(p => !p.filaId && !p.esCargo && p.precio != null) && <button onClick={() => emparejarDeNuevo(d)} className="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-800 text-[13.5px] font-semibold hover:bg-amber-50">Emparejar de nuevo</button>}
               {ocupadaDoc && <span className="flex items-center gap-1.5 text-[13px] text-amber-700"><Loader2 size={13} className="animate-spin" /> Leyendo…</span>}
-              <button onClick={() => setDocAbierto(null)} className="ml-auto px-4 py-1.5 text-[13px] font-semibold text-zinc-600 hover:text-zinc-900">Cerrar</button>
+              <button onClick={() => { setDocAbierto(null); setEditandoLectura(false); }} className="ml-auto px-4 py-1.5 text-[13px] font-semibold text-zinc-600 hover:text-zinc-900">Cerrar</button>
             </div>
           );
         })()}>
@@ -1803,7 +1840,11 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           if (!d) return null;
           if (d.error) return <p className="text-[13.5px] text-red-600 flex items-center gap-1.5"><Alerta size={14} /> {d.error}</p>;
           if (!d.leido) return <p className="text-[13.5px] text-slate-600">Esta cotización todavía no se lee. Usa «Leer con IA» para que el Lector saque sus productos y precios.</p>;
-          return (
+          const falloRelectura = d.fallaRelectura ? <p className="mb-2 flex items-start gap-1.5 text-[13px] text-amber-800"><Alerta size={14} className="mt-0.5 shrink-0" /> El último intento de volver a leerla falló: {d.fallaRelectura} Se muestra la lectura anterior.</p> : null;
+          if (editandoLectura) return <EditorLectura key={d.extraccionId} d={d} ocupado={leyendo.has(d.url)} onGuardar={x => corregirLectura(d, x)} onCancelar={() => setEditandoLectura(false)} />;
+          return (<>
+            {falloRelectura}
+            <ResumenCuentas d={d} ocupado={leyendo.has(d.url)} onCorregir={x => corregirLectura(d, x)} onEditar={() => setEditandoLectura(true)} />
             <div className="overflow-x-auto">
               <table className="w-full text-[13px] border-collapse">
                 <thead><tr className="text-left text-xs text-slate-500"><th className="py-2 pr-3 font-semibold">Producto</th><th className="py-2 pr-3 font-semibold text-right">Precio</th><th className="py-2 pr-3 font-semibold">IVA</th><th className="py-2 pr-3 font-semibold">Cant.</th><th className="py-2 font-semibold">Ítem al que va</th></tr></thead>
@@ -1847,7 +1888,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                 </tbody>
               </table>
             </div>
-          );
+          </>);
         })()}
       </Modal>
       <Modal open={fichaPorResolver !== null} onClose={() => setFichaPorResolver(null)} title={fichaPorResolver?.res.estado === 'linea_distinta' ? 'La ficha no parece de este ítem' : fichaPorResolver?.res.estado === 'producto_distinto' ? (fichaPorResolver.res.parecido || !fichaPorResolver.res.modelo ? '¿Es el mismo producto?' : 'La ficha es de otro producto') : 'Elige el producto de la ficha'} size="md"
@@ -2977,6 +3018,7 @@ function EstadoTecnico({ o, ocupado, onVerificar }: { o: OpcionDTO; ocupado: boo
       <span className={`inline-block text-xs font-semibold px-2 py-0.5 rounded-full ${CHIP_TECNICO[t.estado]?.cls}`}>{CHIP_TECNICO[t.estado]?.label}</span>
       {r && <span className="ml-1.5 text-xs text-slate-600">{r.resumen.cumple} ✅ · {r.resumen.noCumple} ❌ · {r.resumen.sinVeredicto} ❓</span>}
       {t.error && <p className="text-xs text-red-600 mt-0.5">{t.error}</p>}
+      {t.fallaRecomparar && <p className="mt-0.5 text-xs text-amber-800">El último intento de volver a comparar falló: {t.fallaRecomparar} Se muestra la comparación anterior.</p>}
       {t.corridoAt && <p className="text-xs text-slate-500">Comparado {t.corridoAt.slice(0, 16).replace('T', ' ')}</p>}
       {puede && (
         <button onClick={() => onVerificar(o.id)} disabled={ocupado}

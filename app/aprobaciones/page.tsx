@@ -74,9 +74,12 @@ export default function AprobacionesPage() {
   const [filtroAsistente, setFiltroAsistente] = useState('TODOS');
   const [filtroSemaforo, setFiltroSemaforo] = useState<string>('TODOS');
 
-  const puedeVer = usuario?.rol === 'admin' || !!usuario?.permisos?.aprobar_comercial;
+  // Quien solo aprueba en el Auditor (`auditor_aprobar`) recibe el aviso de sus opciones: entra y ve SOLO eso, nada comercial ni de Compras.
+  const apruebaTodo = usuario?.rol === 'admin' || !!usuario?.permisos?.aprobar_comercial;
+  const puedeVer = apruebaTodo || !!usuario?.permisos?.auditor_aprobar;
 
   const cargar = useCallback(async () => {
+    if (!apruebaTodo) { setLoading(false); return; }
     try {
       const res = await fetch('/api/aprobaciones');
       const data = await res.json();
@@ -90,7 +93,7 @@ export default function AprobacionesPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [apruebaTodo]);
 
   useEffect(() => {
     if (cargandoSesion) return;
@@ -269,7 +272,7 @@ export default function AprobacionesPage() {
     <AppLayout breadcrumb={[{ label: 'Aprobaciones' }]}>
       <div className="p-4 sm:p-6 max-w-5xl mx-auto space-y-4">
         <Encabezado titulo="Aprobaciones"
-          descripcion={negocios.length + compras.length + conteoEM === 0
+          descripcion={!apruebaTodo ? 'Las opciones del Auditor que te mandaron a aprobar.' : negocios.length + compras.length + conteoEM === 0
             ? 'Lo que Negocios y Compras te mandan a aprobar aparece aquí. Ahora no hay nada pendiente.'
             : 'Lo que Negocios y Compras te mandaron a aprobar. Cada tarjeta dice qué falta y tiene el botón para hacerlo.'} />
 
@@ -279,7 +282,7 @@ export default function AprobacionesPage() {
           {([
             { v: 'auditor' as const, titulo: 'Licitaciones', n: negocios.length + conteoEM, nota: 'técnico y comercial' },
             { v: 'compras' as const, titulo: 'Compras', n: compras.length, nota: 'compras, márgenes y renuncias' },
-          ]).map(t => {
+          ]).filter(t => apruebaTodo || t.v === 'auditor').map(t => {
             const activa = vista === t.v;
             return (
               <button key={t.v} type="button" role="tab" aria-selected={activa} data-testid={`pestana-${t.v}`}
@@ -311,7 +314,7 @@ export default function AprobacionesPage() {
           <div className="space-y-3"><TarjetaCargando /><TarjetaCargando /></div>
         ) : negocios.length === 0 && compras.length === 0 && conteoEM === 0 ? (
           <Vacio icono={<Inbox size={28} />} titulo="No hay nada esperando tu aprobación"
-            texto="Cuando un asistente deje listo el bloque técnico o comercial de un negocio, o Compras mande algo a aprobar, aparece aquí." />
+            texto={apruebaTodo ? 'Cuando un asistente deje listo el bloque técnico o comercial de un negocio, o Compras mande algo a aprobar, aparece aquí.' : 'Cuando un asistente mande a aprobar una opción del Auditor, aparece aquí.'} />
         ) : (
           <div className="space-y-8">
             {vista === 'compras' && compras.length === 0 && <Vacio icono={<Inbox size={28} />} titulo="No hay compras por aprobar" texto="Compras rápidas, cuadros comparativos, márgenes y renuncias aparecen aquí." />}

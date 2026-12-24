@@ -6,6 +6,36 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-24 — Cotizaciones y fichas las lee Claude Haiku; la comparación con las bases sigue igual (sin desplegar)
+- Decisión del dueño. Detalle, reintentos y pendientes en `compras.md` (misma fecha). El comparador ficha ↔ bases y el auditor de costos siguen con Kimi: Haiku aprobó latón donde pedían bronce.
+- Al subir cotizaciones, lo que no se pudo leer se intenta otra vez solo. `leerDocumento` devuelve el estado que da el servidor: **no usar `panelRef` justo después de leer**, está atrasado y haría pagar una lectura de más.
+**Multiempresa:** todo va por `negocio_id`; la llave de Claude es una sola (.env).
+
+## 2026-12-23 — Un intento fallido de la IA no tapa lo bueno, y sin comparación no se aprueba (EN EL CÓDIGO, sin commit ni desplegar)
+- **Regla:** manda la última lectura o comparación BUENA; si un intento posterior falla, se avisa y se sigue mostrando la anterior (`lecturasVigentes` para cotizaciones, `corridasVigentesV3` para la comparación con las bases).
+- `solicitarAprobacion` rechaza una opción sin comparar (`NO_CORRIDO`), y la pantalla ya no la cuenta como que cumple.
+- Los errores de la IA pasan por `textoErrorIA` (`ia-mensaje.ts`): en español, sin nombres de modelos. Al enviar a aprobar con bloqueos se dice cuál es, no solo «V4».
+- Probado en 1274565-23-LE26 con la IA cortada (ver `negocios-dashboard.md`).
+
+## 2026-12-23 — Las cotizaciones se leen con código + IA y se comprueban con sus propias sumas (EN EL CÓDIGO, sin commit ni desplegar)
+**Pedido del dueño:** llegar a 100/100 con código e IA, gastar menos, y que lo que falle lo arregle el asistente fácil. Se entiende como: **ninguna cotización queda mal leída sin que se note** (calza con sus sumas o queda marcada).
+**Cómo funciona** (solo modo `comercial`, no fichas ni páginas web):
+1. `cotizacion-cuentas.ts` lee la tabla y la acepta solo si cantidad × precio = total por fila y la suma da el neto o total del documento.
+2. Si calza, GLM-4.7 solo nombra las filas (`nombrarFilas` en `auditor-lector.ts`); el código rechaza nombres corridos de fila, precios inventados o filas que faltan. Cualquier duda, o US$/€/UF → lectura completa de siempre.
+3. En ambos casos `aplicarTabla` impone cantidad, precio e IVA comprobados y agrega las filas que la IA se saltó (`probado` en cada producto: `normalizarProductos` no lo reinterpreta).
+4. Pantalla (`CorregirLectura.tsx`): «Cuentas comprobadas» / «No calza con el documento» / «Sin total». «Usar los números del documento» (un clic) o «Corregir a mano» (tabla con suma en vivo). Acción `corregir_lectura`: **nunca llama a la IA**, crea una lectura nueva, la anterior queda en el historial, conserva ítems, «no va» y la comparación técnica. Bloqueada con productos en aprobación o aprobados, y con el Auditor congelado.
+**Regla:** el precio es el que cobra el documento, con el descuento **de la fila** ya aplicado. El descuento **global** lo sigue decidiendo quien cotiza, y no se ofrece si ya está en los precios.
+**Error que destapó:** la lectura guardaba el precio de lista e ignoraba el descuento por fila: 183 productos en 31 cotizaciones (60 días). En 2446-384-LE26 el Auditor avisaba «los proveedores salen $1.542.560 más caros que tu costeo» y era solo el 15 % de descuento.
+**Medido sin gastar IA** (296 cotizaciones guardadas): 245 las comprueba el código solo; 22 más calzan con lo que leyó la IA (267 = 90 %); 29 quedan avisadas (unas 20 no traen total). Camino corto simulado con respuestas guardadas: 183 de 200 aceptadas; de 126 con nombres corridos y 126 con una fila menos, 0 aceptadas.
+**Lo que las sumas NO prueban:** marca, modelo y a qué ítem va cada producto. Eso lo sigue mirando una persona.
+**Pendiente:**
+- Probar `nombrarFilas` con IA real: solo se simuló (el dueño pidió no gastar IA en pruebas). Mirar las primeras lecturas después de desplegar y el gasto por lectura.
+- Nada se cambió en producción. Cotizaciones por corregir con el botón: 2446-384-LE26 (P2366–P2370), 3333-58-LE26 (P1742, P1743), 3842-45-LE26 (P2329, P2345; antes hay que rechazar P2328 y P2346, en aprobación). Ya cerradas, solo para saberlo: 3477-112-LE26 (postulada), 633-90-LP26, 2446-330-LE26.
+- Guardar desde la pantalla no se probó de verdad: se ensayó con datos reales interceptando las escrituras.
+- Fichas (segunda etapa): 88 % de lo que saca la IA está literal en el texto y el comparador ya lo recibe, así que la primera lectura podría sobrar. Medirlo gasta Kimi. Asignar la ficha por código: en PDF 278 de 491 bien, 15 mal; solo no basta.
+Pruebas: `cotizacion-cuentas.test.mts`. Visto en navegador a 1366, 800 y 375, claro y oscuro (sin guardar).
+Multiempresa: sin tablas nuevas ni datos de empresa en el código; todo va por `negocio_id` y la IA usa la cuenta de siempre.
+
 ## 2026-12-23 — La revisión de costo con IA va una vez por cotización, no por producto (REVERTIDO: no está en el código)
 **Decisión del dueño (23-dic):** sacarlo hasta confirmar el caso P2139. Se subió en e4ea9dfa, no llegó al VPS y se devolvieron sus 7 archivos a la versión anterior. La revisión vuelve a ir una vez por opción (~US$0,049).
 **Para recuperarlo:** tomar de e4ea9dfa `auditor-costo-ia.ts`, `auditor-costo-ia-core.ts`, `auditor-costo-lotes.ts`, `auditor-opciones.ts`, `auditor/route.ts`, `AuditorOpcionesPanel.tsx` y su prueba (revisar antes si cambiaron). Con él se fueron también dos arreglos: las alertas de la IA que desaparecen al volver a verificar y el pago doble con dos pantallas abiertas.

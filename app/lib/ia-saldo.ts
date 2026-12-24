@@ -13,12 +13,13 @@ const AVISO_CADA_MS = 6 * 60 * 60_000;
 
 export const MENSAJE_SIN_SALDO = 'La cuenta de IA (GLM / Z.AI) está sin saldo y ningún respaldo respondió. Hay que recargarla en z.ai; al recargar, vuelve a intentar (no hace falta reiniciar).';
 
-type Cuenta = 'texto' | 'ocr';
-interface Estado { corte: Partial<Record<Cuenta, number>>; analisisCaido: number; aviso: number }
+/** 'texto' y 'ocr' son de GLM (Z.AI); 'claude' lee las cotizaciones y fichas de Negocios y Compras. */
+type Cuenta = 'texto' | 'ocr' | 'claude';
+interface Estado { corte: Partial<Record<Cuenta, number>>; analisisCaido: number; aviso: number; avisoClaude?: number }
 const g = globalThis as unknown as { __iaSaldo?: Estado };
 const estado: Estado = g.__iaSaldo ?? (g.__iaSaldo = { corte: {}, analisisCaido: 0, aviso: 0 });
 
-export const esMensajeSinSaldo = (s: string) => /"?code"?\D{0,4}1113|insufficient balance|no resource package|sin saldo|please recharge/i.test(s || '');
+export const esMensajeSinSaldo = (s: string) => /"?code"?\D{0,4}1113|insufficient balance|no resource package|sin saldo|please recharge|credit balance is too low/i.test(s || '');
 
 /** ¿Hay que saltarse esta cuenta ahora mismo? Pasados 5 minutos vuelve a ser false y se prueba otra vez. */
 export function cortadaPorSaldo(cuenta: Cuenta, ahora = Date.now()): boolean {
@@ -28,9 +29,10 @@ export function cortadaPorSaldo(cuenta: Cuenta, ahora = Date.now()): boolean {
 
 export function marcarSinSaldo(cuenta: Cuenta, ahora = Date.now()): void {
   estado.corte[cuenta] = ahora;
-  if (ahora - estado.aviso < AVISO_CADA_MS) return;
-  estado.aviso = ahora;
-  void avisarSinSaldo();
+  const reloj = cuenta === 'claude' ? 'avisoClaude' : 'aviso';
+  if (ahora - (estado[reloj] ?? 0) < AVISO_CADA_MS) return;
+  estado[reloj] = ahora;
+  void avisarSinSaldo(cuenta);
 }
 
 export function marcarAnalisisCaidoPorSaldo(ahora = Date.now()): void { estado.analisisCaido = ahora; }
@@ -41,17 +43,19 @@ export function colaEnPausaPorSaldo(ahora = Date.now()): boolean {
 }
 
 /** Solo para las pruebas. */
-export function reiniciarEstadoSaldo(): void { estado.corte = {}; estado.analisisCaido = 0; estado.aviso = Date.now(); }
+export function reiniciarEstadoSaldo(): void { estado.corte = {}; estado.analisisCaido = 0; estado.aviso = estado.avisoClaude = Date.now(); }
 
 // La cuenta de IA es de la plataforma (de Grupo ICA): el aviso va solo a sus superadministradores, nunca a otra empresa.
-async function avisarSinSaldo(): Promise<void> {
+async function avisarSinSaldo(cuenta: Cuenta): Promise<void> {
   try {
     const { default: pool } = await import('@/app/lib/db');
     const { registrarEvento } = await import('@/app/lib/historial');
     const { CLIENTE_ICA } = await import('@/app/lib/tenant');
     const [rows] = await pool.query('SELECT id FROM usuarios WHERE es_superadmin = 1 AND activo = TRUE AND COALESCE(cliente_id, 1) = ?', [CLIENTE_ICA]);
     for (const u of rows as Array<{ id: number }>) {
-      await registrarEvento({ tipo: 'IA_SIN_SALDO', usuarioId: u.id, actorNombre: 'Sistema', mensaje: 'La cuenta de IA GLM (Z.AI) está sin saldo. Recárgala en z.ai: los análisis y la lectura de documentos pueden fallar o salir más caros.' });
+      await registrarEvento({ tipo: 'IA_SIN_SALDO', usuarioId: u.id, actorNombre: 'Sistema', mensaje: cuenta === 'claude'
+        ? 'La cuenta de Claude (API) está sin saldo. Recárgala en platform.claude.com: mientras tanto las cotizaciones y fichas se leen con Kimi o GLM, que salen más caros.'
+        : 'La cuenta de IA GLM (Z.AI) está sin saldo. Recárgala en z.ai: los análisis y la lectura de documentos pueden fallar o salir más caros.' });
     }
   } catch (e) {
     console.error('[ia-saldo] no se pudo avisar la falta de saldo:', String(e).slice(0, 160));
