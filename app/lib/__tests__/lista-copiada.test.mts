@@ -105,3 +105,18 @@ test('un formulario por línea: la IA puso la línea 3 como 2 y no se pierde la 
 test('si falta el formulario de una línea, no se arma la lista solo con los demás', () => {
   assert.equal(deLinea([], porLinea.slice(0, 2)), undefined);
 });
+
+test('el nombre queda como está escrito en las bases o anexos; lo que no se encuentra no se inventa', async () => {
+  const { nombresDelDocumento } = await import('../lista-copiada');
+  const { marcaQueAgrega } = await import('../costeo-editor-fusion');
+  const docs = [
+    { nombre: 'bases_administrativas.pdf', texto: 'Se requiere una Máquina para barrer hojas, y Cable Eva 2,5mm evaflex.' },
+    { nombre: 'bases_tecnicas.pdf', texto: '<table><tr><td>Micrófono de condensador</td><td>Samson C02</td></tr></table>' },
+  ];
+  const fila = (descripcion: string, modelo = '') => ({ descripcion, modelo });
+  const r = nombresDelDocumento(docs, [fila('MAQUINA BARRER HOJAS'), fila('Micrófono de condensador', 'Samson C02'), fila('Cable Eva 2,5mm evaflex', 'evaflex'), fila('Cable Eva 4mm evaflex', 'Legrand o equivalente')]);
+  assert.deepEqual(r.lista.map(x => [x.descripcion, x.modelo]), [['Máquina para barrer hojas', ''], ['Micrófono de condensador', 'Samson C02'], ['Cable Eva 2,5mm evaflex', ''], ['Cable Eva 4mm evaflex', '']]);
+  assert.deepEqual(r.sinDocumento, ['Cable Eva 4mm evaflex']);
+  assert.equal(marcaQueAgrega('Set de DIU', 'sin marca específica'), '');
+  assert.equal(marcaQueAgrega('Set de llaves', 'Norbar 1/2'), 'Norbar 1/2');
+});

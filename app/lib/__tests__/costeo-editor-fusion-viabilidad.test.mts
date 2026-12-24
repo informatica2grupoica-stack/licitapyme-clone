@@ -451,3 +451,26 @@ test('si la lista cambió (orden, cantidad o medida), no se une por posición', 
   assert.equal(agrega([fila('Mesa', 2), fila('Silla roja', 2), fila('Copla DN 63', 2)]), 0);
   assert.equal(agrega([fila('Silla roja', 2), fila('Escritorio', 2), fila('Copla DN 63', 2)]), 1);
 });
+
+// 3797-59-LE26 (24-dic-2026): regla del dueño, el nombre es siempre el que trae el documento.
+test('el nombre que la IA escribió a su manera queda como en el documento, con o sin precio; lo escrito a mano no', () => {
+  const doc = 'Basurero, de preferencia, modelo TOR, marca Novatilu, Ref. UP21PT o superior calidad';
+  const guardada = { ...fila('Basurero, modelo TOR, marca Novatilu, Ref. UP21PT o superior calidad - Novatilu, Ref. UP21PT o superior calidad', 14), valorConIva: 99990, link1: 'https://x' };
+  const nuevo = estado([fila(doc, 14)]);
+  const r = corregirDesdeViabilidad(estado([guardada]), nuevo, null).estado.grupos[0].filas[0];
+  assert.deepEqual([r.detalle, r.valorConIva, r.link1, r.cantidad], [doc, 99990, 'https://x', 14]);
+  const aMano = { ...guardada, detalleBase: guardada.detalle, detalle: guardada.detalle + ' (gris)' };
+  assert.equal(corregirDesdeViabilidad(estado([aMano]), nuevo, null).estado.grupos[0].filas[0].detalle, aMano.detalle);
+});
+
+test('la marca que piden las bases, tras el nombre del documento, no se quita; el relleno de la IA sí', () => {
+  const una = (d: string) => corregirDesdeViabilidad(estado([{ ...fila(d, 50), valorConIva: 21306 }]), estado([fila('Barniz Roble claro', 50)]), null).estado.grupos[0].filas[0].detalle;
+  assert.equal(una('Barniz Roble claro - Ceresita, Sipa, similar o superior calidad'), 'Barniz Roble claro - Ceresita, Sipa, similar o superior calidad');
+  assert.equal(una('Barniz Roble claro - sin marca/modelo de referencia específico'), 'Barniz Roble claro');
+});
+
+test('dos filas que calzan con el mismo producto no quedan con el mismo nombre', () => {
+  const con = (d: string) => ({ ...fila(d, 3), valorConIva: 1000 });
+  const r = corregirDesdeViabilidad(estado([con('Pala metálica punta'), con('Pala metálica punta de huevo')]), estado([fila('Pala metálica punta de huevo', 3)]), null);
+  assert.deepEqual(r.estado.grupos[0].filas.map(f => f.detalle), ['Pala metálica punta', 'Pala metálica punta de huevo']);
+});

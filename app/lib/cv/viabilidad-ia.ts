@@ -38,7 +38,7 @@ import { parsearPlanillaCosteo, detectarOfertaTotalUnico, detectarLenguajePorLin
 // pueda usarlo sin crear una importación circular — ver el comentario de la función).
 export { esFilaNoProducto };
 import { planillaReconoceElListado } from '@/app/lib/fila-no-producto';
-import { manifiestoCopiado } from '@/app/lib/lista-copiada';
+import { manifiestoCopiado, nombresDelDocumento } from '@/app/lib/lista-copiada';
 import { listaDelAnexoEconomico, alinearConAnexo, formulariosPorLinea, igualarAFormularios } from '@/app/lib/costeo-validacion-fuentes';
 import { desplegarItemsDesdeCaracteristicas } from '@/app/lib/manifiesto-desde-caracteristicas';
 import { seccionesDeEquipos } from '@/app/lib/caracteristicas-seccion';
@@ -2113,6 +2113,13 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   if (nombresDescartados.size) huboDescartes = true;
   if (!alineadoAlAnexo) manifiesto = conUnidadDelModelo(manifiesto, manifiestoDelModelo);
   prod.items = construirListaUnica(manifiesto, itemsFuente.filter((it: any) => !nombresDescartados.has(_str(it.nombre))));
+  // El nombre es el que está escrito en las bases o anexos, no el que redactó la IA (regla del dueño, 24-dic-2026).
+  {
+    const n = nombresDelDocumento(fuentes.filter(d => !/^COSTEO_/i.test(d.nombre) && !/DOCUMENTOS_PROPIOS/i.test(d.categoria || '')), manifiesto);
+    manifiesto = n.lista;
+    prod.items = prod.items.map((it: any, i: number) => ({ ...it, nombre: manifiesto[i].descripcion }));
+    if (n.sinDocumento.length) aRevision(`Productos: ${n.sinDocumento.length} nombre(s) no están escritos así en las bases ni en los anexos, revisarlos: ${n.sinDocumento.slice(0, 15).map(x => `«${x.slice(0, 80)}»`).join('; ')}${n.sinDocumento.length > 15 ? ' y otros' : ''}.`);
+  }
   p3.manifiesto_productos = manifiesto;
   // Una línea entera sin productos no puede pasar callada (3797-59-LE26: 5 líneas en las bases y 2 en la lista).
   if (tipoCosteo === 'por_linea' && manifiesto.length) {

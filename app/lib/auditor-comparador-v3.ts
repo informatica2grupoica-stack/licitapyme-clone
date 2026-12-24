@@ -8,8 +8,11 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { crearChatIA as crearChatIABase, MODELO_KIMI } from '@/app/lib/gemini';
 import { compararConRespaldo, type MotorRespaldo } from '@/app/lib/comparador-respaldo-core';
+import { claudeEncendido, claudeORespaldo, leerConClaude as leerConClaudeBase, MODELO_COMPARADOR_CLAUDE, type MensajeIA } from '@/app/lib/lector-claude';
+import { cortadaPorSaldo } from '@/app/lib/ia-saldo';
 import { conModuloIA } from '@/app/lib/ia-uso';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'comparador');
+const leerConClaude = conModuloIA('auditor', leerConClaudeBase, 'comparador');
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { MOTOR_KIMI_ESTRICTO } from '@/app/lib/auditor-tecnico';
 import { requisitosDeLinea, documentosDeOpcion, bloqueDocumentos, PREFIJO_PIEZA_KIT, SYS_L2_TEC, type DocumentoOpcion } from '@/app/lib/auditor-tecnico-v2';
@@ -41,22 +44,30 @@ ${ESQUEMA_V3}`;
 
 export function sistemaComparadorV3(): string { return PROMPT_V3 + ADENDA; }
 
+const TOPE_CLAUDE_MS = 170_000;
+const preguntarAClaude = (messages: MensajeIA[], topeMs = TOPE_CLAUDE_MS) => leerConClaude(messages, { modelo: MODELO_COMPARADOR_CLAUDE, esfuerzo: 'medium', topeMs });
+
+/** Segunda pasada de rojos: Claude y, si falla, Kimi. */
 async function llamarJSON(system: string, user: string): Promise<any> {
   const m = MOTOR_KIMI_ESTRICTO;
-  const completion: any = await crearChatIA({
-    messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-    temperature: 0.1, stream: false, max_tokens: m.maxTokens, response_format: { type: 'json_object' },
-  }, { timeoutMs: 240_000, modeloPreferido: m.modeloPreferido, proveedorPreferido: m.proveedorPreferido, sinRespaldo: m.sinRespaldo });
+  const messages: MensajeIA[] = [{ role: 'system', content: system }, { role: 'user', content: user }];
+  const completion: any = await claudeORespaldo<any>(() => preguntarAClaude(messages), () => crearChatIA({
+    messages, temperature: 0.1, stream: false, max_tokens: m.maxTokens, response_format: { type: 'json_object' },
+  } as any, { timeoutMs: 240_000, modeloPreferido: m.modeloPreferido, proveedorPreferido: m.proveedorPreferido, sinRespaldo: m.sinRespaldo }), 'segunda-pasada-v3');
   return parseJsonIA(String(completion.choices?.[0]?.message?.content ?? '')) || {};
 }
 
-/** Orden pedido por el dueño (1-dic-2026): Kimi, si falla GLM y si no DeepSeek. Solo entran los que tienen clave configurada. */
-function motoresConRespaldo(): MotorRespaldo[] {
+/** Orden del dueño: Claude primero (24-dic-2026) y Kimi de respaldo; en Compras (`conRespaldo`) siguen GLM y DeepSeek (1-dic-2026).
+ *  Solo entran los que tienen clave configurada. */
+function motoresDelComparador(conRespaldo: boolean): MotorRespaldo[] {
   const deepseek = process.env.DEEPSEEK_TEXT_MODEL || 'deepseek-v4-flash';
   const todos: Array<MotorRespaldo & { clave?: string }> = [
+    { clave: claudeEncendido() ? 'si' : '', nombre: 'Claude', modelo: MODELO_COMPARADOR_CLAUDE, topeMs: TOPE_CLAUDE_MS },
     { clave: process.env.KIMI_API_KEY, nombre: 'Kimi', modelo: MODELO_KIMI, topeMs: 180_000, proveedorPreferido: 'kimi' },
-    { clave: process.env.ZAI_API_KEY, nombre: 'GLM-5.2', modelo: 'glm-5.2', topeMs: 70_000, modeloPreferido: 'glm-5.2' },
-    { clave: process.env.DEEPSEEK_API_KEY, nombre: 'DeepSeek', modelo: deepseek, topeMs: 70_000, proveedorPreferido: 'deepseek' },
+    ...(conRespaldo ? [
+      { clave: process.env.ZAI_API_KEY, nombre: 'GLM-5.2', modelo: 'glm-5.2', topeMs: 70_000, modeloPreferido: 'glm-5.2' },
+      { clave: process.env.DEEPSEEK_API_KEY, nombre: 'DeepSeek', modelo: deepseek, topeMs: 70_000, proveedorPreferido: 'deepseek' },
+    ] : []),
   ];
   return todos.filter(m => !!m.clave);
 }
@@ -65,12 +76,14 @@ const traeCuadro = (s: SalidaV3): boolean => Array.isArray(s?.lineas) && !!s.lin
 const SIN_CUADRO = 'El modelo no devolvió el cuadro de la línea (respuesta vacía o ilegible).';
 
 /** Una llamada por motor, cada una sin la cadena automática: así se sabe con certeza quién respondió. */
-function llamarComparadorConRespaldo(system: string, user: string) {
-  return compararConRespaldo<SalidaV3>(motoresConRespaldo(), async (m, topeMs) => {
-    const completion: any = await crearChatIA({
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-      temperature: 0.1, stream: false, max_tokens: MOTOR_KIMI_ESTRICTO.maxTokens, response_format: { type: 'json_object' },
-    }, { timeoutMs: topeMs, modeloPreferido: m.modeloPreferido, proveedorPreferido: m.proveedorPreferido, sinRespaldo: true });
+function llamarComparador(system: string, user: string, conRespaldo: boolean) {
+  const messages: MensajeIA[] = [{ role: 'system', content: system }, { role: 'user', content: user }];
+  return compararConRespaldo<SalidaV3>(motoresDelComparador(conRespaldo), async (m, topeMs) => {
+    const esClaude = m.modelo === MODELO_COMPARADOR_CLAUDE;
+    if (esClaude && cortadaPorSaldo('claude')) throw new Error('credit balance is too low');   // ya respondió eso hace menos de 5 minutos
+    const completion: any = esClaude ? await preguntarAClaude(messages, topeMs) : await crearChatIA({
+      messages, temperature: 0.1, stream: false, max_tokens: MOTOR_KIMI_ESTRICTO.maxTokens, response_format: { type: 'json_object' },
+    } as any, { timeoutMs: topeMs, modeloPreferido: m.modeloPreferido, proveedorPreferido: m.proveedorPreferido, sinRespaldo: true });
     const salida: SalidaV3 = parseJsonIA(String(completion.choices?.[0]?.message?.content ?? '')) || {};
     if (!traeCuadro(salida)) throw new Error(SIN_CUADRO);
     return salida;
@@ -90,7 +103,7 @@ export async function verificarLineaV3(params: {
   soloProducto?: string;
   /** Hay otros ítems con el mismo nombre: cuál de ellos es este (cada uno tiene su ficha en las bases). */
   repetida?: { k: number; de: number };
-  /** Compras: si Kimi falla comparan GLM o DeepSeek, avisando por qué. El Auditor no lo pasa: sigue solo con Kimi y muestra el error. */
+  /** Compras: si Claude y Kimi fallan comparan GLM o DeepSeek, avisando por qué. El Auditor no lo pasa: Claude, Kimi y, si no, muestra el error. */
   conRespaldo?: boolean;
 }): Promise<ResumenCorridaV3> {
   const { negocioId, licitacionCodigo, filaId, lineaReal, nombreLinea, cantidad, unidad, actor, soloOpcionIds, soloProducto, repetida, conRespaldo } = params;
@@ -131,7 +144,7 @@ ${requisitos.map(r => `${r.n}. ${ctx.requisitos.find(x => x.n === r.n)?.producto
 OPCIONES Y SUS DOCUMENTOS:
 ${bloqueOpciones}`;
 
-  let motor = MODELO_KIMI, aviso: string | null = null;
+  let motor = claudeEncendido() ? MODELO_COMPARADOR_CLAUDE : MODELO_KIMI, aviso: string | null = null;
   const guardar = (opcionId: number, datos: unknown, estado: string | null, error: string | null) => pool.query(
     `INSERT INTO auditor_verificacion_tecnica (negocio_id, opcion_id, pasada, resultado_json, estado_tecnico, motor, version_prompt, error, creado_por, creado_at)
      VALUES (?, ?, 'L1', ?, ?, ?, 'v3.0', ?, ?, ?)`, [negocioId, opcionId, JSON.stringify(datos), estado, motor, error, actor.id, ahoraChileSQL()]);
@@ -139,13 +152,10 @@ ${bloqueOpciones}`;
   let salida: SalidaV3;
   try {
     const t0 = Date.now();
-    if (conRespaldo) {
-      const r = await llamarComparadorConRespaldo(sistemaComparadorV3(), user);
-      salida = r.valor; motor = r.motor.modelo; aviso = r.aviso;
-      if (aviso) console.warn(`[comparador-v3] línea ${filaId}: ${aviso}`);
-    } else salida = await llamarJSON(sistemaComparadorV3(), user);
+    const r = await llamarComparador(sistemaComparadorV3(), user, !!conRespaldo);
+    salida = r.valor; motor = r.motor.modelo; aviso = r.aviso;
+    if (aviso) console.warn(`[comparador-v3] línea ${filaId}: ${aviso}`);
     console.log(`[comparador-v3] línea ${filaId}: ${conDocs.length} opción(es), ${user.length} car. enviados, ${Math.round((Date.now() - t0) / 1000)} s, ${motor}`);
-    if (!traeCuadro(salida)) throw new Error(SIN_CUADRO);
   } catch (e) {
     const msg = (e instanceof Error ? e.message : String(e)).slice(0, 480);
     for (const { o } of conDocs) await guardar(o.id, {}, null, msg);

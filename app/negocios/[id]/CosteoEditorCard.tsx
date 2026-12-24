@@ -40,7 +40,7 @@ import { IconFilter, IconChevronDown, IconSortAscending, IconSortDescending, Ico
 
 import { mezclarCosteos } from '@/app/lib/costeo-editor-mezcla';
 import { leerNumeroCL, formatearPesosDigitado, posicionCursor } from '@/app/lib/costeo-numeros';
-import { fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, separarPorLinea, unirEnUnaHoja, separarPorSecciones, seccionesDelCosteo, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
+import { corregirDesdeViabilidad, fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, itemsFaltantes, separarPorLinea, unirEnUnaHoja, separarPorSecciones, seccionesDelCosteo, type ItemsEsperados } from '@/app/lib/costeo-editor-fusion';
 import { alertasIntegridad, type ReferenciaIntegridad } from '@/app/lib/costeo-integridad';
 import { CitasCantidad } from './CitasCantidad';
 import { validarCosteo, resumenValidacion, huellaCosteo, controlDeCosteo, type FuenteDocumento, type ItemDocumento, type Confirmacion } from '@/app/lib/costeo-validacion';
@@ -1504,13 +1504,16 @@ export function CosteoEditorCard({
       const fusionado: EstadoEditor = hojasVaciadas.length
         ? { ...fus.estado, grupos: fus.estado.grupos.filter(g => g.filas.length > 0 || !hojasVaciadas.includes(g.nombre)) }
         : fus.estado;
-      setEstado(fusionado);
+      // 3) El nombre es siempre el del documento, salvo lo escrito a mano.
+      const cor = corregirDesdeViabilidad(fusionado, d.estado, null);
+      setEstado(cor.estado);
       const partes = [
         quitadas > 0 && `${quitadas} fila(s) quitadas`,
         fus.agregados > 0 && `${fus.agregados} ítem(s) nuevo(s)`,
         fus.reclasificados > 0 && `${fus.reclasificados} reclasificado(s) a su línea correcta`,
+        cor.corregidos > 0 && `${cor.corregidos} nombre(s) o cantidad(es) como en el documento`,
       ].filter(Boolean);
-      toast.success(partes.length ? `${partes.join(' · ')}${quitadas ? ' — falta guardar' : ''}` : 'Ya estaba al día con la viabilidad');
+      toast.success(partes.length ? `${partes.join(' · ')}${quitadas || cor.corregidos ? ' — falta guardar' : ''}` : 'Ya estaba al día con la viabilidad');
     } finally { setRecargando(false); }
   };
 

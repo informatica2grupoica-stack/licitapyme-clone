@@ -6,6 +6,37 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-24 — La comparación con las bases pasa a Claude Sonnet y la revisión del costo a Haiku (decisión del dueño; sin commit ni desplegar)
+- **Decisión del dueño:** «las comparaciones de cotizaciones y fichas técnicas las tenía que poner con la API de Claude». Reemplaza lo de «el comparador sigue igual» de más abajo. Aplica al Auditor y a Compras (mismo motor).
+- **Por qué salió:** Kimi quedó en US$0 y el Auditor comparaba solo con Kimi: «La IA no tiene saldo disponible».
+- **Modelo:** `claude-sonnet-5-6` (`MODELO_COMPARADOR_CLAUDE` en `lector-claude.ts`), **solo para comparar la ficha con las bases**. Leer, parear y revisar el costo va con Haiku (dueño, 24-dic: «en lo demás de las cotizaciones usamos Haiku»).
+- **Orden:** Auditor: Claude → Kimi → error a la vista. Compras: Claude → Kimi → GLM → DeepSeek, con aviso. También la segunda pasada de rojos y el costo (`auditor-costo-ia.ts`): Claude → Kimi. `LECTOR_DOCUMENTOS=kimi` apaga todo Claude.
+- **Probado con Sonnet real** (3 comparaciones de Vicuña en la base local, US$0,12: 2,4 a 5 centavos y 7 a 16 s cada una): las dos llaves de latón donde piden bronce salieron CUMPLE, igual que con Haiku (y Kimi variaba). No es el modelo: el prompt acepta sinónimos y no habla de materiales.
+- **Control en código** (`parsearSalidaV3`, con `choqueDeMaterial` de `respuesta-corta-core.ts`): bronce/latón e inoxidable/galvanizado/aluminio distintos bajan de CUMPLE a FALTA DATO, con nota, y lo confirma una persona. Solo mira el dato y la cita de esa fila, y solo esos materiales. El prompt no se tocó.
+- **NO probado:** la revisión del costo con Haiku real.
+- **Siguen en Kimi:** pre-postulación, conjunto de piezas, posición de precio y ficha propia. Las rutas viejas `caracteristicas`, `comparador` y `documento-todas` también, pero ninguna pantalla las llama.
+**Multiempresa:** la llave de Claude es una sola (.env); falta una por cliente. `/privacidad` no nombra a Anthropic entre los proveedores de IA: falta agregarlo.
+
+## 2026-12-24 — En cada ítem se elige una cotización y su ficha, y solo eso se manda a aprobar (pedido del dueño; sin aprobar, sin commit ni desplegar)
+- **Regla del dueño:** con varias cotizaciones en un ítem, la persona marca UNA con una casilla. Cargarle la ficha a una cotización la deja elegida. Después marca los ítems que quiere y los envía juntos (precio + especificaciones), o de a uno. Parecido a Compras, pero más simple.
+- **Sin ficha se puede enviar, con aviso** (decisión del dueño, 24-dic): hay productos genéricos a los que solo hay que completarles las medidas o un dato. Botón «Es un producto genérico» (usa `corregir_producto`, marca «Genérico») y `CompletarDatos`: escribe varios requisitos sin dato de una vez.
+- Lo que puede dejarnos fuera lo sigue cerrando el EM: el asistente escribe el dato con una captura y espera que el EM lo acepte. Los «No cumple» no se completan ahí, siguen en Ficha y requisitos.
+- Elegir no es aprobar: se puede elegir aunque falte algo; la pantalla dice «Para enviarla: …». Los frenos de `firmarOpcion` y `solicitarAprobacion` no cambiaron.
+- Se guarda como evento `elegida` en `auditor_evento` (sin migración); lógica en `auditor-eleccion.ts` (`plegarElecciones`, `elegidaDeLinea`). Manda la firmada o enviada; si no, la marcada; si no, la única con precio. Con varias y sin marcar: «N cotizaciones: elige una».
+- Con una elegida, el estado del ítem, Costos y la posición de precio usan esa, no la más barata.
+- El envío en lote ya no toma solo la única que cumple cuando hay varias: exige elegirla. Las que no tienen requisitos comparados no entran en «Los N listos»; se marcan a mano.
+- La pestaña Cotizaciones muestra aparte las que dan precio a un ítem pero no están en Documentos (en la base local pasa mucho: la copia de `documentos_cache` está incompleta).
+- **Pendiente:** probar con IA real que cargar una ficha deje elegida la cotización (no se probó por no gastar saldo); aprobación del dueño.
+**Multiempresa:** todo va por `negocio_id`; sin tablas nuevas ni datos de empresa.
+
+## 2026-12-24 — El Auditor se divide en pestañas: Ítems · Cotizaciones · Fichas técnicas · Costos (pedido del dueño; sin aprobar, sin commit ni desplegar)
+- **Regla del dueño:** las cotizaciones y las fichas NO se mezclan con la lista de ítems, y nada importante va en un desplegado. Un usuario nuevo tiene que entenderlo solo.
+- Cada pestaña muestra su cantidad y lo que falta (sin leer, sin asignar, sin cotizar). Lo que no calzó con ningún ítem, lo marcado «no va» y «Mensaje al proveedor» están en Cotizaciones, a la vista.
+- En el ítem, cantidad, costeo, cotización y diferencia se ven siempre (`PreciosDelItem`); lo que era «Detalle técnico y requisitos» son las pestañas Precios · Ficha y requisitos · Detalle y correcciones. Los precios se comparan netos; si la cotización no dice si lleva IVA, no se compara.
+- `?imprimir=1` (PDF) muestra todo sin pestañas; `?ux=v1` conserva el diseño anterior.
+- Solo cambió la pantalla: subir, leer, asignar y comparar funcionan igual. **Pendiente:** aprobación del dueño y ver una carga masiva real en la pantalla nueva (no se probó: gasta IA y escribe datos).
+**Multiempresa:** solo visual, sin tablas ni datos de empresa.
+
 ## 2026-12-24 — Al releer una cotización se completa el proveedor que faltaba (sin commit ni desplegar)
 - **Regla:** si la opción está «Sin proveedor» (o quedó con nuestra propia empresa) y la lectura nueva sí lo trae, se anotan nombre y RUT (`proveedorQueFalta`, en `pasarALecturaNueva`; vale para «Volver a leer» y para la corrección a mano). Nunca se pisa un proveedor ya anotado ni se mezcla el RUT de uno con el nombre de otro.
 - Caso: 3333-58-LE26, Tecnored. GLM no encontró el proveedor y tomó el precio de lista; Claude leyó bien ambos, pero solo cambiaba el precio.
@@ -75,7 +106,8 @@ Casos: 2446-384-LE26 y 2422-194-LE26. La IA redacta distinto cada lectura, y eso
 
 ## Decisiones vigentes del dueño
 
-- **UNA sola pantalla** (2026-09-30), sin pestañas Técnico/Compra. Pestañas finales: Auditor ·
+- **UNA sola pantalla** (2026-09-30), sin separar Técnico/Compra; desde el 2026-12-24 tiene pestañas por dentro
+  (Ítems · Cotizaciones · Fichas técnicas · Costos). Pestañas finales del negocio: Auditor ·
   Costeo · Checklist · Pre-postulación · Postulación (solo los PDF a subir a MP) · Resumen del
   Auditor.
 - **Comparador técnico = Prompt 4 v3.0** (reemplaza al verificador v2): 4 estados por requisito

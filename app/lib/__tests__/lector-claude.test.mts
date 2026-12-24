@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { armarMensajes, claudeORespaldo, costoHaiku, hojaSirveParaClaude, lectorClaudeActivo, tipoParaClaude } from '../lector-claude';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import Anthropic from '@anthropic-ai/sdk';
+import { armarMensajes, claudeEncendido, claudeORespaldo, costoClaude, costoHaiku, hojaSirveParaClaude, leerConClaude, lectorClaudeActivo, MODELO_COMPARADOR_CLAUDE, tipoParaClaude } from '../lector-claude';
+import { motivoLegible } from '../comparador-respaldo-core';
+import { textoErrorIA } from '../ia-mensaje';
 import { esMensajeSinSaldo, marcarSinSaldo } from '../ia-saldo';
 
 test('encendido por defecto si hay llave; se apaga con LECTOR_DOCUMENTOS=kimi', () => {
@@ -36,6 +41,35 @@ test('imágenes: solo los formatos y el peso que acepta la API', () => {
   assert.equal(hojaSirveParaClaude(Buffer.concat([Buffer.from('\xFF\xD8', 'latin1'), Buffer.alloc(8_000_000)])), false);
 });
 
+test('la comparación va a Sonnet con su esfuerzo y se cobra a su precio', async () => {
+  let pedido: any;
+  const falso = { messages: { stream: (p: any) => { pedido = p; return { finalMessage: async () => ({ usage: { input_tokens: 10, output_tokens: 5 }, stop_reason: 'end_turn', content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: '{"lineas":[]}' }] }) }; } } };
+  const r = await leerConClaude([{ role: 'system', content: 'reglas' }, { role: 'user', content: 'compara' }], { modelo: MODELO_COMPARADOR_CLAUDE, esfuerzo: 'medium' }, falso as unknown as Anthropic);
+  assert.equal(r.choices[0].message.content, '{"lineas":[]}');
+  assert.equal(pedido.model, 'claude-sonnet-5-6');
+  assert.deepEqual(pedido.output_config, { effort: 'medium' });
+  assert.equal('temperature' in pedido, false);
+  assert.ok(Math.abs(costoClaude(MODELO_COMPARADOR_CLAUDE, 20_000, 5_000) - 0.09) < 1e-9);
+  assert.equal(costoClaude('claude-haiku-5-5', 1000, 1000), costoHaiku(1000, 1000));
+});
+
+test('si Claude no contesta, el tope corta la llamada con sus reintentos y el motivo se entiende', async () => {
+  const mudo = createServer(() => { /* nunca responde */ });
+  await new Promise<void>(ok => mudo.listen(0, '127.0.0.1', ok));
+  const cliente = new Anthropic({ apiKey: 'x', maxRetries: 5, baseURL: `http://127.0.0.1:${(mudo.address() as AddressInfo).port}` });
+  const t0 = Date.now();
+  try {
+    await assert.rejects(leerConClaude([{ role: 'user', content: 'compara' }], { modelo: MODELO_COMPARADOR_CLAUDE, topeMs: 300 }, cliente), e => { assert.equal(motivoLegible(e), 'no respondió a tiempo'); return true; });
+    assert.ok(Date.now() - t0 < 5_000);
+  } finally { mudo.closeAllConnections(); mudo.close(); }
+});
+
+test('sin saldo en Claude y en Kimi, la persona lee que falta saldo', () => {
+  assert.equal(motivoLegible(new Error('400 Your credit balance is too low to access the Anthropic API.')), 'la cuenta no tiene saldo');
+  assert.equal(textoErrorIA('No se pudo completar la comparación técnica: Claude: la cuenta no tiene saldo. Kimi: la cuenta no tiene saldo.'),
+    'No se pudo comparar el ítem. La IA no tiene saldo disponible. Avísale a un administrador.');
+});
+
 // Va al final: deja a Claude marcado sin saldo en este proceso.
 test('si Claude falla sigue el respaldo, y sin saldo ni siquiera se intenta', async () => {
   process.env.ANTHROPIC_API_KEY ||= 'x'; delete process.env.LECTOR_DOCUMENTOS;
@@ -44,6 +78,7 @@ test('si Claude falla sigue el respaldo, y sin saldo ni siquiera se intenta', as
   assert.equal(esMensajeSinSaldo('Your credit balance is too low to access the Anthropic API.'), true);
   marcarSinSaldo('claude');
   assert.equal(lectorClaudeActivo(), false);
+  assert.equal(claudeEncendido(), true);   // el comparador igual lo nombra: avisa que Claude no tiene saldo
   let intentos = 0;
   assert.equal(await claudeORespaldo(async () => { intentos++; return 'claude'; }, async () => 'kimi', 'prueba'), 'kimi');
   assert.equal(intentos, 0);

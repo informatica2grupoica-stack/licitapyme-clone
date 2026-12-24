@@ -6,6 +6,7 @@
 // firma, PRE-POSTULACIÓN y el informe) para que nada de lo que funcionaba se rompa.
 import { citaExiste } from '@/app/lib/auditor-compras-core';
 import { mismoProveedor } from '@/app/lib/auditor-proveedor';
+import { choqueDeMaterial } from '@/app/lib/respuesta-corta-core';
 import { esCompromisoDelOferente, preguntaCubreRequisito, preguntaDeRequisito } from '@/app/lib/auditor-opciones-core';
 import type { Criticidad, FilaTecnica, ResultadoTecnico, OrigenTec, VeredictoTec } from '@/app/lib/auditor-tecnico-v2-core';
 
@@ -145,6 +146,9 @@ export function parsearSalidaV3(salida: SalidaV3, requisitos: RequisitoV3[], opc
       let estado = estadoCeldaDe(c.estado);
       const otroAcero = estado === 'CUMPLE' || estado === 'SOBRECUMPLE' ? aceroDeFichaDistinto(r.texto, o.docs) : null;
       if (otroAcero) { estado = 'FALTA_DATO'; contradicciones.push(`Ítem ${r.n}: la ficha dice AISI ${otroAcero}, distinto de lo exigido.`); }
+      // La IA da por buena una llave de latón donde piden bronce (727202-72-LP26, Haiku y Sonnet): otro material lo confirma una persona.
+      const otroMaterial = estado === 'CUMPLE' || estado === 'SOBRECUMPLE' ? choqueDeMaterial(r.texto, `${s(c.dato_ofertado, 200)} ${cita}`) : null;
+      if (otroMaterial) { estado = 'FALTA_DATO'; contradicciones.push(`Ítem ${r.n}: ${otroMaterial} Confirmar si las bases lo aceptan.`); }
       const sinRespaldo = estado !== 'CUMPLE' && estado !== 'SOBRECUMPLE' ? undefined : soloNombre ? 'SOLO_NOMBRE' as const : o.tieneFicha === false ? 'SIN_FICHA' as const : undefined;
       const enDocumento = cita ? o.docs.find(d => citaExiste(d.texto, cita)) : undefined;
       // CUMPLE con el dato vacío pero con una cita que SÍ está en el documento (pistola calafatera, 2446-307-LE26): el dato es lo citado, textual.

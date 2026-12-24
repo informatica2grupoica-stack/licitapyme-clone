@@ -9,6 +9,7 @@ import { listaSinIA, type ListaSinIA, type ItemMP } from '@/app/lib/costeo-lista
 import { validarCosteo, lecturaDeInforme, huellaCosteo, controlDeCosteo, CONTROL_SOLO_AVISA, type Confirmacion, type ItemDocumento } from '@/app/lib/costeo-validacion';
 import type { EstadoCosteoEditor } from '@/app/lib/costeo-editor-fusion';
 import { repararLetras } from '@/app/lib/reparar-letras';
+import { nombresDelDocumento, formulariosPorLinea as anexosPorLinea } from '@/app/lib/lista-copiada';
 
 export const EVENTO_CONFIRMACION = 'COSTEO_CONFIRMADO';
 interface NegocioControl { id: number; licitacion_codigo: string; cliente_id?: number | null }
@@ -47,12 +48,22 @@ export async function listaDeRespaldo(n: NegocioControl): Promise<ListaSinIA | n
   return listaSinIA(n.licitacion_codigo, docs.filter(d => d.texto) as any, items);
 }
 
+/** El informe guardado con los nombres tal como están escritos en las bases y anexos, sin volver a analizar (regla del dueño, 24-dic-2026). */
+export async function informeConNombres(n: NegocioControl, informe: any): Promise<any> {
+  if (!Array.isArray(informe?.manifiesto_productos)) return informe;
+  const docs = (await documentosLeidos(n)).filter(d => d.texto) as { nombre: string; categoria: string | null; texto: string }[];
+  return { ...informe, manifiesto_productos: nombresDelDocumento(docs, informe.manifiesto_productos).lista };
+}
+
 export async function documentosDelNegocio(n: NegocioControl) {
   const [docs, lineas] = await Promise.all([documentosLeidos(n), lineasPublicadas(n)]);
   const conTexto = docs.filter(d => d.texto) as { nombre: string; categoria: string | null; texto: string }[];
   // Un formulario económico por línea: juntos son la lista completa (1057417-293-LE26); por separado ninguno la valida.
   const formularios = formulariosPorLinea(conTexto, lineas.map(x => String(x.Descripcion || x.NombreProducto || '')));
   const juntos = formularios ? [{ documento: formularios.map(f => f.documento).join(' + '), items: formularios.flatMap(f => f.items) }] : [];
+  // Lo mismo cuando la línea va en el nombre del archivo («ANEXO ECONÓMICO Línea 1»… «Línea 5», 3797-59-LE26).
+  const anexos = formularios ? null : anexosPorLinea(conTexto, lineas.length);
+  if (anexos) juntos.push({ documento: [...anexos.documentos].join(' + '), items: anexos.filas.map(f => ({ linea: f.linea, nombre: f.descripcion, cantidad: f.cantidad!, unidad: f.unidad || null })) });
   return {
     documentos: [...new Set(docs.map(d => d.nombre))],
     urls: Object.fromEntries(docs.filter(d => d.url).map(d => [d.nombre, d.url as string])),

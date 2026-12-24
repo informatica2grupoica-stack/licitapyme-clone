@@ -215,6 +215,9 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
   archivos viejos (opcional).
 - Resaltado del «ojo» de citas en PDF escaneado (sin capa de texto).
 
+## 2026-12-24 — Auditor del negocio en pestañas (pedido del dueño; sin aprobar, sin commit)
+- Detalle en `auditor.md` (misma fecha). Visto en navegador con la base local a 1366, 800 y 375 px, claro y oscuro.
+
 ## 2026-12-22 — La barra de gestión del negocio va siempre desplegada, pero NO fija (pedido del dueño)
 - **Regla del dueño:** Estado, Responsable, Cierre, Fechas e Historial se ven siempre al entrar, sin botón que los esconda o los haga aparecer. Al bajar se van con la página (dejarla pegada arriba quita espacio: rechazado). Solo quedan fijos el título y las pestañas.
 - `uxV2.tsx` y `page.tsx`: fuera el botón «Gestión» y su memoria en el navegador (commit e38db725). `GuiaNegocio.tsx`: el botón «Decidir» solo abría esa barra; ahora los botones para decidir van en la misma guía (ver `negocios-dashboard.md`, 2026-12-22).

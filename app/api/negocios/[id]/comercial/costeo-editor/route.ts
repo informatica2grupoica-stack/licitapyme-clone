@@ -22,7 +22,7 @@ import {
 } from '@/app/lib/costeo-editor';
 import { itemsEsperadosDelInforme } from '@/app/lib/costeo-editor-fusion';
 import { referenciaIntegridad } from '@/app/lib/costeo-integridad';
-import { documentosDelNegocio, listaDeRespaldo, viabilidadFallo, ultimaConfirmacion, ultimaLecturaImagen } from '@/app/lib/costeo-control';
+import { documentosDelNegocio, informeConNombres, listaDeRespaldo, viabilidadFallo, ultimaConfirmacion, ultimaLecturaImagen } from '@/app/lib/costeo-control';
 import { lecturaDeInforme } from '@/app/lib/costeo-validacion';
 import { IVA } from '@/app/lib/costeo-comparativo';
 import { lineasDelInforme, lineasOfertablesDelInforme, presupuestoPorRubro } from '@/app/lib/checklist-comercial';
@@ -203,9 +203,10 @@ async function registroDeCambios(negocio: { id: number; licitacion_codigo: strin
   return out.sort((a, b) => b.fecha.localeCompare(a.fecha));
 }
 
-function estadoDesdeViabilidad(negocio: { id: number; licitacion_codigo: string }, informe: any): EstadoCosteoEditor | null {
+async function estadoDesdeViabilidad(negocio: { id: number; licitacion_codigo: string; cliente_id?: number | null }, informe: any): Promise<EstadoCosteoEditor | null> {
   if (!informe) return null;
-  const datos = adaptarViabilidadACosteo(negocio.licitacion_codigo, informe);
+  const conNombres = await informeConNombres(negocio, informe).catch(e => { console.error('[costeo nombres]', String(e).slice(0, 160)); return informe; });
+  const datos = adaptarViabilidadACosteo(negocio.licitacion_codigo, conNombres);
   if (!datos.grupos.some(g => g.items.length > 0)) return null;
   return datosCosteoAEditor(datos);
 }
@@ -265,12 +266,12 @@ export async function GET(request: NextRequest, { params }: Params) {
     // usa para fusionar contra su estado LOCAL (que puede traer cambios sin guardar, como un
     // "Separar por línea" recién hecho) en vez de perderlos al pisarlos con lo que hay en la BD.
     if (params2.get('soloViabilidad') === '1') {
-      const desde = estadoDesdeViabilidad(negocio, informe);
+      const desde = await estadoDesdeViabilidad(negocio, informe);
       return NextResponse.json({ success: true, estado: desde, sinViabilidad: !desde, presupuestoPublicado, presupuestosPorLinea });
     }
 
     const guardado = await estadoGuardado(negocio.id);
-    const desdeViab = (!guardado || recargar) ? estadoDesdeViabilidad(negocio, informe) : null;
+    const desdeViab = (!guardado || recargar) ? await estadoDesdeViabilidad(negocio, informe) : null;
 
     let estado: EstadoCosteoEditor | null = null;
     let agregados = 0;

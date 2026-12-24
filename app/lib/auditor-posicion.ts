@@ -20,11 +20,13 @@ export interface PosicionGuardadaDTO { id: number; creadoAt: string; posicion: P
 const ORDEN_ESTADO: Record<string, number> = { aprobada: 6, en_aprobacion: 5, definitiva: 4, verificada: 3, formalizada: 2, tanteo: 1 };
 
 /** La opción cuyo costo representa a la línea: la firmada; si no hay, la más avanzada con costo (y a igual estado, la más barata) — marcada provisoria. */
-export function opcionRepresentante(l: Pick<LineaAuditorDTO, 'opciones'>): { opcion: OpcionDTO; provisoria: boolean } | null {
+export function opcionRepresentante(l: Pick<LineaAuditorDTO, 'opciones' | 'opcionElegidaId'>): { opcion: OpcionDTO; provisoria: boolean } | null {
   const conCosto = l.opciones.filter(o => o.estado !== 'descartada' && o.verificacion?.costoNetoUnitario != null);
   if (conCosto.length === 0) return null;
   const firmada = conCosto.find(o => ['definitiva', 'en_aprobacion', 'aprobada'].includes(o.estado));
   if (firmada) return { opcion: firmada, provisoria: false };
+  const marcada = conCosto.find(o => o.id === l.opcionElegidaId);   // la que marcó una persona, aún sin enviar
+  if (marcada) return { opcion: marcada, provisoria: true };
   const orden = [...conCosto].sort((a, b) => (ORDEN_ESTADO[b.estado] - ORDEN_ESTADO[a.estado]) || ((a.verificacion!.costoNetoUnitario as number) - (b.verificacion!.costoNetoUnitario as number)));
   return { opcion: orden[0], provisoria: true };
 }

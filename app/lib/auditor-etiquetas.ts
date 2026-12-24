@@ -23,3 +23,15 @@ export function listaCorta(etiquetas: string[]): string {
   }
   return tramos.map(t => t.length > 2 ? `${t[0]} a ${t[t.length - 1]}` : t.join(', ')).join(', ');
 }
+
+/** «1.1 a 1.8 · 1.10 · 1.13 a 1.18»: recibe, en el orden de la pantalla, la etiqueta de cada ítem incluido y null en los que no. */
+export function tramosDeItems(etiquetas: Array<string | null>): string {
+  const tramos: string[][] = [];
+  const n = (x: string) => Number(x.split('.').pop());   // si la numeración salta (31 → 33), el tramo se corta: «1 a 44» con 43 ítems confunde
+  etiquetas.forEach((x, i) => {
+    if (x == null) return;
+    const antes = i > 0 ? etiquetas[i - 1] : null;
+    if (antes != null && n(x) === n(antes) + 1) tramos[tramos.length - 1].push(x); else tramos.push([x]);
+  });
+  return tramos.map(t => t.length > 2 ? `${t[0]} a ${t[t.length - 1]}` : t.join(' · ')).join(' · ');
+}

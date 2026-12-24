@@ -29,7 +29,7 @@
 - Al 2026-10-27 todas las migraciones del repo están aplicadas en el VPS
   (`node scripts/scratch/chequear-migraciones.mjs` no reporta faltantes).
 - IA (2026-12-24): cotizaciones, fichas y su pareo van con Claude Haiku → Kimi → GLM (`lector-claude.ts`, ver `compras.md`);
-  la viabilidad con GLM → Kimi (`viabilidad.md`); el comparador ficha ↔ bases y el auditor de costos siguen con Kimi. El OCR va con Z.AI (GLM-OCR). Gemini solo como último respaldo tras `geminiHabilitado()`. El OCR de PDF con GLM necesita URL pública (R2), nunca
+  la viabilidad con GLM → Kimi (`viabilidad.md`); el comparador ficha ↔ bases con Claude Sonnet → Kimi y el auditor de costos con Claude Haiku → Kimi (`auditor.md`). El OCR va con Z.AI (GLM-OCR). Gemini solo como último respaldo tras `geminiHabilitado()`. El OCR de PDF con GLM necesita URL pública (R2), nunca
   base64. Document AI se probó y se descartó: no reactivar sin pedido. `getGemini()` en realidad
   apunta a DeepSeek (`model: 'deepseek-chat'`). `soloGlm` en `crearChatIA` evita caer a DeepSeek.
 - `gemini.ts` es server-only (`node:async_hooks`): un módulo «universal» que lo arrastre rompe el

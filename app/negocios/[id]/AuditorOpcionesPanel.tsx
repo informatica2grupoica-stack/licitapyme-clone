@@ -16,11 +16,12 @@ import { porUnidadDePieza } from '@/app/lib/auditor-piezas';
 import {
   IconLoader2 as Loader2, IconFileText as FileText, IconScan as Escanear, IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight, IconAlertTriangle as Alerta, IconCircleCheck as Check, IconExternalLink as ExternalLink,
-  IconRefresh as Refresh, IconEye as Eye, IconPaperclip as Clip, IconUpload as Upload, IconCopy as Copy, IconDownload as Download, IconTrash as Trash,
+  IconRefresh as Refresh, IconEye as Eye, IconPaperclip as Clip, IconUpload as Upload, IconCopy as Copy, IconDownload as Download, IconTrash as Trash, IconCheck as Visto,
 } from '@tabler/icons-react';
 import { pedirJson, ultimoJson } from '@/app/lib/pedir-json';
 import type { PanelAuditorDTO, LineaAuditorDTO, OpcionDTO, DocumentoCotizacionDTO } from '@/app/lib/auditor-opciones';
-import { etiquetasDeItem } from '@/app/lib/auditor-etiquetas';
+import { etiquetasDeItem, tramosDeItems } from '@/app/lib/auditor-etiquetas';
+import { elegidaDeLinea } from '@/app/lib/auditor-eleccion';
 import RankingOpcionesAuditor from './RankingOpcionesAuditor';
 import { EditorLectura, EstadoCuentas, ResumenCuentas } from './CorregirLectura';
 import { Plegable, useUxV2, TabsV2, claseTabV2, claseBarraTabsV2 } from './uxV2';
@@ -63,6 +64,8 @@ async function post(negocioId: number, body: Record<string, unknown>) {
 /** Modo impresión (?imprimir=1): el servidor abre esta MISMA pantalla y la imprime a PDF. Todo se muestra desplegado, tal cual la vista. */
 const ImprimirCtx = createContext(false);
 
+type VistaAuditor = 'items' | 'cotizaciones' | 'fichas' | 'costos';
+
 export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar, panelInicial, onIrAPrePostulacion, puedeERP = true, uxV2 = false }: {
   negocioId: number; licitacionCodigo: string; puedeAprobar: boolean;
   /** Exportación de datos al ERP (Obuma): solo Grupo ICA; las empresas-cliente no la tienen (plan Pro). */
@@ -88,9 +91,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const [accionEnCurso, setAccionEnCurso] = useState<string | null>(null);   // qué hace la opción ocupada (para avisar la pasada final)
   // Líneas en lista a la izquierda y la elegida a la derecha, con pestañas (28-oct-2026: con 39 líneas abrir una desplegaba todo apilado).
   const [lineaSel, setLineaSel] = useState<string | null>(null);
-  const [pestanaLinea, setPestanaLinea] = useState<'cotizado' | 'ficha' | 'avanzado'>('cotizado');
+  const [pestanaLinea, setPestanaLinea] = useState<'precios' | 'cotizado' | 'ficha' | 'avanzado'>(uxV2 ? 'precios' : 'cotizado');   // v2: «Precios» primero
   const [opcionVista, setOpcionVista] = useState<number | null>(null);   // v2: opción cuyo detalle se está viendo
-  const [verDetalle, setVerDetalle] = useState(0);                       // v2: cada «Ver detalle» abre el plegable del detalle técnico
   const [paginaItems, setPaginaItems] = useState(0);        // v2: lista de ítems paginada
   const [buscarLinea, setBuscarLinea] = useState('');
   const [filtroItems, setFiltroItems] = useState<'todos' | 'sinCotizar' | 'revisar' | 'listos'>('todos');
@@ -102,6 +104,9 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   useEffect(() => { if (new URLSearchParams(window.location.search).has('imprimir')) setImprimir(true); }, []);
   const [cotizacionesAbierto, setCotizacionesAbierto] = useState(true);   // la lista de cotizaciones se puede esconder
   const [pestanaDocs, setPestanaDocs] = useState<'cotizaciones' | 'fichas'>('cotizaciones');   // 1 · Cotizaciones | Fichas técnicas
+  // v2 (24-dic-2026): los ítems, las cotizaciones, las fichas y los costos van en pestañas aparte; juntos en una página no se entendía qué era qué.
+  const [vista, setVista] = useState<VistaAuditor>('items');
+  const irAVista = (v: VistaAuditor) => { setVista(v); if (v === 'cotizaciones' || v === 'fichas') setPestanaDocs(v); };
   const [destinoFicha, setDestinoFicha] = useState('');   // a qué opción («o<id>») o línea («l<filaId>») va la ficha que se sube desde la pestaña
   const [destinoManual, setDestinoManual] = useState(false);   // el selector de ítem de la ficha parte escondido
   const inputFichaRef = useRef<HTMLInputElement>(null);
@@ -111,6 +116,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const [traiendo, setTraiendo] = useState<{ actual: number; total: number } | null>(null);
   const [agregandoLink, setAgregandoLink] = useState<string | null>(null);
   const [verificando, setVerificando] = useState<Set<number>>(new Set());
+  const [paraEnviar, setParaEnviar] = useState<Set<string>>(new Set());   // ítems con la casilla marcada para enviar a aprobar juntos
   const [enviandoLote, setEnviandoLote] = useState<{ actual: number; total: number } | null>(null);
   const [modal, setModal] = useState<{ tipo: 'descartar' | 'rechazar' | 'retirar' | 'no_ofertar' | 'anular_costo'; ref: number | string } | null>(null);
   const [texto, setTexto] = useState('');
@@ -259,6 +265,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       validos = validos.filter(f => !esFicha(f));
       if (!validos.length) return;
     }
+    if (!filaDestino) irAVista('cotizaciones');   // el avance de la lectura se ve ahí
     const subidos: DocumentoCotizacionDTO[] = [];
     setTrabajo(validos.map(f => ({ nombre: f.name, fase: 'cola' as FaseTrabajo })));
     for (let i = 0; i < validos.length; i++) {
@@ -289,7 +296,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       if (filaDestino && !err) {
         const sueltos = (doc?.productos ?? []).filter(x => !x.esCargo && !x.filaId && !x.complementoDe && x.precio != null && !x.noCorresponde);
         if (doc && sueltos.length === 1) await asignar(doc, sueltos[0].idx, filaDestino);
-        else if (doc && sueltos.length > 1) toast.info(`${sueltos.length} productos de la cotización quedaron sin ítem`, 'Asígnalos en «Productos sin ítem», arriba.');
+        else if (doc && sueltos.length > 1) toast.info(`${sueltos.length} productos de la cotización quedaron sin ítem`, 'Asígnalos en la pestaña «Cotizaciones».');
       }
     };
     await deATres(subidos, leerSubida);
@@ -336,7 +343,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     if (r.movidaDe) {
       const lineaOrigen = etiquetaItem.get(r.movidaDe.filaId);
       toast.success('Ficha cambiada de opción', `Se compara con la nueva. El ítem ${lineaOrigen ?? ''} de donde salió conserva su comparación anterior: usa «Volver a comparar el ítem» ahí.`);
-    } else toast.success(r.opcionCreada ? 'Opción creada desde la ficha' : 'Ficha técnica agregada a la opción', [...(r.avisos || []), 'Comparándola con las bases…'].join(' '));
+    } else toast.success(r.opcionCreada ? 'Opción creada desde la ficha' : r.elegida ? 'Ficha cargada: esta cotización quedó elegida' : 'Ficha técnica agregada a la opción', [...(r.avisos || []), 'Comparándola con las bases…'].join(' '));
     await cargar(true);
     const opc = (panelRef.current?.lineas || []).flatMap(l => l.opciones).find(o => o.id === r.opcionId);
     if (opc && opc.via === 'completa' && opc.tecnico.requisitosTotal > 0) await verificarTecnico(r.opcionId, true);
@@ -396,6 +403,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     const validos = archivos.filter(f => EXT_FICHA.test(f.name) && !/\.txt$/i.test(f.name));
     if (validos.length < archivos.length) toast.error('Algunos archivos no se subieron', 'Sirven PDF, foto, Word o Excel. La ficha en texto se pega con su captura, en la opción.');
     if (!validos.length) return;
+    irAVista('fichas');   // el avance de la revisión se ve ahí
     const subidos: { url: string; nombre: string }[] = [];
     let siguiente = 0, hechos = 0;
     setSubiendoCola({ actual: 0, total: validos.length });
@@ -513,6 +521,21 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       }
     } finally { setSubiendoFicha(prev => { const x = new Set(prev); x.delete(clave); return x; }); await cargar(true); }
     return ok;
+  };
+  // Producto genérico o sin ficha (dueño, 24-dic-2026): la persona escribe las medidas o el dato que falta, varios requisitos de una vez.
+  // Mismas reglas de siempre: lo que puede dejarnos fuera lo cierra el EM; el asistente lo deja escrito con su captura para que el EM lo acepte.
+  const completarDatos = async (opcionId: number, datos: Array<{ n: number; valor: string; paraEM: boolean }>, motivo: string, captura: File | null): Promise<boolean> => {
+    setOcupado(opcionId);
+    try {
+      const url = captura && datos.some(d => d.paraEM) ? await subirADocumentos(captura, 'respaldos_auditor') : '';
+      for (const d of datos) await post(negocioId, d.paraEM
+        ? { accion: 'respaldar_celda', opcionId, n: d.n, url, nombre: captura?.name, nota: d.valor }
+        : { accion: 'confirmar_celda', opcionId, n: d.n, confirmada: true, valor: d.valor, motivo });
+      const em = datos.filter(d => d.paraEM).length;
+      toast.success(datos.length === 1 ? 'Dato guardado' : `${datos.length} datos guardados`, em ? `${em === 1 ? 'Uno lo tiene' : `${em} los tiene`} que aceptar el EM antes de enviar el ítem.` : undefined);
+      return true;
+    } catch (e: any) { toast.error('No se pudieron guardar todos los datos', e.message); return false; }
+    finally { setOcupado(null); await cargar(true); }
   };
   // Foto para NUESTRA ficha técnica, por opción: cuando la ficha del proveedor es solo texto no hay de dónde sacarla (27-oct-2026).
   const subirFotoFicha = async (opcionId: number, f: File) => {
@@ -828,6 +851,11 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   }
 
   const sinLeer = panel.documentos.filter(d => !d.leido).length;
+  // Cotizaciones que dan precio a algún ítem pero cuyo archivo no está en la caja «Cotizaciones» de Documentos: también se muestran (no se esconde nada).
+  const cotizacionesFuera = [...panel.lineas.flatMap(l => l.opciones.filter(o => o.estado !== 'descartada').flatMap(o => o.respaldos
+    .filter(r => r.vigente && r.tipo !== 'ficha_tecnica' && r.documentoUrl && !panel.documentos.some(d => d.url === r.documentoUrl)).map(r => ({ r, o, l }))))
+    .reduce((m, x) => { const k = x.r.documentoUrl!; const e = m.get(k) ?? { url: k, nombre: x.r.documentoNombre || 'Cotización', proveedor: x.o.proveedorRazonSocial, filas: new Set<string>() }; e.filas.add(x.l.filaId); return m.set(k, e); },
+      new Map<string, { url: string; nombre: string; proveedor: string | null; filas: Set<string> }>()).values()];
   // Fichas técnicas en uso: una tarjeta por ficha y opción (la misma ficha puede respaldar dos opciones).
   const fichasCargadas = panel.lineas.flatMap(l => l.opciones.filter(o => o.estado !== 'descartada')
     .flatMap(o => o.respaldos.filter(r => r.tipo === 'ficha_tecnica' && r.vigente).map(r => ({ r, o, l }))));
@@ -836,27 +864,50 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const pendientesComparar = panel.lineas.filter(l => l.opciones.some(o => o.via === 'completa' && o.estado !== 'descartada' && o.tecnico.estado === 'NO_CORRIDO' && o.tecnico.requisitosTotal > 0 && o.respaldos.some(r => r.extraccionId != null))).length;
   // 11-dic-2026 (3017-105-LE26, 88 líneas de ferretería): enviar a aprobar de a una era un clic por línea. En lote solo van las
   // líneas con UNA opción que ya cumple todo (comparada, sin ❓ ni bloqueos de costo); con dos o más candidatas se elige a mano.
-  const listasParaEnviar = panel.lineas.filter(l => !l.noOfertada).flatMap(l => {
+  // v2 (24-dic-2026, pedido del dueño): se envía SOLO la cotización elegida de cada ítem, y solo los ítems con la casilla marcada.
+  const envioDe = (l: LineaAuditorDTO): { opcion: OpcionDTO | null; falta: string | null; aMano: boolean } | null => {
+    if (l.noOfertada) return null;
+    const e = elegidaDeLinea(l, tienePrecio);
+    if (!e) return { opcion: null, falta: l.opciones.some(o => o.estado !== 'descartada') ? 'Elige una cotización' : 'Falta una cotización', aMano: false };
+    if (['en_aprobacion', 'aprobada'].includes(e.opcion.estado)) return null;
+    // Sin requisitos sacados de las bases no hay nada comparado (1945: spray por esmalte): «Marcar los listos» no las toma, se marcan una a una.
+    return { opcion: e.opcion, falta: faltaParaEnviar(e.opcion), aMano: e.opcion.via !== 'liviana' && !e.opcion.tecnico.resultado };
+  };
+  const enviables = panel.lineas.flatMap(l => { const e = envioDe(l); return e?.opcion && !e.falta
+    ? [{ filaId: l.filaId, opcionId: e.opcion.id, accion: e.opcion.estado === 'definitiva' ? 'solicitar_aprobacion' : 'firmar_y_enviar', aMano: e.aMano }] : []; });
+  const marcadosParaEnviar = enviables.filter(x => paraEnviar.has(x.filaId));
+  const listasParaEnviar: Array<{ filaId: string; opcionId: number; accion: string }> = uxV2 ? enviables.filter(x => !x.aMano) : panel.lineas.filter(l => !l.noOfertada).flatMap(l => {
     const elegida = l.opciones.find(o => o.estado === 'definitiva');
     // Elegida pero sin comparar (la comparación quedó desactualizada): no cuenta como «cumple».
-    if (elegida) return elegida.tecnico.estado !== 'NO_CORRIDO' && (elegida.tecnico.resultado?.bloqueos.length ?? 0) === 0 && !(elegida.verificacion?.bloqueos.length) ? [{ opcionId: elegida.id, accion: 'solicitar_aprobacion' }] : [];
+    if (elegida) return elegida.tecnico.estado !== 'NO_CORRIDO' && (elegida.tecnico.resultado?.bloqueos.length ?? 0) === 0 && !(elegida.verificacion?.bloqueos.length) ? [{ filaId: l.filaId, opcionId: elegida.id, accion: 'solicitar_aprobacion' }] : [];
     if (l.opcionDefinitivaId != null) return [];
     const listas = l.opciones.filter(o => ['tanteo', 'formalizada', 'verificada'].includes(o.estado) && !motivoNoFirmable(o) && !precioPendiente(o)
       // Sin requisitos sacados de las bases no hay nada comparado: en 1945 eran justo las de pintura (spray por esmalte, galón por tarro de 1 L): van a mano.
       && (o.via === 'liviana' || (!!o.tecnico.resultado && o.tecnico.resultado.bloqueos.length === 0)));
-    return listas.length === 1 ? [{ opcionId: listas[0].id, accion: 'firmar_y_enviar' }] : [];
+    return listas.length === 1 ? [{ filaId: l.filaId, opcionId: listas[0].id, accion: 'firmar_y_enviar' }] : [];
   });
   const enviarListasAAprobar = async () => {
-    const total = listasParaEnviar.length;
-    const lista = costosLejosDelCosteo(listasParaEnviar.map(p => p.opcionId));
+    const envios = uxV2 ? marcadosParaEnviar : listasParaEnviar;
+    const total = envios.length;
+    if (!total) return;
+    const lista = costosLejosDelCosteo(envios.map(p => p.opcionId));
+    const sinFicha = envios.filter(p => !panel.lineas.some(l => l.opciones.some(o => o.id === p.opcionId && o.respaldos.some(x => x.vigente && x.tipo === 'ficha_tecnica')))).length;
+    // Qué se manda, ítem por ítem: el precio y la ficha de la cotización elegida.
+    const detalle = !uxV2 ? undefined : envios.map(p => {
+      const o = panel.lineas.flatMap(l => l.opciones).find(x => x.id === p.opcionId)!;
+      const ficha = o.respaldos.filter(x => x.vigente && x.tipo === 'ficha_tecnica').map(x => x.documentoNombre).join(', ');
+      return `Ítem ${etiquetaItem.get(p.filaId)} · ${o.proveedorRazonSocial || 'Sin proveedor'} · ${fmtCLP(precioDeOpcion(o).neto)} · ${ficha ? `ficha: ${ficha}` : 'sin ficha técnica'}`;
+    });
     const si = await confirmar(lista.length ? { ...avisoCosto, lista, confirmarLabel: `${puedeAprobar ? 'Aprobar' : 'Enviar'} ${total} igual` } : {
       titulo: puedeAprobar ? `¿Aprobar ${total} ítem${total === 1 ? '' : 's'}?` : `¿Enviar a aprobar ${total} ítem${total === 1 ? '' : 's'}?`,
-      mensaje: 'Solo van los ítems cuya opción se comparó contra las bases, cumple todo y tiene el precio confirmado. Las que no cumplen, no tienen requisitos que comparar o tienen más de una opción quedan para revisarlas a mano.',
+      mensaje: uxV2 ? `Va el precio y las especificaciones técnicas de la cotización que elegiste en cada ítem.${sinFicha ? ` ${sinFicha === 1 ? '1 ítem va' : `${sinFicha} ítems van`} sin ficha técnica.` : ''}`
+        : 'Solo van los ítems cuya opción se comparó contra las bases, cumple todo y tiene el precio confirmado. Las que no cumplen, no tienen requisitos que comparar o tienen más de una opción quedan para revisarlas a mano.',
+      lista: detalle,
       confirmarLabel: puedeAprobar ? `Aprobar ${total}` : `Enviar ${total}`,
     });
     if (!si) return;
     let bien = 0; const errores: string[] = [];
-    for (const [i, p] of listasParaEnviar.entries()) {
+    for (const [i, p] of envios.entries()) {
       setEnviandoLote({ actual: i + 1, total });
       try {
         const r = await post(negocioId, { accion: p.accion, opcionId: p.opcionId });
@@ -865,7 +916,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         bien++;
       } catch (e: any) { errores.push(e.message); }
     }
-    setEnviandoLote(null);
+    setEnviandoLote(null); setParaEnviar(new Set());
     const ok = `${bien} ítem${bien === 1 ? '' : 's'} ${puedeAprobar ? 'aprobado' : 'enviado'}${bien === 1 ? '' : 's'}${puedeAprobar ? '' : ' a aprobar'}`;
     if (errores.length) toast.error(`${ok}, ${errores.length} con problema`, errores[0]); else toast.success(ok);
     await cargar(true);
@@ -885,28 +936,25 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const sinCotizar = panel.lineas.filter(l => !l.noOfertada && !l.opciones.some(o => o.estado !== 'descartada' && o.producto?.precio != null));
   // Desde el resumen se salta a la línea: queda elegida y la pantalla baja hasta el detalle.
   const irALinea = (filaId: string) => {
+    setVista('items');
     setLineaSel(filaId);
     setDetalleMovil(true);
-    setPestanaLinea('cotizado');
+    setPestanaLinea(uxV2 ? 'precios' : 'cotizado');
     setTimeout(() => document.getElementById('lineas-auditor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
-  // Las fichas sin ítem viven dentro de «Todas las cotizaciones recibidas», que parte plegada: se abre y se baja hasta ahí.
   const verFichasSinItem = () => {
-    setPestanaDocs('fichas');
+    irAVista('fichas');
     setCotizacionesAbierto(true);
-    setTimeout(() => {
-      const docs = document.getElementById('documentos-auditor');
-      const plegable = docs?.closest('details');
-      if (plegable) plegable.open = true;
-      docs?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
+    setTimeout(() => document.getElementById('documentos-auditor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   };
   // Estado de una línea en una palabra (lista de líneas): firmada/aprobada, cumple, falta dato, sin comparar…
   const estadoDeLinea = (l: LineaAuditorDTO): { color: string; texto: string; costo?: number | null } => {
-    const activas = l.opciones.filter(o => o.estado !== 'descartada');
+    const vivas = l.opciones.filter(o => o.estado !== 'descartada');
+    const activas = l.opcionElegidaId ? vivas.filter(o => o.id === l.opcionElegidaId) : vivas;   // con una elegida, el estado del ítem es el de esa
     if (l.noOfertada) return { color: 'bg-slate-400', texto: 'No ofertado' };
     const def = l.opciones.find(o => o.id === l.opcionDefinitivaId);
     if (def) return { color: def.estado === 'aprobada' ? 'bg-emerald-600' : 'bg-teal-600', texto: def.estado === 'aprobada' ? 'Aprobada' : def.estado === 'en_aprobacion' ? 'En aprobación' : 'Elegida' };
+    if (uxV2 && vivas.length > 1 && !elegidaDeLinea(l, tienePrecio)) return { color: 'bg-amber-500', texto: `${vivas.length} cotizaciones: elige una` };
     const f = resumenDeLinea.get(l.filaId);
     if (!f?.mejor) {
       if (!activas.length) return { color: 'bg-slate-300', texto: 'Sin cotización' };
@@ -920,6 +968,20 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     const abiertos = (l.opciones.find(o => o.id === f.mejor!.opcionId)?.tecnico.resultado?.filas ?? []).filter(x => estadoVisible(x) !== 'CUMPLE').length;
     const falta = !abiertos ? 'Falta dato' : abiertos === 1 ? '1 requisito por confirmar' : `${abiertos} requisitos por confirmar`;
     return { color: f.faltaDato ? 'bg-amber-500' : 'bg-emerald-600', texto: f.faltaDato ? falta : 'Cumple', costo: f.mejor.costoUnitNeto };
+  };
+  // En qué grupo de la lista cae cada ítem (filtros «Sin cotizar · Por revisar · Listos» y el aviso de la pestaña Ítems).
+  const idsSinCotizar = new Set(sinCotizar.map(l => l.filaId));
+  const grupoDe = (l: LineaAuditorDTO) => l.noOfertada ? null : idsSinCotizar.has(l.filaId) ? 'sinCotizar' as const
+    : ['Aprobada', 'En aprobación', 'Elegida', 'Cumple'].includes(estadoDeLinea(l).texto) ? 'listos' as const : 'revisar' as const;
+  // La cotización que representa al ítem frente al costeo: la elegida; si no hay, la mejor del resumen; si tampoco, la más barata.
+  const cotizadoDeLinea = (l: LineaAuditorDTO) => {
+    const conPrecio = l.opciones.filter(o => o.estado !== 'descartada').map(o => ({ o, ...precioDeOpcion(o) })).filter(x => x.neto != null || x.documento != null)
+      .sort((a, b) => (a.neto ?? Infinity) - (b.neto ?? Infinity));
+    const mejor = resumenDeLinea.get(l.filaId)?.mejor;
+    const elegida = conPrecio.find(x => x.o.id === (l.opcionDefinitivaId ?? l.opcionElegidaId)), sugerida = conPrecio.find(x => x.o.id === mejor?.opcionId);
+    const x = elegida ?? sugerida ?? conPrecio[0];
+    if (!x) return null;
+    return { ...x, cual: elegida ? 'la elegida' : conPrecio.length === 1 ? 'la única' : sugerida && !resumenDeLinea.get(l.filaId)?.faltaDato ? 'la más barata que cumple' : 'la más barata' };
   };
   // Lo que va dentro de una línea: acciones de la línea y su cuadro (la vista elegida, o todo junto al imprimir).
   const contenidoLinea = (l: LineaAuditorDTO, vista: 'cotizado' | 'ficha' | 'avanzado' | 'todo') => (
@@ -957,7 +1019,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
             {abiertoAgregar && !l.noOfertada && (
               <div data-no-pdf className="basis-full mt-1 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2.5">
                 <p className="text-[13px] font-medium text-slate-700">{conOpciones ? 'Agregar otra opción para comparar' : 'Este ítem todavía no tiene cotización'}</p>
-                <p className="text-[12.5px] text-slate-600 mb-2">Lo ideal es la cotización del proveedor (súbela en «1 · Documentos del proveedor»). Si no la tienes, con el link del producto o su ficha técnica igual se compara lo técnico; el precio del link queda como tanteo.</p>
+                <p className="text-[12.5px] text-slate-600 mb-2">Lo ideal es la cotización del proveedor (súbela en «Cotizaciones»). Si no la tienes, con el link del producto o su ficha técnica igual se compara lo técnico; el precio del link queda como tanteo.</p>
                 <div className="flex items-start gap-x-6 gap-y-2 flex-wrap">
                   <AgregarLink filaId={l.filaId} ocupado={agregandoLink === l.filaId} onAgregar={agregarLink} />
                   <OpcionSinLink filaId={l.filaId} ocupadoFicha={subiendoFicha.has(`l${l.filaId}`)} onCrear={crearOpcionManual} onSubirFicha={(f) => subirFichas(f, { filaId: l.filaId })} />
@@ -980,7 +1042,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   // Destino de una ficha nueva (pestaña Fichas técnicas): si no se elige, el sistema busca la opción de cada una.
   const destinoFichaEfectivo = destinoFicha || 'auto';
   const subirFichasAlDestino = (fs: File[]) => { const ref = refDestinoFicha(destinoFichaEfectivo); if (ref) subirFichas(fs, ref); else subirFichasEnCola(fs); };
-  const cotAbierta = cotizacionesAbierto || imprimir;
+  const cotAbierta = cotizacionesAbierto || imprimir || uxV2;
+  const ver = (v: VistaAuditor) => imprimir || !uxV2 || vista === v;   // v2 muestra una pestaña a la vez; el PDF y el diseño anterior, todo
   const msgAbierto = mensajesAbierto || imprimir;
   const msgAbiertos = imprimir ? new Set(panel.mensajes.map(m => m.opcionIds.join('-'))) : mensajesAbiertos;
 
@@ -1049,19 +1112,19 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
             switch (recorrido.accion.tipo) {
               case 'subir': return <>
                 {(panel.linksPendientes?.length ?? 0) > 0 && <button onClick={traerLinksDelCosteo} disabled={ocupadoGeneral} className={secundario}><Escanear size={13} /> Traer {panel.linksPendientes.length} link{panel.linksPendientes.length === 1 ? '' : 's'} del costeo</button>}
-                <button onClick={() => inputCotRef.current?.click()} disabled={ocupadoGeneral} className={primario}>{girando ?? <Upload size={13} />} Subir cotizaciones</button>
+                {!(uxV2 && vista === 'cotizaciones') && <button onClick={() => inputCotRef.current?.click()} disabled={ocupadoGeneral} className={primario}>{girando ?? <Upload size={13} />} Subir cotizaciones</button>}
               </>;
               case 'comparar': return pendientesComparar > 0
                 ? <button onClick={verificarTodoTecnico} disabled={ocupadoGeneral} className={primario}>{girando}{verificando.size > 0 ? (avanceComparar && avanceComparar.total > 1 ? `Comparando… ${avanceComparar.hechos} de ${avanceComparar.total}` : 'Comparando…') : `Comparar ${pendientesComparar === 1 ? 'el ítem pendiente' : `los ${pendientesComparar} ítems pendientes`}`}</button>
                 : <button onClick={() => irALinea(recorrido.accion.filaId!)} className={primario}>Abrir el ítem {etiquetaItem.get(recorrido.accion.filaId!)}</button>;
-              case 'lote': return <button onClick={enviarListasAAprobar} disabled={!!enviandoLote || ocupadoGeneral} className={primario}>{enviandoLote ? <><Loader2 size={13} className="animate-spin" /> {puedeAprobar ? 'Aprobando' : 'Enviando'} {enviandoLote.actual} de {enviandoLote.total}…</> : `${puedeAprobar ? 'Aprobar' : 'Enviar a aprobar'} los ${listasParaEnviar.length} ítems que cumplen`}</button>;
+              case 'lote': return uxV2 ? <button onClick={() => { irAVista('items'); setDetalleMovil(false); setParaEnviar(new Set(listasParaEnviar.map(x => x.filaId))); setTimeout(() => document.getElementById('lineas-auditor')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); }} disabled={!!enviandoLote || ocupadoGeneral} className={primario}>{listasParaEnviar.length === 1 ? 'Marcar el ítem listo' : `Marcar los ${listasParaEnviar.length} ítems listos`}</button> : <button onClick={enviarListasAAprobar} disabled={!!enviandoLote || ocupadoGeneral} className={primario}>{enviandoLote ? <><Loader2 size={13} className="animate-spin" /> {puedeAprobar ? 'Aprobando' : 'Enviando'} {enviandoLote.actual} de {enviandoLote.total}…</> : `${puedeAprobar ? 'Aprobar' : 'Enviar a aprobar'} los ${listasParaEnviar.length} ítems que cumplen`}</button>;
               case 'asignar_fichas': return <button onClick={verFichasSinItem} className={primario}>Ver {fichasSinAsignar.length === 1 ? 'la ficha' : `las ${fichasSinAsignar.length} fichas`}</button>;
               case 'fichas': return <>
                 <button onClick={() => irALinea(recorrido.accion.filaId!)} className={secundario}>Ver el ítem {etiquetaItem.get(recorrido.accion.filaId!)}</button>
-                <label className={`${primario} cursor-pointer ${subiendoCola || colaPendiente ? 'pointer-events-none opacity-50' : ''}`}>
+                {!(uxV2 && vista === 'fichas') && <label className={`${primario} cursor-pointer ${subiendoCola || colaPendiente ? 'pointer-events-none opacity-50' : ''}`}>
                   {subiendoCola || colaPendiente ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />} {subiendoCola || colaPendiente ? 'Revisando fichas…' : 'Subir fichas'}
                   <input type="file" multiple accept={ACCEPT_FICHA} className="sr-only" onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirFichasEnCola(fs); }} />
-                </label>
+                </label>}
               </>;
               case 'linea': return <button onClick={() => irALinea(recorrido.accion.filaId!)} className={primario}>Abrir el ítem {etiquetaItem.get(recorrido.accion.filaId!)}</button>;
               case 'prepostulacion': return onIrAPrePostulacion ? <button onClick={onIrAPrePostulacion} className={primario}>Ir a Pre-postulación</button> : null;
@@ -1087,12 +1150,91 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           onAprobar={aprobarOpcionesEM} onRechazar={id => { setTexto(''); setModal({ tipo: 'rechazar', ref: id }); }} onAceptar={aceptarRequisitosEM} />
       )}
 
-      <Plegable activo={uxV2} abierto={productosSinLinea.length > 0} titulo="Todas las cotizaciones recibidas" nota={productosSinLinea.length > 0 ? `${productosSinLinea.length} producto${productosSinLinea.length === 1 ? '' : 's'} por asignar a un ítem` : 'resumen de la licitación y lista por proveedor'}>
+      {/* Los selectores de archivo viven fuera de las pestañas: el «Siguiente paso» los abre estés donde estés. */}
+      <input ref={inputCotRef} type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv" className="hidden"
+        onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirCotizaciones(fs); }} />
+      {uxV2 && !imprimir && (() => {
+        const porRevisar = panel.lineas.filter(l => grupoDe(l) === 'revisar').length, fichasN = fichasCargadas.length + fichasSinAsignar.length;
+        const ofertadas = panel.lineas.filter(l => !l.noOfertada).length;
+        const aviso = (falta: string | false, bien: string) => falta ? { sub: falta, punto: 'bg-amber-500' } : { sub: bien, punto: 'bg-emerald-600' };
+        const gris = (sub: string) => ({ sub, punto: 'bg-slate-300' });
+        return (
+          <div data-no-pdf className="mt-1"><TabsV2 aria="Partes del Auditor" valor={vista} onCambio={irAVista} items={[
+            { key: 'items' as const, label: 'Ítems', count: panel.lineas.length, ...aviso(sinCotizar.length ? `${sinCotizar.length} sin cotizar` : porRevisar > 0 && `${porRevisar} por revisar`, 'todos listos') },
+            { key: 'cotizaciones' as const, label: 'Cotizaciones', count: panel.documentos.length + cotizacionesFuera.length, ...(!panel.documentos.length && !cotizacionesFuera.length ? gris('ninguna todavía') : aviso(sinLeer ? `${sinLeer} sin leer` : productosSinLinea.length > 0 && `${productosSinLinea.length} producto${productosSinLinea.length === 1 ? '' : 's'} sin ítem`, 'todo leído')) },
+            { key: 'fichas' as const, label: 'Fichas técnicas', count: fichasN, ...(!fichasN ? gris('ninguna todavía') : aviso(fichasSinAsignar.length > 0 && `${fichasSinAsignar.length} sin asignar`, 'todas asignadas')) },
+            { key: 'costos' as const, label: 'Costos', ...gris(`${ofertadas - sinCotizar.length} de ${ofertadas} ítems con precio`) },
+          ]} /></div>
+        );
+      })()}
+
       {/* ── La plata: tope, precio, costo y lo cotizado, antes que los documentos ── */}
-      <ResumenLicitacionCard panel={panel} etiquetaItem={etiquetaItem} onIrALinea={irALinea} />
+      {ver('costos') && <ResumenLicitacionCard panel={panel} etiquetaItem={etiquetaItem} onIrALinea={irALinea} />}
+
+      {/* ── Documentos sin línea (Prompt 4 v3.0, salida 3): lo que se leyó pero no se sabe a qué línea va. Primero, porque espera una decisión. ── */}
+      {ver('cotizaciones') && productosSinLinea.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/60 px-5 py-3.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="text-[13.5px] font-semibold text-amber-900">Productos sin ítem ({productosSinLinea.length})</p>
+              <span className="text-[12.5px] text-amber-800/80">— cotizados por un proveedor pero no se sabe a qué ítem van. La IA los revisa sola al leer la cotización.</span>
+              <button data-no-pdf onClick={sugerirLineasIA} disabled={sugiriendo}
+                className="ml-auto flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 text-white text-[12.5px] font-semibold hover:bg-amber-700 disabled:opacity-60">
+                {sugiriendo ? <><Loader2 size={12} className="animate-spin" /> Revisando…</> : <><Escanear size={12} /> Revisar con IA</>}
+              </button>
+            </div>
+            <ul className="mt-2 space-y-2">
+              {(uxV2 ? Object.values(productosSinLinea.reduce((m, x) => { (m[x.d.documentoId] ||= []).push(x); return m; }, {} as Record<number, typeof productosSinLinea>)) : [productosSinLinea]).map(grupo => { const cuerpo = grupo.map(({ d, p }) => {
+                const linea = p.sugerencia ? panel.lineas.find(l => l.filaId === p.sugerencia!.filaId) : null;
+                return (
+                  <li key={`${d.documentoId}-${p.idx}`} className="text-[13px] text-zinc-700">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium text-zinc-900">{p.nombre}</span>
+                      <span className="text-slate-600">{fmtCLP(p.precio)}{p.iva === 'no_declarado' ? '' : p.iva === 'incluido' ? ' con IVA' : ' + IVA'}</span>
+                      <span className="text-slate-500 text-xs">de {d.proveedor || d.nombre}</span>
+                      <select defaultValue="" onChange={e => asignar(d, p.idx, e.target.value)} className="ml-auto text-[12.5px] border border-amber-300 rounded-md px-1.5 py-0.5 bg-white text-zinc-700">
+                        <option value="">Asignar al ítem…</option>
+                        {lineasSinAsignar.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
+                      </select>
+                      {principalesParaComplemento.length > 0 && (
+                        <select data-no-pdf defaultValue="" onChange={e => sumarComoComplemento(d, p.idx, e.target.value)} title="Es un accesorio que va junto a un producto cotizado: su costo se suma al de esa opción (no compite)"
+                          className="text-[12.5px] border border-teal-300 rounded-md px-1.5 py-0.5 bg-white text-zinc-700">
+                          <option value="">＋ Sumar como complemento de…</option>
+                          {principalesParaComplemento.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                        </select>
+                      )}
+                      <button data-no-pdf onClick={() => ignorarProducto(d, p.idx, true)} title="Es un producto cotizado de más (accesorio, otra capacidad…): sale de esta lista"
+                        className="text-xs text-slate-600 hover:text-red-600 underline">No va en ningún ítem</button>
+                    </div>
+                    {p.sugerencia && linea && (
+                      <div className="mt-1 ml-0 flex items-center gap-2 flex-wrap rounded-md bg-white/70 border border-amber-200 px-2 py-1">
+                        <span className="text-[12.5px]">🤖 La IA cree que va en el <b>ítem {p.sugerencia.item}</b>{p.sugerencia.motivo ? <span className="text-slate-600"> — {p.sugerencia.motivo}</span> : null}</span>
+                        <button data-no-pdf onClick={() => asignar(d, p.idx, p.sugerencia!.filaId)} className="ml-auto px-2 py-0.5 rounded bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Aceptar</button>
+                      </div>
+                    )}
+                  </li>
+                );
+              });
+              if (!uxV2) return cuerpo;
+              const d0 = grupo[0].d;
+              return (
+                <li key={d0.documentoId}>
+                  <details open className="group rounded-lg border border-amber-200 bg-white/70">
+                    <summary className="flex cursor-pointer select-none list-none items-center gap-2 px-3 py-2 text-[13px] [&::-webkit-details-marker]:hidden">
+                      <span className="font-semibold text-amber-900">{d0.proveedor || d0.nombre}</span>
+                      <span className="text-slate-700">· {grupo.length} producto{grupo.length === 1 ? '' : 's'} sin ítem</span>
+                      <span className="ml-auto text-xs text-teal-700 group-open:hidden">Revisar</span>
+                    </summary>
+                    <ul className="space-y-2 border-t border-amber-100 px-3 py-2">{cuerpo}</ul>
+                  </details>
+                </li>
+              );
+              })}
+            </ul>
+        </div>
+      )}
 
       {/* ── 1 · Cotizaciones: una fila por archivo; al abrirla se ve y se corrige todo lo de esa cotización ── */}
-      <div id="documentos-auditor"
+      {(ver('cotizaciones') || ver('fichas')) && <div id="documentos-auditor"
         onDragOver={e => { if (!subiendo && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setArrastrando(true); } }}
         onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setArrastrando(false); }}
         onDrop={e => {
@@ -1103,17 +1245,20 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         }}
         className={`scroll-mt-32 bg-white rounded-2xl border overflow-hidden transition-colors ${arrastrando ? 'border-teal-400 ring-2 ring-teal-200 bg-teal-50/40' : 'border-zinc-200'}`}>
         <div className="px-5 py-3.5 flex items-center gap-x-3 gap-y-2 flex-wrap">
+          {uxV2 ? (
+            <div className="min-w-0 flex-1 basis-80">
+              <h3 className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-100">{pestanaDocs === 'fichas' ? 'Fichas técnicas' : 'Cotizaciones de los proveedores'}</h3>
+              <p className="mt-0.5 text-[13px] text-tinta-2 dark:text-slate-400">{pestanaDocs === 'fichas'
+                ? 'Súbelas todas juntas. Cada ficha busca su ítem y se compara con lo que piden las bases. Puedes cerrar la página: sigue sola.'
+                : 'Súbelas todas juntas. Se leen solas y cada producto va a su ítem; lo que no calce queda aquí para que lo asignes. No cierres la página mientras se leen.'}</p>
+            </div>
+          ) : (<>
           <button onClick={() => setCotizacionesAbierto(v => !v)} className="flex items-center gap-2 text-left min-w-0" title={cotAbierta ? 'Esconder' : 'Mostrar'}>
             {cotAbierta ? <ChevronDown size={14} className="text-slate-500 shrink-0" /> : <ChevronRight size={14} className="text-slate-500 shrink-0" />}
             <FileText size={16} className="text-amber-600 shrink-0" />
             <h3 className="text-[13.5px] font-medium text-zinc-900 whitespace-nowrap">1 · Documentos del proveedor</h3>
           </button>
-          {/* Pestañas: las cotizaciones (sostienen el precio) y las fichas técnicas (solo lo técnico), cada una con a qué opción quedó */}
-          {uxV2 && (<TabsV2 barra={false} aria="Tipo de documento" valor={pestanaDocs} onCambio={k => { setPestanaDocs(k); setCotizacionesAbierto(true); }} items={[
-              { key: 'cotizaciones' as const, label: 'Cotizaciones', count: panel.documentos.length },
-              { key: 'fichas' as const, label: 'Fichas', count: fichasCargadas.length + fichasSinAsignar.length },
-            ]} />)}
-          <div role="tablist" className={uxV2 ? 'hidden' : 'flex items-center gap-1 rounded-lg bg-zinc-100 p-0.5 text-[13px]'}>
+          <div role="tablist" className="flex items-center gap-1 rounded-lg bg-zinc-100 p-0.5 text-[13px]">
             {([['cotizaciones', 'Cotizaciones · precio', panel.documentos.length], ['fichas', 'Fichas · ¿cumple?', fichasCargadas.length + fichasSinAsignar.length]] as const).map(([k, label, n]) => (
               <button key={k} role="tab" aria-selected={pestanaDocs === k} onClick={() => { setPestanaDocs(k); setCotizacionesAbierto(true); }}
                 className={`px-2.5 py-1 rounded-md font-medium ${pestanaDocs === k ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}>
@@ -1128,6 +1273,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
             {sinLeer === 0 && productosSinLinea.length === 0 && panel.documentos.length > 0 && <> · <span className="text-emerald-700">{productosSobrantes.length ? 'todo leído' : 'todo leído y con su ítem'}</span></>}
             {productosSobrantes.length > 0 && <> · {productosSobrantes.length} no va{productosSobrantes.length === 1 ? '' : 'n'} en ningún ítem</>}
           </span>}
+          </>)}
           {pestanaDocs === 'fichas' ? (
             <div className="ml-auto flex items-center gap-2 flex-wrap">
               {/* Por defecto cada ficha busca sola su ítem; elegir el ítem a mano queda escondido para quien lo necesite. */}
@@ -1155,9 +1301,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                 <Escanear size={13} /> Leer {sinLeer} sin leer
               </button>
             )}
-            <input ref={inputCotRef} type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv" className="hidden"
-              onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirCotizaciones(fs); }} />
-            {!(recorrido.total > 0 && recorrido.accion.tipo === 'subir') && <button data-no-pdf onClick={() => inputCotRef.current?.click()} disabled={!!subiendo || leyendo.size > 0 || analizando}
+            {!(!uxV2 && recorrido.total > 0 && recorrido.accion.tipo === 'subir') && <button data-no-pdf onClick={() => inputCotRef.current?.click()} disabled={!!subiendo || leyendo.size > 0 || analizando}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 text-white text-[13px] font-medium hover:bg-teal-800 disabled:opacity-50">
               {subiendo || leyendo.size > 0 || analizando ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
               {subiendo ? `Subiendo ${subiendo.actual}/${subiendo.total}…` : leyendo.size > 0 ? 'Leyendo…' : analizando ? 'Verificando…' : 'Subir cotizaciones'}
@@ -1171,7 +1315,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               {trabajo.some(t => t.fase === 'cola' || t.fase === 'subiendo') ? 'Subiendo…'
                 : trabajo.some(t => t.fase === 'por_leer' || t.fase === 'leyendo') ? 'Leyendo (hasta un minuto)…'
                 : analizando ? 'Revisando precios…'
-                : trabajo.some(t => t.fase === 'error') ? 'Terminó, pero hubo un problema' : 'Listo: ya puedes revisar los ítems de abajo'}
+                : trabajo.some(t => t.fase === 'error') ? 'Terminó, pero hubo un problema' : 'Listo: ya puedes revisar los ítems'}
             </p>
             <ul className="mt-2 space-y-1">
               {trabajo.map(t => (
@@ -1237,119 +1381,87 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         {cotAbierta && pestanaDocs === 'fichas' && (fichasCargadas.length + fichasSinAsignar.length === 0 ? (
           <p className="px-5 pb-5 text-[13.5px] text-slate-500">Arrastra aquí las fichas (PDF o foto) o usa el botón. Cada una busca su ítem y te dice si cumple.</p>
         ) : (
-          <div className="px-5 pb-4 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="@container border-t border-zinc-100 px-5 pb-2">
             {/* Sin asignar primero: es lo que hay que resolver */}
-            {fichasSinAsignar.map(fsa => {
-              const moviendo = [...subiendoFicha].some(k => k.startsWith('o') || k.startsWith('l'));
-              // El ítem ya se reconoció y solo falta decir de qué cotización es: un botón por cotización, sin buscar en la lista de todos los ítems.
-              const lineaSugerida = panel.lineas.find(l => l.filaId === cola?.problemas?.find(p => p.url === fsa.url)?.filaId);
-              const sugeridas = (lineaSugerida?.opciones ?? []).filter(o => !['descartada', 'en_aprobacion', 'aprobada'].includes(o.estado));
-              return (
-                <div key={`sa${fsa.documentoId}`} className="rounded-xl border border-amber-200 bg-amber-50/40 px-3.5 py-3 shadow-sm">
-                  <div className="flex items-start gap-2">
-                    <FileText size={16} className="text-slate-500 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13px] font-medium text-slate-900 truncate" title={fsa.nombre}>{fsa.nombre}</p>
-                      <p className="text-xs text-slate-600">{fsa.subidoPorNombre ? `Subida por ${fsa.subidoPorNombre}` : 'Ficha técnica'}{fsa.subidaAt ? ` · ${fsa.subidaAt.slice(0, 10).split('-').reverse().join('-')}` : ''}</p>
+            {fichasSinAsignar.length > 0 && <p className="pt-3 text-[13px] font-semibold text-amber-800">Falta decir de qué ítem {fichasSinAsignar.length === 1 ? 'es esta ficha' : `son estas ${fichasSinAsignar.length} fichas`}</p>}
+            <ul className="divide-y divide-zinc-100 dark:divide-slate-800">
+              {fichasSinAsignar.map(fsa => {
+                const moviendo = [...subiendoFicha].some(k => k.startsWith('o') || k.startsWith('l'));
+                // El ítem ya se reconoció y solo falta decir de qué cotización es: un botón por cotización, sin buscar en la lista de todos los ítems.
+                const lineaSugerida = panel.lineas.find(l => l.filaId === cola?.problemas?.find(p => p.url === fsa.url)?.filaId);
+                const sugeridas = (lineaSugerida?.opciones ?? []).filter(o => !['descartada', 'en_aprobacion', 'aprobada'].includes(o.estado));
+                return (
+                  <li key={`sa${fsa.documentoId}`} className="flex flex-wrap items-start gap-x-4 gap-y-2 py-3">
+                    <ArchivoFicha nombre={fsa.nombre} url={fsa.url} por={fsa.subidoPorNombre} at={fsa.subidaAt} />
+                    <div className="min-w-0 flex-[2] basis-72 text-[13px]">
+                      {pistaFicha[fsa.url] && <p className="mb-1 text-xs text-slate-600">{pistaFicha[fsa.url]}</p>}
+                      {fsa.error && <p className="mb-1 text-xs text-red-600">No se pudo leer: {fsa.error}</p>}
+                      {lineaSugerida && sugeridas.length > 0 && (
+                        <div data-no-pdf className="mb-2">
+                          <p className="text-xs text-slate-600">¿De qué cotización es? <span className="font-medium text-slate-800">Ítem {etiquetaItem.get(lineaSugerida.filaId)} · {lineaSugerida.detalle}</span></p>
+                          <div className="mt-1 flex flex-wrap gap-1.5">
+                            {sugeridas.map(o => (
+                              <button key={o.id} disabled={moviendo} onClick={() => moverFicha(null, fsa.url, fsa.nombre, { opcionId: o.id })}
+                                className="rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-left text-[13px] font-medium text-teal-800 hover:bg-teal-50 disabled:opacity-50">
+                                {o.proveedorRazonSocial || 'Sin proveedor'}{(o.marca || o.modelo) ? ` · ${[o.marca, o.modelo].filter(Boolean).join(' ')}` : ''}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      <select data-no-pdf value="" disabled={moviendo} aria-label={`Asignar ${fsa.nombre} a un ítem`}
+                        onChange={e => { const ref = refDestinoFicha(e.target.value); if (ref) moverFicha(null, fsa.url, fsa.nombre, ref); }}
+                        className="h-8 w-full max-w-sm rounded-lg border border-amber-300 bg-white px-2 text-[13px] text-slate-700 disabled:opacity-50">
+                        <option value="">{moviendo ? 'Leyendo…' : sugeridas.length > 0 ? 'O asignarla a otro ítem…' : 'Asignar a un ítem…'}</option>
+                        <OpcionesDestinoFicha panel={panel} etiquetaItem={etiquetaItem} />
+                      </select>
                     </div>
-                    <a href={fsa.url} target="_blank" rel="noopener noreferrer" title="Ver la ficha" className="p-1 rounded-md text-teal-700 hover:bg-teal-50"><Eye size={15} /></a>
-                    <button data-no-pdf onClick={() => eliminarFicha(fsa.url, fsa.nombre, 0)} title="Eliminar esta ficha (borra el archivo)" className="p-1 rounded-md text-slate-500 hover:text-red-600 hover:bg-red-50"><Trash size={15} /></button>
-                  </div>
-                  <dl className="mt-3 pt-3 border-t border-amber-100 space-y-2">
-                    <div>
-                      <dt className="text-xs text-slate-600">Va en</dt>
-                      <dd className="mt-0.5 inline-flex items-center gap-1.5 text-[13px] font-medium text-amber-800"><span aria-hidden className="w-1.5 h-1.5 rounded-full bg-amber-500" />Sin asignar: no se usa en ninguna opción</dd>
-                      {pistaFicha[fsa.url] && <dd className="mt-0.5 text-xs text-slate-600">{pistaFicha[fsa.url]}</dd>}
-                      {fsa.error && <dd className="mt-0.5 text-xs text-red-600">No se pudo leer: {fsa.error}</dd>}
+                    <button data-no-pdf onClick={() => eliminarFicha(fsa.url, fsa.nombre, 0)} aria-label={`Eliminar la ficha ${fsa.nombre}`} title="Eliminar esta ficha (borra el archivo)" className="p-1 rounded-md text-slate-500 hover:text-red-600 hover:bg-red-50"><Trash size={15} /></button>
+                  </li>
+                );
+              })}
+            </ul>
+            {fichasCargadas.length > 0 && (
+              <div className="hidden gap-x-4 border-b border-zinc-100 py-2 text-xs text-slate-500 @3xl:flex">
+                <span className="flex-1 basis-52">Ficha</span><span className="flex-1 basis-52">Va en</span><span className="flex-1 basis-44">¿Cumple lo que piden las bases?</span><span className="w-[13.5rem]">¿Va en otro ítem?</span>
+              </div>
+            )}
+            <ul className="divide-y divide-zinc-100 dark:divide-slate-800">
+              {fichasCargadas.map(({ r, o, l }) => {
+                const bloqueada = ['en_aprobacion', 'aprobada'].includes(o.estado);
+                const moviendo = [...subiendoFicha].some(k => k.startsWith('o') || k.startsWith('l'));
+                return (
+                  <li key={r.id} className="flex flex-wrap items-start gap-x-4 gap-y-2 py-3">
+                    <ArchivoFicha nombre={r.documentoNombre || 'Ficha técnica'} url={r.documentoUrl} por={r.cargadoPorNombre} at={r.cargadoAt} origen={r.origenImagen} />
+                    <button onClick={() => irALinea(l.filaId)} title="Abrir ese ítem" className="group min-w-0 flex-1 basis-52 text-left text-[13px] text-slate-800">
+                      <span className="block group-hover:underline"><b className="font-semibold text-teal-800">Ítem {etiquetaItem.get(l.filaId)}</b> · {[o.marca, o.modelo].filter(Boolean).join(' ') || l.detalle}</span>
+                      <span className="block truncate text-xs text-slate-600">{o.proveedorRazonSocial || 'proveedor sin identificar'} · {ESTADO_OPCION[o.estado]?.label}</span>
+                    </button>
+                    <div className="min-w-0 flex-1 basis-44"><EstadoFicha o={o} r={r} comparando={verificando.has(o.id)} onComparar={() => verificarTecnico(o.id, true)} /></div>
+                    <div data-no-pdf className="flex w-[13.5rem] items-center gap-2">
+                      <select value="" disabled={bloqueada || moviendo} aria-label={`Cambiar de ítem la ficha ${r.documentoNombre || ''}`}
+                        title={bloqueada ? 'La opción está en aprobación: pide rechazarla antes de cambiar sus documentos' : 'Mover la ficha a otra opción u otro ítem'}
+                        onChange={e => {
+                          const v = e.target.value;
+                          if (v === '__quitar') quitarFicha(r.id, r.documentoNombre || 'la ficha', l.filaId);
+                          else { const ref = refDestinoFicha(v); if (ref && r.documentoUrl) moverFicha(r.id, r.documentoUrl, r.documentoNombre || 'ficha', ref); }
+                        }}
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2 text-[13px] text-slate-700 disabled:opacity-50">
+                        <option value="">{moviendo ? 'Leyendo…' : 'Cambiar de ítem…'}</option>
+                        <OpcionesDestinoFicha panel={panel} etiquetaItem={etiquetaItem} excluirOpcionId={o.id} />
+                        <option value="__quitar">✕ Dejar de usar esta ficha</option>
+                      </select>
+                      {r.documentoUrl && (
+                        <button disabled={bloqueada} aria-label={`Eliminar la ficha ${r.documentoNombre || ''}`}
+                          onClick={() => eliminarFicha(r.documentoUrl!, r.documentoNombre || 'ficha', fichasCargadas.filter(x => x.r.documentoUrl === r.documentoUrl).length)}
+                          title={bloqueada ? 'La opción ya está aprobada o en aprobación: el EM tiene que rechazarla antes de eliminar su ficha' : 'Eliminar esta ficha (borra el archivo)'}
+                          className="p-1 rounded-md text-slate-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"><Trash size={15} /></button>
+                      )}
                     </div>
-                    {lineaSugerida && sugeridas.length > 0 && (
-                      <div data-no-pdf>
-                        <dt className="text-xs text-slate-600">¿De qué cotización es? <span className="font-medium text-slate-800">Ítem {etiquetaItem.get(lineaSugerida.filaId)} · {lineaSugerida.detalle}</span></dt>
-                        <dd className="mt-1 flex flex-wrap gap-1.5">
-                          {sugeridas.map(o => (
-                            <button key={o.id} disabled={moviendo} onClick={() => moverFicha(null, fsa.url, fsa.nombre, { opcionId: o.id })}
-                              className="rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-left text-[13px] font-medium text-teal-800 hover:bg-teal-50 disabled:opacity-50">
-                              {o.proveedorRazonSocial || 'Sin proveedor'}{(o.marca || o.modelo) ? ` · ${[o.marca, o.modelo].filter(Boolean).join(' ')}` : ''}
-                            </button>
-                          ))}
-                        </dd>
-                      </div>
-                    )}
-                    <div data-no-pdf>
-                      <dt className="text-xs text-slate-600">{sugeridas.length > 0 ? 'O asignar a otro' : 'Asignar a'}</dt>
-                      <dd className="mt-0.5">
-                        <select value="" disabled={moviendo}
-                          onChange={e => { const ref = refDestinoFicha(e.target.value); if (ref) moverFicha(null, fsa.url, fsa.nombre, ref); }}
-                          className="w-full rounded-md border border-zinc-200 bg-white px-2 py-1 text-[13px] text-slate-700 disabled:opacity-50">
-                          <option value="">{moviendo ? 'Leyendo…' : 'Elegir ítem u opción…'}</option>
-                          <OpcionesDestinoFicha panel={panel} etiquetaItem={etiquetaItem} />
-                        </select>
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              );
-            })}
-            {fichasCargadas.map(({ r, o, l }) => {
-              const bloqueada = ['en_aprobacion', 'aprobada'].includes(o.estado);
-              const moviendo = [...subiendoFicha].some(k => k.startsWith('o') || k.startsWith('l'));
-              return (
-                <div key={r.id} className="rounded-xl border border-zinc-200 bg-white px-3.5 py-3 shadow-sm">
-                  <div className="flex items-start gap-2">
-                    <FileText size={16} className="text-slate-500 shrink-0 mt-0.5" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13px] font-medium text-slate-900 truncate" title={r.documentoNombre || ''}>{r.documentoNombre || 'Ficha técnica'}</p>
-                      <p className="text-xs text-slate-600 truncate">{r.cargadoPorNombre ? `Subida por ${r.cargadoPorNombre}` : 'Ficha técnica'}{r.cargadoAt ? ` · ${r.cargadoAt.slice(0, 10).split('-').reverse().join('-')}` : ''}</p>
-                    </div>
-                    {r.documentoUrl && <a href={r.documentoUrl} target="_blank" rel="noopener noreferrer" title="Ver la ficha" className="p-1 rounded-md text-teal-700 hover:bg-teal-50"><Eye size={15} /></a>}
-                    {r.documentoUrl && (
-                      <button data-no-pdf disabled={bloqueada}
-                        onClick={() => eliminarFicha(r.documentoUrl!, r.documentoNombre || 'ficha', fichasCargadas.filter(x => x.r.documentoUrl === r.documentoUrl).length)}
-                        title={bloqueada ? 'La opción ya está aprobada o en aprobación: el EM tiene que rechazarla antes de eliminar su ficha' : 'Eliminar esta ficha (borra el archivo)'}
-                        className="p-1 rounded-md text-slate-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-40"><Trash size={15} /></button>
-                    )}
-                  </div>
-                  <dl className="mt-3 pt-3 border-t border-zinc-100 space-y-2">
-                    <div>
-                      <dt className="text-xs text-slate-600">Va en</dt>
-                      <dd className="mt-0.5 text-[13px] text-slate-800">
-                        <button onClick={() => irALinea(l.filaId)} className="text-left hover:underline" title="Abrir ese ítem">
-                          <span className="font-medium">Ítem {etiquetaItem.get(l.filaId)}</span> · {[o.marca, o.modelo].filter(Boolean).join(' ') || 'producto sin identificar'}
-                        </button>
-                        <span className="block text-xs text-slate-600 truncate">{o.proveedorRazonSocial || 'proveedor sin identificar'} · {ESTADO_OPCION[o.estado]?.label}</span>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-xs text-slate-600">Estado</dt>
-                      <dd className="mt-0.5"><EstadoFicha o={o} r={r} comparando={verificando.has(o.id)} onComparar={() => verificarTecnico(o.id, true)} /></dd>
-                    </div>
-                    {r.origenImagen && (
-                      <div>
-                        <dt className="text-xs text-slate-600">De dónde se copió</dt>
-                        <dd className="mt-0.5"><a href={r.origenImagen} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[13px] text-teal-700 hover:underline"><Eye size={14} /> Ver la captura de origen</a></dd>
-                      </div>
-                    )}
-                    <div data-no-pdf>
-                      <dt className="text-xs text-slate-600">¿Va en otro ítem? Cámbialo</dt>
-                      <dd className="mt-0.5">
-                        <select value="" disabled={bloqueada || moviendo}
-                          title={bloqueada ? 'La opción está en aprobación: pide rechazarla antes de cambiar sus documentos' : 'Mover la ficha a otra opción u otro ítem'}
-                          onChange={e => {
-                            const v = e.target.value;
-                            if (v === '__quitar') quitarFicha(r.id, r.documentoNombre || 'la ficha', l.filaId);
-                            else { const ref = refDestinoFicha(v); if (ref && r.documentoUrl) moverFicha(r.id, r.documentoUrl, r.documentoNombre || 'ficha', ref); }
-                          }}
-                          className="w-full rounded-md border border-zinc-200 bg-white px-2 py-1 text-[13px] text-slate-700 disabled:opacity-50">
-                          <option value="">{moviendo ? 'Leyendo…' : 'Elegir otro ítem u opción…'}</option>
-                          <OpcionesDestinoFicha panel={panel} etiquetaItem={etiquetaItem} excluirOpcionId={o.id} />
-                          <option value="__quitar">✕ Dejar de usar esta ficha</option>
-                        </select>
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-              );
-            })}
+                  </li>
+                );
+              })}
+            </ul>
           </div>
         ))}
         {cotAbierta && pestanaDocs === 'cotizaciones' && (panel.documentos.length === 0 ? (
@@ -1361,7 +1473,11 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           </button>
         ) : <p className="px-5 pb-5 text-[13.5px] text-slate-500">Arrastra aquí las cotizaciones (PDF, foto, Word o Excel) o usa el botón. Se leen solas y cada producto va a su ítem.</p>
         ) : (
-          <ul className="px-5 pb-2 divide-y divide-zinc-100 border-t border-zinc-100">
+          <div className="@container border-t border-zinc-100 px-5 pb-2">
+          {uxV2 && <div className="hidden gap-x-4 border-b border-zinc-100 py-2 pr-9 text-xs text-slate-500 @2xl:flex">
+            <span className="flex-1 pl-7">Cotización · clic para ver y corregir sus productos</span><span className="w-52">Va en</span><span className="w-48">Productos leídos</span>
+          </div>}
+          <ul className="divide-y divide-zinc-100 dark:divide-slate-800">
             {panel.documentos.map(d => {
               const productos = d.productos.filter(p => !p.esCargo);
               // «No va» = la IA (o una persona) ya decidió que no corresponde a ninguna línea: no es un pendiente, no se cuenta como «sin línea».
@@ -1373,18 +1489,21 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               return (
                 <li key={d.documentoId} className="flex items-center gap-2">
                   <button onClick={() => setDocAbierto(d.documentoId)} title="Abrir esta cotización"
-                    className="min-w-0 flex-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 py-2.5 text-left rounded-md hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">
+                    className="min-w-0 flex-1 flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5 text-left rounded-md hover:bg-zinc-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500">
                     <FileText size={16} className="text-slate-500 shrink-0" />
                     <span className="min-w-0 flex-1 basis-[12rem]">
                       <span className="block truncate text-[13px] font-medium text-slate-900">{d.proveedor || d.nombre}</span>
-                      {uxV2 && (() => {
-                        const items = [...new Set(productos.filter(x => x.filaId).map(x => etiquetaItem.get(x.filaId!)).filter(Boolean))] as string[];
-                        return items.length ? <span className="block text-xs text-slate-700">Va en {items.length === 1 ? 'el ítem' : `${items.length} ítems`}: <b className="font-semibold tabular-nums text-teal-800">{items.join(' · ')}</b>{items.length > 1 && ' — una cotización repartida entre varios ítems'}</span> : null;
-                      })()}
                       {d.proveedorPropio && <span className="block text-xs text-amber-700">Proveedor sin identificar: el documento nombra a nuestra empresa (es el cliente)</span>}
                       <span className="block truncate text-xs text-slate-600">{d.nombre}{d.fechaEmision ? ` · ${d.fechaEmision}` : ''}{d.subidoPorNombre ? ` · subida por ${d.subidoPorNombre}` : ''}{d.subidoAt ? ` · ${d.subidoAt.slice(0, 10).split('-').reverse().join('-')}` : ''}</span>
                     </span>
-                    <span className="text-[13px] tabular-nums text-slate-700">
+                    {uxV2 && (() => {
+                      const filas = new Set(productos.map(x => x.filaId).filter(Boolean));
+                      const tramos = tramosDeItems(panel.lineas.map(l => filas.has(l.filaId) ? etiquetaItem.get(l.filaId) ?? null : null));
+                      return <span className="w-full pl-7 text-[13px] text-slate-700 @2xl:w-52 @2xl:pl-0">{filas.size
+                        ? <><b className="font-semibold text-slate-900">{filas.size === 1 ? '1 ítem' : `${filas.size} ítems`}</b><span className="block text-xs tabular-nums text-teal-800">{tramos}</span></>
+                        : <span className="text-slate-500">{d.leido ? 'Ningún ítem' : '—'}</span>}</span>;
+                    })()}
+                    <span className={`text-[13px] tabular-nums text-slate-700 ${uxV2 ? 'w-full pl-7 @2xl:w-48 @2xl:pl-0' : ''}`}>
                       {leyendoEste ? <span className="inline-flex items-center gap-1.5 font-medium text-amber-700"><Loader2 size={12} className="animate-spin" /> Leyendo…</span>
                         : d.error ? <span className="font-medium text-red-600">No se pudo leer</span>
                         : !d.leido ? <span className="font-medium text-amber-700">Sin leer</span>
@@ -1402,72 +1521,30 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               );
             })}
           </ul>
+          </div>
         ))}
-      </div>
+      </div>}
 
-      {/* ── Documentos sin línea (Prompt 4 v3.0, salida 3): lo que se leyó pero no se sabe a qué línea va ── */}
-      {(productosSinLinea.length > 0 || productosSobrantes.length > 0) && (
-        <div className={`rounded-2xl border px-5 py-3.5 ${productosSinLinea.length > 0 ? 'border-amber-200 bg-amber-50/60' : 'border-zinc-200 bg-white'}`}>
-          {productosSinLinea.length > 0 && <>
-            <div className="flex items-center gap-2 flex-wrap">
-              <p className="text-[13.5px] font-semibold text-amber-900">Productos sin ítem ({productosSinLinea.length})</p>
-              <span className="text-[12.5px] text-amber-800/80">— cotizados por un proveedor pero no se sabe a qué ítem van. La IA los revisa sola al leer la cotización.</span>
-              <button data-no-pdf onClick={sugerirLineasIA} disabled={sugiriendo}
-                className="ml-auto flex items-center gap-1.5 px-3 py-1 rounded-lg bg-amber-600 text-white text-[12.5px] font-semibold hover:bg-amber-700 disabled:opacity-60">
-                {sugiriendo ? <><Loader2 size={12} className="animate-spin" /> Revisando…</> : <><Escanear size={12} /> Revisar con IA</>}
-              </button>
-            </div>
-            <ul className="mt-2 space-y-2">
-              {(uxV2 ? Object.values(productosSinLinea.reduce((m, x) => { (m[x.d.documentoId] ||= []).push(x); return m; }, {} as Record<number, typeof productosSinLinea>)) : [productosSinLinea]).map(grupo => { const cuerpo = grupo.map(({ d, p }) => {
-                const linea = p.sugerencia ? panel.lineas.find(l => l.filaId === p.sugerencia!.filaId) : null;
-                return (
-                  <li key={`${d.documentoId}-${p.idx}`} className="text-[13px] text-zinc-700">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-medium text-zinc-900">{p.nombre}</span>
-                      <span className="text-slate-600">{fmtCLP(p.precio)}{p.iva === 'no_declarado' ? '' : p.iva === 'incluido' ? ' con IVA' : ' + IVA'}</span>
-                      <span className="text-slate-500 text-xs">de {d.proveedor || d.nombre}</span>
-                      <select defaultValue="" onChange={e => asignar(d, p.idx, e.target.value)} className="ml-auto text-[12.5px] border border-amber-300 rounded-md px-1.5 py-0.5 bg-white text-zinc-700">
-                        <option value="">Asignar al ítem…</option>
-                        {lineasSinAsignar.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
-                      </select>
-                      {principalesParaComplemento.length > 0 && (
-                        <select data-no-pdf defaultValue="" onChange={e => sumarComoComplemento(d, p.idx, e.target.value)} title="Es un accesorio que va junto a un producto cotizado: su costo se suma al de esa opción (no compite)"
-                          className="text-[12.5px] border border-teal-300 rounded-md px-1.5 py-0.5 bg-white text-zinc-700">
-                          <option value="">＋ Sumar como complemento de…</option>
-                          {principalesParaComplemento.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-                        </select>
-                      )}
-                      <button data-no-pdf onClick={() => ignorarProducto(d, p.idx, true)} title="Es un producto cotizado de más (accesorio, otra capacidad…): sale de esta lista"
-                        className="text-xs text-slate-600 hover:text-red-600 underline">No va en ningún ítem</button>
-                    </div>
-                    {p.sugerencia && linea && (
-                      <div className="mt-1 ml-0 flex items-center gap-2 flex-wrap rounded-md bg-white/70 border border-amber-200 px-2 py-1">
-                        <span className="text-[12.5px]">🤖 La IA cree que va en el <b>ítem {p.sugerencia.item}</b>{p.sugerencia.motivo ? <span className="text-slate-600"> — {p.sugerencia.motivo}</span> : null}</span>
-                        <button data-no-pdf onClick={() => asignar(d, p.idx, p.sugerencia!.filaId)} className="ml-auto px-2 py-0.5 rounded bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700">Aceptar</button>
-                      </div>
-                    )}
-                  </li>
-                );
-              });
-              if (!uxV2) return cuerpo;
-              const d0 = grupo[0].d;
-              return (
-                <li key={d0.documentoId}>
-                  <details className="group rounded-lg border border-amber-200 bg-white/70">
-                    <summary className="flex cursor-pointer select-none list-none items-center gap-2 px-3 py-2 text-[13px] [&::-webkit-details-marker]:hidden">
-                      <span className="font-semibold text-amber-900">{d0.proveedor || d0.nombre}</span>
-                      <span className="text-slate-700">· {grupo.length} producto{grupo.length === 1 ? '' : 's'} sin ítem</span>
-                      <span className="ml-auto text-xs text-teal-700 group-open:hidden">Revisar</span>
-                    </summary>
-                    <ul className="space-y-2 border-t border-amber-100 px-3 py-2">{cuerpo}</ul>
-                  </details>
-                </li>
-              );
-              })}
-            </ul>
-          </>}
-          {productosSobrantes.length > 0 && (
-            <details className={productosSinLinea.length > 0 ? 'mt-3' : ''} open={imprimir}>
+      {uxV2 && ver('cotizaciones') && cotizacionesFuera.length > 0 && (
+        <div className="@container rounded-2xl border border-zinc-200 bg-white px-5 py-3.5">
+          <p className="text-[13.5px] font-semibold text-slate-900">Leídas y en uso en los ítems ({cotizacionesFuera.length})</p>
+          <p className="text-[13px] text-slate-600">Sus precios ya están en los ítems, pero el archivo no aparece en Documentos › Cotizaciones.</p>
+          <ul className="mt-1 divide-y divide-zinc-100 dark:divide-slate-800">
+            {cotizacionesFuera.map(c => (
+              <li key={c.url} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5">
+                <span className="min-w-0 flex-1 basis-[12rem]"><span className="block truncate text-[13px] font-medium text-slate-900">{c.proveedor || c.nombre}</span>
+                  <a href={c.url} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-1 text-xs text-teal-700 hover:underline"><Eye size={12} className="shrink-0" /><span className="truncate">{c.nombre}</span></a></span>
+                <span className="w-full text-[13px] @2xl:w-52"><b className="font-semibold text-slate-900">{c.filas.size === 1 ? '1 ítem' : `${c.filas.size} ítems`}</b>
+                  <span className="block text-xs tabular-nums text-teal-800">{tramosDeItems(panel.lineas.map(l => c.filas.has(l.filaId) ? etiquetaItem.get(l.filaId) ?? null : null))}</span></span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {ver('cotizaciones') && productosSobrantes.length > 0 && (
+        <div className="rounded-2xl border border-zinc-200 bg-white px-5 py-3.5">
+            <details open={imprimir || uxV2}>
               <summary className="cursor-pointer text-[13px] font-semibold text-zinc-600">{productosSobrantes.length} producto{productosSobrantes.length === 1 ? '' : 's'} cotizado{productosSobrantes.length === 1 ? ' que no va' : 's que no van'} en ningún ítem</summary>
               <ul className="mt-1.5 space-y-1">
                 {productosSobrantes.map(({ d, p }) => (
@@ -1489,18 +1566,15 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                 ))}
               </ul>
             </details>
-          )}
         </div>
       )}
 
-      </Plegable>
-
       {/* ── Líneas: lista a la izquierda, la línea elegida a la derecha con pestañas (Cotizado · Ficha y requisitos · Detalle avanzado) ── */}
       {/* 28-oct-2026 (3712-74-LP26, 39 líneas): antes cada línea se desplegaba en su lugar con todo apilado y no se sabía dónde estaba uno. */}
-      <section id="lineas-auditor" className="scroll-mt-4">
+      {ver('items') && <section id="lineas-auditor" className={uxV2 ? 'scroll-mt-32' : 'scroll-mt-4'}>
         <div className="px-1 pb-2.5 flex items-center gap-2 flex-wrap">
-          <h3 className="text-[14px] font-medium text-zinc-900">2 · Ítems</h3>
-          <span className="hidden sm:inline text-[13px] text-slate-600">— elige un ítem para ver lo cotizado, su ficha y enviarla a aprobar</span>
+          {!uxV2 && <h3 className="text-[14px] font-medium text-zinc-900">2 · Ítems</h3>}
+          <span className="hidden sm:inline text-[13px] text-slate-600">{uxV2 ? 'En cada ítem elige una cotización y su ficha. Después marca los ítems y mándalos a aprobar.' : '— elige un ítem para ver lo cotizado, su ficha y enviarla a aprobar'}</span>
           {(() => {
             const pend = pendientesComparar;
             return pend > 0 && recorrido.accion.tipo !== 'comparar' ? (   // si es el siguiente paso, el botón ya está arriba
@@ -1510,7 +1584,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               </button>
             ) : null;
           })()}
-          {(listasParaEnviar.length > 0 || enviandoLote) && recorrido.accion.tipo !== 'lote' && (
+          {!uxV2 && (listasParaEnviar.length > 0 || enviandoLote) && recorrido.accion.tipo !== 'lote' && (
             <button data-no-pdf onClick={enviarListasAAprobar} disabled={!!enviandoLote || ocupadoGeneral}
               className={`${(panel.linksPendientes?.length ?? 0) > 0 || pendientesComparar > 0 ? '' : 'ml-auto'} flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 text-white text-[13px] font-semibold hover:bg-teal-800 disabled:opacity-60`}>
               {enviandoLote ? <><Loader2 size={13} className="animate-spin" /> {puedeAprobar ? 'Aprobando' : 'Enviando'} {enviandoLote.actual} de {enviandoLote.total}…</>
@@ -1540,9 +1614,6 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         ) : (() => {
           const sel = panel.lineas.find(l => l.filaId === lineaSel) ?? panel.lineas[0];
           const q = buscarLinea.trim().toLowerCase();
-          const idsSinCotizar = new Set(sinCotizar.map(l => l.filaId));
-          const grupoDe = (l: LineaAuditorDTO) => l.noOfertada ? null : idsSinCotizar.has(l.filaId) ? 'sinCotizar' as const
-            : ['Aprobada', 'En aprobación', 'Elegida', 'Cumple'].includes(estadoDeLinea(l).texto) ? 'listos' as const : 'revisar' as const;
           const visibles = panel.lineas.filter(l => (filtroItems === 'todos' || grupoDe(l) === filtroItems)
             && (!q || `${etiquetaItem.get(l.filaId) ?? ''} ${l.detalle}`.toLowerCase().includes(q)));
           if (!sel) return <p className="rounded-2xl border border-zinc-200 bg-white px-5 py-4 text-[13px] text-slate-600">Esta licitación no tiene ítems para auditar.</p>;
@@ -1551,12 +1622,15 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           const requisitosAbiertos = vivas.reduce((m, o) => Math.max(m, (o.tecnico.resultado?.filas ?? []).filter(f => estadoVisible(f) !== 'CUMPLE').length), 0);
           const idxSel = panel.lineas.indexOf(sel);
           const mover = (d: number) => { const l = panel.lineas[idxSel + d]; if (l) setLineaSel(l.filaId); };
+          // Un ítem que no se oferta no tiene «Precios» que decidir; «Detalle avanzado» solo existe en el diseño anterior.
+          const vistaItem = uxV2 && ((pestanaLinea === 'precios' && sel.noOfertada) || pestanaLinea === 'avanzado') ? 'cotizado' : pestanaLinea;
           const detalleInterno = (
             <>
                 <div className="px-5 pt-4 pb-3 border-b border-zinc-100">
                   <div className="flex items-start gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs text-slate-500 tabular-nums">Ítem {etiquetaItem.get(sel.filaId)} · {idxSel + 1} de {panel.lineas.length}</p>
+                      <p className="flex flex-wrap items-center gap-x-3 text-xs text-slate-500 tabular-nums"><span>Ítem {etiquetaItem.get(sel.filaId)} · {idxSel + 1} de {panel.lineas.length}</span>
+                        {uxV2 && <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-slate-800"><span aria-hidden className={`w-1.5 h-1.5 rounded-full ${est.color}`} />{est.texto}</span>}</p>
                       <h4 className="mt-0.5 text-[15px] font-semibold tracking-tight text-slate-900 leading-snug">{sel.detalle}</h4>
                     </div>
                     <div data-no-pdf className="flex items-center gap-1 shrink-0">
@@ -1564,37 +1638,47 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                       <button onClick={() => mover(1)} disabled={idxSel >= panel.lineas.length - 1} title="Ítem siguiente" className="px-2 py-1 rounded-md border border-zinc-200 text-[13px] text-slate-700 hover:bg-zinc-50 disabled:opacity-40">›</button>
                     </div>
                   </div>
-                  <dl className="mt-2.5 flex flex-wrap gap-x-6 gap-y-1.5">
+                  {uxV2 ? <PreciosDelItem linea={sel} cotizado={cotizadoDeLinea(sel)} /> : <dl className="mt-2.5 flex flex-wrap gap-x-6 gap-y-1.5">
                     <div><dt className="text-[11px] text-slate-500">Cantidad</dt><dd className="text-[13.5px] font-semibold tabular-nums text-slate-900">{sel.cantidad}</dd></div>
                     {sel.costeadoNeto != null && <div><dt className="text-[11px] text-slate-500">Costeo unit. neto</dt><dd className="text-[13.5px] font-semibold tabular-nums text-slate-900">{fmtCLP(sel.costeadoNeto)}</dd></div>}
                     <div><dt className="text-[11px] text-slate-500">Estado</dt><dd className="inline-flex items-center gap-1.5 text-[13.5px] font-medium text-slate-800"><span aria-hidden className={`w-1.5 h-1.5 rounded-full ${est.color}`} />{est.texto}{est.costo != null && <span className="tabular-nums text-slate-600">· {fmtCLP(est.costo)}</span>}</dd></div>
                     <div><dt className="text-[11px] text-slate-500">Opciones</dt><dd className="text-[13.5px] font-semibold tabular-nums text-slate-900">{vivas.length}</dd></div>
-                  </dl>
+                  </dl>}
                 </div>
-                <div className={`px-5 pt-3 pb-5 ${uxV2 ? 'flex flex-col' : ''}`}>
-                  {uxV2 && !sel.noOfertada && (() => {
-                    const precio = (o: OpcionDTO) => o.verificacion?.costoNetoUnitario ?? o.producto?.precio ?? null;
-                    const filas = [...vivas].sort((x, y) => (precio(x) ?? Infinity) - (precio(y) ?? Infinity));
-                    const mejor = filas.length ? precio(filas[0]) : null;
+                <div className="px-5 pt-3 pb-5">
+                  {uxV2 && vivas.length > 0 && (
+                    <div data-no-pdf className="mb-4"><TabsV2 aria="Partes del ítem" valor={vistaItem} onCambio={setPestanaLinea} items={[
+                      ...(sel.noOfertada ? [] : [{ key: 'precios' as const, label: 'Precios', count: vivas.length }]),
+                      { key: 'ficha' as const, label: 'Ficha y requisitos', count: requisitosAbiertos || null },
+                      { key: 'cotizado' as const, label: 'Detalle y correcciones' },
+                    ]} /></div>
+                  )}
+                  {uxV2 && !sel.noOfertada && vistaItem === 'precios' && (() => {
+                    const filas = [...vivas].sort((x, y) => (precioDeOpcion(x).neto ?? Infinity) - (precioDeOpcion(y).neto ?? Infinity));
                     const comparables = sel.opciones.filter(o => o.via === 'completa' && o.tecnico.requisitosTotal > 0 && ['tanteo', 'formalizada', 'verificada', 'definitiva'].includes(o.estado) && o.respaldos.some(r => r.extraccionId != null));
-                    const btnSubir = `inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-linea bg-white px-3 text-[13px] font-medium text-tinta shadow-tarjeta hover:bg-slate-50`;
+                    const elegida = elegidaDeLinea(sel, tienePrecio);
+                    const enviada = sel.opciones.some(o => ['en_aprobacion', 'aprobada'].includes(o.estado));
+                    // Fichas que se pueden usar en este ítem: las de cualquiera de sus cotizaciones (también las que se dejaron de usar) y, aparte, las que no tienen ítem.
+                    const fichasDelItem = [...new Map(vivas.flatMap(o => o.respaldos).filter(x => x.tipo === 'ficha_tecnica' && x.documentoUrl).map(x => [x.documentoUrl!, x])).values()];
+                    const fichasSueltas = fichasSinAsignar.filter(x => !fichasDelItem.some(y => y.documentoUrl === x.url));
+                    const btnSubir = `inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-linea bg-white px-3 text-[13px] font-medium text-tinta shadow-tarjeta hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800`;
                     const doc = (x: { documentoUrl: string | null; documentoNombre: string | null }) => x.documentoUrl
                       ? <a href={x.documentoUrl} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-[240px] items-center gap-1 text-teal-700 hover:underline" title="Abrir el documento"><Eye size={12} className="shrink-0" /><span className="truncate">{x.documentoNombre}</span></a>
                       : <span className="truncate">{x.documentoNombre}</span>;
                     return (<>
-                      <div data-no-pdf className="order-1 mb-3">
+                      <div data-no-pdf className="mb-3">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="mr-auto text-[14px] font-semibold text-slate-900">Cotizaciones de este ítem <span className="text-xs font-semibold tabular-nums text-tinta-3">{filas.length}</span></h4>
+                          <p className="mr-auto text-[13px] text-slate-600">{filas.length > 1 ? 'Marca la cotización con la que vas en este ítem y su ficha técnica.' : filas.length ? 'Revisa la cotización y su ficha técnica.' : ''}</p>
                           <label className={`${btnSubir} ${subiendo || leyendo.size > 0 ? 'pointer-events-none opacity-60' : ''}`}>
                             <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv" className="hidden"
                               onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirCotizaciones(fs, sel.filaId); }} />
                             <Upload size={14} className="text-slate-400" />Subir cotización
                           </label>
-                          <label className={`${btnSubir} ${subiendoFicha.size > 0 || subiendoCola ? 'pointer-events-none opacity-60' : ''}`}>
+                          {filas.length === 0 && <label className={`${btnSubir} ${subiendoFicha.size > 0 || subiendoCola ? 'pointer-events-none opacity-60' : ''}`}>
                             <input type="file" multiple accept={ACCEPT_FICHA} className="hidden"
                               onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirFichas(fs, { filaId: sel.filaId }); }} />
                             <Upload size={14} className="text-slate-400" />Subir ficha
-                          </label>
+                          </label>}
                           {comparables.length > 0 && (
                             <button onClick={() => verificarTecnico(comparables[0].id)} disabled={comparables.some(o => verificando.has(o.id))}
                               title="Compara las opciones de este ítem con lo que piden las bases (tarda 1-3 minutos)" className={`${btnSubir} disabled:opacity-60`}>
@@ -1610,49 +1694,98 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                         )}
                       </div>
                       {filas.length > 0 && (
-                        <div data-no-pdf className="order-2 mb-4">
-                          <h4 className="text-[14px] font-semibold text-slate-900">Resumen para decidir <span className="text-xs font-normal text-slate-600">· elige una cotización y mándala a aprobar</span></h4>
-                          <ul className="mt-2 divide-y divide-slate-100 overflow-hidden rounded-xl border border-linea">
+                        <div data-no-pdf>
+                          <ul className="divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden rounded-xl border border-linea">
                             {filas.map(o => {
-                              const pr = precio(o); const dif = pr != null && sel.costeadoNeto ? Math.round((pr - sel.costeadoNeto) / sel.costeadoNeto * 100) : null;
+                              const { neto: pr, documento } = precioDeOpcion(o);
                               const r = o.tecnico.resultado?.resumen;
                               const cots = o.respaldos.filter(x => x.vigente && x.tipo !== 'ficha_tecnica' && x.documentoNombre);
                               const fichas = o.respaldos.filter(x => x.vigente && x.tipo === 'ficha_tecnica');
-                              const pendTec = (o.tecnico.resultado?.bloqueos ?? []).filter(x => x.codigo !== 'T_NO_CUMPLE').length;
-                              const motivo = ['tanteo', 'formalizada', 'verificada'].includes(o.estado) ? motivoNoFirmable(o) : null;
+                              const esElegida = elegida?.opcion.id === o.id, bloqueada = ['en_aprobacion', 'aprobada'].includes(o.estado);
+                              const falta = bloqueada ? null : faltaParaEnviar(o);
                               const faltan = r ? r.total - r.cumple : 0;
                               const estado = r ? (faltan === 0 ? { c: 'bg-emerald-600', t: 'Cumple todo' } : { c: 'bg-amber-500', t: `Faltan ${faltan} por confirmar` }) : { c: 'bg-slate-300', t: 'Sin comparar' };
-                              const enCurso = ocupado === o.id;
+                              const enCurso = ocupado === o.id, cargandoFicha = subiendoFicha.has(`o${o.id}`);
+                              const subirFichaAqui = (
+                                <label className={`${btnSubir} ${cargandoFicha || enCurso ? 'pointer-events-none opacity-60' : ''}`} title="La cotización queda elegida al cargarle su ficha">
+                                  <input type="file" multiple accept={ACCEPT_FICHA} className="hidden"
+                                    onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirFichas(fs, { opcionId: o.id }); }} />
+                                  {cargandoFicha ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} className="text-slate-400" />}{cargandoFicha ? 'Leyendo la ficha…' : 'Cargar su ficha'}
+                                </label>
+                              );
                               return (
-                                <li key={o.id} className="px-3 py-3">
-                                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                    <div className="min-w-0 flex-1 basis-[14rem]">
-                                      <p className="text-[13.5px] font-semibold text-slate-900">{o.proveedorRazonSocial || 'Sin proveedor'}{[o.marca, o.modelo].filter(Boolean).length > 0 && <span className="font-normal text-slate-600"> · {[o.marca, o.modelo].filter(Boolean).join(' ')}</span>}</p>
-                                      <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-slate-600">
-                                        {cots.length ? cots.map(x => <span key={x.id} className="inline-flex items-center gap-1"><span className="text-slate-500">Cotización</span>{doc(x)}</span>) : <span>Sin cotización</span>}
-                                        {fichas.length ? fichas.map(x => <span key={x.id} className="inline-flex items-center gap-1"><span className="text-slate-500">Ficha</span>{doc(x)}</span>) : <span className="text-amber-700">Sin ficha</span>}
-                                      </p>
+                                <li key={o.id} className={`flex gap-1 py-2 pl-1 pr-3 ${esElegida ? 'bg-teal-50/60 dark:bg-teal-950/30' : ''}`}>
+                                  <button type="button" role="checkbox" aria-checked={esElegida} disabled={enviada || enCurso || !!elegida?.unica && esElegida}
+                                    aria-label={`Elegir la cotización de ${o.proveedorRazonSocial || 'proveedor sin nombre'}`}
+                                    title={enviada ? 'El ítem ya se envió a aprobar' : elegida?.unica && esElegida ? 'Es la única cotización del ítem' : esElegida ? 'Quitar la elección' : 'Ir con esta cotización'}
+                                    onClick={() => accion(o.id, 'elegir_opcion', { elegir: !esElegida }, esElegida ? 'Elección quitada' : 'Cotización elegida')}
+                                    className="grid h-9 w-9 shrink-0 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"><Casilla marcada={esElegida} /></button>
+                                  <div className="min-w-0 flex-1 py-1.5">
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                                      <div className="min-w-0 flex-1 basis-[14rem]">
+                                        <p className="text-[13.5px] font-semibold text-slate-900">{o.proveedorRazonSocial || 'Sin proveedor'}{[o.marca, o.modelo].filter(Boolean).length > 0 && <span className="font-normal text-slate-600"> · {[o.marca, o.modelo].filter(Boolean).join(' ')}</span>}{esElegida && <span className="ml-2 text-xs font-semibold text-teal-700">Elegida</span>}</p>
+                                        <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-slate-600">
+                                          {cots.length ? cots.map(x => <span key={x.id} className="inline-flex items-center gap-1"><span className="text-slate-500">Cotización</span>{doc(x)}</span>) : <span>Sin cotización</span>}
+                                          {!esElegida && (fichas.length ? fichas.map(x => <span key={x.id} className="inline-flex items-center gap-1"><span className="text-slate-500">Ficha</span>{doc(x)}</span>) : <span className="text-amber-700">Sin ficha</span>)}
+                                        </p>
+                                      </div>
+                                      <div className="w-36 text-right tabular-nums"><p className="text-[14px] font-semibold text-slate-900">{fmtCLP(pr ?? documento)}</p>
+                                        {pr != null && sel.costeadoNeto ? <p className={`text-xs ${pr > sel.costeadoNeto ? 'font-semibold text-red-700' : pr < sel.costeadoNeto ? 'font-semibold text-emerald-700' : 'text-slate-600'}`}>{pr === sel.costeadoNeto ? 'igual al costeo' : textoDif(pr, sel.costeadoNeto)}</p>
+                                          : <p className="text-xs text-slate-600">{documento != null ? 'no dice si lleva IVA' : pr == null ? 'sin precio' : 'sin costeo'}</p>}</div>
+                                      <p className="flex w-44 items-center gap-1.5 text-[13px] text-slate-800"><span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${estado.c}`} />{estado.t}</p>
                                     </div>
-                                    <div className="w-28 text-right tabular-nums"><p className="text-[14px] font-semibold text-slate-900">{pr != null ? fmtCLP(pr) : '—'}</p>
-                                      <p className={dif != null && dif > 0 ? 'text-xs text-red-700' : 'text-xs text-slate-600'}>{dif == null ? 'sin costeo' : dif === 0 ? 'igual al costeo' : `${dif > 0 ? '+' : ''}${dif} % vs. costeo`}</p></div>
-                                    <p className="flex w-44 items-center gap-1.5 text-[13px] text-slate-800"><span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${estado.c}`} />{estado.t}</p>
-                                    <div className="flex w-full items-center gap-3">
+                                    {esElegida && (
+                                      <div className="mt-2.5 border-t border-linea pt-2.5 dark:border-slate-800">
+                                        <p className="text-[13px] font-medium text-tinta dark:text-slate-100">Ficha técnica de esta cotización</p>
+                                        {fichas.length === 0 && <p className="mt-0.5 text-xs text-amber-700">Sin ficha técnica.{!bloqueada && ' Si es un producto genérico, puedes enviarlo sin ficha completando los datos.'}</p>}
+                                        <ul>{fichasDelItem.map(x => {
+                                          const enUso = fichas.find(y => y.documentoUrl === x.documentoUrl);
+                                          return (
+                                            <li key={x.documentoUrl} className="flex min-w-0 items-center gap-1 text-[13px]">
+                                              <button type="button" role="checkbox" aria-checked={!!enUso} disabled={bloqueada || cargandoFicha || enCurso} aria-label={`Usar la ficha ${x.documentoNombre || ''}`}
+                                                title={enUso ? 'Dejar de usar esta ficha' : 'Usar esta ficha y compararla con las bases'}
+                                                onClick={() => enUso ? quitarFicha(enUso.id, x.documentoNombre || 'la ficha', sel.filaId) : moverFicha(null, x.documentoUrl!, x.documentoNombre || 'ficha', { opcionId: o.id })}
+                                                className="-ml-2 grid h-9 w-9 shrink-0 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"><Casilla marcada={!!enUso} /></button>
+                                              {doc(x)}{!enUso && <span className="text-xs text-slate-500">sin usar</span>}
+                                            </li>
+                                          );
+                                        })}</ul>
+                                        {!bloqueada && <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                          {subirFichaAqui}
+                                          {fichasSueltas.length > 0 && <select value="" disabled={cargandoFicha} aria-label="Usar una ficha ya subida"
+                                            onChange={e => { const x = fichasSueltas.find(y => y.url === e.target.value); if (x) moverFicha(null, x.url, x.nombre, { opcionId: o.id }); }}
+                                            className="h-8 min-w-0 max-w-full rounded-lg border border-linea bg-white px-2 text-[13px] text-tinta dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+                                            <option value="">Usar una ya subida ({fichasSueltas.length})…</option>
+                                            {fichasSueltas.map(x => <option key={x.documentoId} value={x.url}>{x.nombre}</option>)}
+                                          </select>}
+                                        </div>}
+                                      </div>
+                                    )}
+                                    {esElegida && !bloqueada && sinIdentificar(o) && (
+                                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-linea pt-2.5 dark:border-slate-800">
+                                        <p className="min-w-0 flex-1 basis-[14rem] text-[13px] text-tinta dark:text-slate-100">La cotización no dice marca ni modelo.</p>
+                                        <button disabled={enCurso} onClick={() => accion(o.id, 'corregir_producto', { marca: 'Genérico', modelo: '', motivo: 'Producto genérico: la cotización no trae marca ni modelo' }, 'Marcado como producto genérico')}
+                                          className={`${btnSubir} disabled:opacity-60`}>Es un producto genérico</button>
+                                      </div>
+                                    )}
+                                    {esElegida && !bloqueada && <CompletarDatos key={`c${o.id}`} o={o} puedeEM={puedeAprobar} ocupado={enCurso} onGuardar={completarDatos} />}
+                                    <div className="mt-2.5 flex flex-wrap items-center gap-3">
                                       {enCurso ? <span className="inline-flex items-center gap-1.5 text-[13px] text-slate-600"><Loader2 size={14} className="animate-spin" />Procesando…</span>
                                         : o.estado === 'aprobada' ? <span className="text-[13px] font-semibold text-emerald-700">✓ Aprobada</span>
                                         : o.estado === 'en_aprobacion' ? (puedeAprobar
                                           ? <button onClick={() => accion(o.id, 'aprobar', {}, 'Opción aprobada')} className="h-8 rounded-lg bg-emerald-600 px-3 text-[13px] font-semibold text-white hover:bg-emerald-700">Aprobar</button>
                                           : <span className="text-[13px] text-amber-700">Esperando al EM</span>)
-                                        : o.estado === 'definitiva' ? <button onClick={() => accion(o.id, 'solicitar_aprobacion', {}, 'En aprobación')} className="h-8 rounded-lg bg-teal-700 px-3 text-[13px] font-semibold text-white hover:bg-teal-800">Enviar a aprobar</button>
-                                        : ['tanteo', 'formalizada', 'verificada'].includes(o.estado) ? (
-                                          <button disabled={!!motivo} title={motivo ?? undefined}
-                                            onClick={() => pendTec ? accion(o.id, 'firmar', {}, 'Opción elegida: confirma lo que falta para enviarla a aprobar') : accion(o.id, 'firmar_y_enviar', {}, puedeAprobar ? 'Opción aprobada' : 'Opción enviada a aprobar')}
-                                            className="h-8 rounded-lg bg-teal-700 px-3 text-[13px] font-semibold text-white hover:bg-teal-800 disabled:opacity-40">{pendTec ? 'Elegir' : puedeAprobar ? 'Aprobar' : 'Enviar a aprobar'}</button>
-                                        ) : null}
-                                      <button onClick={() => { setOpcionVista(o.id); setPestanaLinea('cotizado'); setVerDetalle(v => v + 1); }} className="text-[13px] font-medium text-teal-700 hover:underline">Ver detalle</button>
+                                        : esElegida ? <button disabled={!!falta} title={falta ?? undefined}
+                                            onClick={async () => {
+                                              if (!fichas.length && !await confirmar({ titulo: 'Este ítem va sin ficha técnica', mensaje: 'Se envía con la cotización y los datos que completaste a mano.', confirmarLabel: puedeAprobar && o.estado !== 'definitiva' ? 'Aprobar igual' : 'Enviar igual' })) return;
+                                              await (o.estado === 'definitiva' ? accion(o.id, 'solicitar_aprobacion', {}, 'En aprobación') : accion(o.id, 'firmar_y_enviar', {}, puedeAprobar ? 'Opción aprobada' : 'Opción enviada a aprobar'));
+                                            }}
+                                            className="h-8 rounded-lg bg-teal-700 px-3 text-[13px] font-semibold text-white hover:bg-teal-800 disabled:opacity-40">{puedeAprobar && o.estado !== 'definitiva' ? 'Aprobar este ítem' : 'Enviar este ítem a aprobar'}</button>
+                                        : !enviada && subirFichaAqui}
+                                      <button onClick={() => { setOpcionVista(o.id); setPestanaLinea('cotizado'); }} className="text-[13px] font-medium text-teal-700 hover:underline">Ver detalle o corregir</button>
                                     </div>
+                                    {esElegida && falta && <p className="mt-1.5 text-xs text-amber-800">Para enviarla: {falta.charAt(0).toLowerCase()}{falta.slice(1)}. {(o.tecnico.resultado?.bloqueos.length ?? 0) > 0 && <button onClick={() => setPestanaLinea('ficha')} className="font-semibold text-teal-700 hover:underline">Ver requisitos</button>}</p>}
                                   </div>
-                                  {motivo && <p className="mt-1.5 text-xs text-slate-600" title={motivo}>No se puede enviar aún: {motivo.split(':')[0].charAt(0).toLowerCase()}{motivo.split(':')[0].slice(1)}</p>}
-                                  {!motivo && pendTec > 0 && ['tanteo', 'formalizada', 'verificada'].includes(o.estado) && <p className="mt-1.5 text-xs text-amber-800">Antes de aprobar hay que confirmar {pendTec} requisito{pendTec === 1 ? '' : 's'} (en «Ver detalle»).</p>}
                                 </li>
                               );
                             })}
@@ -1661,27 +1794,22 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                       )}
                     </>);
                   })()}
-                  {/* Primero la decisión; el detalle queda plegado debajo y lo abre «Ver detalle». Sin cotizaciones va abierto: ahí está lo que piden las bases. */}
-                  <Plegable key={`det${verDetalle}`} activo={uxV2} abierto={verDetalle > 0 || vivas.length === 0} className="order-3" titulo="Detalle técnico y requisitos" nota="requisitos de las bases, respaldos, costos y más acciones">
-                  <RankingOpcionesAuditor opciones={vivas.map(o => ({
+                  {(!uxV2 || vistaItem === 'ficha') && <RankingOpcionesAuditor opciones={vivas.map(o => ({
                     id: o.id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || 'Opción sin nombre', proveedor: o.proveedorRazonSocial,
                     fichas: o.respaldos.filter(x => x.tipo === 'ficha_tecnica' && x.vigente).map(x => x.documentoNombre || 'ficha'),
                     estado: o.tecnico.estado, cumple: o.tecnico.resultado?.resumen.cumple ?? null, total: o.tecnico.resultado?.resumen.total ?? null, noCumple: o.tecnico.resultado?.resumen.noCumple ?? null,
-                  }))} />
-                  {sel.opciones.length > 0 && (
+                  }))} />}
+                  {!uxV2 && sel.opciones.length > 0 && (
                     <div data-no-pdf className="mb-3">
-                      {uxV2 ? <TabsV2 aria="Vistas del ítem" valor={pestanaLinea} onCambio={setPestanaLinea} items={[
-                        { key: 'cotizado' as const, label: 'Cotizado', count: vivas.filter(tienePrecio).length },
-                        { key: 'ficha' as const, label: 'Ficha y requisitos', count: requisitosAbiertos || null },
-                      ]} /> : <Pestanas id="linea-auditor" valor={pestanaLinea} onCambio={setPestanaLinea} opciones={[
+                      <Pestanas id="linea-auditor" valor={pestanaLinea} onCambio={setPestanaLinea} opciones={[
                         { valor: 'cotizado', etiqueta: 'Cotizado', contador: vivas.filter(tienePrecio).length },
                         { valor: 'ficha', etiqueta: 'Ficha y requisitos', ...(requisitosAbiertos ? { contador: requisitosAbiertos } : {}) },
                         { valor: 'avanzado', etiqueta: 'Detalle avanzado' },
-                      ]} />}
+                      ]} />
                     </div>
                   )}
-                  {contenidoLinea(sel, uxV2 && pestanaLinea === 'avanzado' ? 'cotizado' : pestanaLinea)}
-                  </Plegable>
+                  {/* Sin cotizaciones no hay pestañas: debajo del aviso van las otras formas de agregar un producto (link, ficha, a mano). */}
+                  {(vistaItem !== 'precios' || vivas.length === 0) && contenidoLinea(sel, vistaItem === 'precios' ? 'cotizado' : vistaItem)}
                 </div>
             </>
           );
@@ -1709,11 +1837,36 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                       className="w-full rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[13px] text-slate-700 outline-none focus:border-teal-500" />
                   </div>
                 )}
-                <ul className={`${uxV2 ? '' : 'lg:overflow-y-auto'} divide-y divide-zinc-100`}>
+                {uxV2 && !imprimir && (() => {
+                  const listos = listasParaEnviar.length, k = marcadosParaEnviar.length;
+                  const todos = listos > 0 && listasParaEnviar.every(x => paraEnviar.has(x.filaId));
+                  return (
+                    <div data-no-pdf className="border-b border-zinc-100 px-3 py-2.5">
+                      <div className="flex items-center gap-2">
+                        {listos > 0 && <button type="button" role="checkbox" aria-checked={todos} onClick={() => setParaEnviar(todos ? new Set() : new Set([...paraEnviar, ...listasParaEnviar.map(x => x.filaId)]))}
+                          className="inline-flex items-center gap-2 text-[13px] font-medium text-slate-800"><Casilla marcada={todos} />{listos === 1 ? 'El ítem listo' : `Los ${listos} listos`}</button>}
+                        {(k > 0 || listos > 0 || enviandoLote) && <button onClick={enviarListasAAprobar} disabled={!k || !!enviandoLote || ocupadoGeneral}
+                          className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg bg-teal-700 px-3 text-[13px] font-semibold text-white hover:bg-teal-800 disabled:opacity-40">
+                          {enviandoLote ? <><Loader2 size={13} className="animate-spin" />{enviandoLote.actual} de {enviandoLote.total}…</> : <>{puedeAprobar ? 'Aprobar' : 'Enviar a aprobar'}{k > 0 && ` (${k})`}</>}
+                        </button>}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-600">{k > 0 ? 'Va el precio y la ficha de la cotización elegida.' : enviables.length > 0 ? 'Marca los ítems que quieres enviar.' : 'Cuando un ítem tenga su cotización elegida y completa, márcalo aquí para enviarlo.'}</p>
+                    </div>
+                  );
+                })()}
+                <ul className={`${uxV2 ? '' : 'lg:overflow-y-auto'} divide-y divide-zinc-100 dark:divide-slate-800`}>
                   {filasLista.map(l => {
                     const e = estadoDeLinea(l), activa = l.filaId === sel.filaId;
+                    const envio = uxV2 ? envioDe(l) : null, marcado = !!envio && !envio.falta && paraEnviar.has(l.filaId);
                     return (
-                      <li key={l.filaId}>
+                      <li key={l.filaId} className="relative">
+                        {envio && <button type="button" data-no-pdf role="checkbox" aria-checked={marcado} aria-label={`Marcar el ítem ${etiquetaItem.get(l.filaId)} para enviarlo a aprobar`}
+                          title={envio.falta ? `Todavía no se puede enviar: ${envio.falta}` : 'Marcar para enviar a aprobar'}
+                          onClick={() => {
+                            if (envio.falta) { setLineaSel(l.filaId); setPestanaLinea('precios'); setDetalleMovil(true); toast.info(`El ítem ${etiquetaItem.get(l.filaId)} todavía no se puede enviar`, envio.falta); return; }
+                            setParaEnviar(prev => { const n = new Set(prev); if (marcado) n.delete(l.filaId); else n.add(l.filaId); return n; });
+                          }}
+                          className="absolute bottom-1.5 left-1.5 z-10 grid h-9 w-9 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"><Casilla marcada={marcado} tenue={!!envio.falta} /></button>}
                         <button onClick={() => { setLineaSel(l.filaId); setDetalleMovil(true); if (window.innerWidth < 1024) setTimeout(() => document.getElementById('lineas-auditor')?.scrollIntoView({ block: 'start' }), 0); }} aria-current={activa}
                           className={`w-full text-left px-3 py-2.5 border-l-2 transition-colors duration-150 ${activa ? 'bg-teal-50/70 border-teal-600' : 'border-transparent hover:bg-zinc-50'} ${l.noOfertada ? 'opacity-60' : ''}`}>
                           <span className="flex items-baseline gap-2">
@@ -1723,8 +1876,15 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                           <span className="mt-1 flex items-center gap-1.5 text-xs text-slate-600 pl-10">
                             <span aria-hidden className={`w-1.5 h-1.5 rounded-full shrink-0 ${e.color}`} />
                             <span className="truncate">{e.texto}</span>
-                            {e.costo != null && <span className="ml-auto tabular-nums text-slate-700">{fmtCLP(e.costo)}</span>}
+                            {!uxV2 && e.costo != null && <span className="ml-auto tabular-nums text-slate-700">{fmtCLP(e.costo)}</span>}
                           </span>
+                          {uxV2 && !l.noOfertada && (() => {
+                            const c = cotizadoDeLinea(l);
+                            return <span className="mt-1 flex flex-wrap gap-x-3 pl-10 text-xs tabular-nums text-slate-600">
+                              <span>Costeo <b className="font-semibold text-slate-900">{fmtCLP(l.costeadoNeto)}</b></span>
+                              {c && <span>Cotizado <b className={`font-semibold ${c.neto != null && l.costeadoNeto && c.neto > l.costeadoNeto ? 'text-red-700' : 'text-slate-900'}`}>{fmtCLP(c.neto ?? c.documento)}</b></span>}
+                            </span>;
+                          })()}
                         </button>
                       </li>
                     );
@@ -1741,17 +1901,17 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               </div>
 
               {/* La línea elegida */}
-              <div className={`rounded-2xl border border-zinc-200 bg-white min-w-0 lg:block ${detalleMovil ? '' : 'hidden'} ${sel.noOfertada ? 'opacity-80' : ''}`}>
+              <div className={`@container rounded-2xl border border-zinc-200 bg-white min-w-0 lg:block ${detalleMovil ? '' : 'hidden'} ${sel.noOfertada ? 'opacity-80' : ''}`}>
                 <button data-no-pdf onClick={() => setDetalleMovil(false)} className="lg:hidden block w-full border-b border-zinc-100 px-5 py-2.5 text-left text-[13px] font-semibold text-teal-700">‹ Volver a la lista de ítems</button>
                 {detalleInterno}
               </div>
             </div>
           );
         })()}
-      </section>
+      </section>}
 
       {/* ── Mensaje único por proveedor: la tarjeta y cada mensaje se pliegan (la lista es larga) ── */}
-      {panel.mensajes.length > 0 && (
+      {ver('cotizaciones') && panel.mensajes.length > 0 && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-linea shadow-tarjeta overflow-hidden">
           <div className="px-5 py-3 flex items-center gap-2">
             <button onClick={() => setMensajesAbierto(v => !v)} className="flex items-center gap-2 text-left flex-1 min-w-0">
@@ -1767,7 +1927,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
             )}
           </div>
           {msgAbierto && (
-            <ul className="divide-y divide-zinc-100 border-t border-zinc-100">
+            <ul className="divide-y divide-zinc-100 dark:divide-slate-800 border-t border-zinc-100">
               {panel.mensajes.map(m => {
                 const clave = m.opcionIds.join('-'), abierto = msgAbiertos.has(clave);
                 return (
@@ -1982,7 +2142,7 @@ function CostosAsociados({ costos, total, lineas, onAccion, onAnular }: {
       {abierto && (
         <div className="px-5 pb-4">
           {costos.length === 0 && <p className="text-[13px] text-slate-500 mb-3">Todavía no hay costos asociados. El verificador técnico los crea al detectar compromisos de las bases; también puedes agregar uno a mano.</p>}
-          <ul className="divide-y divide-zinc-100 mb-3">
+          <ul className="divide-y divide-zinc-100 dark:divide-slate-800 mb-3">
             {costos.map(c => (
               <li key={c.id} className={`py-2 flex items-start gap-3 flex-wrap ${c.anulado ? 'opacity-50' : ''}`}>
                 <div className="flex-1 min-w-[240px]">
@@ -2155,7 +2315,7 @@ function EsperanAlEM({ panel, etiquetaItem, ocupado, onIrALinea, onAprobar, onRe
         {complementados.length > 1 && <button disabled={ocupado} onClick={() => onAceptar(complementados.map(c => ({ opcionId: c.o.id, n: c.f.n })))} className={btnBorde}>Dar por cumplidos los {complementados.length}</button>}
         {porAprobar.length > 1 && <button disabled={ocupado} onClick={() => onAprobar(porAprobar.map(p => p.o.id))} className={btnSolido}>{ocupado ? <Loader2 size={14} className="animate-spin" /> : `Aprobar las ${porAprobar.length}`}</button>}
       </div>
-      <ul className="divide-y divide-zinc-100">
+      <ul className="divide-y divide-zinc-100 dark:divide-slate-800">
         {porAprobar.map(({ l, o }) => {
           const c = o.verificacion?.costoNetoUnitario ?? null;
           return (
@@ -2296,7 +2456,8 @@ function recorridoAuditor(panel: PanelAuditorDTO, puedeAprobar: boolean, enLote:
 function lineasParaResumen(panel: PanelAuditorDTO): LineaParaResumen[] {
   return panel.lineas.map(l => ({
     filaId: l.filaId, item: l.item, nombre: l.detalle.split(' - ')[0] || l.detalle, cantidad: l.cantidad, noOfertada: l.noOfertada,
-    opciones: l.opciones.filter(o => o.estado !== 'descartada').map(o => ({
+    // Si alguien ya eligió con qué cotización va el ítem, el costo es el de esa y no el de la más barata.
+    opciones: l.opciones.filter(o => o.estado !== 'descartada' && (!l.opcionElegidaId || o.id === l.opcionElegidaId)).map(o => ({
       opcionId: o.id, etiqueta: `${[o.marca, o.modelo].filter(Boolean).join(' ') || 'Producto sin identificar'} · ${o.proveedorRazonSocial || 'proveedor sin identificar'}`,
       costoUnitNeto: o.verificacion?.costoNetoUnitario ?? null,
       // Vía liviana: no pasa por el comparador técnico (compite por precio). Vía completa sin comparar: todavía no compite.
@@ -2314,15 +2475,42 @@ function DifCosteo({ costo, costeo, conTexto }: { costo: number | null; costeo: 
   return <span className={`${conTexto ? 'block' : 'ml-1.5'} text-xs font-semibold ${cls}`}>{pct > 0 ? '+' : ''}{pct}%{conTexto && <> ({fmtCLP(costo - costeo)}) {txt}</>}</span>;
 }
 
+/** «12,5 % más barato» / «7,1 % más caro» que el costeo. */
+const textoDif = (neto: number, costeo: number) => `${(Math.round((Math.abs(neto - costeo) / costeo) * 1000) / 10).toLocaleString('es-CL')} % ${neto > costeo ? 'más caro' : 'más barato'}`;
+
+/** Costeo, cotización y diferencia del ítem, siempre a la vista en su encabezado (24-dic-2026: para verlos había que abrir un desplegable). */
+function PreciosDelItem({ linea, cotizado }: { linea: LineaAuditorDTO; cotizado: { neto: number | null; documento: number | null; porConfirmar: boolean; cual: string; o: OpcionDTO } | null }) {
+  const costeo = linea.costeadoNeto, cant = linea.cantidad || 1, neto = cotizado?.neto ?? null;
+  const dif = neto != null && costeo ? neto - costeo : null;
+  const dato = (rotulo: string, valor: React.ReactNode, nota: React.ReactNode, color = 'text-tinta dark:text-slate-50') => (
+    <div className="min-w-0"><dt className="text-xs text-tinta-2 dark:text-slate-400">{rotulo}</dt>
+      <dd className={`mt-0.5 text-[18px] font-semibold tracking-tight tabular-nums ${color}`}>{valor}</dd>
+      <dd className="text-xs text-tinta-2 dark:text-slate-400">{nota}</dd></div>
+  );
+  return (
+    <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3 @xl:grid-cols-4">
+      {dato('Cantidad', (linea.cantidad ?? 0).toLocaleString('es-CL'), linea.unidad || '')}
+      {dato('Costeo por unidad', fmtCLP(costeo), costeo != null ? `${fmtCLP(costeo * cant)} en total, sin IVA` : 'sin costeo')}
+      {dato('Cotización por unidad', cotizado ? fmtCLP(neto ?? cotizado.documento) : '—', !cotizado ? 'todavía sin precio'
+        : neto == null ? <span className="text-amber-700">no dice si lleva IVA</span>
+          : <>{fmtCLP(neto * cant)} en total, sin IVA<span className="block truncate" title={cotizado.o.proveedorRazonSocial || ''}>{cotizado.porConfirmar ? <span className="text-amber-700">por confirmar</span> : cotizado.cual} · {cotizado.o.proveedorRazonSocial || 'sin proveedor'}</span></>)}
+      {dato('Diferencia', dif == null ? '—' : dif === 0 ? 'Igual' : `${dif > 0 ? '+' : '−'}${fmtCLP(Math.abs(dif))}`,
+        dif == null ? 'falta un precio para comparar' : dif === 0 ? 'cuesta lo mismo que el costeo' : `${textoDif(neto!, costeo!)} · ${fmtCLP(Math.abs(dif) * cant)} en total`,
+        dif == null || dif === 0 ? undefined : dif > 0 ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400')}
+    </dl>
+  );
+}
+
 // Resumen de la licitación (Prompt 4 v3.0, Paso 5): por línea la opción más barata que CUMPLE (si no hay, la más barata con FALTA DATO, marcada), y el costo
 // total contra el presupuesto del organismo. Lo calcula el código (auditor-resumen-licitacion.ts), nunca el modelo.
 function ResumenLicitacionCard({ panel, etiquetaItem, onIrALinea }: { panel: PanelAuditorDTO; etiquetaItem: Map<string, string>; onIrALinea: (filaId: string) => void }) {
   const lineas = lineasParaResumen(panel);
   const r = resumenLicitacion(lineas, panel.presupuesto?.neto ?? null);
   const sinComparar = panel.lineas.filter(l => !l.noOfertada && l.opciones.some(o => o.estado !== 'descartada' && porComparar(o))).length;
-  const [verTodas, setVerTodas] = useState(false);
+  const v2 = useUxV2();   // en su propia pestaña el detalle va siempre abierto y con todos los ítems
+  const [verTodas, setVerTodas] = useState(v2);
   // 28-oct-2026 (3712-74-LP26, 39 líneas): la tabla completa ocupaba media pantalla. Arriba quedan los totales; el detalle por línea se despliega.
-  const [verDetalle, setVerDetalle] = useState(false);
+  const [verDetalle, setVerDetalle] = useState(v2);
   const imprimirResumen = useContext(ImprimirCtx);
   const tieneOpcion = (filaId: string) => (panel.lineas.find(x => x.filaId === filaId)?.opciones || []).some(o => o.estado !== 'descartada');
   const conOpcion = r.filas.filter(f => tieneOpcion(f.filaId));
@@ -2364,7 +2552,7 @@ function ResumenLicitacionCard({ panel, etiquetaItem, onIrALinea }: { panel: Pan
       <div className="px-5 py-3.5 flex items-center gap-2 flex-wrap">
         <h3 className="text-[13.5px] font-medium text-zinc-900">Resumen de la licitación</h3>
         {conOpcion.length > 0 && <span className="text-[13px] text-slate-600 tabular-nums">· {conOpcion.length} de {r.filas.length} ítems con cotización</span>}
-        {conOpcion.length > 0 && !imprimirResumen && (
+        {conOpcion.length > 0 && !imprimirResumen && !v2 && (
           <button data-no-pdf onClick={() => setVerDetalle(v => !v)} aria-expanded={verDetalle}
             className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-zinc-200 text-[13px] font-medium text-slate-700 hover:bg-zinc-50">
             {verDetalle ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{verDetalle ? 'Ocultar el detalle por ítem' : 'Ver el detalle por ítem'}
@@ -2414,11 +2602,11 @@ function ResumenLicitacionCard({ panel, etiquetaItem, onIrALinea }: { panel: Pan
       )}
       {detalleAbierto && <>
       <div className="px-5 py-2 border-t border-zinc-100 flex items-center justify-between gap-3 text-[13px] text-slate-600">
-        <span>La opción más barata que cumple en cada ítem · clic en una fila para abrir el ítem</span>
+        <span>La cotización elegida o, si no hay, la más barata que cumple en cada ítem · clic en una fila para abrir el ítem</span>
         {sinOpcion > 0 && <button onClick={() => setVerTodas(v => !v)} className="font-medium text-teal-700 hover:underline">{verTodas ? 'Ocultar ítems sin cotización' : `Mostrar ${sinOpcion === 1 ? 'el ítem' : `los ${sinOpcion} ítems`} sin cotización`}</button>}
       </div>
       {/* Con muchas líneas la tabla se recorre dentro de su propio cuadro (encabezado fijo), sin empujar el resto de la pantalla. */}
-      <div className={`overflow-x-auto border-t border-zinc-100 ${imprimirResumen ? '' : 'max-h-[440px] overflow-y-auto'}`}>
+      <div className={`overflow-x-auto border-t border-zinc-100 ${imprimirResumen || v2 ? '' : 'max-h-[440px] overflow-y-auto'}`}>
         <table className="w-full text-[13px] border-collapse">
           <thead className="sticky top-0 z-10 bg-zinc-50"><tr className="text-left text-xs text-slate-600"><th className="px-5 py-2 font-medium">Ítem</th><th className="py-2 pr-3 font-medium text-right">Cant.</th><th className="py-2 pr-3 font-medium">Mejor opción</th><th className="py-2 pr-3 font-medium">Estado</th><th className="py-2 pr-3 font-medium text-right">Costeo unit.</th><th className="py-2 pr-3 font-medium text-right">Precio cotizado unit.</th><th className="py-2 pr-5 font-medium text-right">Total neto</th></tr></thead>
           <tbody>
@@ -2713,7 +2901,7 @@ function ComplementosOpcion({ o, editable, ocupado, onAccion, unidades, costeo }
               </div>
             </div>
           }>
-          <ul className="divide-y divide-linea px-5 py-1">
+          <ul className="divide-y divide-linea dark:divide-slate-800 px-5 py-1">
             {piezas.map(p => {
               const marcada = elegidas[p.clave] != null;
               const marcar = () => { const n = { ...elegidas }; if (marcada) delete n[p.clave]; else n[p.clave] = String(p.cantidad); setElegidas(n); };
@@ -3295,7 +3483,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
         <p className="rounded-xl border border-zinc-200 px-4 py-4 text-[13.5px] text-slate-600">
           Este ítem todavía no tiene cotización. {columnas.length} producto{columnas.length === 1 ? '' : 's'} con ficha técnica: {onIrAFicha
             ? <button data-no-pdf onClick={onIrAFicha} className="font-medium text-teal-700 hover:underline">revísalos en Ficha y requisitos</button>
-            : 'revísalos en Ficha y requisitos'}. Sube la cotización del proveedor en «1 · Documentos del proveedor» o ingresa el precio a mano desde ahí.
+            : 'revísalos en Ficha y requisitos'}. Sube la cotización del proveedor en «Cotizaciones» o ingresa el precio a mano desde ahí.
         </p>
       )}
       {vista === 'cotizado' && tarjetasTodas.length > 0 && tarjetasTodas.length < columnas.length && (
@@ -3334,7 +3522,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
                     // Directo al grano (pedido 26-oct-2026): cotización vs costeo, ambos netos unitarios, y si estamos más bajos o no.
                     // Sin costo verificado todavía (precio dudoso, IVA sin definir) se usa lo que dice el documento, marcado «por confirmar».
                     const p = o.producto;
-                    const neto = c ?? (p?.precio == null ? null : p.iva === 'incluido' ? Math.round(p.precio / 1.19) : p.iva === 'neto' ? p.precio : null);
+                    const { neto } = precioDeOpcion(o);
                     const costeo = linea.costeadoNeto;
                     const dif = neto != null && costeo ? neto - costeo : null;
                     const pct = dif != null && costeo ? Math.round((dif / costeo) * 1000) / 10 : null;
@@ -3571,6 +3759,21 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
   );
 }
 
+/** El archivo de una ficha en la pestaña Fichas: su nombre abre el documento; debajo, quién lo subió y la captura de origen si se copió de una página. */
+function ArchivoFicha({ nombre, url, por, at, origen }: { nombre: string; url: string | null; por?: string | null; at?: string | null; origen?: string | null }) {
+  return (
+    <div className="flex min-w-0 flex-1 basis-52 items-start gap-2">
+      <FileText size={16} className="mt-0.5 shrink-0 text-slate-400" />
+      <div className="min-w-0">
+        {url ? <a href={url} target="_blank" rel="noopener noreferrer" title={`Abrir ${nombre}`} className="block truncate text-[13px] font-medium text-teal-700 hover:underline">{nombre}</a>
+          : <p className="truncate text-[13px] font-medium text-slate-900" title={nombre}>{nombre}</p>}
+        <p className="text-xs text-slate-600">{por ? `Subida por ${por}` : 'Ficha técnica'}{at ? ` · ${at.slice(0, 10).split('-').reverse().join('-')}` : ''}</p>
+        {origen && <a href={origen} target="_blank" rel="noopener noreferrer" className="text-xs text-teal-700 hover:underline">Ver la captura de origen</a>}
+      </div>
+    </div>
+  );
+}
+
 /** Qué pasó con una ficha subida: se está comparando, ya se comparó con las bases (y cuánto cumple), o se leyó pero falta compararla.
  *  28-oct-2026 (3712-74-LP26 L1.1): la ficha se leía y comparaba sola, pero la pantalla no lo decía y el equipo no sabía si había pasado. */
 function EstadoFicha({ o, r, comparando, onComparar }: { o: OpcionDTO; r: OpcionDTO['respaldos'][number]; comparando: boolean; onComparar: () => void }) {
@@ -3605,6 +3808,16 @@ export function tienePrecio(o: OpcionDTO): boolean {
     || o.respaldos.some(r => r.vigente && r.tipo !== 'ficha_tecnica');
 }
 
+/** Precio de una opción para ponerlo al lado del costeo (neto, por unidad). `porConfirmar`: sale del documento y nadie lo ha verificado.
+ *  Si la cotización no dice si lleva IVA no hay neto: queda en `documento` lo que está escrito, sin compararlo. */
+function precioDeOpcion(o: OpcionDTO): { neto: number | null; documento: number | null; porConfirmar: boolean } {
+  const c = o.verificacion?.costoNetoUnitario ?? null, p = o.producto;
+  if (c != null) return { neto: c, documento: null, porConfirmar: false };
+  if (p?.precio == null) return { neto: null, documento: null, porConfirmar: false };
+  const neto = p.iva === 'incluido' ? Math.round(p.precio / 1.19) : p.iva === 'neto' ? p.precio : null;
+  return { neto, documento: neto == null ? p.precio : null, porConfirmar: true };
+}
+
 /** Marca de la opción elegida (definitiva / en aprobación / aprobada); null si aún no se eligió. */
 function MarcaElegida({ o }: { o: OpcionDTO }) {
   const texto = o.estado === 'aprobada' ? '✓ Aprobada' : o.estado === 'en_aprobacion' ? 'En aprobación' : o.estado === 'definitiva' ? '✓ Elegida' : null;
@@ -3620,7 +3833,7 @@ function FichasDeLaLinea({ negocioId, columnas, ocupado, verificando, onVerifica
   onModal: (tipo: 'descartar' | 'rechazar' | 'retirar', opcionId: number) => void;
 }) {
   return (
-    <div className="rounded-xl border border-zinc-200 divide-y divide-zinc-100">
+    <div className="rounded-xl border border-zinc-200 divide-y divide-zinc-100 dark:divide-slate-800">
       {columnas.map(o => {
         const fichas = o.respaldos.filter(r => r.tipo === 'ficha_tecnica' && r.vigente);
         const links = o.respaldos.filter(r => r.tipo === 'link_web' && r.vigente && r.url);
@@ -3646,7 +3859,7 @@ function FichasDeLaLinea({ negocioId, columnas, ocupado, verificando, onVerifica
             {!tienePrecio(o) && (
               // Solo ficha: todavía no es una cotización. Cuando llega el precio pasa a «Cotizado», donde se firma y aprueba.
               <div className="basis-full -mt-1">
-                <p className="text-[12.5px] text-amber-800">Sin cotización todavía: sube la cotización del proveedor en «1 · Documentos del proveedor» o ingresa el precio. Con precio pasa a «Cotizado».</p>
+                <p className="text-[12.5px] text-amber-800">Sin cotización todavía: sube la cotización del proveedor en «Cotizaciones» o ingresa el precio. Con precio ya se puede elegir y aprobar.</p>
                 {editable && <div data-no-pdf className="flex flex-wrap items-center gap-x-4">
                   <CorregirCosto o={o} editable={editable} ocupado={ocupado === o.id} onAccion={onAccion} />
                   <button onClick={() => onModal('descartar', o.id)} className="mt-1.5 text-xs font-semibold text-slate-600 hover:text-red-600">Descartar</button>
@@ -3800,6 +4013,70 @@ function porComparar(o: OpcionDTO): boolean { return o.via === 'completa' && o.t
 function precioPendiente(o: OpcionDTO): boolean {
   return o.estado !== 'descartada' && !!o.tecnico.resultado && o.tecnico.resultado.estado !== 'NO_CUMPLE'
     && o.verificacion?.costoNetoUnitario == null && o.producto?.precio != null;
+}
+
+/** Cuadro de marcar, igual en toda la pantalla. Es solo el dibujo: el botón que lo contiene lleva role="checkbox". */
+function Casilla({ marcada, tenue }: { marcada: boolean; tenue?: boolean }) {
+  return <span aria-hidden className={`grid h-5 w-5 shrink-0 place-items-center rounded-[5px] border-2 transition-colors duration-150 ${marcada ? 'border-teal-700 bg-teal-700 text-white' : tenue ? 'border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800' : 'border-slate-400 bg-white dark:border-slate-500 dark:bg-slate-900'}`}>{marcada && <Visto size={14} stroke={3} />}</span>;
+}
+
+/** Ni la cotización ni la opción dicen marca o modelo: es genérico, o falta la ficha que lo diga. */
+const sinIdentificar = (o: OpcionDTO) => !o.marca && !o.modelo && !!o.verificacion?.bloqueos.some(b => b.codigo === 'V1');
+
+/** Datos que piden las bases y que ni la cotización ni la ficha traen: se escriben aquí, varios a la vez, sin ir a la tabla de requisitos. */
+function CompletarDatos({ o, puedeEM, ocupado, onGuardar }: { o: OpcionDTO; puedeEM: boolean; ocupado: boolean;
+  onGuardar: (opcionId: number, datos: Array<{ n: number; valor: string; paraEM: boolean }>, motivo: string, captura: File | null) => Promise<boolean> }) {
+  const [valores, setValores] = useState<Record<number, string>>({});
+  const [motivo, setMotivo] = useState('');
+  const [captura, setCaptura] = useState<File | null>(null);
+  const abiertas = (o.tecnico.resultado?.filas ?? []).filter(f => estadoVisible(f) === 'FALTA_DATO');
+  const esperanEM = puedeEM ? [] : abiertas.filter(f => (o.tecnico.respaldosCelda?.[f.n]?.length ?? 0) > 0);
+  const filas = abiertas.filter(f => !esperanEM.includes(f));
+  if (!abiertas.length) return null;
+  const datos = filas.map(f => ({ n: f.n, valor: (valores[f.n] ?? '').trim(), rojo: !!f.rojo })).filter(d => d.valor.length >= 3);
+  const rojos = datos.some(d => d.rojo);
+  const falta = !datos.length ? 'Escribe al menos un dato' : rojos && puedeEM && motivo.trim().length < 8 ? 'Escribe cómo lo sabes' : rojos && !puedeEM && !captura ? 'Adjunta la captura' : null;
+  const campo = 'w-full rounded-lg border border-linea bg-white px-3 text-[13px] text-tinta outline-none focus:ring-2 focus:ring-marca/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
+  return (
+    <div className="mt-2.5 border-t border-linea pt-2.5 dark:border-slate-800">
+      {filas.length > 0 && <>
+        <p className="text-[13px] font-medium text-tinta dark:text-slate-100">{filas.length === 1 ? 'Falta 1 dato que piden las bases' : `Faltan ${filas.length} datos que piden las bases`}</p>
+        <p className="text-xs text-tinta-2 dark:text-slate-400">Escribe la medida o el dato del producto que vas a entregar. Va a nuestra ficha técnica y al anexo.</p>
+        <ul className="mt-2 space-y-2.5">{filas.map(f => (
+          <li key={f.n} className="grid items-center gap-x-4 gap-y-1 @2xl:grid-cols-2">
+            <label htmlFor={`dato-${o.id}-${f.n}`} className="text-[13px] text-tinta dark:text-slate-200">{String(f.requeridoTexto).replace(/^[•\s]+/, '')}</label>
+            <input id={`dato-${o.id}-${f.n}`} value={valores[f.n] ?? ''} maxLength={500} placeholder="Lo que entregamos" onChange={e => setValores(v => ({ ...v, [f.n]: e.target.value }))} className={`${campo} h-9`} />
+          </li>
+        ))}</ul>
+        {rojos && (puedeEM ? (
+          <div className="mt-2.5"><label htmlFor={`como-${o.id}`} className="text-[13px] font-medium text-tinta dark:text-slate-100">¿Cómo lo sabes?</label>
+            <input id={`como-${o.id}`} value={motivo} maxLength={500} placeholder="Ej.: el proveedor confirmó las medidas por correo" onChange={e => setMotivo(e.target.value)} className={`${campo} mt-1 h-9`} /></div>
+        ) : (
+          <label className="mt-2.5 flex cursor-pointer flex-wrap items-center gap-2 text-[13px] text-tinta dark:text-slate-100">
+            <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={e => { setCaptura(e.target.files?.[0] ?? null); e.target.value = ''; }} />
+            <span className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-linea bg-white px-3 font-medium shadow-tarjeta dark:border-slate-700 dark:bg-slate-900"><Clip size={14} className="text-slate-400" />{captura ? 'Cambiar la captura' : 'Adjuntar captura'}</span>
+            <span className="text-xs text-tinta-2 dark:text-slate-400">{captura?.name ?? 'Imagen de dónde sacaste los datos: la revisa el EM.'}</span>
+          </label>
+        ))}
+        <button disabled={ocupado || !!falta} title={falta ?? undefined}
+          onClick={async () => { if (await onGuardar(o.id, datos.map(d => ({ n: d.n, valor: d.valor, paraEM: d.rojo && !puedeEM })), motivo.trim(), captura)) { setValores({}); setMotivo(''); setCaptura(null); } }}
+          className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-lg border border-teal-700 px-3 text-[13px] font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-40 dark:border-teal-500 dark:text-teal-300">
+          {ocupado && <Loader2 size={13} className="animate-spin" />}{datos.length > 1 ? `Guardar ${datos.length} datos` : 'Guardar dato'}</button>
+        {datos.length > 0 && falta && <span className="ml-2 text-xs text-amber-700">{falta}</span>}
+      </>}
+      {esperanEM.length > 0 && <p className="mt-1.5 text-xs text-amber-700">{esperanEM.length === 1 ? '1 dato espera' : `${esperanEM.length} datos esperan`} que lo acepte el EM.</p>}
+    </div>
+  );
+}
+
+/** Qué le falta a la cotización elegida para poder enviarla a aprobar, o null si está lista. */
+function faltaParaEnviar(o: OpcionDTO): string | null {
+  if (sinIdentificar(o)) return 'Carga su ficha técnica o marca que es un producto genérico';
+  const m = o.estado === 'definitiva' ? (o.verificacion?.bloqueos[0]?.mensaje ?? (o.tecnico.estado === 'NO_CORRIDO' ? 'Falta comparar el ítem' : null)) : motivoNoFirmable(o);
+  if (m) return m.split(':')[0];
+  if (precioPendiente(o)) return 'Falta confirmar el precio';
+  const n = o.tecnico.resultado?.bloqueos.length ?? 0;
+  return n > 0 ? `Falta confirmar ${n} requisito${n === 1 ? '' : 's'} de las bases` : null;
 }
 
 /** Por qué todavía no se puede firmar esta opción (en lenguaje simple), o null si se puede. */

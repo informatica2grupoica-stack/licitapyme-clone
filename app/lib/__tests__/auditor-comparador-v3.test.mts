@@ -181,6 +181,16 @@ test('segunda pasada guardada: rectificada = el CUMPLE cae a FALTA DATO con aler
   assert.equal(em.filas[1].veredicto, 'CUMPLE'); assert.equal(em.filas[1].reverificado, true);
 });
 
+test('material: latón donde piden bronce no queda en CUMPLE aunque la IA lo acepte', () => {
+  const req: RequisitoV3[] = [{ n: 1, texto: 'Llave de paso de bronce de 3/4"', fuente: 'Bases', criticidad: 'INADMISIBLE' }];
+  const correr = (dato: string, cita: string) => parsearSalidaV3(salida([{ n: 1, estado: 'CUMPLE', dato_ofertado: dato, cita }]), req, [op(1, { docs: [{ texto: cita, tipo: 'ficha_tecnica' }] })]).get(1)!;
+  assert.equal(correr('Llave de paso 3/4", cuerpo de latón', 'cuerpo fabricado en latón').celdas[0].estado, 'FALTA_DATO');
+  assert.equal(correr('Llave de paso 3/4"', 'cuerpo fabricado en latón').celdas[0].estado, 'FALTA_DATO');
+  assert.ok(correr('latón', 'cuerpo fabricado en latón').notas.some(n => /bronce.*latón/.test(n)));
+  assert.equal(correr('Llave de bronce 3/4"', 'cuerpo de bronce').celdas[0].estado, 'CUMPLE');
+  assert.equal(correr('Llave de paso 3/4"', 'conexión SO-SO').celdas[0].estado, 'CUMPLE');
+});
+
 test('acero: si la ficha declara otro grado AISI, el CUMPLE de la web cae a FALTA DATO', () => {
   const req: RequisitoV3[] = [{ n: 1, texto: 'Cubierta de acero inoxidable AISI 304', fuente: 'Bases', criticidad: 'INADMISIBLE' }];
   const docs = (ficha: string) => [{ texto: ficha, tipo: 'ficha_tecnica' }, { texto: 'Mesón en acero AISI 304', tipo: 'link_web' }];

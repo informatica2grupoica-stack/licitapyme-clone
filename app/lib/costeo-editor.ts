@@ -27,13 +27,13 @@ import { numeroDeLinea } from '@/app/lib/auditor-tecnico-core';
 import pool from '@/app/lib/db';
 
 import {
-  MARGEN_VENTA_DEFECTO, uid, normDesc, mismoProducto, casiIgual, mismoProductoEnSuLinea,
-  paresReescritos, palabrasDeProducto, fusionarConViabilidad, filaTrabajada,
+  MARGEN_VENTA_DEFECTO, uid, normDesc, mismoProducto, corregirDesdeViabilidad, marcaQueAgrega,
+  paresReescritos, palabrasDeProducto, fusionarConViabilidad,
   filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, sePuedeRearmarPorLinea, separarPorLinea, unirEnUnaHoja,
   type FilaEditorCosteo, type GrupoEditorCosteo, type EstadoCosteoEditor,
 } from '@/app/lib/costeo-editor-fusion';
 // Re-exportados: el resto del código los importa desde aquí desde siempre.
-export { MARGEN_VENTA_DEFECTO, fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, sePuedeRearmarPorLinea, separarPorLinea, unirEnUnaHoja };
+export { MARGEN_VENTA_DEFECTO, corregirDesdeViabilidad, fusionarConViabilidad, filasQueViabilidadYaNoTrae, quitarFilasQueViabilidadYaNoTrae, sePuedeRearmarPorLinea, separarPorLinea, unirEnUnaHoja };
 export type { FilaEditorCosteo, GrupoEditorCosteo, EstadoCosteoEditor };
 
 
@@ -80,7 +80,7 @@ export function datosCosteoAEditor(datos: DatosCosteo): EstadoCosteoEditor {
           id: uid(),
           item: i + 1,
           lineaReal: numeroDeLinea((it as any).linea) ?? null,
-          detalle: [it.descripcion, it.modelo].filter(Boolean).join(' - '),
+          detalle: [it.descripcion, marcaQueAgrega(it.descripcion, it.modelo)].filter(Boolean).join(' - '),
           unidad: (it.unidad_medida || '').trim() || 'UN',
           skuProveedor: '',
           cantidad: it.cantidad ?? null,
@@ -93,50 +93,6 @@ export function datosCosteoAEditor(datos: DatosCosteo): EstadoCosteoEditor {
   return { modalidad: datos.modalidad, margenVenta: MARGEN_VENTA_DEFECTO, grupos };
 }
 
-
-/** Al re-analizar, corrige NOMBRE y CANTIDAD de las filas que ya están cuando el documento cambió —
- *  decisión del dueño (28-oct-2026, 3712-74-LP26: «al re-analizar el costeo se debería actualizar
- *  solo»). Solo se pisa lo que vino del documento y nadie tocó: la fila tiene todavía el valor que
- *  traía el informe ANTERIOR (`anterior`). Un detalle complementado a mano (`detalleBase`) cambia solo
- *  su parte original. Diferencias de forma («&quot;», coma/punto) se corrigen siempre. Nunca toca
- *  precio, links, SKU, costo real, recargo ni filas de Compras o costos adicionales. */
-export function corregirDesdeViabilidad(
-  actual: EstadoCosteoEditor,
-  nuevo: EstadoCosteoEditor,
-  anterior: EstadoCosteoEditor | null,
-): { estado: EstadoCosteoEditor; corregidos: number } {
-  const frescas = nuevo.grupos.flatMap(g => g.filas).filter(f => f.detalle?.trim());
-  const viejas = anterior?.grupos.flatMap(g => g.filas) ?? [];
-  const reescritos = paresReescritos(actual, frescas);
-  let corregidos = 0;
-  const grupos = actual.grupos.map(g => ({
-    ...g,
-    filas: g.filas.map(f => {
-      if (f.esCostoAdicional || f.agregadoPorCompras || !f.detalle?.trim()) return f;
-      const original = f.detalleBase ?? f.detalle;
-      // Nombre reescrito: se toma el nuevo solo si la fila aún tiene el nombre del informe anterior.
-      const fresca = reescritos.get(f) ?? mismoProductoEnSuLinea(frescas, original, f.lineaReal, f.cantidad);
-      if (!fresca) return f;
-      // El nombre EXACTO del informe anterior manda: un nombre cortado («MONTURA DE PRUEBA DE») calza por prefijo con
-      // varias filas y volvía ambiguo el cruce, y la fila con el nombre viejo («…pediátrica $1.100.000») no se corregía.
-      const vieja = viejas.find(x => x.detalle === original) ?? mismoProductoEnSuLinea(viejas, original, f.lineaReal);
-      const out = { ...f };
-      if (fresca.detalle !== original && (normDesc(fresca.detalle) === normDesc(original) || vieja?.detalle === original || (f.detalleBase == null && casiIgual(original, fresca.detalle))
-        // Fila SIN trabajo y sin complemento a mano cuyo nombre es el mismo producto con algo pegado
-        // («…pediátrica $1.100.000»: el presupuesto de la línea leído como parte del nombre): nadie
-        // escribió ese texto, se deja el del documento.
-        || (f.detalleBase == null && !filaTrabajada(f) && mismoProducto(original, fresca.detalle)))) {
-        if (f.detalleBase == null) out.detalle = fresca.detalle;
-        else if (f.detalle.startsWith(f.detalleBase)) { out.detalle = fresca.detalle + f.detalle.slice(f.detalleBase.length); out.detalleBase = fresca.detalle; }
-      }
-      if (fresca.cantidad != null && fresca.cantidad !== f.cantidad && (f.cantidad == null || vieja?.cantidad === f.cantidad)) out.cantidad = fresca.cantidad;
-      if (out.detalle === f.detalle && out.cantidad === f.cantidad) return f;
-      corregidos++;
-      return out;
-    }),
-  }));
-  return { estado: { ...actual, grupos }, corregidos };
-}
 
 /** Al re-analizar, deja las filas de cada hoja en el orden del documento (el de `nuevo`, que sale del
  *  anexo económico) — decisión del dueño (28-oct-2026, 2446-307-LE26: los ítems que agregaba el

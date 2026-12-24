@@ -149,7 +149,7 @@ export function TabsV2<T extends string>({ items, valor, onCambio, aria, barra =
             <span className="flex flex-col items-start">
               <span className="flex items-center gap-1.5">{it.visto && <IconCheck size={14} stroke={2.5} role="img" aria-label="Ya la viste" className="shrink-0 text-marca dark:text-teal-300" />}<span className="max-w-[240px] truncate">{it.label}</span>
                 {it.count != null && it.count > 0 && <span className={`text-xs font-semibold tabular-nums ${on ? 'text-marca' : 'text-tinta-3'}`}>{it.count}</span>}</span>
-              {it.sub != null && <span className="flex items-center gap-1.5 text-xs font-normal tabular-nums text-tinta-2">{it.punto && <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${it.punto}`} />}{it.sub}</span>}
+              {it.sub != null && <span className="flex items-center gap-1.5 text-xs font-normal tabular-nums text-tinta-2 dark:text-slate-300">{it.punto && <span aria-hidden className={`h-1.5 w-1.5 rounded-full ${it.punto}`} />}{it.sub}</span>}
             </span>
           </button>
         );

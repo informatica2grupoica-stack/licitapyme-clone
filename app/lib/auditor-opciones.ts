@@ -4,6 +4,7 @@
 // el panel por línea con la verificación calculada por código y el ciclo firma → aprobación.
 // Spec: docs/ESPECIFICACION_AUDITOR_v1.md §4 (opción), §5 (vías), §11 (firma y aprobación).
 // Tablas: migration-131/132 (auditor_opcion, auditor_respaldo, auditor_extraccion, auditor_evento).
+import { plegarElecciones } from '@/app/lib/auditor-eleccion';
 import { fetchSeguro } from '@/app/lib/url-segura';
 import pool from '@/app/lib/db';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
@@ -110,6 +111,8 @@ export interface LineaAuditorDTO {
   filaId: string; item: number; lineaReal: number | null; repetida?: LineaCosteo['repetida']; detalle: string; unidad: string; cantidad: number | null;
   costeadoNeto: number | null; precioVentaUnitario: number | null; links: string[];
   opciones: OpcionDTO[]; opcionDefinitivaId: number | null;
+  /** La cotización que una persona marcó para este ítem (elegir no es aprobar). */
+  opcionElegidaId?: number | null;
   noOfertada: boolean; motivoNoOfertada: string | null;
   /** La criticidad heredada de las bases obliga a la vía completa (no se puede elegir la liviana). */
   exigeViaCompleta: boolean;
@@ -223,7 +226,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   // Todas las lecturas son independientes: van EN PARALELO (la base es remota, ~155 ms por consulta: una a una el panel tardaba segundos).
   const estadoP = cargarEstadoCosteo(negocioId);
   const [estado, estadosLinea, verifTec, habTec, reqPorLinea, exigenCompleta, costosAsociados, mercados, justificadas, costosIA, opRes, reRes, caRes,
-    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos, aprobadores] = await Promise.all([
+    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos, aprobadores, elecciones] = await Promise.all([
     estadoP, estadosDeLineas(negocioId), corridasVigentesV3(negocioId), confirmacionesTecnicas(negocioId),
     estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle), repetida: l.repetida, cantidad: l.cantidad })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
     ultimosMercados(negocioId), opcionesConJustificacion(negocioId), ultimasCostoIA(negocioId),
@@ -246,6 +249,8 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     // Quién aprobó cada opción (lo escribe resolverAprobacion: «Aprobada por Nombre[: comentario]»).
     (pool.query(`SELECT opcion_id, detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'aprobada' ORDER BY id`, [negocioId]) as Promise<any>)
       .then(([r]) => new Map((r as any[]).map(x => [x.opcion_id as number, /^Aprobada por ([^:]+)/.exec(String(x.detalle || ''))?.[1].trim() || null]))),
+    (pool.query(`SELECT opcion_id, detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'elegida' ORDER BY id`, [negocioId]) as Promise<any>)
+      .then(([r]) => plegarElecciones((r as any[]).map(x => ({ opcionId: Number(x.opcion_id), detalle: x.detalle })))),
   ]);
   const [opRows] = opRes, [reRows] = reRes, [caRows] = caRes;
   const lineas = lineasAuditables(estado);
@@ -421,6 +426,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       filaId: l.id, item: l.item, lineaReal: l.lineaReal, repetida: l.repetida, detalle: l.detalle, unidad: l.unidad, cantidad: l.cantidad,
       costeadoNeto: l.costoRegistradoNeto, precioVentaUnitario: l.precioVentaUnitario, links: l.links,
       opciones, opcionDefinitivaId: def?.id ?? null,
+      opcionElegidaId: opciones.find(o => o.id === elecciones.get(l.id) && o.estado !== 'descartada')?.id ?? null,
       noOfertada: !!estadosLinea.get(l.id)?.noOfertada, motivoNoOfertada: estadosLinea.get(l.id)?.motivo ?? null,
       exigeViaCompleta: l.lineaReal != null && exigenCompleta.has(l.lineaReal),
     };
@@ -1077,6 +1083,18 @@ export async function quitarFirma(negocioId: number, opcionId: number): Promise<
   if (!['definitiva', 'en_aprobacion'].includes(o.estado)) return;
   await pool.query(`UPDATE auditor_opcion SET estado = 'verificada', firmada_por = NULL, firmada_por_nombre = NULL, firmada_at = NULL, actualizado_at = ? WHERE id = ?`, [ahoraChileSQL(), opcionId]);
   await evento(negocioId, opcionId, 'firma_retirada', 'asistente', null);
+}
+
+/** Marca (o desmarca) la cotización con la que se va en el ítem. No exige que cumpla: eso se revisa al enviar a aprobar.
+ *  Si había otra firmada sin enviar, se le quita la firma; una ya enviada o aprobada no se cambia desde aquí. */
+export async function elegirOpcion(negocioId: number, opcionId: number, elegir: boolean, actor: Actor): Promise<void> {
+  const o = await opcionDe(negocioId, opcionId);
+  if (o.estado === 'descartada') throw new Error('La cotización está descartada: restáurala antes de elegirla.');
+  const [rows] = await pool.query(`SELECT id, estado FROM auditor_opcion WHERE negocio_id = ? AND fila_id = ? AND estado IN ('definitiva','en_aprobacion','aprobada')`, [negocioId, o.fila_id]) as any;
+  if ((rows as any[]).some(x => x.estado !== 'definitiva')) throw new Error('Este ítem ya se envió a aprobar. Para cambiar la cotización, primero hay que rechazarla o retirar la aprobación.');
+  for (const x of rows as any[]) if (elegir ? x.id !== opcionId : x.id === opcionId) await quitarFirma(negocioId, x.id);
+  await pool.query(`INSERT INTO auditor_evento (negocio_id, opcion_id, tipo, emisor, detalle, creado_at) VALUES (?, ?, 'elegida', 'asistente', ?, ?)`,
+    [negocioId, opcionId, JSON.stringify({ filaId: o.fila_id, elegir, por: actor.nombre }), ahoraChileSQL()]);
 }
 
 const DIAS_LINK_VIGENTE = 3;

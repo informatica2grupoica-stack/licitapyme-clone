@@ -14,6 +14,7 @@ import ExcelJS from 'exceljs';
 import { truncarPrecio } from '@/app/lib/costeo-comparativo';
 import type { ManifiestoLinea, ViabilidadIAResult } from '@/app/lib/viabilidad-ia';
 import { esFilaNoProducto } from '@/app/lib/planilla-costeo-parser';
+import { marcaQueAgrega } from '@/app/lib/costeo-editor-fusion';
 import { desplegarItemsDesdeCaracteristicas } from '@/app/lib/manifiesto-desde-caracteristicas';
 
 export type ModalidadCosteo = 'suma_alzada' | 'por_linea' | 'por_categoria';
@@ -79,7 +80,7 @@ function nombreHojaValido(raw: string, usados: Set<string>, fallback: string): s
 
 // Detalle = descripción + modelo. La unidad va en su PROPIA columna (C), no aquí.
 function detalleDe(it: ManifiestoLinea): string {
-  return [it.descripcion, it.modelo].filter(Boolean).join(' - ');
+  return [it.descripcion, marcaQueAgrega(it.descripcion, it.modelo)].filter(Boolean).join(' - ');
 }
 
 // Detecta la fila de totales (la que trae SUM(/AVERAGE() en alguna columna numérica) y

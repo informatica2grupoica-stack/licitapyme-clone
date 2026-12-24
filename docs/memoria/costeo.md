@@ -6,13 +6,28 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 > Historial: `docs/memoria/historial/costeo.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-24 — El nombre del producto es siempre el del documento (sin commit ni desplegar)
+- **Regla del dueño:** el nombre va tal como está escrito en las bases administrativas, técnicas o anexos; el costeo se arma después de la viabilidad comparándolos.
+- `nombresDelDocumento` (`lista-copiada.ts`): busca cada nombre en todos los documentos y pone el texto escrito ahí (mismas palabras y orden). Lo que no aparece no se inventa: el informe lo avisa. No aflojar a «parecido»: cambió «Cepillo de pelo» por su descripción.
+- La marca tras el nombre va solo si es literal del documento y no está ya en el nombre (`marcaQueAgrega`); antes la IA pegaba «sin marca/modelo de referencia…». Los nombres que el costeo ya tiene con una marca real detrás no se tocan.
+- `corregirDesdeViabilidad` corrige el nombre aunque la fila tenga precio, salvo lo escrito a mano (`detalleBase`). Ahora también lo hace el botón «Actualizar», sin IA (`informeConNombres`).
+- El control junta un anexo económico por línea cuando la línea está en el nombre del archivo.
+**Medido (371 licitaciones de la copia local, 9.171 filas):** nombres iguales al documento 9.012; filas con texto pegado tras el nombre, de 2.327 a 802 (marcas literales). Quedan 159 nombres que no están escritos así en ningún documento: salen avisados (`scripts/scratch/_nombres2.mts`).
+**Pendiente:** desplegar y apretar «Actualizar» y «Guardar» en el negocio 2040: simulado con producción, corrige los 2 nombres de la línea 4 y queda 80 de 80 validados.
+
+## 2026-12-24 — El costeo lleva solo los productos (regla del dueño)
+- **Regla:** en el costeo van solo los ítems que pide la licitación. El flete se cotiza aparte y los días de entrega no van. Si el equipo necesita cambiar algo del costeo, lo hace a mano: no agregarlo ni reclamarlo como faltante.
+- **Aviso «La lectura de la IA y el costeo no coinciden» de 3797-59-LE26 (revisado, sin cambiar nada):** 2 nombres de la línea 4 no están como en las bases (les falta «, de preferencia»; el bicicletero dice «equivalente técnico» y no «similar calidad»). Cantidades bien.
+- El control que no juntaba los anexos quedó resuelto (entrada de arriba).
+
 ## 2026-12-24 — Una línea entera ya no se pierde si la IA no la lee (3797-59-LE26, sin commit ni desplegar)
 El dueño veía 4 líneas y son 5. Un análisis real (copia local, US$0,125) dio 71 productos en 2 líneas: la IA respondió `productos.items: []`, se dio por bueno y el lector de planillas juntó solo los anexos 1 y 5 (la 5 como 2). No se vio el informe de producción (túnel cerrado): el «4» exacto no está confirmado, la falla sí.
 - **Regla:** si hay un formulario económico por cada línea de Mercado Público (todas, una vez cada una), la línea que la IA no leyó o numeró mal se copia de su formulario (`formulariosPorLinea` en `lista-copiada.ts`).
 - La lista de productos vacía cuenta como mala respuesta y se pide de nuevo con el modelo mayor (`problemasCalidadGrupo`).
 - Si va por línea y alguna queda sin productos, el informe lo avisa con su número. En la copia local saldría en 14 de 1.127 informes.
 **Verificado:** el mismo análisis repetido con esa respuesta vacía guardada y sin red da 80 productos en 5 líneas (39/3/4/2/32), iguales al informe anterior. Pruebas completas y `tsc`. Un segundo análisis en vivo (US$0,094) dio las mismas 80, todas con ficha, aunque 75 solo repiten el nombre (los anexos no dicen más) y la del barniz (línea 2) trae mezcladas las pinturas; esa vez la IA leyó las 80, así que NO se ha visto con IA real el nuevo pedido tras una lista vacía.
-**Pendiente:** el informe y el costeo de producción (negocio 2040) no cambian hasta desplegar y re-analizar. Repetir sin gastar IA: `scripts/scratch/_v3797rep.mts` (la respuesta guardada dura 3 h).
+Repetir sin gastar IA: `scripts/scratch/_v3797rep.mts` (la respuesta guardada dura 3 h).
+**24-dic, producción (leído, sin escribir):** el re-análisis de las 11:03 se cortó a las 11:09 porque el servidor se reinició (coincide con el despliegue) y quedó el informe de las 09:56, hecho con la versión anterior: 32 productos de la línea 5 en la hoja LINEA2. **No desplegar con un análisis corriendo: se corta y el gasto se pierde.** Corrección en seco sin IA, con los datos reales: 39/3/4/2/32, 32 filas movidas, ningún precio cambiado (`scripts/scratch/_v3797seco.mts`). **Escrita en producción a las 11:16 con el OK del dueño** (informe y costeo del negocio 2040; respaldo `scripts/scratch/respaldo-3797-59-LE26-2026-12-24.json`, script `_v3797corrige.mts`). Falta: marcar la línea 5 en «Líneas a ofertar» si se oferta (quedó 1 y 2, elegidas cuando la 5 estaba dentro de la 2); 79 de 80 productos sin características hasta re-analizar.
 
 ## 2026-12-24 — La lista del costeo se copia de la tabla, la IA ya no la reescribe (sin commit ni desplegar)
 Aprobado por el dueño («realizalo y vamos haciendo pruebas»). `app/lib/lista-copiada.ts`, conectado en `viabilidad-ia.ts` y en `cv/viabilidad-ia.ts`.

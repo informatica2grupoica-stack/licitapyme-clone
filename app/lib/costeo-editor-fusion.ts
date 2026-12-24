@@ -593,3 +593,61 @@ export function unirEnUnaHoja(estado: EstadoCosteoEditor): EstadoCosteoEditor {
   const filas = estado.grupos.filter(g => g.ofertamos).flatMap(fijarMargenEnFilas).map((f, i) => ({ ...f, item: i + 1 }));
   return { ...estado, modalidad: 'suma_alzada', grupos: [{ nombre: 'Costeo', linea: null, ofertamos: true, filas }] };
 }
+
+/** La marca o modelo que se escribe tras el nombre: solo si agrega algo («BEKAM - BEKAM», «sin marca específica» no). */
+export function marcaQueAgrega(nombre: string, modelo: string | null | undefined): string {
+  const junto = (s: string) => normDesc(s).replace(/[^a-z0-9]/g, '');
+  const m = (modelo ?? '').trim(), j = junto(m);
+  return !j || junto(nombre).includes(j) || /^\(?(sin|no)[\s_]/i.test(m) ? '' : m;
+}
+
+/** Al re-analizar, corrige NOMBRE y CANTIDAD de las filas que ya están cuando el documento cambió —
+ *  decisión del dueño (28-oct-2026, 3712-74-LP26: «al re-analizar el costeo se debería actualizar
+ *  solo»). Solo se pisa lo que vino del documento y nadie tocó: la fila tiene todavía el valor que
+ *  traía el informe ANTERIOR (`anterior`). Un detalle complementado a mano (`detalleBase`) cambia solo
+ *  su parte original. Diferencias de forma («&quot;», coma/punto) se corrigen siempre. El NOMBRE es siempre el del
+ *  documento (regla del dueño, 24-dic-2026): solo se respeta lo que alguien escribió a mano (`detalleBase`). Nunca toca
+ *  precio, links, SKU, costo real, recargo ni filas de Compras o costos adicionales. */
+export function corregirDesdeViabilidad(
+  actual: EstadoCosteoEditor,
+  nuevo: EstadoCosteoEditor,
+  anterior: EstadoCosteoEditor | null,
+): { estado: EstadoCosteoEditor; corregidos: number } {
+  const frescas = nuevo.grupos.flatMap(g => g.filas).filter(f => f.detalle?.trim());
+  const viejas = anterior?.grupos.flatMap(g => g.filas) ?? [];
+  const reescritos = paresReescritos(actual, frescas);
+  const nombres = new Set(actual.grupos.flatMap(g => g.filas).map(f => f.detalle));
+  let corregidos = 0;
+  const grupos = actual.grupos.map(g => ({
+    ...g,
+    filas: g.filas.map(f => {
+      if (f.esCostoAdicional || f.agregadoPorCompras || !f.detalle?.trim()) return f;
+      const original = f.detalleBase ?? f.detalle;
+      // Nombre reescrito: se toma el nuevo solo si la fila aún tiene el nombre del informe anterior.
+      const fresca = reescritos.get(f) ?? mismoProductoEnSuLinea(frescas, original, f.lineaReal, f.cantidad);
+      if (!fresca) return f;
+      // El nombre EXACTO del informe anterior manda: un nombre cortado («MONTURA DE PRUEBA DE») calza por prefijo con
+      // varias filas y volvía ambiguo el cruce, y la fila con el nombre viejo («…pediátrica $1.100.000») no se corregía.
+      const vieja = viejas.find(x => x.detalle === original) ?? mismoProductoEnSuLinea(viejas, original, f.lineaReal);
+      const out = { ...f };
+      // «Barniz Roble claro - Ceresita, Sipa o superior»: ya es el nombre del documento, con la marca que piden las bases.
+      const conMarca = original.startsWith(`${fresca.detalle} - `) && !!marcaQueAgrega(fresca.detalle, original.slice(fresca.detalle.length + 3));
+      if (fresca.detalle !== original && (normDesc(fresca.detalle) === normDesc(original) || vieja?.detalle === original || (f.detalleBase == null && casiIgual(original, fresca.detalle))
+        // Fila SIN trabajo y sin complemento a mano cuyo nombre es el mismo producto con algo pegado
+        // («…pediátrica $1.100.000»: el presupuesto de la línea leído como parte del nombre): nadie
+        // escribió ese texto, se deja el del documento.
+        || (f.detalleBase == null && !conMarca && !filaTrabajada(f) && mismoProducto(original, fresca.detalle))
+        // Nombre que la IA escribió a su manera (3797-59-LE26: «Basurero, modelo TOR» por «Basurero, de preferencia, modelo TOR»),
+        // aunque ya tenga precio. Si otra fila ya lleva ese nombre, no se sabe cuál es: se deja.
+        || (f.detalleBase == null && !conMarca && !nombres.has(fresca.detalle)))) {
+        if (f.detalleBase == null) { out.detalle = fresca.detalle; nombres.add(fresca.detalle); }
+        else if (f.detalle.startsWith(f.detalleBase)) { out.detalle = fresca.detalle + f.detalle.slice(f.detalleBase.length); out.detalleBase = fresca.detalle; }
+      }
+      if (fresca.cantidad != null && fresca.cantidad !== f.cantidad && (f.cantidad == null || vieja?.cantidad === f.cantidad)) out.cantidad = fresca.cantidad;
+      if (out.detalle === f.detalle && out.cantidad === f.cantidad) return f;
+      corregidos++;
+      return out;
+    }),
+  }));
+  return { estado: { ...actual, grupos }, corregidos };
+}

@@ -20,7 +20,7 @@ import { auditorCongelado } from '@/app/lib/congelamiento';
 import { textoErrorIA } from '@/app/lib/ia-mensaje';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
-  firmarOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento, corregirLectura,
+  firmarOpcion, elegirOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento, corregirLectura,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza, sumarPiezas,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto, juntarPiezasDeItems, enFilaDelNegocio,
 } from '@/app/lib/auditor-opciones';
@@ -144,6 +144,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         else await avisarAlEM(negocio.id, `${actor.nombre} pidió aprobar una opción del Auditor (${negocio.licitacion_codigo}). Está en Aprobaciones → Opciones del Auditor.`, actor);
         return NextResponse.json({ success: true, cambios: r.cambios, aprobada: perm.esEM || sinAprobaciones });
       }
+      case 'elegir_opcion': await elegirOpcion(negocio.id, opcionId, body.elegir !== false, actor); break;
       case 'quitar_firma': await quitarFirma(negocio.id, opcionId); break;
       case 'solicitar_aprobacion': {
         const r = await solicitarAprobacion(negocio.id, negocio.licitacion_codigo, opcionId, actor);
@@ -241,7 +242,10 @@ export async function POST(request: NextRequest, { params }: Params) {
           const [ori] = await pool.query(`SELECT opcion_id FROM auditor_respaldo WHERE id = ? AND negocio_id = ?`, [moverDe, negocio.id]) as any;
           if ((ori as any[])[0] && (ori as any[])[0].opcion_id !== r.opcionId) movida = await quitarFichaDeOpcion(negocio.id, moverDe, actor, 'se movió a otra opción');
         }
-        return NextResponse.json({ ...r, movidaDe: movida, success: r.estado !== 'error' });
+        // Cargarle la ficha a una cotización es elegirla (dueño, 24-dic-2026). Si el ítem ya se envió a aprobar, la ficha queda y la elección no cambia.
+        let elegida = false;
+        if (r.estado === 'agregada' && Number.isFinite(opcionId)) elegida = await elegirOpcion(negocio.id, opcionId, true, actor).then(() => true, () => false);
+        return NextResponse.json({ ...r, movidaDe: movida, elegida, success: r.estado !== 'error' });
       }
       case 'poner_complemento': {
         // Suma a la opción un producto/cargo de su misma cotización (el monto sale de la extracción) o un cargo a mano con motivo.

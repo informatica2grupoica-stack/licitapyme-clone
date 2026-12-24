@@ -7,7 +7,9 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { crearChatIA as crearChatIABase } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
+import { claudeORespaldo, leerConClaude as leerConClaudeBase, type MensajeIA } from '@/app/lib/lector-claude';
 const crearChatIA = conModuloIA('auditor', crearChatIABase, 'costo');
+const leerConClaude = conModuloIA('auditor', leerConClaudeBase, 'costo');
 import { parseJsonIA } from '@/app/lib/json-ia';
 import { extraccionPorId } from '@/app/lib/auditor-lector';
 import { evaluarCostoIA, type ResultadoCostoIA, type SalidaCostoIA } from '@/app/lib/auditor-costo-ia-core';
@@ -102,13 +104,13 @@ RESPALDOS DE COSTO DE LA OPCIÓN:
 ${bloque}`;
 
   let salida: SalidaCostoIA;
+  const messages: MensajeIA[] = [{ role: 'system', content: sistemaCostoIA() }, { role: 'user', content: user }];
   try {
     let parsed: SalidaCostoIA | null = null;
     for (let intento = 1; intento <= 2 && !parsed; intento++) {
-      const completion: any = await crearChatIA({
-        messages: [{ role: 'system', content: sistemaCostoIA() }, { role: 'user', content: user }],
-        temperature: 0, stream: false, max_tokens: 12_000, response_format: { type: 'json_object' },
-      }, { timeoutMs: 180_000, proveedorPreferido: 'kimi' });
+      const completion: any = await claudeORespaldo<any>(() => leerConClaude(messages, { esfuerzo: 'medium', topeMs: 120_000 }), () => crearChatIA({
+        messages, temperature: 0, stream: false, max_tokens: 12_000, response_format: { type: 'json_object' },
+      } as any, { timeoutMs: 180_000, proveedorPreferido: 'kimi' }), 'auditor-costo');
       const p = parseJsonIA<SalidaCostoIA>(String(completion.choices?.[0]?.message?.content ?? ''));
       if (p && typeof p === 'object' && Object.keys(p).length > 0) parsed = p;
     }

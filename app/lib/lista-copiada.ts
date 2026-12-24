@@ -4,6 +4,7 @@
 // las tablas es la de los productos y a qué línea va cada fila. Puro: sin red, sin IA, sin base de datos.
 import { celdasDe, decodificarEntidades, esTablaDeReparto } from '@/app/lib/planilla-costeo-parser';
 import { esFilaNoProducto } from '@/app/lib/fila-no-producto';
+import { marcaQueAgrega } from '@/app/lib/costeo-editor-fusion';
 
 export interface DocLista { nombre: string; categoria?: string | null; texto: string; metodo?: string | null }
 export interface FilaCopiada { nombre: string; cantidad: number | null; unidad: string; linea: number | null; documento: string; texto: string }
@@ -273,10 +274,10 @@ function tablasDeProductos(d: DocLista, buscar: ReturnType<typeof buscador>): Ta
 
 /** Un formulario económico por cada línea («ANEXO ECONÓMICO Línea 1» … «Línea 5»): sus filas con la línea que dice el archivo.
  *  Solo si están TODAS las líneas de Mercado Público, una vez cada una. No necesita que la IA haya leído nada (3797-59-LE26). */
-function formulariosPorLinea(docs: DocLista[], lineasMP: number): { documentos: Set<string>; filas: FilaIA[] } | null {
+export function formulariosPorLinea(docs: DocLista[], lineasMP: number): { documentos: Set<string>; filas: (FilaIA & { unidad: string })[] } | null {
   const suyos = docs.map(d => ({ d, linea: lineaEn(d.nombre.replace(/_/g, ' ')) })).filter(x => x.linea != null && autoridad(x.d) === 0);
   if (lineasMP < 2 || suyos.length !== lineasMP || new Set(suyos.map(x => x.linea)).size !== lineasMP || suyos.some(x => x.linea! < 1 || x.linea! > lineasMP)) return null;
-  const filas: FilaIA[] = [];
+  const filas: (FilaIA & { unidad: string })[] = [];
   for (const { d, linea } of suyos) {
     const antes = filas.length;
     for (const { filas: f } of tablasDe(d)) {
@@ -284,10 +285,11 @@ function formulariosPorLinea(docs: DocLista[], lineasMP: number): { documentos: 
       if (h < 0) continue;
       const cant = f[h].findIndex(c => RE_CAB_CANT.test(plano(c.t))), nombre = f[h].findIndex((c, i) => i !== cant && RE_CAB_NOMBRE.test(plano(c.t)));
       if (nombre < 0) continue;
+      const unidad = f[h].findIndex((c, i) => i !== cant && i !== nombre && RE_CAB_UNIDAD.test(plano(c.t)));
       const mias = f.slice(h + 1).filter(x => x.length === f[h].length), dec = puntoEsDecimal(mias.map(x => x[cant].t), /\.xlsx?$/i.test(d.nombre));
       for (const x of mias) {
         const q = leerCantidad(x[cant].t, dec), t = x[nombre].t;
-        if (q && /\p{L}{2}/u.test(t) && !esFilaNoProducto(t) && !RE_NO_ES_FILA.test(t)) filas.push({ linea: linea!, descripcion: t, cantidad: q.cantidad });
+        if (q && /\p{L}{2}/u.test(t) && !esFilaNoProducto(t) && !RE_NO_ES_FILA.test(t)) filas.push({ linea: linea!, descripcion: t, cantidad: q.cantidad, unidad: x[unidad]?.t || q.unidad });
       }
     }
     if (filas.length === antes) return null;
@@ -404,4 +406,39 @@ export function manifiestoCopiado<T extends FilaManifiesto>(docs: DocLista[], ia
   ].filter(Boolean);
   return { lista: [...lista, ...k.porConfirmar], documento, pares,
     aviso: partes.length ? `Productos: la lista se copió de la tabla de "${documento}" (${lista.length} productos). ${partes.join(' ')}` : '' };
+}
+
+// ── El nombre es el del documento ────────────────────────────────────────────────────────────
+const RE_NEXO = /^(de|del|la|el|los|las|para|con|por|en|y|o|a)$/;
+
+/** Regla del dueño (24-dic-2026): el nombre del producto es el que está escrito en las bases administrativas, técnicas o anexos.
+ *  El que la IA escribió a su manera se cambia por el texto del documento con las MISMAS palabras en el mismo orden («MAQUINA BARRER
+ *  HOJAS» → «Máquina para barrer hojas»); la marca se deja solo si es literal. Con menos que eso no se adivina: no se toca y sale en
+ *  `sinDocumento`. Mismo orden y largo que `lista`. */
+export function nombresDelDocumento<T extends { descripcion: string; modelo?: string | null }>(docs: DocLista[], lista: T[]): { lista: T[]; sinDocumento: string[] } {
+  const utiles = docs.filter(d => d.texto).sort((a, b) => autoridad(a) - autoridad(b));
+  if (!utiles.length) return { lista, sinDocumento: [] };
+  const limpios = utiles.map(d => limpia(d.texto)), textos = limpios.map(junto);
+  const literal = (s: string) => { const j = junto(s); return !!j && textos.some(t => t.includes(j)); };
+  // Sin tildes ni mayúsculas, letra por letra, para poder recortar el texto original en la misma posición.
+  let planos: string[] | null = null;
+  const comoEstaEscrito = (nombre: string): string | null => {
+    const ws = plano(nombre).split(' ').filter(w => w && !RE_NEXO.test(w));
+    if (ws.length < 2) return null;
+    const re = new RegExp(`(?<![a-z0-9])${ws.map(w => (/^[a-z]{4,}$/.test(w) ? `${w.replace(/([^aeiou])es$/, '$1').replace(/s$/, '')}(?:e?s)?` : w)).join('[^a-z0-9]+(?:(?:de|del|la|el|los|las|para|con|por|en|y|o|a)[^a-z0-9]+){0,2}')}(?![a-z0-9])`);
+    planos ??= limpios.map(t => Array.from({ length: t.length }, (_, i) => t[i].normalize('NFD')[0].toLowerCase()[0]).join(''));
+    for (let i = 0; i < planos.length; i++) { const m = planos[i].match(re); if (m) return limpios[i].slice(m.index!, m.index! + m[0].length); }
+    return null;
+  };
+  const sinDocumento: string[] = [];
+  const corregida = lista.map(x => {
+    let descripcion = x.descripcion;
+    if (junto(descripcion) && !literal(descripcion)) {
+      const escrito = comoEstaEscrito(descripcion);
+      if (escrito) descripcion = escrito; else sinDocumento.push(descripcion);
+    }
+    const m = marcaQueAgrega(descripcion, x.modelo), modelo = m && literal(m) ? m : '';
+    return descripcion === x.descripcion && modelo === (x.modelo ?? '') ? x : { ...x, descripcion, modelo };
+  });
+  return { lista: corregida, sinDocumento };
 }
