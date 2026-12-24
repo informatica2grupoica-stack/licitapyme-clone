@@ -159,6 +159,19 @@ export function esPropiaEmpresa(prov: { rut?: string | null; razon?: string | nu
   return propias.some(e => (rut.length >= 7 && rut === soloRut(e.rut)) || (razon.length >= 4 && razon === soloNombre(e.razon_social)));
 }
 
+/** Proveedor para una opción que no lo tiene (o quedó con la propia empresa), sacado de una lectura nueva del mismo documento. null = no se toca: nunca se
+ *  pisa un proveedor ya anotado ni se mezcla el RUT de uno con el nombre de otro. */
+export function proveedorQueFalta(opcion: { rut?: string | null; razon?: string | null }, leido: { rut?: string | null; razon?: string | null },
+  propias: Array<{ rut: string | null; razon_social: string | null }>): { razon: string; rut: string | null } | null {
+  const razon = (leido.razon || '').trim(), rut = (leido.rut || '').trim();
+  if (!razon || esPropiaEmpresa({ rut, razon }, propias)) return null;
+  if (!esPropiaEmpresa(opcion, propias)) {
+    if ((opcion.razon || '').trim()) return null;
+    if (soloRut(opcion.rut) && soloRut(opcion.rut) !== soloRut(rut)) return null;
+  }
+  return { razon, rut: rut || null };
+}
+
 /** Si el proveedor que leyó el Lector es la propia empresa, lo deja vacío, guarda a quién nombraba como «otra empresa» y lo anota en observaciones.
  *  Devuelve true si cambió algo. Muta `salida` (se llama justo después de leer, antes de guardar). */
 export function limpiarProveedorPropio(salida: SalidaLector, propias: Array<{ rut: string | null; razon_social: string | null }>): boolean {

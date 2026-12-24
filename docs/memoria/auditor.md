@@ -6,7 +6,13 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
-## 2026-12-24 — Cotizaciones y fichas las lee Claude Haiku; la comparación con las bases sigue igual (sin desplegar)
+## 2026-12-24 — Al releer una cotización se completa el proveedor que faltaba (sin commit ni desplegar)
+- **Regla:** si la opción está «Sin proveedor» (o quedó con nuestra propia empresa) y la lectura nueva sí lo trae, se anotan nombre y RUT (`proveedorQueFalta`, en `pasarALecturaNueva`; vale para «Volver a leer» y para la corrección a mano). Nunca se pisa un proveedor ya anotado ni se mezcla el RUT de uno con el nombre de otro.
+- Caso: 3333-58-LE26, Tecnored. GLM no encontró el proveedor y tomó el precio de lista; Claude leyó bien ambos, pero solo cambiaba el precio.
+- **Pendiente:** esas 3 opciones se completan recién al volver a leer la cotización con esta versión desplegada.
+**Multiempresa:** las empresas propias salen de la cuenta dueña del negocio (`empresasPropias`).
+
+## 2026-12-24 — Cotizaciones y fichas las lee Claude Haiku; la comparación con las bases sigue igual (desplegado el 24-dic, leyendo desde las 11:01)
 - Decisión del dueño. Detalle, reintentos y pendientes en `compras.md` (misma fecha). El comparador ficha ↔ bases y el auditor de costos siguen con Kimi: Haiku aprobó latón donde pedían bronce.
 - Al subir cotizaciones, lo que no se pudo leer se intenta otra vez solo. `leerDocumento` devuelve el estado que da el servidor: **no usar `panelRef` justo después de leer**, está atrasado y haría pagar una lectura de más.
 **Multiempresa:** todo va por `negocio_id`; la llave de Claude es una sola (.env).

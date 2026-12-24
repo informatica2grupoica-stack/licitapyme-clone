@@ -9,7 +9,7 @@ import pool from '@/app/lib/db';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { leerLineasOfertadas } from '@/app/lib/lineas-oferta';
 import { porUnidadDePieza } from '@/app/lib/auditor-piezas';
-import { descuentoGlobalDe, sugerenciasDeComplementos, sugerenciaDeOtraCotizacion, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, type PiezaParaSumar, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
+import { descuentoGlobalDe, sugerenciasDeComplementos, sugerenciaDeOtraCotizacion, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, proveedorQueFalta, type PiezaParaSumar, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { lineasDelCosteo, precioNetoUnitario, type LineaCosteo, type MargenProyecto } from '@/app/lib/auditor-compras-core';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
@@ -951,8 +951,9 @@ async function pasarALecturaNueva(negocioId: number, nombre: string, idsViejos: 
 
   if (idsViejos.length) {
     const viejasData = await extraccionesPorIds(idsViejos);
-    const [resp] = await pool.query(`SELECT r.*, o.estado AS estado_opcion FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id IN (?) AND r.vigente = 1`, [idsViejos]) as any;
+    const [resp] = await pool.query(`SELECT r.*, o.estado AS estado_opcion, o.proveedor_razon_social, o.proveedor_rut FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id IN (?) AND r.vigente = 1`, [idsViejos]) as any;
     const ahora = ahoraChileSQL();
+    const prov = nueva.data.salida.proveedor, propias = await empresasPropias(negocioId);
     for (const r of resp as any[]) {
       const viejo = viejasData.get(r.extraccion_id)?.data ? normalizarExtraccion(viejasData.get(r.extraccion_id)!.data!)[r.producto_idx] : null;
       const conocido = origen ? origen.indexOf(r.producto_idx) : -1;
@@ -967,8 +968,11 @@ async function pasarALecturaNueva(negocioId: number, nombre: string, idsViejos: 
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'lector', ?, ?, ?, ?, ?)`,
         [r.opcion_id, negocioId, r.tipo, r.url, r.documento_url, r.documento_nombre, p.precio, p.iva, r.sostiene_costo, actor.id, actor.nombre, ahora, nuevaId, idxNuevo]);
       actualizadas++;
+      // La lectura anterior no encontró el proveedor y esta sí (3333-58-LE26, Tecnored): la opción quedaba «Sin proveedor».
+      const falta = proveedorQueFalta({ rut: r.proveedor_rut, razon: r.proveedor_razon_social }, { rut: prov?.rut?.valor, razon: prov?.razon_social?.valor || prov?.nombre_fantasia?.valor }, propias);
+      if (falta) await pool.query(`UPDATE auditor_opcion SET proveedor_razon_social = ?, proveedor_rut = ?, actualizado_at = ? WHERE id = ?`, [falta.razon, falta.rut, ahora, r.opcion_id]);
       const antes = num(r.precio_declarado);
-      await evento(negocioId, r.opcion_id, 'documento_nuevo', 'lector', `Re-análisis de ${nombre}: ${p.nombre} pasó de ${antes != null ? '$' + Math.round(antes).toLocaleString('es-CL') : 'sin precio'} a ${p.precio != null ? '$' + Math.round(p.precio).toLocaleString('es-CL') : 'sin precio'}.`);
+      await evento(negocioId, r.opcion_id, 'documento_nuevo', 'lector', `Re-análisis de ${nombre}: ${p.nombre} pasó de ${antes != null ? '$' + Math.round(antes).toLocaleString('es-CL') : 'sin precio'} a ${p.precio != null ? '$' + Math.round(p.precio).toLocaleString('es-CL') : 'sin precio'}.${falta ? ` Proveedor: ${falta.razon}` : ''}`);
     }
   }
   // Lo que una persona descartó no revive al volver a leer (2422-194-LE26): queda en «no van en ningún ítem», desde donde se puede recuperar.

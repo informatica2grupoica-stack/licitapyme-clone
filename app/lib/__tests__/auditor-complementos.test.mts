@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { porUnidadDePieza } from '../auditor-piezas';
 import assert from 'node:assert/strict';
-import { sugerenciasDeComplementos, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, limpiarProveedorPropio, instalacionDe, envioDe } from '../auditor-complementos-core';
+import { sugerenciasDeComplementos, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, limpiarProveedorPropio, proveedorQueFalta, instalacionDe, envioDe } from '../auditor-complementos-core';
 
 // Extracción real (recortada) de «Cotizacion_783881756 ultima con bandeja.pdf» — 1414396-26-LP26, línea 7 (horno Unox), 26-oct-2026.
 const salida: any = {
@@ -101,4 +101,17 @@ test('lista de piezas: lo que suma por unidad es precio × cantidad comprada, re
   assert.equal(porUnidadDePieza(2_513, 4, 6), 1_675);      // 4 adaptadores para 6 altavoces
   assert.equal(porUnidadDePieza(117_563, 6, 6), 117_563);  // uno por unidad: el precio completo
   assert.equal(porUnidadDePieza(10_000, 1, 0), 10_000);    // ítem sin cantidad: no divide por cero
+});
+
+// 3333-58-LE26 (24-dic-2026): la primera lectura no encontró a Tecnored y la segunda sí; las 3 opciones seguían «Sin proveedor».
+test('proveedorQueFalta: al releer completa el proveedor en blanco y nunca pisa uno anotado', () => {
+  const propias = [{ rut: '78.388.175-6', razon_social: 'Comercial MP SpA' }];
+  const leido = { rut: '77302440-5', razon: 'Tecnored S.A.' }, completo = { rut: '77302440-5', razon: 'Tecnored S.A.' };
+  assert.deepEqual(proveedorQueFalta({ rut: null, razon: null }, leido, propias), completo);
+  assert.deepEqual(proveedorQueFalta({ rut: '77.302.440-5', razon: '' }, leido, propias), completo, 'mismo RUT, faltaba el nombre');
+  assert.deepEqual(proveedorQueFalta({ rut: '78388175-6', razon: 'Comercial MP' }, leido, propias), completo, 'estaba anotada nuestra propia empresa');
+  assert.equal(proveedorQueFalta({ rut: null, razon: 'Vitel' }, leido, propias), null, 'ya tenía proveedor');
+  assert.equal(proveedorQueFalta({ rut: '76.086.428-5', razon: null }, leido, propias), null, 'RUT de otro: no se mezclan');
+  assert.equal(proveedorQueFalta({ rut: null, razon: null }, { rut: '', razon: '' }, propias), null, 'la lectura nueva tampoco lo trae');
+  assert.equal(proveedorQueFalta({ rut: null, razon: null }, { rut: '78.388.175-6', razon: 'Comercial MP SpA' }, propias), null, 'nunca nosotros mismos');
 });
