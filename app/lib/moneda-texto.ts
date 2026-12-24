@@ -7,6 +7,12 @@
 const CODIGOS = 'CLP|USD|EUR|CNY|GBP|BRL|ARS|MXN|PEN|JPY|CAD|UF';
 const RE_CODIGO = new RegExp(`\\b(${CODIGOS})\\b`);
 
+const SIMBOLO: Record<string, string> = { USD: 'US$', EUR: '€' };
+/** «US$ 36,5», «€ 120», «UF 3,2»: un monto que NO está en pesos se muestra siempre con su moneda. */
+export const enMoneda = (moneda: string, n: number) => `${SIMBOLO[moneda] ?? moneda} ${n.toLocaleString('es-CL', { maximumFractionDigits: 4 })}`;
+const NOMBRE: Record<string, string> = { USD: 'dólares', EUR: 'euros' };
+export const nombreMoneda = (moneda: string) => NOMBRE[moneda] ?? moneda;
+
 export function monedaDeTexto(texto: string | null | undefined): string {
   const t = String(texto ?? '').toUpperCase().trim();
   if (!t) return 'CLP';

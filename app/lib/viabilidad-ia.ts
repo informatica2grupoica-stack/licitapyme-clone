@@ -720,7 +720,7 @@ export async function completarCaracteristicasLiterales(items: any[], docs: DocL
   const nombres = candidatos.map(it => _str(it.nombre));
   let secciones = new Map<string, string>();
   for (const d of textos) {
-    const m = seccionesDeEquipos(d.texto, nombres);
+    const m = seccionesDeEquipos(d.texto, nombres, items.map(it => _str(it?.nombre)).filter(Boolean));
     // Una sola fuente: la que ubica más equipos (las bases técnicas), para no mezclar documentos.
     if (m.size > secciones.size) secciones = m;
   }

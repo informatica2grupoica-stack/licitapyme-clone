@@ -13,7 +13,7 @@ import {
   type LineaCosteo, type Veredicto, type Bloqueo, type Alerta, type MargenProyecto, numerosDelTexto,
 } from '@/app/lib/auditor-compras-core';
 import type { SalidaLector, ProductoLector } from '@/app/lib/auditor-lector';
-import { monedaDeTexto } from '@/app/lib/moneda-texto';
+import { enMoneda, monedaDeTexto, nombreMoneda } from '@/app/lib/moneda-texto';
 import { etiquetasDeItem, listaCorta } from '@/app/lib/auditor-etiquetas';
 
 // ── Montos y plazos ──────────────────────────────────────────────────────────────────────────────
@@ -74,6 +74,8 @@ export interface ProductoNormalizado {
   moneda: string; iva: 'incluido' | 'neto' | 'no_declarado'; ivaTexto: string;
   /** El documento venía en moneda extranjera: `precio` ya está en CLP (al tipo de cambio del día de la lectura). Aquí queda lo original para mostrarlo. */
   conversion?: { monedaOriginal: string; precioOriginal: number; tipoCambio: number; fecha: string };
+  /** Cotización en otra moneda que nadie ha pasado a pesos: aquí va su precio y `precio` queda en null, para que ningún cálculo lo tome por pesos. */
+  otraMoneda?: { moneda: string; precio: number };
   /** Precio de un LINK de tienda sin IVA declarado: se asumió CON IVA (así publican las tiendas) y el costo neto se calcula sacándoselo. */
   ivaSupuesto?: boolean;
   unidadPrecio: string; contenidoEmpaque: string; unidadesPorEmpaque: number | null;
@@ -88,6 +90,11 @@ export interface ProductoNormalizado {
   /** Solo links: precios que la propia tienda declara en sus datos estructurados (JSON-LD / meta), para cruzarlos con lo que leyó la IA. */
   preciosDeLaPagina?: number[];
 }
+
+/** Tiene precio, aunque todavía no esté en pesos. */
+export const conPrecioLeido = (p: Pick<ProductoNormalizado, 'precio' | 'otraMoneda'>) => p.precio != null || !!p.otraMoneda;
+/** El precio tal como está escrito en el documento, en su moneda. */
+export const precioDelDocumento = (p: Pick<ProductoNormalizado, 'precio' | 'otraMoneda' | 'conversion'>) => p.otraMoneda?.precio ?? p.conversion?.precioOriginal ?? p.precio;
 
 /** Precios que una tienda declara en sus datos estructurados. La captura los deja en el texto como «JSON-LD Oferta: precio=17990» y «META precio: 7,990 | …».
  *  Admite 1529990, 7,990, 7.990 y 29.99 (algunas tiendas publican en miles: 29.99 = $29.990). Devuelve los valores distintos, sin ceros. */
@@ -307,14 +314,18 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
     if (esWeb && iva === 'no_declarado' && c.iva !== 'neto') { iva = 'incluido'; ivaSupuesto = true; }
     const ivaPorTotales = !esWeb && iva === 'no_declarado' && texto ? ivaPorTotalesDelDocumento(texto) : null;
     if (ivaPorTotales) iva = 'neto';
-    // Moneda extranjera → CLP con el dólar/euro del día en que se leyó el documento. Una proforma de importación (Ruta B) conserva su USD: se costea con su propia fórmula.
+    // Moneda extranjera → CLP solo si una persona dijo que sí (dueño, 24-dic-2026: «debe preguntarme si realizamos el cambio»): recién ahí la lectura
+    // trae `tiposCambio`, con el valor de ese día. Mientras tanto el precio queda en `otraMoneda`. Una proforma de importación (Ruta B) conserva su USD: se costea con su propia fórmula.
     let monedaDoc = monedaDeTexto(c.moneda);   // el Lector a veces escribe una frase, no un código (ver moneda-texto.ts)
-    let conversion: ProductoNormalizado['conversion'];
+    let conversion: ProductoNormalizado['conversion'], otraMoneda: ProductoNormalizado['otraMoneda'];
     const tc = tiposCambio?.[monedaDoc];
     if (tc && precio != null && tc.valor > 0 && salida.documento?.tipo !== 'proforma_importacion') {
       conversion = { monedaOriginal: monedaDoc, precioOriginal: precio, tipoCambio: tc.valor, fecha: tc.fecha };
       precio = Math.round(precio * tc.valor);
       monedaDoc = 'CLP';
+    } else if (monedaDoc !== 'CLP' && precio != null && !esWeb && salida.documento?.tipo !== 'proforma_importacion') {
+      otraMoneda = { moneda: monedaDoc, precio };
+      precio = null;
     }
     const plazoTexto = c.plazo_entrega || '';
     const nombre = [d.tipo, d.marca, d.modelo, d.version].filter(Boolean).join(' ').trim() || d.sku_proveedor || `Producto ${idx + 1}`;
@@ -325,7 +336,7 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
       tipo: d.tipo || '', marca: d.marca || '', modelo: d.modelo || '', version: d.version || '',
       sku: d.sku_fabricante || d.sku_proveedor || '',
       precio, preciosMultiples: otros, precioAmbiguo: ambiguo && !pegado && !p.probado && !(texto && !esWeb && precio != null && monedaDoc === 'CLP' && !conversion && separadorDeMilesClaro(texto, precio)),
-      moneda: monedaDoc, conversion,
+      moneda: monedaDoc, conversion, otraMoneda,
       preciosDeLaPagina: esWeb && texto ? preciosEstructuradosDeLaPagina(texto) : undefined,
       iva, ivaSupuesto, ivaTexto: ivaPorTotales ?? (c.iva_texto_literal || ''),
       unidadPrecio: c.unidad_precio || '', contenidoEmpaque: c.contenido_empaque || '',
@@ -617,6 +628,10 @@ export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
   if (e.estadoLink === 'caido' || e.estadoLink === 'redirige' || e.estadoLink === 'login') {
     const motivo = { caido: 'no carga o el producto ya no existe', redirige: 'redirige a otro producto o a un listado', login: 'pide iniciar sesión' }[e.estadoLink];
     bloqueos.push({ codigo: 'SIN_RESPALDO', mensaje: `El link ${motivo}: no sirve como respaldo del costo.`, salida: 'Reemplaza el link por el de la ficha del producto, o pide la cotización formal al proveedor.', accion: 'subir' });
+    return base;
+  }
+  if (p?.otraMoneda && p.precio == null) {
+    bloqueos.push({ codigo: 'V3', mensaje: `La cotización está en ${nombreMoneda(p.otraMoneda.moneda)} (${enMoneda(p.otraMoneda.moneda, p.otraMoneda.precio)}) y no se ha pasado a pesos.`, salida: 'Abre la cotización y pulsa «Pasar a pesos», o ingresa el precio en pesos a mano.', accion: 'corregir_costeo' });
     return base;
   }
   if (!p || p.precio == null) {

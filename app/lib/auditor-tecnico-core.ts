@@ -9,6 +9,7 @@
 // el punto de import seguro para código puro; auditor-tecnico.ts sigue siendo dueño de las
 // funciones que llaman IA y re-exporta lo de aquí para no romper a sus consumidores existentes.
 
+import { esTituloDe } from '@/app/lib/caracteristicas-seccion';
 import { sinPlural } from '@/app/lib/costeo-editor-fusion'; // también puro
 
 // CUALITATIVO y NORMATIVO los agrega el comparador de fichas (PROMPT 4): no son numéricos, así que
@@ -18,6 +19,8 @@ export type VeredictoTecnico = 'CUMPLE' | 'NO_CUMPLE' | 'CUMPLE_CON_COMPLEMENTO'
 export type OrigenCaracteristica = 'interrogatorio' | 'ficha' | 'manual';
 
 export interface LineaTecnica {
+  /** Especificaciones que se le quitaron por ser de otros productos. */
+  ajenas?: string[];
   linea: number;
   nombre: string;
   clasificacion: 'especifico' | 'generico' | null;
@@ -127,6 +130,7 @@ function fusionarProductosDeLinea(linea: number, productos: any[]): LineaTecnica
       caracteristicas: Array.isArray(it?.caracteristicas) ? it.caracteristicas.map((c: any) => String(c || '').trim()).filter(Boolean) : [],
       cantidad: Number.isFinite(Number(it?.cantidad)) ? Number(it.cantidad) : null,
       unidadMedida: it?.unidad_medida ? String(it.unidad_medida) : null,
+      ...(it?.caracteristicas_ajenas ? { ajenas: it.caracteristicas_ajenas.map((c: any) => String(c).trim()) } : {}),
     };
   }
   const nombreDe = (it: any) => String(it?.nombre || it?.descripcion_exacta || it?.descripcion || '').trim();
@@ -150,6 +154,25 @@ function fusionarProductosDeLinea(linea: number, productos: any[]): LineaTecnica
   };
 }
 
+/** Especificaciones de OTROS productos pegadas al final de un ítem (633-90-LP26: al cable se le sumaron el terminal, el cable solar, el conector,
+ *  el inversor y el tablero: 34 en vez de las suyas). Se corta donde aparece el título de otro producto, solo si desde ahí además hay texto que
+ *  ese informe le atribuye a otro. Lo quitado queda en `caracteristicas_ajenas` para avisarlo: nunca desaparece en silencio. */
+function sinAjenas(items: any[]): any[] {
+  const nombre = (it: any) => String(it?.nombre || it?.descripcion_exacta || it?.descripcion || '').trim();
+  const plano = (s: unknown) => String(s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '');
+  const carac = (it: any): string[] => (Array.isArray(it?.caracteristicas) ? it.caracteristicas.map((c: any) => String(c || '')) : []);
+  return items.map(it => {
+    const suyas = carac(it), mio = nombre(it);
+    const corte = suyas.findIndex((c, i) => {
+      if (i === 0 || esTituloDe(c, mio) || !items.some(o => o !== it && nombre(o) !== mio && esTituloDe(c, nombre(o)))) return false;
+      const resto = new Set(suyas.slice(i + 1).map(plano));
+      return items.some(o => o !== it && carac(o).some(x => resto.has(plano(x))));
+    });
+    return corte < 0 ? it : { ...it, caracteristicas: suyas.slice(0, corte), caracteristicas_ajenas: suyas.slice(corte) };
+  });
+}
+const limpios = new WeakMap<object, any[]>();
+
 /** Agrupa los ítems crudos del informe por línea real, SIN fusionar — cada línea puede traer 1 o
  *  varios productos (ver fusionarProductosDeLinea). Compartido por lineasTecnicasDelInforme() y
  *  productosCrudosDeLinea(): ambas necesitan el mismo agrupamiento, solo difieren en si fusionan. */
@@ -159,8 +182,10 @@ function agruparCrudoPorLinea(informe: any): Map<number, any[]> {
     (Array.isArray(informe?.manifiesto_productos) && informe.manifiesto_productos) ||
     (Array.isArray(informe?.costeo?.items) && informe.costeo.items) || [];
 
+  let items = limpios.get(crudo);
+  if (!items) limpios.set(crudo, items = sinAjenas(crudo));
   const porLinea = new Map<number, any[]>();
-  crudo.forEach((it: any, i: number) => {
+  items.forEach((it: any, i: number) => {
     const linea = numeroDeLinea(it?.linea) ?? numeroDeLinea(it?.numero) ?? i + 1;
     if (!porLinea.has(linea)) porLinea.set(linea, []);
     porLinea.get(linea)!.push(it);

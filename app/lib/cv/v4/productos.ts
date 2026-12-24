@@ -20,6 +20,8 @@ const norm = (s: unknown) => String(s ?? '').toLowerCase().normalize('NFD').repl
 export function caracteristicaEnBases(car: string, loc: LocalizadorCitas): boolean {
   const partes = car.split(/\s*[:：]\s*/).map(p => p.trim()).filter(p => norm(p).length >= 2);
   if (!partes.length) return false;
+  // Cada parte por separado no encuentra los datos cortos: se perdían «Sección: 25 mm2», «Color: negro», «IP68».
+  if (loc.contieneRenglon(car)) return true;
   return partes.every(p => loc.localizar({ frase: p }).verificada === true);
 }
 

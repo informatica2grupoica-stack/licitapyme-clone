@@ -3,7 +3,8 @@
 // instalación de cada uno y el envío. El Auditor creaba una OPCIÓN por cada producto (compitiendo con el horno) y el equipo las descartó.
 // Un complemento NO compite: se SUMA al costo por unidad de la opción. Todo sale de la MISMA cotización que sostiene el costo del producto
 // principal; los montos los calcula el servidor desde la extracción (nunca los manda la pantalla), salvo un cargo manual con su motivo.
-import { parsearMonto, normalizarExtraccion, type ProductoNormalizado } from '@/app/lib/auditor-opciones-core';
+import { parsearMonto, normalizarExtraccion, precioDelDocumento, type ProductoNormalizado } from '@/app/lib/auditor-opciones-core';
+import { nombreMoneda } from '@/app/lib/moneda-texto';
 import type { SalidaLector } from '@/app/lib/auditor-lector';
 import { cuentasDe } from '@/app/lib/cotizacion-cuentas';
 import { descuentoPctDelTexto, descuentoMontoDelTexto, pctDeMonto, numeroApareceEnTexto } from '@/app/lib/compras-cotizacion-lineas';
@@ -30,11 +31,11 @@ export function descuentoGlobalDe(data: { salida: SalidaLector; texto: string; m
   // ya está en el precio y ofrecerlo de nuevo lo descontaría dos veces.
   if ((data.salida.productos || []).some(p => p.probado)) {
     const ps = normalizarExtraccion(data as any).filter(p => data.salida.productos![p.idx].probado);
-    const c = cuentasDe(ps.map(p => ({ precio: p.precio, cantidad: p.cantidadCotizada })), texto);
+    const c = cuentasDe(ps.map(p => ({ precio: precioDelDocumento(p), cantidad: p.cantidadCotizada })), texto);
     if (c.dctoGlobal) return { pct: pctDeMonto(c.dctoGlobal, c.suma), confirmado: true };
     if (c.estado === 'calzan' || ps.some(p => data.salida.productos![p.idx].probado!.descuento)) return null;
   }
-  const suma = normalizarExtraccion(data as any).reduce((s, p) => s + (p.esCargo || p.precio == null ? 0 : p.precio * (p.cantidadCotizada || 1)), 0);
+  const suma = normalizarExtraccion(data as any).reduce((s, p) => s + (p.esCargo ? 0 : (precioDelDocumento(p) ?? 0) * (p.cantidadCotizada || 1)), 0);
   const escrito = (n: number) => suma > 0 && numeroApareceEnTexto(r0(n), texto);
   const pct = descuentoPctDelTexto(texto);
   if (pct != null) return { pct, confirmado: escrito(suma * pct / 100) || escrito(suma * (1 - pct / 100)) };
@@ -51,6 +52,8 @@ export function instalacionDe(salida: SalidaLector, idx: number): number | null 
   const n = p ? parsearMonto(p.valor) : null;
   return n != null && n > 0 ? n : null;
 }
+/** Lo mismo en pesos: el Lector la deja en la moneda del documento. */
+const instalacionEnPesos = (salida: SalidaLector, p: ProductoNormalizado) => { const n = instalacionDe(salida, p.idx); return n != null && p.conversion ? r0(n * p.conversion.tipoCambio) : n; };
 
 /** Envío cobrado aparte: lo que el Lector dejó en «observaciones» (no es un producto), solo si la frase trae el monto; como la redacta distinto en cada
  *  lectura, si no calza se busca en la cotización la fila que parte con «Flete…» («Flete Santiago - Coquimbo | 1 | 90000 | 90000»). */
@@ -79,11 +82,11 @@ export function sugerenciasDeComplementos(data: { salida: SalidaLector; texto: s
   const salida = data.salida;
   const productos: ProductoNormalizado[] = normalizarExtraccion(data as any);
   const principal = productos[principalIdx];
-  if (!principal) return [];
+  if (!principal || principal.otraMoneda) return [];   // sin pasar a pesos no se suma nada
   // Unidades del principal en ESTA cotización: lo cotizado para N unidades se reparte entre N (bandejas 4 para 1 horno = 4 por horno).
   const unidades = principal.cantidadCotizada && principal.cantidadCotizada > 0 ? principal.cantidadCotizada : 1;
   const out: SugerenciaComplemento[] = [];
-  const instP = instalacionDe(salida, principalIdx);
+  const instP = instalacionEnPesos(salida, principal);
   if (instP != null) out.push({ clave: `i:${principalIdx}`, tipo: 'instalacion', nombre: `Instalación de ${principal.nombre}`, montoDoc: instP * unidades, cantidadDoc: unidades, porUnidad: instP, detalle: `${fmt(instP)} por unidad` });
   for (const p of productos) {
     if (p.idx === principalIdx || p.precio == null) continue;
@@ -92,14 +95,16 @@ export function sugerenciasDeComplementos(data: { salida: SalidaLector; texto: s
       continue;
     }
     const cant = p.cantidadCotizada && p.cantidadCotizada > 0 ? p.cantidadCotizada : 1;
-    const inst = instalacionDe(salida, p.idx);
+    const inst = instalacionEnPesos(salida, p);
     const total = (p.precio + (inst ?? 0)) * cant;
     out.push({
       clave: `p:${p.idx}`, tipo: 'producto', nombre: p.nombre, montoDoc: total, cantidadDoc: cant, porUnidad: total / unidades,
       detalle: `${cant > 1 ? `${cant} × ` : ''}${fmt(p.precio)}${inst ? ` + instalación ${fmt(inst)}${cant > 1 ? ' c/u' : ''}` : ''}${unidades > 1 ? `, repartido en ${unidades} unidades` : ''}`,
     });
   }
-  const envio = envioDe(salida, data.texto);
+  // En una cotización que mezcla monedas no se sabe en cuál está el envío: no se ofrece, se agrega a mano.
+  const cambios = new Set(productos.filter(p => p.precio != null || p.otraMoneda).map(p => p.otraMoneda ? 0 : p.conversion?.tipoCambio ?? 1));
+  const envioDoc = cambios.size > 1 ? null : envioDe(salida, data.texto), envio = envioDoc != null ? envioDoc * (principal.conversion?.tipoCambio ?? 1) : null;
   if (envio != null && !productos.some(p => p.esCargo && /env[ií]o|despacho|flete/i.test(p.nombre)))
     out.push({ clave: 'e:envio', tipo: 'envio', nombre: 'Envío', montoDoc: envio, cantidadDoc: null, porUnidad: envio / unidades, detalle: unidades > 1 ? `${fmt(envio)} repartido en ${unidades} unidades` : fmt(envio) });
   return out.filter(s => !ya.has(s.clave)).map(s => ({ ...s, porUnidad: r0(s.porUnidad) }));
@@ -115,12 +120,13 @@ export function sugerenciaDeOtraCotizacion(
 ): SugerenciaComplemento | { error: string } {
   const p = normalizarExtraccion(data as any).find(x => x.idx === idx);
   if (!p) return { error: 'Ese producto no está en la cotización.' };
+  if (p.otraMoneda) return { error: `«${p.nombre}» está en ${nombreMoneda(p.otraMoneda.moneda)}: pasa esa cotización a pesos antes de sumarlo.` };
   if (p.precio == null || p.precioAmbiguo) return { error: `«${p.nombre}» no tiene un precio claro: corrígelo antes de sumarlo.` };
   if (ivaPrincipal !== 'incluido' && ivaPrincipal !== 'neto') return { error: 'La opción principal no tiene el IVA declarado: confírmalo con «Corregir precio o IVA» antes de sumarle productos de otra cotización.' };
   if (p.iva !== 'incluido' && p.iva !== 'neto') return { error: `«${p.nombre}» no dice si su precio incluye IVA: confírmalo con el proveedor (no se suma a ciegas).` };
   const u = unidades > 0 ? unidades : 1;
   const cant = p.esCargo ? 1 : (p.cantidadCotizada && p.cantidadCotizada > 0 ? p.cantidadCotizada : 1);
-  const inst = p.esCargo ? null : instalacionDe(data.salida, idx);
+  const inst = p.esCargo ? null : instalacionEnPesos(data.salida, p);
   const total = (p.precio + (inst ?? 0)) * cant;
   const enBasePrincipal = p.iva === ivaPrincipal ? total : p.iva === 'incluido' ? total / 1.19 : total * 1.19;
   const conIva = p.iva === 'incluido' ? 'con IVA' : '+ IVA';

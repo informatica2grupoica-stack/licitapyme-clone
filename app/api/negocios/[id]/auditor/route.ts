@@ -20,7 +20,7 @@ import { auditorCongelado } from '@/app/lib/congelamiento';
 import { textoErrorIA } from '@/app/lib/ia-mensaje';
 import {
   armarPanelAuditorCompartido, cargarEstadoCosteo, leerDocumentoYCrearOpciones, crearOpcionesDesdeExtraccion, asignarProductoALinea, cambiarVia, descartarOpcion, restaurarOpcion, moverOpcionALinea,
-  firmarOpcion, elegirOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento, corregirLectura,
+  responderMoneda, firmarOpcion, elegirOpcion, quitarFirma, solicitarAprobacion, resolverAprobacion, retirarAprobacion, agregarLinkALinea, revisitarLinkDeOpcion, sugerirLineasDelNegocio, ignorarProductoSinLinea, crearOpcionManual, agregarFichaAOpcion, repartirFicha, corregirCostoOpcion, decidirDescuentoGlobal, corregirProductoOpcion, quitarCorreccionCosto, ponerFotoFicha, buscarFichaEnLink, traerFichaDeLink, verificarMercadoDeOpcion, justificarAhorroDeOpcion, verificarCostoIADeOpcion, releerDocumento, corregirLectura,
   verificarTecnicoDeOpcion, confirmarCeldaTecnica, respaldarCeldaTecnica, quitarFichaDeOpcion, ponerComplemento, quitarComplemento, unirOpcionComoPieza, sumarPiezas,
   esFichaDeTexto, origenesFichaTexto, registrarOrigenFichaTexto, juntarPiezasDeItems, enFilaDelNegocio,
 } from '@/app/lib/auditor-opciones';
@@ -105,6 +105,12 @@ export async function POST(request: NextRequest, { params }: Params) {
         })) : null;
         const r = await enFilaDelNegocio(negocio.id, () => corregirLectura(negocio.id, Number(body.extraccionId), filas, body.iva === 'neto' || body.iva === 'incluido' ? body.iva : null, actor));
         if (!r.error) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));
+        return NextResponse.json({ ...r, success: !r.error });
+      }
+      case 'responder_moneda': {
+        // Cotización en dólares u otra moneda: la persona dice si se pasa a pesos (valor de hoy) o se queda como está.
+        const r = await enFilaDelNegocio(negocio.id, () => responderMoneda(negocio.id, Number(body.extraccionId), body.pasar === true, actor));
+        if (!r.error && body.pasar === true) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));
         return NextResponse.json({ ...r, success: !r.error });
       }
       case 'emparejar_documento': {

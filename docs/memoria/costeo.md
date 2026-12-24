@@ -6,6 +6,12 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 > Historial: `docs/memoria/historial/costeo.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-24 — En el costeo grande las alertas van en una línea, no encima de la planilla (sin commit ni desplegar)
+- **Regla del dueño:** la planilla necesita el espacio; las alertas no pueden bajarla ni achicarla. En pantalla completa y burbuja grande, un aviso nuevo se suma a `resumenAvisos` (`CosteoEditorCard.tsx`), nunca como caja en la cabecera.
+- Los avisos van en una línea junto a Costo/Precio total: rojo primero y color del más grave. El clic abre el detalle completo flotando sobre la planilla (Esc cierra solo ese panel). Quién más está en el costeo va al lado, en celeste. No se quitó ningún aviso. La tarjeta del panel del negocio no cambió.
+- Visto en navegador con 1233623-58-LP26 (base local) a 1906, 1366, 800 y 375 px, claro y oscuro: con la ventana de 1906×857 pasó de 3 filas a la vista a 18.
+- El cuadro comparativo de abajo parte abierto, fijo y completo (regla del 27-nov). Desde hoy se puede plegar a mano con «Plegar totales» (pedido del dueño): queda una línea con utilidad, margen y distancia del tope (rojo si se pasa). A 1366×768 la planilla sube de 415 a unos 560 px. No se recuerda entre aperturas.
+
 ## 2026-12-24 — El nombre del producto es siempre el del documento (sin commit ni desplegar)
 - **Regla del dueño:** el nombre va tal como está escrito en las bases administrativas, técnicas o anexos; el costeo se arma después de la viabilidad comparándolos.
 - `nombresDelDocumento` (`lista-copiada.ts`): busca cada nombre en todos los documentos y pone el texto escrito ahí (mismas palabras y orden). Lo que no aparece no se inventa: el informe lo avisa. No aflojar a «parecido»: cambió «Cepillo de pelo» por su descripción.

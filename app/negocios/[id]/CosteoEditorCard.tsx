@@ -1107,6 +1107,8 @@ export function CosteoEditorCard({
   const [notaConfirmacion, setNotaConfirmacion] = useState('');
   const [confirmando, setConfirmando] = useState(false);
   const [verDetalleControl, setVerDetalleControl] = useState(false);
+  const [verAvisos, setVerAvisos] = useState(false); // costeo grande: panel con el detalle de los avisos
+  const [totalesPlegados, setTotalesPlegados] = useState(false); // costeo grande: cuadro de abajo plegado a una línea
   const [leyendoImagen, setLeyendoImagen] = useState(false);
 
   const cargar = useCallback(async (soloSiLimpio = false) => {
@@ -1782,9 +1784,12 @@ export function CosteoEditorCard({
   // Solo si lo del servidor es MÁS NUEVO: el latido (cada 15 s) queda atrás tras guardar uno mismo y avisaba de «otra persona».
   const guardoOtro = dirty && baseActualizadoAt !== undefined && (presencia?.actualizadoAt ?? '') > (baseActualizadoAt ?? '');
 
-  // ── Cabecera + resumen (siempre visible, dentro o fuera de pantalla completa) ──────────────
-  const Cabecera = (
-    <div className="bg-white p-4" style={pantallaCompleta ? { borderBottom: `1px solid ${GRID_BORDE}` } : undefined}>
+  // ── Avisos del costeo ──────────────────────────────────────────────────────────────────────
+  // En el costeo grande NO van como cajas encima de la planilla: le quitaban la mitad del alto (dueño, 24-dic-2026). Ahí se
+  // ven en una línea junto a los totales (`resumenAvisos`) y el detalle completo se abre flotando, sin empujar nada.
+  const grande = pantallaCompleta || enGrandeFlotante;
+  const avisosArriba = (
+    <>
       {(otrosEnCosteo.length > 0 || guardoOtro) && (
         <div role="status" className="mb-2 rounded-lg border border-sky-300 bg-sky-50 px-3 py-2 text-[12px] leading-snug text-sky-900">
           {otrosEnCosteo.length > 0 && (
@@ -1811,6 +1816,109 @@ export function CosteoEditorCard({
           {avisa ? 'Ver detalle' : 'Ver control'}
         </button>
       </div>
+      <CitasCantidad citas={cruce.citas} urls={controlDoc.urls ?? {}} />
+      {avisosIntegridad.length > 0 && (() => {
+        const incompleto = avisosIntegridad.some(a => a.nivel === 'incompleto');
+        return (
+          <div role="alert" className={`mb-3 rounded-lg border px-3 py-2 text-[12px] leading-snug ${incompleto ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+            <p className="flex items-center gap-1.5 font-bold text-[12.5px]">
+              <AlertTriangle size={14} />
+              {incompleto ? 'COSTEO INCOMPLETO: no cotices ni postules todavía' : 'Revisa el costeo contra las bases'}
+            </p>
+            <ul className="mt-1 space-y-0.5">
+              {avisosIntegridad.map(a => <li key={a.corto}><b>{a.corto}.</b> {a.detalle}</li>)}
+            </ul>
+          </div>
+        );
+      })()}
+    </>
+  );
+  const avisosAbajo = (
+    <>
+      {/* Todo ítem cotizado tiene que decir DE DÓNDE salió su precio. Se avisa acá, con nombre y
+          apellido de los que faltan, en vez de dejar que el usuario descubra el bloqueo recién al
+          apretar Guardar. */}
+      {!congelado && sinLink.length > 0 && (
+        <div className="mt-2 flex items-start gap-2 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+          <LinkIcon size={13} className="text-rose-500 flex-shrink-0 mt-0.5" />
+          <p className="text-[11.5px] text-rose-800 flex-1">
+            <span className="font-semibold">Falta respaldo en {sinLink.length} ítem(s) cotizado(s).</span>{' '}
+            Escribe un link, o un comentario de al menos 5 caracteres, en <span className="font-semibold">Link 1</span> de cada uno (Link 2 y 3 son opcionales) — sin eso no se puede guardar el costeo.
+            <span className="block text-[11px] text-rose-600/90 mt-0.5">
+              {sinLink.slice(0, 4).map(f => f.detalle.slice(0, 45)).join(' · ')}{sinLink.length > 4 ? ` · y ${sinLink.length - 4} más` : ''}
+            </span>
+          </p>
+        </div>
+      )}
+
+      {/* Las bases pueden armar canastas/líneas con total propio aunque el análisis haya
+          clasificado la licitación como global — caso real 1271359-92-LE26. Separar deja cada
+          línea en su hoja, con su propio interruptor "¿ofertamos?". Solo se ofrece cuando esas
+          líneas tienen presupuesto propio (ver hayCanastasSeparables arriba) — si no, lo más
+          probable es que sean solo un artefacto de numeración del documento fuente. */}
+      {!congelado && hayCanastasSeparables && (
+        <div className="mt-2 flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+          <AlertTriangle size={13} className="text-amber-500 flex-shrink-0" />
+          <p className="text-[11.5px] text-amber-800 flex-1">
+            Esta hoja mezcla {lineasEnUnaHoja.size} líneas distintas ({[...lineasEnUnaHoja].sort((a, b) => a - b).join(', ')}). Si las bases las tratan por separado (ej. "Canasta N°"), sepáralas para poder ofertar solo algunas.
+          </p>
+          <button
+            onClick={() => setEstado(prev => prev ? separarPorLinea(prev) : prev)}
+            className="flex items-center gap-1 flex-shrink-0 text-[11.5px] font-semibold text-amber-800 hover:text-amber-950 bg-white border border-amber-300 rounded px-2 py-1"
+          >
+            <SplitSquareHorizontal size={12} /> Separar por línea
+          </button>
+        </div>
+      )}
+
+      {/* Las bases traen varios presupuestos en una misma lista («A) …», «B) …»): cada uno pasa a su hoja y queda la pestaña
+          «Todas juntas» para verlos a la vez. Los rótulos «A)/B)» se usan de corte y salen de la lista. */}
+      {!congelado && seccionesDelCosteo(estado).length >= 1 && (
+        <div className="mt-2 flex items-center gap-2 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2">
+          <AlertTriangle size={13} className="text-teal-600 flex-shrink-0" />
+          <p className="text-[11.5px] text-teal-900 flex-1">
+            La lista trae secciones ({seccionesDelCosteo(estado).map(l => `${l})`).join(' ')}). Sepáralas en una hoja cada una para costear y revisar por sección; con «Todas juntas» las ves a la vez.
+          </p>
+          <button
+            onClick={() => { setEstado(prev => prev ? separarPorSecciones(prev) : prev); setGrupoActivo(0); setVistaJunta(false); }}
+            className="flex items-center gap-1 flex-shrink-0 text-[11.5px] font-semibold text-teal-800 hover:text-teal-950 bg-white border border-teal-300 rounded px-2 py-1"
+          >
+            <SplitSquareHorizontal size={12} /> Separar por sección
+          </button>
+        </div>
+      )}
+
+      {alertas && alertas.length > 0 && (
+        <div className="mt-2 space-y-1">
+          {alertas.map(a => (
+            <p key={a.codigo} className="text-[11.5px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+              <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" />
+              <span><span className="font-semibold">{a.descripcion}.</span> {a.detalle}</span>
+            </p>
+          ))}
+        </div>
+      )}
+    </>
+  );
+  // Lo rojo primero: si la línea no cabe entera, lo que se corta es lo menos grave.
+  const resumenAvisos = [
+    ...avisosIntegridad.map(a => ({ rojo: a.nivel === 'incompleto', texto: a.nivel === 'incompleto' ? `COSTEO INCOMPLETO: ${a.corto}` : a.corto })),
+    ...(!congelado && sinLink.length > 0 ? [{ rojo: true, texto: `Falta respaldo en ${sinLink.length} ítem(s): no se puede guardar` }] : []),
+    ...(alertas ?? []).map(a => ({ rojo: true, texto: a.descripcion })),
+    ...(avisa ? [{ rojo: control.estado === 'diferencias', texto: validacion.titulo }] : []),
+    ...(avisoSinIA ? [{ rojo: false, texto: avisoSinIA }] : []),
+    ...(!congelado && hayCanastasSeparables ? [{ rojo: false, texto: `La hoja mezcla ${lineasEnUnaHoja.size} líneas` }] : []),
+    ...(!congelado && seccionesDelCosteo(estado).length >= 1 ? [{ rojo: false, texto: 'La lista trae secciones para separar' }] : []),
+  ].sort((a, b) => Number(b.rojo) - Number(a.rojo));
+  const tonoAvisos = resumenAvisos.some(a => a.rojo) ? 'border-red-300 bg-red-50 text-red-800'
+    : resumenAvisos.length > 0 ? 'border-amber-300 bg-amber-50 text-amber-900'
+    : 'border-emerald-200 bg-emerald-50 text-emerald-800';
+
+  // ── Cabecera + resumen (siempre visible, dentro o fuera de pantalla completa) ──────────────
+  const Cabecera = (
+    <div className={`bg-white ${grande ? 'relative z-20 px-3 py-2' : 'p-4'}`} style={pantallaCompleta ? { borderBottom: `1px solid ${GRID_BORDE}` } : undefined}
+      onKeyDown={e => { if (e.key === 'Escape' && grande && verAvisos) { e.stopPropagation(); setVerAvisos(false); } }}>
+      {!grande && avisosArriba}
       {verDetalleControl && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[120] bg-black/40 flex items-center justify-center p-4" role="dialog" aria-modal="true" onClick={() => setVerDetalleControl(false)}>
           <div className="bg-white rounded-xl shadow-flotante w-full max-w-2xl max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
@@ -1849,21 +1957,6 @@ export function CosteoEditorCard({
             </div>
           </div>
         </div>, document.body)}
-      <CitasCantidad citas={cruce.citas} urls={controlDoc.urls ?? {}} />
-      {avisosIntegridad.length > 0 && (() => {
-        const incompleto = avisosIntegridad.some(a => a.nivel === 'incompleto');
-        return (
-          <div role="alert" className={`mb-3 rounded-lg border px-3 py-2 text-[12px] leading-snug ${incompleto ? 'border-red-300 bg-red-50 text-red-800' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
-            <p className="flex items-center gap-1.5 font-bold text-[12.5px]">
-              <AlertTriangle size={14} />
-              {incompleto ? 'COSTEO INCOMPLETO: no cotices ni postules todavía' : 'Revisa el costeo contra las bases'}
-            </p>
-            <ul className="mt-1 space-y-0.5">
-              {avisosIntegridad.map(a => <li key={a.corto}><b>{a.corto}.</b> {a.detalle}</li>)}
-            </ul>
-          </div>
-        );
-      })()}
       <div className="flex items-start justify-between gap-3 flex-wrap mb-1">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-emerald-50 flex items-center justify-center flex-shrink-0">
@@ -2011,76 +2104,42 @@ export function CosteoEditorCard({
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-zinc-500 mt-2">
+      <div className={`flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-zinc-500 ${grande ? 'items-center mt-1' : 'mt-2'}`}>
         <span>Costo total: <span className="font-semibold text-zinc-700">{fmtCLP(costoGeneral)}</span></span>
         <span>Precio total: <span className="font-semibold text-emerald-700">{fmtCLP(totalGeneral)}</span></span>
         {gruposOfertados.length < grupos.length && (
           <span className="text-zinc-400">({grupos.length - gruposOfertados.length} línea(s) apagada(s), no cuentan)</span>
         )}
         {presupuestoRubros && <span className="font-semibold text-amber-800">Las bases reparten el presupuesto: {presupuestoRubros} (con IVA). Revisa que cada parte quede bajo su tope.</span>}
+        {grande && (
+          <button type="button" onClick={() => setVerAvisos(v => !v)} aria-expanded={verAvisos}
+            title={resumenAvisos.map(a => a.texto).join('\n') || validacion.titulo}
+            className={`flex min-w-0 flex-[1_1_320px] items-center gap-1.5 rounded border px-2 py-0.5 text-left text-[11.5px] font-semibold focus-visible:ring-2 focus-visible:ring-marca/60 ${tonoAvisos}`}>
+            {resumenAvisos.length > 0 ? <AlertTriangle size={13} className="shrink-0" /> : <ShieldCheck size={13} className="shrink-0" />}
+            <span role={resumenAvisos.length > 0 ? 'alert' : 'status'} className="min-w-0 flex-1 truncate">
+              {resumenAvisos.map(a => a.texto).join(' · ') || (control.estado === 'confirmado' ? 'Costeo confirmado' : validacion.titulo)}
+            </span>
+            <span className="shrink-0 underline">
+              {verAvisos ? 'Cerrar' : resumenAvisos.length > 1 ? `Ver ${resumenAvisos.length} avisos` : 'Ver detalle'}
+            </span>
+          </button>
+        )}
+        {grande && (otrosEnCosteo.length > 0 || guardoOtro) && (
+          <button type="button" role="status" onClick={() => setVerAvisos(v => !v)}
+            title={`${otrosEnCosteo.map(p => `${p.nombre}${p.sinGuardar ? ' (con cambios sin guardar)' : ''}`).join(', ')}\nAl guardar se juntan los trabajos; si dos cambian la misma casilla, queda el último guardado y se avisa.`}
+            className="max-w-full truncate rounded border border-sky-300 bg-sky-50 px-2 py-0.5 text-[11.5px] font-semibold text-sky-900 focus-visible:ring-2 focus-visible:ring-marca/60">
+            {guardoOtro ? `${presencia?.por || 'Otra persona'} guardó cambios`
+              : otrosEnCosteo.length === 1 ? `También aquí: ${otrosEnCosteo[0].nombre}${otrosEnCosteo[0].sinGuardar ? ' (sin guardar)' : ''}`
+              : `${otrosEnCosteo.length + 1} personas en este costeo`}
+          </button>
+        )}
       </div>
 
-      {/* Todo ítem cotizado tiene que decir DE DÓNDE salió su precio. Se avisa acá, con nombre y
-          apellido de los que faltan, en vez de dejar que el usuario descubra el bloqueo recién al
-          apretar Guardar. */}
-      {!congelado && sinLink.length > 0 && (
-        <div className="mt-2 flex items-start gap-2 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-          <LinkIcon size={13} className="text-rose-500 flex-shrink-0 mt-0.5" />
-          <p className="text-[11.5px] text-rose-800 flex-1">
-            <span className="font-semibold">Falta respaldo en {sinLink.length} ítem(s) cotizado(s).</span>{' '}
-            Escribe un link, o un comentario de al menos 5 caracteres, en <span className="font-semibold">Link 1</span> de cada uno (Link 2 y 3 son opcionales) — sin eso no se puede guardar el costeo.
-            <span className="block text-[11px] text-rose-600/90 mt-0.5">
-              {sinLink.slice(0, 4).map(f => f.detalle.slice(0, 45)).join(' · ')}{sinLink.length > 4 ? ` · y ${sinLink.length - 4} más` : ''}
-            </span>
-          </p>
-        </div>
-      )}
-
-      {/* Las bases pueden armar canastas/líneas con total propio aunque el análisis haya
-          clasificado la licitación como global — caso real 1271359-92-LE26. Separar deja cada
-          línea en su hoja, con su propio interruptor "¿ofertamos?". Solo se ofrece cuando esas
-          líneas tienen presupuesto propio (ver hayCanastasSeparables arriba) — si no, lo más
-          probable es que sean solo un artefacto de numeración del documento fuente. */}
-      {!congelado && hayCanastasSeparables && (
-        <div className="mt-2 flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-          <AlertTriangle size={13} className="text-amber-500 flex-shrink-0" />
-          <p className="text-[11.5px] text-amber-800 flex-1">
-            Esta hoja mezcla {lineasEnUnaHoja.size} líneas distintas ({[...lineasEnUnaHoja].sort((a, b) => a - b).join(', ')}). Si las bases las tratan por separado (ej. "Canasta N°"), sepáralas para poder ofertar solo algunas.
-          </p>
-          <button
-            onClick={() => setEstado(prev => prev ? separarPorLinea(prev) : prev)}
-            className="flex items-center gap-1 flex-shrink-0 text-[11.5px] font-semibold text-amber-800 hover:text-amber-950 bg-white border border-amber-300 rounded px-2 py-1"
-          >
-            <SplitSquareHorizontal size={12} /> Separar por línea
-          </button>
-        </div>
-      )}
-
-      {/* Las bases traen varios presupuestos en una misma lista («A) …», «B) …»): cada uno pasa a su hoja y queda la pestaña
-          «Todas juntas» para verlos a la vez. Los rótulos «A)/B)» se usan de corte y salen de la lista. */}
-      {!congelado && seccionesDelCosteo(estado).length >= 1 && (
-        <div className="mt-2 flex items-center gap-2 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2">
-          <AlertTriangle size={13} className="text-teal-600 flex-shrink-0" />
-          <p className="text-[11.5px] text-teal-900 flex-1">
-            La lista trae secciones ({seccionesDelCosteo(estado).map(l => `${l})`).join(' ')}). Sepáralas en una hoja cada una para costear y revisar por sección; con «Todas juntas» las ves a la vez.
-          </p>
-          <button
-            onClick={() => { setEstado(prev => prev ? separarPorSecciones(prev) : prev); setGrupoActivo(0); setVistaJunta(false); }}
-            className="flex items-center gap-1 flex-shrink-0 text-[11.5px] font-semibold text-teal-800 hover:text-teal-950 bg-white border border-teal-300 rounded px-2 py-1"
-          >
-            <SplitSquareHorizontal size={12} /> Separar por sección
-          </button>
-        </div>
-      )}
-
-      {alertas && alertas.length > 0 && (
-        <div className="mt-2 space-y-1">
-          {alertas.map(a => (
-            <p key={a.codigo} className="text-[11.5px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
-              <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" />
-              <span><span className="font-semibold">{a.descripcion}.</span> {a.detalle}</span>
-            </p>
-          ))}
+      {!grande && avisosAbajo}
+      {grande && verAvisos && (
+        <div className="absolute inset-x-3 top-full mt-1 max-h-[60vh] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-3 shadow-flotante">
+          {avisosArriba}
+          {avisosAbajo}
         </div>
       )}
       {verRegistro && createPortal(
@@ -2500,6 +2559,31 @@ export function CosteoEditorCard({
     </div>
   );
 
+  // Cuadro de abajo del costeo grande: abierto y completo por defecto; plegarlo lo decide quien costea (dueño, 24-dic-2026).
+  // Plegado deja a la vista utilidad, margen y distancia del tope, para no pasarse del presupuesto sin notarlo.
+  const compAbajo = juntas ? compJunto : compDeHoja(g);
+  // Plegado va junto a las cifras y no a la derecha: ahí lo tapan los botones flotantes del chat y de reportar error.
+  const botonTotales = (
+    <button type="button" onClick={() => setTotalesPlegados(v => !v)} aria-expanded={!totalesPlegados}
+      className={`${totalesPlegados ? '' : 'absolute right-2 top-1'} flex items-center gap-1 rounded px-1.5 text-[11.5px] font-semibold text-teal-700 hover:underline focus-visible:ring-2 focus-visible:ring-marca/60`}>
+      <IconChevronDown size={13} className={totalesPlegados ? 'rotate-180' : ''} /> {totalesPlegados ? 'Mostrar totales' : 'Plegar totales'}
+    </button>
+  );
+  const totalesAbajo = (
+    <div className="relative flex-shrink-0">
+      {totalesPlegados ? (
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-0.5 border border-[#c6c6c6] bg-white py-1 px-3 text-[11.5px] text-zinc-500 shadow-sm">
+          <span className="font-semibold">{juntas ? 'Todas juntas' : g.linea != null ? `Línea ${g.linea}` : g.nombre}{!g.ofertamos && ' · no se oferta'}</span>
+          <span>Utilidad neta: <span className={`font-semibold tabular-nums ${compAbajo.utilidadEstimada < 0 ? 'text-red-600' : 'text-zinc-800'}`}>{fmtCLP(Math.round(compAbajo.utilidadEstimada))}</span></span>
+          <span>Margen s/venta: <span className="font-semibold tabular-nums text-zinc-800">{fmtPct(compAbajo.margenEstimado)}</span></span>
+          <span>Distancia del tope: <span className={`font-semibold tabular-nums ${(compAbajo.distanciaPresupuesto ?? 0) < 0 ? 'text-red-600' : 'text-zinc-800'}`}>{fmtPct(compAbajo.distanciaPresupuesto)}</span></span>
+          {botonTotales}
+        </div>
+      ) : juntas ? cuadroJunto(true) : cuadroDeHoja(g, giActivo, true)}
+      {!totalesPlegados && botonTotales}
+    </div>
+  );
+
   // ── Burbuja flotante GLOBAL ──────────────────────────────────────────────────────────────────
   // Esta instancia ES la burbuja (la montó <CosteoFlotanteHost/> en el layout raíz — nunca una
   // página). Es un portal puro: no tiene "hueco" propio en ningún lado, así que jamás cae al
@@ -2518,7 +2602,7 @@ export function CosteoEditorCard({
           <div className={CLS_CUERPO_GRANDE}>
             {/* La planilla toma todo el alto que sobra; el resumen queda fijo debajo. */}
             <div className={CLS_HOJA_GRANDE}>{Hoja}</div>
-            <div className="flex-shrink-0">{juntas ? cuadroJunto(true) : cuadroDeHoja(g, giActivo, true)}</div>
+            {totalesAbajo}
           </div>
         </div>
       ) : (
@@ -2555,7 +2639,7 @@ export function CosteoEditorCard({
           <div className={CLS_HOJA_GRANDE}>{Hoja}</div>
           {/* El cuadro de la hoja que se está mirando — el de las otras líneas se ve al cambiar de
               pestaña, para no comparar dos topes distintos en el mismo lugar. */}
-          <div className="flex-shrink-0">{juntas ? cuadroJunto(true) : cuadroDeHoja(g, giActivo, true)}</div>
+          {totalesAbajo}
         </div>
       </div>,
       document.body,

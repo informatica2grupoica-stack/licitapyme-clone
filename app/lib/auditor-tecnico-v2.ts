@@ -92,6 +92,8 @@ export interface ContextoRequisitos {
   criterios: string | null; requisitosGenerales: string | null; foro: string | null; presupuestoNeto: number | null;
   /** Todo lo que se tiene de este producto es su nombre, y otros de la misma licitación sí traen exigencias: huele a lectura incompleta. */
   soloNombre: boolean;
+  /** Especificaciones del informe que eran de otros productos y no se usan. */
+  ajenas: string[];
 }
 
 /** Los requisitos que la línea hereda de la fase de análisis. La criticidad de la línea del checklist se traduce al vocabulario del
@@ -149,6 +151,7 @@ export async function requisitosDeLinea(negocioId: number, licitacionCodigo: str
   // (requisitos rotulados) y se indica el producto, se devuelven únicamente los suyos (renumerados); si ninguno calza, [] — nunca los de todos.
   const propios = producto ? requisitosParaLinea(requisitos, producto) : requisitos;
   return {
+    ajenas: productos.flatMap(p => p.ajenas ?? []),
     requisitos: propios, soloNombre: propios.length > 0 && propios.every(r => r.fuente === FUENTE_NOMBRE) && productosSinCaracteristicas(informe).length > 0,
     nombreLinea: productos.map(p => p.nombre).join(' + ') || `Línea ${lineaReal}`, criticidadLinea,
     criterios: cri ? JSON.stringify(cri).slice(0, 6000) : null,

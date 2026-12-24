@@ -17,7 +17,7 @@ import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-
 import { compartirEnVuelo } from '@/app/lib/en-vuelo';
 import { textoErrorIA } from '@/app/lib/ia-mensaje';
 import { lecturasVigentes } from '@/app/lib/auditor-lectura-vigente';
-import { leerYGuardarDocumento, leerYGuardarPaginaWeb, extraccionPorId, extraccionesPorIds, type ExtraccionGuardada, type SalidaLector } from '@/app/lib/auditor-lector';
+import { leerYGuardarDocumento, leerYGuardarPaginaWeb, extraccionPorId, extraccionesPorIds, tiposCambioDeLaLectura, type ExtraccionGuardada, type SalidaLector } from '@/app/lib/auditor-lector';
 import { aplicarTabla, corregirAMano, cuentasDeLaLectura, type CuentasLectura, type FilaCorregida } from '@/app/lib/auditor-lector-tabla';
 import { leerTablaCotizacion } from '@/app/lib/cotizacion-cuentas';
 import { visitarLinks, normalizarUrl, buscarFichasEnPagina, urlPublicaSegura, type EnlaceFicha } from '@/app/lib/auditor-compras-captura';
@@ -39,9 +39,10 @@ import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
 import {
-  normalizarProductos, normalizarExtraccion, emparejarProductos, puntuar, esDeOtroItem, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
+  normalizarProductos, normalizarExtraccion, conPrecioLeido, precioDelDocumento, emparejarProductos, puntuar, esDeOtroItem, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
   type ProductoNormalizado, type ResultadoVerificacion, type Emparejamiento,
 } from '@/app/lib/auditor-opciones-core';
+import { nombreMoneda } from '@/app/lib/moneda-texto';
 
 export type EstadoOpcion = 'tanteo' | 'formalizada' | 'verificada' | 'definitiva' | 'en_aprobacion' | 'aprobada' | 'descartada';
 export interface Actor { id: number; nombre: string }
@@ -85,7 +86,7 @@ export interface OpcionDTO {
   piezas?: PiezaParaSumar[];
   precioBase: number | null;
 }
-export interface CorreccionCosto { precio: number | null; iva: 'incluido' | 'neto' | null; motivo: string; por: string; at: string; leido: { precio: number | null; iva: string } }
+export interface CorreccionCosto { precio: number | null; iva: 'incluido' | 'neto' | null; motivo: string; por: string; at: string; leido: { precio: number | null; iva: string; otraMoneda?: ProductoNormalizado['otraMoneda'] } }
 /** Verificador de costo con IA (Prompt 5 v2.0): hallazgos con cita verificada (ya sumados a las alertas de la opción) y la ayuda de cinco campos. */
 export interface CostoIADTO { creadoAt: string; error: string | null; ayuda: AyudaCosto | null; descartados: string[]; noPudeLeer: Array<{ que: string; donde: string }>; alertas: number }
 export interface MercadoDTO {
@@ -128,7 +129,11 @@ export interface DocumentoCotizacionDTO {
   proveedorPropio?: boolean;
   /** ¿Los productos leídos suman lo que dice el documento? (lo calcula el código, sin IA). */
   cuentas?: CuentasLectura | null;
-  productos: Array<{ idx: number; nombre: string; tipo: string; marca: string; modelo: string; precio: number | null; iva: string; cantidad: number | null; esCargo: boolean; opcionId: number | null; filaId: string | null;
+  /** La cotización trae precios en otra moneda: si una persona ya decidió qué hacer con ellos y a qué valor se pasaron. */
+  moneda?: { monedas: string[]; productos: number; estado: 'pendiente' | 'dejada' | 'pesos'; cambio: { valor: number; fecha: string } | null } | null;
+  productos: Array<{ idx: number; nombre: string; tipo: string; marca: string; modelo: string; precio: number | null; iva: string;
+    /** El precio como está escrito, en la moneda del documento, y esa moneda si aún no se pasa a pesos (`precio` = null). */
+    precioDocumento: number | null; otraMoneda?: ProductoNormalizado['otraMoneda']; cantidad: number | null; esCargo: boolean; opcionId: number | null; filaId: string | null;
     /** Línea que la IA propone (confianza media) — un clic la acepta. */
     sugerencia?: { filaId: string; item: number; confianza: string; motivo: string } | null;
     /** La IA (o una persona) decidió que no corresponde a ninguna línea. */
@@ -301,7 +306,8 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
     // Sin documento con precio (solo ficha, link caído u opción creada a mano): si la persona ingresó precio e IVA, ese precio rige como tanteo.
     const manualSinDocumento = !productoLeido && correccionCosto?.precio != null && correccionCosto.iva != null;
     let productoBase: ProductoNormalizado | null = manualSinDocumento ? productoManual(o, correccionCosto!) : productoLeido && correccionCosto
-      ? { ...productoLeido, ...(correccionCosto.precio != null ? { precio: correccionCosto.precio, precioAmbiguo: false } : {}), ...(correccionCosto.iva ? { iva: correccionCosto.iva, ivaSupuesto: false } : {}) }
+      // El precio puesto a mano va en pesos, aunque el documento esté en otra moneda (una proforma de importación sigue en la suya).
+      ? { ...productoLeido, ...(correccionCosto.precio != null ? { precio: correccionCosto.precio, precioAmbiguo: false, ...(data?.salida.documento?.tipo === 'proforma_importacion' ? {} : { moneda: 'CLP', otraMoneda: undefined, conversion: undefined }) } : {}), ...(correccionCosto.iva ? { iva: correccionCosto.iva, ivaSupuesto: false } : {}) }
       : productoLeido;
     // Complementos (accesorios, instalación, envío de la MISMA cotización): se suman al precio por unidad. Salen del mismo documento, así que
     // comparten su IVA; el costo verificado, la comparación con el costeo y la firma usan el total.
@@ -333,7 +339,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       ? sugerenciasDeComplementos(data, sostiene.producto_idx, new Set(comps.map(c => c.clave)))
         .filter(sg => sg.clave !== 'e:envio' || !envioSumadoEn.has(sostiene.extraccion_id))
         .filter(sg => !sg.clave.startsWith('p:') || (!conLineaPropia.has(`${sostiene.extraccion_id}:${sg.clave.slice(2)}`) && !yaUnidos.has(`${sostiene.extraccion_id}:${sg.clave.slice(2)}`))) : [];
-    if (correccionCosto && productoLeido) correccionCosto.leido = { precio: productoLeido.precio, iva: productoLeido.iva };
+    if (correccionCosto && productoLeido) correccionCosto.leido = { precio: productoLeido.precio, iva: productoLeido.iva, otraMoneda: productoLeido.otraMoneda };
     const capturas = capturasPorOpcion.get(o.id) || [];
     const capSostiene = sostiene?.tipo === 'link_web' ? capturas.find(c => c.respaldoId === sostiene.id) ?? null : null;
     const docBase = data?.salida.documento ?? null;
@@ -531,11 +537,18 @@ function cuentasDeExtraccion(id: number, data: ExtraccionGuardada): CuentasLectu
   let c = cuentasPorExtraccion.get(id);
   if (!c) {
     const crudos = data.salida.productos || [], hayProbados = crudos.some(p => p.probado);
-    c = cuentasDeLaLectura(normalizarExtraccion(data).map(p => ({ precio: p.precio, cantidad: p.cantidadCotizada, cargo: p.esCargo, opcional: hayProbados && !crudos[p.idx].probado })), data.texto || '');
+    c = cuentasDeLaLectura(normalizarExtraccion(data).map(p => ({ precio: precioDelDocumento(p), cantidad: p.cantidadCotizada, cargo: p.esCargo, opcional: hayProbados && !crudos[p.idx].probado })), data.texto || '');
     if (cuentasPorExtraccion.size > 2000) cuentasPorExtraccion.clear();
     cuentasPorExtraccion.set(id, c);
   }
   return c;
+}
+
+function monedaDelDocumento(data: ExtraccionGuardada): DocumentoCotizacionDTO['moneda'] {
+  const ps = normalizarExtraccion(data), sin = ps.filter(p => p.otraMoneda), con = ps.filter(p => p.conversion);
+  if (!sin.length && !con.length) return null;
+  const monedas = [...new Set(sin.length ? sin.map(p => p.otraMoneda!.moneda) : con.map(p => p.conversion!.monedaOriginal))], cv = con[0]?.conversion;
+  return { monedas, productos: sin.length || con.length, estado: !sin.length ? 'pesos' : data.dejarMoneda ? 'dejada' : 'pendiente', cambio: !sin.length && monedas.length === 1 && cv ? { valor: cv.tipoCambio, fecha: cv.fecha } : null };
 }
 
 const errorIA = (e: string | null | undefined): string | null => (e ? textoErrorIA(e) : null);
@@ -564,11 +577,12 @@ function armarDocumentos(
         base.fechaEmision = data.salida.documento?.fecha_emision || null;
         base.formalidad = data.salida.documento?.formalidad || null;
         base.cuentas = cuentasDeExtraccion(e.id, data);
+        base.moneda = monedaDelDocumento(data);
         base.productos = normalizarExtraccion(data).map(p => {
           const enlace = opcionPorProducto.get(`${e.id}:${p.idx}`);
           const dec = enlace ? null : decisiones.get(`${e.id}:${p.idx}`) ?? null;
           return {
-            idx: p.idx, nombre: p.nombre, tipo: p.tipo, marca: p.marca, modelo: p.modelo, precio: p.precio, iva: p.iva, cantidad: p.cantidadCotizada, esCargo: p.esCargo, opcionId: enlace?.opcionId ?? null, filaId: enlace?.filaId ?? null,
+            idx: p.idx, nombre: p.nombre, tipo: p.tipo, marca: p.marca, modelo: p.modelo, precio: p.precio, iva: p.iva, precioDocumento: precioDelDocumento(p), otraMoneda: p.otraMoneda, cantidad: p.cantidadCotizada, esCargo: p.esCargo, opcionId: enlace?.opcionId ?? null, filaId: enlace?.filaId ?? null,
             sugerencia: dec && dec.filaId && dec.tipo === 'sugerida' ? { filaId: dec.filaId, item: dec.item ?? 0, confianza: dec.confianza, motivo: dec.motivo } : null,
             noCorresponde: dec && (dec.tipo === 'ninguna' || dec.tipo === 'ignorado') ? { motivo: dec.motivo, por: dec.por } : null,
           };
@@ -679,7 +693,7 @@ async function productosPendientesDeLinea(negocioId: number, extraccionId: numbe
   const [ya] = await pool.query(`SELECT r.producto_idx FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id = ? AND r.vigente = 1 AND o.estado <> 'descartada'`, [extraccionId]) as any;
   const asignados = new Set((ya as any[]).map(r => r.producto_idx));
   const dec = await decisionesSinLinea(negocioId);
-  return normalizarExtraccion(data).filter(p => !p.esCargo && p.precio != null && !asignados.has(p.idx) && (!soloNuevos || !dec.has(`${extraccionId}:${p.idx}`)));
+  return normalizarExtraccion(data).filter(p => !p.esCargo && conPrecioLeido(p) && !asignados.has(p.idx) && (!soloNuevos || !dec.has(`${extraccionId}:${p.idx}`)));
 }
 
 /** La IA lee los productos sin línea de UNA cotización: los de confianza ALTA se asignan solos (queda el motivo en el historial de la opción);
@@ -856,7 +870,7 @@ export async function crearOpcionesDesdeExtraccion(negocioId: number, extraccion
   const ex = await extraccionPorId(extraccionId);
   if (!ex?.data || !ex.documentoUrl) throw new Error('La extracción no existe o no se pudo leer.');
   const lineas = await conLoQuePiden(negocioId, lineasAuditables(await cargarEstadoCosteo(negocioId)));
-  const productos = normalizarExtraccion(ex.data).filter(p => p.precio != null);
+  const productos = normalizarExtraccion(ex.data).filter(conPrecioLeido);
   const [ya] = await pool.query(`SELECT r.producto_idx FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id = ? AND r.vigente = 1 AND o.estado <> 'descartada'`, [extraccionId]) as any;
   const yaAsignados = new Set((ya as any[]).map(r => r.producto_idx));
   const { asignaciones, sinEmparejar } = emparejarProductos(productos.filter(p => !yaAsignados.has(p.idx) && !omitir.has(p.idx)), lineas);
@@ -923,28 +937,52 @@ export interface ResultadoReanalisis { error: string | null; extraccionId: numbe
 export async function releerDocumento(negocioId: number, url: string, nombre: string, actor: Actor): Promise<ResultadoReanalisis> {
   const [viejas] = await pool.query(`SELECT id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL`, [negocioId, url]) as any;
   const idsViejos = (viejas as any[]).map(r => r.id as number);
-  const lectura = await leerYGuardarDocumento({ negocioId, url, nombre, modo: 'comercial', combinarOCR: true });
+  const anterior = idsViejos.length ? (await extraccionPorId(Math.max(...idsViejos)))?.data : null;   // si ya se pasó a pesos (o se dejó en su moneda), no se vuelve a preguntar
+  const lectura = await leerYGuardarDocumento({ negocioId, url, nombre, modo: 'comercial', combinarOCR: true, moneda: { tiposCambio: anterior?.tiposCambio, dejarMoneda: anterior?.dejarMoneda } });
   if (lectura.error) return { extraccionId: null, actualizadas: 0, sinEquivalente: 0, creadas: 0, sinEmparejar: 0, metodo: null, error: lectura.error };
   return pasarALecturaNueva(negocioId, nombre, idsViejos, lectura.id, actor);
 }
 
-/** CORREGIR UNA LECTURA SIN IA (23-dic-2026). Sin `filas`: el código pone los números de la tabla que comprobó en el documento. Con `filas`: como las
- *  dejó la persona. La lectura anterior queda en el historial y las opciones pasan a la nueva, igual que con «Volver a leer». */
-export async function corregirLectura(negocioId: number, extraccionId: number, filas: FilaCorregida[] | null, iva: 'neto' | 'incluido' | null, actor: Actor): Promise<ResultadoReanalisis> {
+/** La última lectura de una cotización, si todavía se le pueden cambiar los precios. */
+async function lecturaParaCambiar(negocioId: number, extraccionId: number) {
   const ex = await extraccionPorId(extraccionId);
   if (!ex?.data || ex.negocioId !== negocioId || !ex.documentoUrl) throw new Error('Esa lectura no existe en este negocio.');
   const [ultima] = await pool.query(`SELECT MAX(id) id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url = ? AND error IS NULL`, [negocioId, ex.documentoUrl]) as any;
   if (Number((ultima as any[])[0]?.id) !== extraccionId) throw new Error('La cotización se volvió a leer mientras la corregías: ciérrala y ábrela de nuevo.');
   const [cerradas] = await pool.query(`SELECT o.id FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.extraccion_id = ? AND r.vigente = 1 AND o.estado IN ('en_aprobacion','aprobada')`, [extraccionId]) as any;
   if ((cerradas as any[]).length) throw new Error(`Hay productos de esta cotización en aprobación o aprobados (${(cerradas as any[]).map(r => `P${r.id}`).join(', ')}): pide rechazarlos antes de cambiarles el precio.`);
+  return { ...ex, data: ex.data, documentoUrl: ex.documentoUrl };
+}
+async function guardarLecturaCambiada(negocioId: number, ex: Awaited<ReturnType<typeof lecturaParaCambiar>>, data: ExtraccionGuardada, motor: string): Promise<number> {
+  const [ins] = await pool.query(
+    `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, modo, extraccion_json, motor, creado_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [negocioId, ex.documentoUrl, ex.documentoNombre, data.modo, JSON.stringify(data), motor, ahoraChileSQL()]) as any;
+  return ins.insertId as number;
+}
+
+/** COTIZACIÓN EN OTRA MONEDA (dueño, 24-dic-2026): el sistema no la convierte solo, pregunta. `pasar` = sí: valor de hoy, que queda guardado con la
+ *  lectura. No = se queda en su moneda, a la vista y fuera del costo. Se puede cambiar de respuesta; la lectura anterior queda en el historial. */
+export async function responderMoneda(negocioId: number, extraccionId: number, pasar: boolean, actor: Actor): Promise<ResultadoReanalisis> {
+  const ex = await lecturaParaCambiar(negocioId, extraccionId), moneda = monedaDelDocumento(ex.data);
+  if (!moneda) throw new Error('Esta cotización ya está en pesos.');
+  const tiposCambio = pasar ? await tiposCambioDeLaLectura(ex.data.salida) : undefined;
+  const falta = pasar ? moneda.monedas.filter(m => !tiposCambio?.[m]) : [];
+  if (falta.length) throw new Error(`No se pudo obtener el valor de hoy de ${falta.map(nombreMoneda).join(' y ')}. Reintenta en unos minutos o ingresa el precio en pesos a mano.`);
+  const nota = pasar ? `Pasada a pesos por ${actor.nombre} (${Object.entries(tiposCambio!).map(([m, t]) => `${m} a $${t.valor.toLocaleString('es-CL')}`).join(', ')}).` : `${actor.nombre} la dejó en ${moneda.monedas.map(nombreMoneda).join(' y ')}.`;
+  const nuevaId = await guardarLecturaCambiada(negocioId, ex, { ...ex.data, tiposCambio, dejarMoneda: !pasar, salida: { ...ex.data.salida, observaciones: [...(ex.data.salida.observaciones || []), nota] } }, 'moneda');
+  return pasarALecturaNueva(negocioId, ex.documentoNombre || 'cotización', [extraccionId], nuevaId, actor, (ex.data.salida.productos || []).map((_, i) => i));
+}
+
+/** CORREGIR UNA LECTURA SIN IA (23-dic-2026). Sin `filas`: el código pone los números de la tabla que comprobó en el documento. Con `filas`: como las
+ *  dejó la persona. La lectura anterior queda en el historial y las opciones pasan a la nueva, igual que con «Volver a leer». */
+export async function corregirLectura(negocioId: number, extraccionId: number, filas: FilaCorregida[] | null, iva: 'neto' | 'incluido' | null, actor: Actor): Promise<ResultadoReanalisis> {
+  const ex = await lecturaParaCambiar(negocioId, extraccionId);
   const tabla = filas ? null : leerTablaCotizacion(ex.data.texto || '');
   if (tabla && !tabla.probada) throw new Error('Las cuentas del documento no calzan solas: corrige la tabla a mano.');
   const { salida, origen } = tabla ? aplicarTabla(ex.data.salida, tabla, true) : corregirAMano(ex.data.salida, filas!, iva, actor.nombre);
   salida.observaciones = [...(salida.observaciones || []), `Lectura corregida ${tabla ? 'con las cuentas del documento' : 'a mano'} por ${actor.nombre}.`];
-  const [ins] = await pool.query(
-    `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, modo, extraccion_json, motor, creado_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    [negocioId, ex.documentoUrl, ex.documentoNombre, ex.data.modo, JSON.stringify({ ...ex.data, salida }), tabla ? 'codigo' : 'manual', ahoraChileSQL()]) as any;
-  return pasarALecturaNueva(negocioId, ex.documentoNombre || 'cotización', [extraccionId], ins.insertId as number, actor, origen);
+  const nuevaId = await guardarLecturaCambiada(negocioId, ex, { ...ex.data, salida }, tabla ? 'codigo' : 'manual');
+  return pasarALecturaNueva(negocioId, ex.documentoNombre || 'cotización', [extraccionId], nuevaId, actor, origen);
 }
 
 /** Las opciones que salían de lecturas viejas de un documento pasan a la nueva. `origen[i]` (si se sabe) = producto viejo que ahora es el i. */

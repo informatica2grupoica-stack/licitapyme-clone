@@ -24,6 +24,8 @@ import { etiquetasDeItem, tramosDeItems } from '@/app/lib/auditor-etiquetas';
 import { elegidaDeLinea } from '@/app/lib/auditor-eleccion';
 import RankingOpcionesAuditor from './RankingOpcionesAuditor';
 import { EditorLectura, EstadoCuentas, ResumenCuentas } from './CorregirLectura';
+import { PreguntaMoneda } from './PreguntaMoneda';
+import { enMoneda, nombreMoneda } from '@/app/lib/moneda-texto';
 import { Plegable, useUxV2, TabsV2, claseTabV2, claseBarraTabsV2 } from './uxV2';
 
 // Formatos de una ficha técnica (26-oct-2026: cuando la página del link no trae la ficha, se adjunta foto, PDF, Word, Excel o el texto).
@@ -208,6 +210,19 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     finally { setLeyendo(prev => { const n = new Set(prev); n.delete(d.url); return n; }); }
   };
 
+  // Cotización en otra moneda: pasarla a pesos (valor de hoy) o dejarla como está.
+  const responderMoneda = async (d: DocumentoCotizacionDTO, pasar: boolean) => {
+    if (d.extraccionId == null || !d.moneda) return;
+    setLeyendo(prev => new Set(prev).add(d.url));
+    try {
+      await post(negocioId, { accion: 'responder_moneda', extraccionId: d.extraccionId, pasar });
+      if (pasar) toast.success('Pasada a pesos', 'Con el valor de hoy. Sus precios ya entran al costo.');
+      else toast.info(`Queda en ${d.moneda.monedas.map(nombreMoneda).join(' y ')}`, 'No entra al costo. Puedes cambiarlo abriendo la cotización.');
+      await cargar(true);
+    } catch (e: any) { toast.error('No se pudo guardar la respuesta', e.message); }
+    finally { setLeyendo(prev => { const n = new Set(prev); n.delete(d.url); return n; }); }
+  };
+
   // De a 3: el Lector es lo lento; el emparejado lo ordena el servidor (no se duplican opciones).
   const deATres = async <T,>(lista: T[], hacer: (x: T) => Promise<void>) => {
     const cola = [...lista];
@@ -294,7 +309,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       if (err) fase(d.nombre, 'error', err); else fase(d.nombre, 'listo');
       // Subida desde un ítem: si tras leerla queda UN solo producto sin ítem, es de este ítem; si hay varios, quedan en «Productos sin ítem» para repartirlos.
       if (filaDestino && !err) {
-        const sueltos = (doc?.productos ?? []).filter(x => !x.esCargo && !x.filaId && !x.complementoDe && x.precio != null && !x.noCorresponde);
+        const sueltos = (doc?.productos ?? []).filter(x => !x.esCargo && !x.filaId && !x.complementoDe && x.precioDocumento != null && !x.noCorresponde);
         if (doc && sueltos.length === 1) await asignar(doc, sueltos[0].idx, filaDestino);
         else if (doc && sueltos.length > 1) toast.info(`${sueltos.length} productos de la cotización quedaron sin ítem`, 'Asígnalos en la pestaña «Cotizaciones».');
       }
@@ -851,6 +866,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   }
 
   const sinLeer = panel.documentos.filter(d => !d.leido).length;
+  const porResponderMoneda = panel.documentos.filter(d => d.moneda?.estado === 'pendiente').length;
   // Cotizaciones que dan precio a algún ítem pero cuyo archivo no está en la caja «Cotizaciones» de Documentos: también se muestran (no se esconde nada).
   const cotizacionesFuera = [...panel.lineas.flatMap(l => l.opciones.filter(o => o.estado !== 'descartada').flatMap(o => o.respaldos
     .filter(r => r.vigente && r.tipo !== 'ficha_tecnica' && r.documentoUrl && !panel.documentos.some(d => d.url === r.documentoUrl)).map(r => ({ r, o, l }))))
@@ -928,12 +944,12 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     : verificando.size > 0 && recorrido.accion.tipo !== 'comparar' ? `Comparando ${avanceComparar && avanceComparar.total > 1 ? `las demás cotizaciones: ${avanceComparar.hechos} de ${avanceComparar.total}` : 'una cotización con las bases'}. El botón se activa al terminar.`
     : avancePrecios ? `Revisando precios: ${avancePrecios.hechos} de ${avancePrecios.total}. Puedes seguir mientras tanto.` : null;
 
-  const sinLineaTodos = panel.documentos.flatMap(d => d.productos.filter(p => !p.filaId && !p.complementoDe && !p.esCargo && p.precio != null).map(p => ({ d, p })));   // lo sumado como complemento ya tiene dueño
+  const sinLineaTodos = panel.documentos.flatMap(d => d.productos.filter(p => !p.filaId && !p.complementoDe && !p.esCargo && p.precioDocumento != null).map(p => ({ d, p })));   // lo sumado como complemento ya tiene dueño
   const productosSinLinea = sinLineaTodos.filter(({ p }) => !p.noCorresponde);          // los que siguen esperando una decisión
   const productosSobrantes = sinLineaTodos.filter(({ p }) => !!p.noCorresponde);        // cotizados de más: no van en ninguna línea
   const resumenDeLinea = new Map(resumenLicitacion(lineasParaResumen(panel), panel.presupuesto?.neto ?? null).filas.map(f => [f.filaId, f]));
   // Ítems que se ofertan y no tienen ningún precio (18-dic-2026, pedido del dueño): se avisa cuáles para que no se vayan sin cotizar.
-  const sinCotizar = panel.lineas.filter(l => !l.noOfertada && !l.opciones.some(o => o.estado !== 'descartada' && o.producto?.precio != null));
+  const sinCotizar = panel.lineas.filter(l => !l.noOfertada && !l.opciones.some(o => o.estado !== 'descartada' && (o.producto?.precio != null || o.producto?.otraMoneda)));
   // Desde el resumen se salta a la línea: queda elegida y la pantalla baja hasta el detalle.
   const irALinea = (filaId: string) => {
     setVista('items');
@@ -961,6 +977,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       // Aunque aún no se compare, la lista dice que la línea YA tiene cotización y a cuánto: el neto verificado, o lo que dice el documento.
       const precios = activas.map(o => o.verificacion?.costoNetoUnitario ?? o.producto?.precio ?? null).filter((x): x is number => x != null);
       const cotizado = precios.length ? Math.min(...precios) : null;
+      const otra = cotizado == null ? activas.find(o => o.producto?.otraMoneda)?.producto?.otraMoneda : null;
+      if (otra) return { color: 'bg-amber-500', texto: `Cotizada en ${nombreMoneda(otra.moneda)}` };
       const nunca = activas.some(porComparar) && !activas.some(o => o.tecnico.resultado);
       if (!nunca && activas.some(precioPendiente)) return { color: 'bg-amber-500', texto: 'Falta confirmar el precio', costo: cotizado };
       return { color: nunca ? 'bg-amber-500' : 'bg-slate-400', texto: nunca ? 'Cotizada · sin comparar' : 'Cotizada · ninguna cumple', costo: cotizado };
@@ -1161,7 +1179,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         return (
           <div data-no-pdf className="mt-1"><TabsV2 aria="Partes del Auditor" valor={vista} onCambio={irAVista} items={[
             { key: 'items' as const, label: 'Ítems', count: panel.lineas.length, ...aviso(sinCotizar.length ? `${sinCotizar.length} sin cotizar` : porRevisar > 0 && `${porRevisar} por revisar`, 'todos listos') },
-            { key: 'cotizaciones' as const, label: 'Cotizaciones', count: panel.documentos.length + cotizacionesFuera.length, ...(!panel.documentos.length && !cotizacionesFuera.length ? gris('ninguna todavía') : aviso(sinLeer ? `${sinLeer} sin leer` : productosSinLinea.length > 0 && `${productosSinLinea.length} producto${productosSinLinea.length === 1 ? '' : 's'} sin ítem`, 'todo leído')) },
+            { key: 'cotizaciones' as const, label: 'Cotizaciones', count: panel.documentos.length + cotizacionesFuera.length, ...(!panel.documentos.length && !cotizacionesFuera.length ? gris('ninguna todavía') : aviso(sinLeer ? `${sinLeer} sin leer` : porResponderMoneda ? `${porResponderMoneda} en otra moneda, por responder` : productosSinLinea.length > 0 && `${productosSinLinea.length} producto${productosSinLinea.length === 1 ? '' : 's'} sin ítem`, 'todo leído')) },
             { key: 'fichas' as const, label: 'Fichas técnicas', count: fichasN, ...(!fichasN ? gris('ninguna todavía') : aviso(fichasSinAsignar.length > 0 && `${fichasSinAsignar.length} sin asignar`, 'todas asignadas')) },
             { key: 'costos' as const, label: 'Costos', ...gris(`${ofertadas - sinCotizar.length} de ${ofertadas} ítems con precio`) },
           ]} /></div>
@@ -1172,6 +1190,10 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       {ver('costos') && <ResumenLicitacionCard panel={panel} etiquetaItem={etiquetaItem} onIrALinea={irALinea} />}
 
       {/* ── Documentos sin línea (Prompt 4 v3.0, salida 3): lo que se leyó pero no se sabe a qué línea va. Primero, porque espera una decisión. ── */}
+      {ver('cotizaciones') && !imprimir && panel.documentos.some(d => d.moneda?.estado === 'pendiente') && <div data-no-pdf>
+        {panel.documentos.filter(d => d.moneda?.estado === 'pendiente').map(d => <PreguntaMoneda key={d.documentoId} d={d} conNombre ocupado={leyendo.has(d.url)} onResponder={responderMoneda} />)}
+      </div>}
+
       {ver('cotizaciones') && productosSinLinea.length > 0 && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50/60 px-5 py-3.5">
             <div className="flex items-center gap-2 flex-wrap">
@@ -1189,7 +1211,9 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                   <li key={`${d.documentoId}-${p.idx}`} className="text-[13px] text-zinc-700">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium text-zinc-900">{p.nombre}</span>
-                      <span className="text-slate-600">{fmtCLP(p.precio)}{p.iva === 'no_declarado' ? '' : p.iva === 'incluido' ? ' con IVA' : ' + IVA'}</span>
+                      {(() => { const x = p.precio != null ? netoYConIva(p.precio, p.iva) : null; return x?.neto != null
+                        ? <span className="tabular-nums text-slate-600"><b className="font-semibold text-slate-900">{fmtCLP(x.neto)} neto</b> · {fmtCLP(x.conIva)} con IVA</span>
+                        : <span className="tabular-nums text-slate-600">{p.otraMoneda ? `${enMoneda(p.otraMoneda.moneda, p.otraMoneda.precio)} · sin pasar a pesos` : <>{fmtCLP(p.precio)}{p.precio != null && ' · no dice si lleva IVA'}</>}</span>; })()}
                       <span className="text-slate-500 text-xs">de {d.proveedor || d.nombre}</span>
                       <select defaultValue="" onChange={e => asignar(d, p.idx, e.target.value)} className="ml-auto text-[12.5px] border border-amber-300 rounded-md px-1.5 py-0.5 bg-white text-zinc-700">
                         <option value="">Asignar al ítem…</option>
@@ -1481,10 +1505,10 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
             {panel.documentos.map(d => {
               const productos = d.productos.filter(p => !p.esCargo);
               // «No va» = la IA (o una persona) ya decidió que no corresponde a ninguna línea: no es un pendiente, no se cuenta como «sin línea».
-              const sinLinea = productos.filter(p => !p.filaId && !p.complementoDe && p.precio != null && !p.noCorresponde).length;
-              const noVan = productos.filter(p => !p.filaId && !p.complementoDe && p.precio != null && !!p.noCorresponde).length;
+              const sinLinea = productos.filter(p => !p.filaId && !p.complementoDe && p.precioDocumento != null && !p.noCorresponde).length;
+              const noVan = productos.filter(p => !p.filaId && !p.complementoDe && p.precioDocumento != null && !!p.noCorresponde).length;
               // Leído sin precio: tampoco se esconde (el dueño: «no debe esconder precios ni nada»).
-              const sinPrecio = productos.filter(p => !p.filaId && !p.complementoDe && p.precio == null).length;
+              const sinPrecio = productos.filter(p => !p.filaId && !p.complementoDe && p.precioDocumento == null).length;
               const leyendoEste = leyendo.has(d.url);
               return (
                 <li key={d.documentoId} className="flex items-center gap-2">
@@ -1513,6 +1537,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                             {sinPrecio > 0 && <b className="text-amber-700"> · {sinPrecio} sin precio</b>}
                             {d.formalidad === 'informal' && ' · informal'}</>}
                       {!leyendoEste && <span className="block"><EstadoCuentas d={d} /></span>}
+                      {d.moneda && d.moneda.estado !== 'pesos' && <span className="block text-xs font-medium text-amber-700">En {d.moneda.monedas.map(nombreMoneda).join(' y ')}, sin pasar a pesos</span>}
                     </span>
                   </button>
                   <button data-no-pdf onClick={() => eliminarDocumento(d)} title="Eliminar esta cotización y lo que se leyó de ella" disabled={leyendoEste}
@@ -1549,7 +1574,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               <ul className="mt-1.5 space-y-1">
                 {productosSobrantes.map(({ d, p }) => (
                   <li key={`${d.documentoId}-${p.idx}`} className="flex items-center gap-2 flex-wrap text-[12.5px] text-slate-600">
-                    <span className="font-medium text-zinc-700">{p.nombre}</span><span>{fmtCLP(p.precio)}</span><span className="text-slate-500">de {d.proveedor || d.nombre}</span>
+                    <span className="font-medium text-zinc-700">{p.nombre}</span><span>{p.otraMoneda ? enMoneda(p.otraMoneda.moneda, p.otraMoneda.precio) : fmtCLP(p.precio)}</span><span className="text-slate-500">de {d.proveedor || d.nombre}</span>
                     <span className="italic">— {p.noCorresponde!.motivo}</span>
                     <select data-no-pdf defaultValue="" onChange={e => asignar(d, p.idx, e.target.value)} className="ml-auto text-xs border border-zinc-200 rounded-md px-1.5 py-0.5 bg-white">
                       <option value="">Asignar igual a un ítem…</option>
@@ -1729,9 +1754,16 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                                           {!esElegida && (fichas.length ? fichas.map(x => <span key={x.id} className="inline-flex items-center gap-1"><span className="text-slate-500">Ficha</span>{doc(x)}</span>) : <span className="text-amber-700">Sin ficha</span>)}
                                         </p>
                                       </div>
-                                      <div className="w-36 text-right tabular-nums"><p className="text-[14px] font-semibold text-slate-900">{fmtCLP(pr ?? documento)}</p>
+                                      <div className="w-40 text-right tabular-nums"><p className="text-[15px] font-semibold text-slate-900 dark:text-slate-50" title={o.producto?.ivaTexto || undefined}>{o.producto?.otraMoneda ? enMoneda(o.producto.otraMoneda.moneda, o.producto.otraMoneda.precio) : fmtCLP(pr ?? documento)}{pr != null && <span className="text-xs font-medium text-slate-600 dark:text-slate-400"> neto</span>}</p>
+                                        <p className="text-xs text-slate-600 dark:text-slate-400"><ConIva neto={pr} documento={documento} /></p>
                                         {pr != null && sel.costeadoNeto ? <p className={`text-xs ${pr > sel.costeadoNeto ? 'font-semibold text-red-700' : pr < sel.costeadoNeto ? 'font-semibold text-emerald-700' : 'text-slate-600'}`}>{pr === sel.costeadoNeto ? 'igual al costeo' : textoDif(pr, sel.costeadoNeto)}</p>
-                                          : <p className="text-xs text-slate-600">{documento != null ? 'no dice si lleva IVA' : pr == null ? 'sin precio' : 'sin costeo'}</p>}</div>
+                                          : documento == null && (() => {
+                                            const d = o.producto?.otraMoneda ? panel.documentos.find(x => x.moneda && x.moneda.estado !== 'pesos' && o.respaldos.some(y => y.vigente && y.extraccionId != null && y.extraccionId === x.extraccionId)) : null;
+                                            if (!d) return <p className="text-xs text-slate-600">{pr != null ? 'sin costeo' : o.producto?.otraMoneda ? 'sin pasar a pesos' : 'sin precio'}</p>;
+                                            const enlace = 'font-semibold text-teal-700 underline-offset-2 hover:underline disabled:opacity-50';
+                                            return <p className="text-xs text-amber-800 dark:text-amber-200">{d.moneda!.estado === 'dejada' ? <button type="button" disabled={bloqueada || leyendo.has(d.url)} onClick={() => responderMoneda(d, true)} className={enlace}>Pasar a pesos</button>
+                                              : <>¿La paso a pesos? <button type="button" disabled={bloqueada || leyendo.has(d.url)} onClick={() => responderMoneda(d, true)} className={enlace}>Sí</button> · <button type="button" disabled={bloqueada || leyendo.has(d.url)} onClick={() => responderMoneda(d, false)} className={enlace}>No</button></>}</p>;
+                                          })()}</div>
                                       <p className="flex w-44 items-center gap-1.5 text-[13px] text-slate-800"><span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${estado.c}`} />{estado.t}</p>
                                     </div>
                                     {esElegida && (
@@ -1992,7 +2024,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
               <a href={d.url} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 rounded-lg border border-zinc-200 text-zinc-700 text-[13.5px] font-semibold hover:bg-zinc-50 flex items-center gap-1.5"><ExternalLink size={13} /> Ver el archivo</a>
               {!d.leido && <button onClick={() => leerDocumento(d)} disabled={ocupadaDoc} className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-[13.5px] font-semibold hover:bg-amber-700 disabled:opacity-60 flex items-center gap-1.5"><Escanear size={13} /> {d.error ? 'Reintentar la lectura' : 'Leer con IA'}</button>}
               {d.leido && <button onClick={() => releerDocumento(d)} disabled={ocupadaDoc} title="Analiza de nuevo esta cotización con los dos lectores de texto a la vez (útil cuando el Lector leyó mal)" className="px-3 py-1.5 rounded-lg border border-teal-200 text-teal-700 text-[13.5px] font-semibold hover:bg-teal-50 disabled:opacity-60">Volver a leer</button>}
-              {d.leido && d.productos.some(p => !p.filaId && !p.esCargo && p.precio != null) && <button onClick={() => emparejarDeNuevo(d)} className="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-800 text-[13.5px] font-semibold hover:bg-amber-50">Emparejar de nuevo</button>}
+              {d.leido && d.productos.some(p => !p.filaId && !p.esCargo && p.precioDocumento != null) && <button onClick={() => emparejarDeNuevo(d)} className="px-3 py-1.5 rounded-lg border border-amber-200 text-amber-800 text-[13.5px] font-semibold hover:bg-amber-50">Emparejar de nuevo</button>}
               {ocupadaDoc && <span className="flex items-center gap-1.5 text-[13px] text-amber-700"><Loader2 size={13} className="animate-spin" /> Leyendo…</span>}
               <button onClick={() => { setDocAbierto(null); setEditandoLectura(false); }} className="ml-auto px-4 py-1.5 text-[13px] font-semibold text-zinc-600 hover:text-zinc-900">Cerrar</button>
             </div>
@@ -2007,16 +2039,17 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
           if (editandoLectura) return <EditorLectura key={d.extraccionId} d={d} ocupado={leyendo.has(d.url)} onGuardar={x => corregirLectura(d, x)} onCancelar={() => setEditandoLectura(false)} />;
           return (<>
             {falloRelectura}
+            <PreguntaMoneda d={d} ocupado={leyendo.has(d.url)} onResponder={responderMoneda} />
             <ResumenCuentas d={d} ocupado={leyendo.has(d.url)} onCorregir={x => corregirLectura(d, x)} onEditar={() => setEditandoLectura(true)} />
             <div className="overflow-x-auto">
               <table className="w-full text-[13px] border-collapse">
-                <thead><tr className="text-left text-xs text-slate-500"><th className="py-2 pr-3 font-semibold">Producto</th><th className="py-2 pr-3 font-semibold text-right">Precio</th><th className="py-2 pr-3 font-semibold">IVA</th><th className="py-2 pr-3 font-semibold">Cant.</th><th className="py-2 font-semibold">Ítem al que va</th></tr></thead>
+                <thead><tr className="text-left text-xs text-slate-500"><th className="py-2 pr-3 font-semibold">Producto</th><th className="py-2 pr-3 font-semibold text-right">Neto</th><th className="py-2 pr-3 font-semibold text-right">Con IVA</th><th className="py-2 pr-3 font-semibold">Cant.</th><th className="py-2 font-semibold">Ítem al que va</th></tr></thead>
                 <tbody>
                   {d.productos.map(p => (
                     <tr key={p.idx} className="border-t border-zinc-100 align-top">
                       <td className="py-2 pr-3 font-medium text-zinc-900">{p.nombre}</td>
-                      <td className="py-2 pr-3 text-right text-zinc-700 whitespace-nowrap">{p.precio != null ? fmtCLP(p.precio) : <span className="text-slate-500">sin precio legible</span>}</td>
-                      <td className="py-2 pr-3 text-slate-600 whitespace-nowrap">{p.precio == null ? '' : p.iva === 'no_declarado' ? 'no declarado' : p.iva === 'incluido' ? 'con IVA' : '+ IVA'}</td>
+                      <td className="py-2 pr-3 text-right font-semibold tabular-nums text-zinc-900 whitespace-nowrap">{p.precio != null ? fmtCLP(netoYConIva(p.precio, p.iva).neto ?? p.precio) : p.otraMoneda ? enMoneda(p.otraMoneda.moneda, p.otraMoneda.precio) : <span className="font-normal text-slate-500">sin precio legible</span>}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums text-slate-600 whitespace-nowrap">{p.otraMoneda ? <span className="text-amber-700">sin pasar a pesos</span> : p.precio == null ? '' : p.iva === 'no_declarado' ? <span className="text-amber-700">no dice si lleva IVA</span> : fmtCLP(netoYConIva(p.precio, p.iva).conIva)}</td>
                       <td className="py-2 pr-3 text-slate-600">{p.cantidad ?? '—'}</td>
                       <td className="py-2">
                         {p.complementoDe ? <span className="text-teal-800">＋ Sumado a <button onClick={() => { setDocAbierto(null); irALinea(p.complementoDe!.filaId); }} className="font-semibold underline">{p.complementoDe.nombre} (ítem {etiquetaItem.get(p.complementoDe.filaId)})</button></span>
@@ -2032,7 +2065,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                               {lineasSinAsignar.map(l => <option key={l.id} value={l.id}>→ {l.label}</option>)}
                               <option value="__quitar">✕ Quitar del ítem</option>
                             </select>
-                          ) : p.precio != null ? (
+                          ) : p.precioDocumento != null ? (
                             <select defaultValue="" onChange={e => asignar(d, p.idx, e.target.value)} className="text-[12.5px] border border-amber-300 rounded-md px-1.5 py-1 bg-amber-50 text-amber-900 max-w-[320px]">
                               <option value="">Sin ítem — asignar a…</option>
                               {lineasSinAsignar.map(l => <option key={l.id} value={l.id}>{l.label}</option>)}
@@ -2490,10 +2523,10 @@ function PreciosDelItem({ linea, cotizado }: { linea: LineaAuditorDTO; cotizado:
   return (
     <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3 @xl:grid-cols-4">
       {dato('Cantidad', (linea.cantidad ?? 0).toLocaleString('es-CL'), linea.unidad || '')}
-      {dato('Costeo por unidad', fmtCLP(costeo), costeo != null ? `${fmtCLP(costeo * cant)} en total, sin IVA` : 'sin costeo')}
-      {dato('Cotización por unidad', cotizado ? fmtCLP(neto ?? cotizado.documento) : '—', !cotizado ? 'todavía sin precio'
-        : neto == null ? <span className="text-amber-700">no dice si lleva IVA</span>
-          : <>{fmtCLP(neto * cant)} en total, sin IVA<span className="block truncate" title={cotizado.o.proveedorRazonSocial || ''}>{cotizado.porConfirmar ? <span className="text-amber-700">por confirmar</span> : cotizado.cual} · {cotizado.o.proveedorRazonSocial || 'sin proveedor'}</span></>)}
+      {dato('Costeo por unidad, neto', fmtCLP(costeo), costeo != null ? <><ConIva neto={costeo} documento={null} /><span className="block">{fmtCLP(costeo * cant)} neto en total</span></> : 'sin costeo')}
+      {dato(cotizado && neto == null ? 'Cotización por unidad' : 'Cotización por unidad, neto', cotizado ? fmtCLP(neto ?? cotizado.documento) : '—', !cotizado ? 'todavía sin precio'
+        : neto == null ? <ConIva neto={null} documento={cotizado.documento} />
+          : <><ConIva neto={neto} documento={null} /><span className="block">{fmtCLP(neto * cant)} neto en total</span><span className="block truncate" title={cotizado.o.proveedorRazonSocial || ''}>{cotizado.porConfirmar ? <span className="text-amber-700">por confirmar</span> : cotizado.cual} · {cotizado.o.proveedorRazonSocial || 'sin proveedor'}</span></>)}
       {dato('Diferencia', dif == null ? '—' : dif === 0 ? 'Igual' : `${dif > 0 ? '+' : '−'}${fmtCLP(Math.abs(dif))}`,
         dif == null ? 'falta un precio para comparar' : dif === 0 ? 'cuesta lo mismo que el costeo' : `${textoDif(neto!, costeo!)} · ${fmtCLP(Math.abs(dif) * cant)} en total`,
         dif == null || dif === 0 ? undefined : dif > 0 ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400')}
@@ -2630,7 +2663,7 @@ function ResumenLicitacionCard({ panel, etiquetaItem, onIrALinea }: { panel: Pan
                 <td className="py-2 pr-3">{f.mejor ? <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 whitespace-nowrap"><span aria-hidden className={`w-1.5 h-1.5 rounded-full ${f.faltaDato ? 'bg-amber-500' : 'bg-emerald-600'}`} />{f.faltaDato ? 'Falta dato' : 'Cumple'}</span> : <span className="text-slate-300">—</span>}</td>
                 <td className="py-2 pr-3 text-right tabular-nums text-slate-600">{fmtCLP(costeo)}</td>
                 <td className="py-2 pr-3 text-right tabular-nums text-slate-800">
-                  {c != null ? <>{fmtCLP(c)}<DifCosteo costo={c} costeo={costeo} /><span className="block text-xs text-slate-500">neto</span></>
+                  {c != null ? <>{fmtCLP(c)}<DifCosteo costo={c} costeo={costeo} /><span className="block text-xs text-slate-500">neto · <ConIva neto={c} documento={null} /></span></>
                     : cotizado ? <>{fmtCLP(cotizado.producto!.precio)}<span className="block text-xs text-amber-700">{cotizado.producto!.iva === 'no_declarado' ? 'IVA sin definir' : 'sin verificar'}</span></>
                     : <span className="text-slate-300">—</span>}
                 </td>
@@ -2775,7 +2808,7 @@ function CorregirCosto({ o, editable, ocupado, onAccion }: { o: OpcionDTO; edita
     <div className="mt-1.5 text-xs text-slate-600">
       ✏️ Corregido a mano por {c.por}: {[c.precio != null ? `precio ${fmtCLP(c.precio)}` : '', c.iva ? (c.iva === 'neto' ? 'el precio es NETO' : 'el precio INCLUYE IVA') : ''].filter(Boolean).join(' · ')}
       <span className="block italic">«{c.motivo}»</span>
-      {c.leido.precio != null ? <span className="block text-slate-500">el documento decía: {fmtCLP(c.leido.precio)} ({c.leido.iva === 'no_declarado' ? 'IVA sin definir' : c.leido.iva})</span> : <span className="block text-amber-700">Sin documento: es un precio de tanteo hasta tener la cotización.</span>}
+      {c.leido.otraMoneda ? <span className="block text-slate-500">el documento dice: {enMoneda(c.leido.otraMoneda.moneda, c.leido.otraMoneda.precio)}</span> : c.leido.precio != null ? <span className="block text-slate-500">el documento decía: {fmtCLP(c.leido.precio)} ({c.leido.iva === 'no_declarado' ? 'IVA sin definir' : c.leido.iva})</span> : <span className="block text-amber-700">Sin documento: es un precio de tanteo hasta tener la cotización.</span>}
       {editable && <button data-no-pdf onClick={() => onAccion(o.id, 'quitar_correccion_costo', {}, 'Corrección deshecha')} disabled={ocupado} className="underline hover:text-zinc-800">deshacer</button>}
     </div>
   );
@@ -3370,8 +3403,8 @@ function ConversionMoneda({ p, compacto = false, plano = false }: { p: OpcionDTO
   plano?: boolean }) {
   const cv = p?.conversion;
   if (!cv || p?.precio == null) return null;
-  const simbolo = cv.monedaOriginal === 'EUR' ? '€' : 'US$';
-  const nombre = cv.monedaOriginal === 'EUR' ? 'Euro' : 'Dólar';
+  const simbolo = cv.monedaOriginal === 'EUR' ? '€' : cv.monedaOriginal === 'USD' ? 'US$' : cv.monedaOriginal;
+  const nombre = cv.monedaOriginal === 'EUR' ? 'Euro' : cv.monedaOriginal === 'USD' ? 'Dólar' : cv.monedaOriginal;
   const fecha = cv.fecha.split('-').reverse().join('-');
   if (plano) return (
     <p className="mt-1 text-[12.5px] text-slate-600 tabular-nums">
@@ -3401,7 +3434,7 @@ function FuenteCosto({ o, negocioId }: { o: OpcionDTO; negocioId: number }) {
   return (
     <span className="mt-1 block text-xs text-slate-600 leading-snug">
       Fuente: {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-teal-700 hover:underline inline-flex items-center gap-0.5 break-all">{etiqueta} <ExternalLink size={10} /></a> : etiqueta}
-      {p?.precio != null && <> · dice <b className="text-zinc-700">{p.conversion ? `US$ ${p.conversion.precioOriginal.toLocaleString('es-CL')}`.replace('US$', p.conversion.monedaOriginal === 'EUR' ? '€' : 'US$') : fmtCLP(p.precio)}</b> {iva}</>}
+      {p?.precio != null && <> · dice <b className="text-zinc-700">{p.conversion ? enMoneda(p.conversion.monedaOriginal, p.conversion.precioOriginal) : fmtCLP(p.precio)}</b> {iva}</>}
       {cap && <> · captura {cap.capturadoAt.slice(0, 10)}{cap.hayImagen && <> · <a href={`/api/negocios/${negocioId}/auditor/captura/${cap.id}`} target="_blank" rel="noopener noreferrer" className="text-teal-700 hover:underline">ver imagen</a></>}</>}
     </span>
   );
@@ -3496,7 +3529,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
             items={tarjetasTodas.map((o, n) => {
               const pr = o.verificacion?.costoNetoUnitario ?? o.producto?.precio ?? null;
               const repetido = tarjetasTodas.filter(x => (x.proveedorRazonSocial || '') === (o.proveedorRazonSocial || '')).length > 1;
-              return { key: String(o.id), label: (o.proveedorRazonSocial || 'Proveedor sin identificar') + (repetido ? ` · ${n + 1}` : ''), sub: pr != null ? fmtCLP(pr) : 'sin precio',
+              return { key: String(o.id), label: (o.proveedorRazonSocial || 'Proveedor sin identificar') + (repetido ? ` · ${n + 1}` : ''), sub: pr != null ? fmtCLP(pr) : o.producto?.otraMoneda ? enMoneda(o.producto.otraMoneda.moneda, o.producto.otraMoneda.precio) : 'sin precio',
                 punto: o.estado === 'aprobada' ? 'bg-emerald-600' : o.estado === 'en_aprobacion' ? 'bg-teal-600' : 'bg-slate-300' };
             })} />
         </div>
@@ -3522,23 +3555,23 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
                     // Directo al grano (pedido 26-oct-2026): cotización vs costeo, ambos netos unitarios, y si estamos más bajos o no.
                     // Sin costo verificado todavía (precio dudoso, IVA sin definir) se usa lo que dice el documento, marcado «por confirmar».
                     const p = o.producto;
-                    const { neto } = precioDeOpcion(o);
+                    const { neto, documento } = precioDeOpcion(o);
                     const costeo = linea.costeadoNeto;
                     const dif = neto != null && costeo ? neto - costeo : null;
                     const pct = dif != null && costeo ? Math.round((dif / costeo) * 1000) / 10 : null;
                     return (
                       <dl className="mt-3 rounded-lg bg-zinc-50 px-3 py-2.5 space-y-1.5">
                         <div className="flex items-baseline justify-between gap-3">
-                          <dt className="text-[13px] text-slate-600">Cotización <span className="text-xs text-slate-500">(neto unit.)</span></dt>
-                          <dd className="text-[15px] font-semibold tabular-nums text-slate-900">{neto != null ? fmtCLP(neto) : p?.precio != null ? fmtCLP(p.precio) : '—'}</dd>
+                          <dt className="text-[13px] text-slate-600">Cotización {neto != null && <span className="text-xs text-slate-500">(neto unit.)</span>}</dt>
+                          <dd className="text-right text-[15px] font-semibold tabular-nums text-slate-900">{neto != null ? fmtCLP(neto) : p?.otraMoneda ? enMoneda(p.otraMoneda.moneda, p.otraMoneda.precio) : p?.precio != null ? fmtCLP(p.precio) : '—'}<span className="block text-xs font-normal text-slate-600"><ConIva neto={neto} documento={documento} /></span></dd>
                         </div>
                         <div className="flex items-baseline justify-between gap-3">
-                          <dt className="text-[13px] text-slate-600">Costeo</dt>
-                          <dd className="text-[15px] font-semibold tabular-nums text-slate-900">{fmtCLP(costeo)}</dd>
+                          <dt className="text-[13px] text-slate-600">Costeo <span className="text-xs text-slate-500">(neto unit.)</span></dt>
+                          <dd className="text-right text-[15px] font-semibold tabular-nums text-slate-900">{fmtCLP(costeo)}<span className="block text-xs font-normal text-slate-600"><ConIva neto={costeo} documento={null} /></span></dd>
                         </div>
                         <div className="pt-1.5 border-t border-zinc-200">
                           {dif == null
-                            ? <p className="text-[13px] text-amber-800">{p?.precio != null && neto == null ? 'No se puede comparar: la cotización no dice si el precio lleva IVA.' : 'Sin precio para comparar.'}</p>
+                            ? <p className="text-[13px] text-amber-800">{p?.otraMoneda ? 'No se compara con el costeo: el precio no está en pesos.' : p?.precio != null && neto == null ? 'No se puede comparar: la cotización no dice si el precio lleva IVA.' : 'Sin precio para comparar.'}</p>
                             : <p className={`text-[13.5px] font-semibold tabular-nums ${dif < 0 ? 'text-emerald-700' : dif > 0 ? 'text-red-600' : 'text-slate-700'}`}>
                                 {dif < 0 ? `Más barato que el costeo: ${fmtCLP(-dif)} menos (${pct}%)` : dif > 0 ? `Más caro que el costeo: ${fmtCLP(dif)} más (+${pct}%)` : 'Igual al costeo'}
                               </p>}
@@ -3814,8 +3847,20 @@ function precioDeOpcion(o: OpcionDTO): { neto: number | null; documento: number 
   const c = o.verificacion?.costoNetoUnitario ?? null, p = o.producto;
   if (c != null) return { neto: c, documento: null, porConfirmar: false };
   if (p?.precio == null) return { neto: null, documento: null, porConfirmar: false };
-  const neto = p.iva === 'incluido' ? Math.round(p.precio / 1.19) : p.iva === 'neto' ? p.precio : null;
+  const { neto } = netoYConIva(p.precio, p.iva);
   return { neto, documento: neto == null ? p.precio : null, porConfirmar: true };
+}
+
+/** El precio de una cotización, siempre neto y con IVA (dueño, 24-dic-2026: «siempre nos interesa saber el neto»). null si no dice si lleva IVA. */
+const netoYConIva = (precio: number, iva: string) => ({
+  neto: iva === 'incluido' ? Math.round(precio / 1.19) : iva === 'neto' ? precio : null,
+  conIva: iva === 'incluido' ? precio : iva === 'neto' ? Math.round(precio * 1.19) : null,
+});
+
+/** «$8.850 con IVA» para acompañar a un neto, o qué falta saber si la cotización no lo dice. */
+function ConIva({ neto, documento }: { neto: number | null; documento: number | null }) {
+  if (neto != null) return <>{fmtCLP(Math.round(neto * 1.19))} con IVA</>;
+  return documento != null ? <span className="text-amber-700">no dice si lleva IVA{' '}<span className="whitespace-nowrap">(si lo lleva, neto {fmtCLP(Math.round(documento / 1.19))})</span></span> : null;
 }
 
 /** Marca de la opción elegida (definitiva / en aprobación / aprobada); null si aún no se eligió. */

@@ -626,8 +626,11 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
   // Requisitos de las bases por línea del informe (una lectura por línea). Una línea que agrupa varios productos rotula cada requisito con el
   // suyo: cada producto muestra y se compara SOLO contra los suyos.
   const reqPorLinea = new Map<number, RequisitoHeredado[]>();
+  const ajenasPorLinea = new Map<number, string[]>();
   for (const lr of new Set(vigentes.map(p => lineaRealDe(p, lineas)).filter((x): x is number => x != null))) {
-    reqPorLinea.set(lr, (await requisitosDeLinea(negocioId, licitacionCodigo, lr).catch(() => null))?.requisitos ?? []);
+    const ctx = await requisitosDeLinea(negocioId, licitacionCodigo, lr).catch(() => null);
+    reqPorLinea.set(lr, ctx?.requisitos ?? []);
+    ajenasPorLinea.set(lr, ctx?.ajenas ?? []);
   }
   // Ítems con el mismo nombre: cada producto con los requisitos del suyo, no con los de todos.
   const reqRepetidos = new Map<number, RequisitoHeredado[]>();
@@ -645,6 +648,9 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
     const rotulada = reqLinea.some(r => r.producto);
     const reqProducto = reqRepetidos.get(p.id) ?? requisitosDelProducto(reqLinea, corto(p.descripcion));
     const textosProducto = new Set(reqProducto.map(r => norm(r.texto)));
+    // Comparaciones hechas antes del arreglo: las filas de otros productos no se muestran ni cuentan.
+    const ajenas = new Set((lineaReal != null ? ajenasPorLinea.get(lineaReal) ?? [] : []).map(norm).filter(t => !textosProducto.has(t)));
+    const avisoAjenas = ajenas.size ? [`Se quitaron ${ajenas.size} especificaciones que eran de otros productos (se mezclaron al leer las bases). Revisa las de este producto en las bases: puede faltar alguna.`] : [];
     const opciones: OpcionFichaDTO[] = (opsRows as any[]).filter(o => fila && o.fila_id === filaCmp(fila)).map(o => {
       const ultima = corridas.get(o.id), anterior = buenas.get(o.id);
       const vista = anterior ?? ultima;
@@ -655,7 +661,7 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
       // Un «Falta dato» o un «No cumple» que una persona complementó pasa a Cumple / No cumple (con su nombre y fecha). Solo se aplica
       // mientras la IA siga en ese mismo estado: si una ficha nueva ya trae el dato, manda lo que dice la ficha.
       // «No cumple» se puede complementar (1120: el proveedor confirma por correo un modelo/medida distinto al del folleto).
-      const filas: FilaRequisito[] = (r?.filas || []).filter(f => !rotulada || textosProducto.has(norm(f.requeridoTexto))).map(f => {
+      const filas: FilaRequisito[] = (r?.filas || []).filter(f => (!(rotulada || textosProducto.size) || textosProducto.has(norm(f.requeridoTexto))) && !ajenas.has(norm(f.requeridoTexto))).map(f => {
         const ia = String(f.estadoCelda || f.veredicto);
         const comp = ia === 'FALTA_DATO' || ia === 'SIN_VEREDICTO' || ia === 'NO_CUMPLE' ? (complementos.get(`${o.id}:${f.n}`) ?? null) : null;
         return {
@@ -665,17 +671,22 @@ export async function panelFichas(negocioId: number, licitacionCodigo: string): 
       });
       const esCumple = (e: string) => e === 'CUMPLE' || e === 'SOBRECUMPLE' || e === 'CUMPLE_CON_COMPLEMENTO';
       const resumen = r ? { total: filas.length, cumple: filas.filter(f => esCumple(f.estado)).length, noCumple: filas.filter(f => f.estado === 'NO_CUMPLE').length, sinVeredicto: filas.filter(f => f.estado === 'FALTA_DATO' || f.estado === 'SIN_VEREDICTO').length } : null;
-      const estadoEfectivo = !r ? 'NO_CORRIDO' : resumen!.noCumple > 0 ? 'NO_CUMPLE' : resumen!.sinVeredicto > 0 ? 'CON_PENDIENTES' : 'CUMPLE';
+      // Si las especificaciones del ítem cambiaron después de comparar, lo no mirado impide el «Cumple».
+      const comparados = new Set((r?.filas || []).map(f => norm(f.requeridoTexto)));
+      const faltan = r ? [...textosProducto].filter(t => !comparados.has(t)).length : 0;
+      const sobran = r ? r.filas.length - filas.length : 0;
+      // Con la lista de las bases mezclada tampoco se sabe si está completa: no sale «Cumple» hasta corregir el informe.
+      const estadoEfectivo = !r ? 'NO_CORRIDO' : resumen!.noCumple > 0 ? 'NO_CUMPLE' : resumen!.sinVeredicto > 0 || ajenas.size > 0 || faltan > 0 ? 'CON_PENDIENTES' : 'CUMPLE';
       const cerradas = new Set(filas.filter(f => f.complemento).map(f => f.n));
       return {
         opcionId: o.id, marca: o.marca, modelo: o.modelo, proveedor: o.proveedor_razon_social, proveedorRut: o.proveedor_rut,
         fichas: (respRows as any[]).filter(x => x.opcion_id === o.id).map(x => ({ nombre: x.documento_nombre || 'ficha', url: x.documento_url })),
         tecnico: {
-          estado: estadoEfectivo, corridoAt: t.corridoAt, error: t.error, requisitosTotal: r?.resumen.total ?? 0, sinFicha: !!r?.sinFicha,
+          estado: estadoEfectivo, corridoAt: t.corridoAt, error: t.error, requisitosTotal: sobran ? filas.length : r?.resumen.total ?? 0, sinFicha: !!r?.sinFicha,
           avisoRespaldo: r ? (vista?.guardada?.avisoRespaldo ?? null) : null, falloUltimo, atrasada,
           resumen,
-          preguntas: (r?.preguntas || []).filter(q => !cerradas.has(q.n)).map(q => ({ n: q.n, texto: q.texto })),
-          notas: r?.notas || [],
+          preguntas: (r?.preguntas || []).filter(q => !cerradas.has(q.n) && (!sobran || filas.some(f => f.n === q.n))).map(q => ({ n: q.n, texto: q.texto })),
+          notas: [...avisoAjenas, ...(faltan ? [`Las bases tienen ${faltan} especificaciones de este producto que esta comparación no miró: vuelve a comparar.`] : []), ...(r?.notas || [])],
           filas,
         },
       };

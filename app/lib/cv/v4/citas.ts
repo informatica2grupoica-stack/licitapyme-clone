@@ -133,6 +133,13 @@ export class LocalizadorCitas {
   }
 
   /** Ubica la frase y completa la cita (muta y devuelve la misma cita). */
+  /** ¿El renglón entero está escrito tal cual (sin mirar tildes, mayúsculas ni signos)? Sirve para datos cortos («Sección: 25 mm2»). */
+  contieneRenglon(renglon: string): boolean {
+    const plano = (s: string) => ` ${sinTildes(s).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+    const f = plano(renglon);
+    return f.length >= 8 && [...this.textos.values()].some(t => plano(t).includes(f));
+  }
+
   localizar(cita: CitaV4): CitaV4 {
     const frase = String(cita?.frase || '').trim();
     if (!frase) { cita.verificada = false; cita.metodo = 'sin_frase'; cita.pagina = null; return cita; }

@@ -6,6 +6,28 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-24 — Un ítem no puede llevar las especificaciones de otros productos (633-90-LP26, negocio 1927; sin commit ni desplegar)
+- **Regla del dueño:** las especificaciones de un ítem son solo las suyas; si se mezclan, el sistema tiene que notarlo y no dar el ítem por válido.
+- **Caso:** el cable (línea 4) quedó con 34 requisitos, 30 de otros 6 productos. La sección de las bases se cortaba solo en el título de otro ítem «específico» escrito igual (`caracteristicas-seccion.ts`); «Terminal para batería» no calzaba con «Terminal eléctrico para batería». Además se descartaban datos cortos que sí estaban («Sección: 25 mm2»): 12 propios del cable.
+- **Arreglo:** el corte mira todos los productos; los datos cortos se aceptan si el renglón está literal; los informes ya guardados se limpian al leer (`sinAjenas`, auditor-tecnico-core) y Compras avisa y deja el producto con pendientes, no en «Cumple».
+- **Corregido en producción (24-dic, con OK del dueño):** el informe de 633-90-LP26 tiene en las 20 líneas las especificaciones tal como están en las bases. Respaldo del anterior en `documentos-privados/respaldo-informe-633-90-LP26-2026-12-24.json`.
+- **Regla:** si los requisitos del ítem cambiaron después de comparar, Compras lo dice y no muestra «Cumple» (falta desplegar).
+- **Reparado sin IA (24-dic):** en el negocio 1927 se agregaron 24 comparaciones nuevas con las especificaciones correctas: se conserva lo ya comparado y lo nuevo queda «Falta dato». Las anteriores siguen en la tabla; los ids nuevos están en `documentos-privados/reparacion-comparaciones-1927-ids.json`.
+- **Pendiente:** volver a comparar las fichas del negocio 1927 (gasta IA). Las bases se contradicen en la línea 4 (4AWG y 25 mm2) y en la 10 (80 A y 50 A): preguntar o decidir. La pestaña Auditor no tiene este aviso. No se revisó cuántos informes más están mezclados.
+**Multiempresa:** sin tablas ni datos de empresa; sirve para cualquier informe.
+
+## 2026-12-24 — Una cotización en otra moneda NO se pasa sola a pesos: se pregunta (regla del dueño; sin commit ni desplegar)
+- **Regla del dueño:** «si la cotización viene en dólar u otra moneda debe preguntarme si realizamos el cambio a peso chileno o no». Reemplaza la conversión automática del Auditor (Compras ya preguntaba).
+- Sin respuesta o con «No»: el precio queda en `otraMoneda` (`precio` = null), se muestra como «US$ 36», no entra al costo ni se compara (bloqueo V3) y no se le suman complementos. Con «Sí» (`responderMoneda`): dólar, euro o UF del día, guardado con la lectura; se puede cambiar de respuesta y «Volver a leer» la conserva. No gasta IA.
+- La pregunta sale en la pestaña Cotizaciones (y su rótulo dice «por responder»), en la cotización abierta y en la opción del ítem si esa cotización sostiene el costo. Proforma de importación y links de tiendas quedan como antes. Lecturas ya convertidas (traen `tiposCambio`) siguen convertidas.
+- Visto en navegador con la base local y una cotización puesta en dólares a mano (No, Sí, 1211 y 375 px); datos restaurados. **Sin ver:** modo oscuro, una cotización en dólares leída de punta a punta y el botón de la opción del ítem. Pruebas: `auditor-moneda.test.mts`.
+
+## 2026-12-24 — El precio de una cotización se muestra siempre NETO, con el «con IVA» al lado (regla del dueño; sin commit ni desplegar)
+- **Regla del dueño:** «decirme el con IVA pero destacarme el neto… siempre nos interesa saber el neto». En `AuditorOpcionesPanel.tsx` (`netoYConIva`, `ConIva`): fila de cada cotización, encabezado del ítem, tarjeta de la opción, productos sin ítem, tabla de la cotización abierta y resumen. Si no dice si lleva IVA, se muestra el precio escrito y cuánto sería el neto si lo llevara; no se supone.
+- **Caso 3797-59-LE26 (negocio 2040), Ferretería El Martillo:** la columna se llama «Precio IVA», pero las filas suman el **Neto** del pie en las 5 cotizaciones: los precios son NETOS y el sistema lo leyó bien. En el costeo se escribieron como «Valor c/IVA» en 57 ítems: el costo queda cerca de $1.309.000 neto por debajo. **Pendiente:** que el equipo lo corrija antes del cierre (28-dic, 15:01) y lo confirme con el proveedor. No fiarse del título de la columna: mandan las sumas.
+- **Pendiente:** en cotizaciones antiguas de negocios ya postulados o cerrados, el IVA guardado no coincide con las sumas (p. ej. 3489-29-LP26 y 727202-72-LP26: dice neto y las filas suman el total con IVA). No se tocó.
+- Visto en navegador con la base local, en modo claro (1366 y 375 px). El modo oscuro y el caso «no dice si lleva IVA» quedaron sin ver.
+
 ## 2026-12-24 — La comparación con las bases pasa a Claude Sonnet y la revisión del costo a Haiku (decisión del dueño; sin commit ni desplegar)
 - **Decisión del dueño:** «las comparaciones de cotizaciones y fichas técnicas las tenía que poner con la API de Claude». Reemplaza lo de «el comparador sigue igual» de más abajo. Aplica al Auditor y a Compras (mismo motor).
 - **Por qué salió:** Kimi quedó en US$0 y el Auditor comparaba solo con Kimi: «La IA no tiene saldo disponible».

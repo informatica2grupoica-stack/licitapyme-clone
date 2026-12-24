@@ -5,10 +5,13 @@
 import { useState } from 'react';
 import { IconPlus, IconTrash } from '@tabler/icons-react';
 import type { DocumentoCotizacionDTO } from '@/app/lib/auditor-opciones';
+import { enMoneda } from '@/app/lib/moneda-texto';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 
 const pesos = (n: number) => `$${n.toLocaleString('es-CL', { maximumFractionDigits: 2 })}`;
+/** Las cuentas se hacen en la moneda del documento: si toda la cotización viene en una moneda extranjera, sus montos llevan esa moneda. */
+const enSuMoneda = (d: DocumentoCotizacionDTO) => { const m = d.moneda; return m?.monedas.length === 1 && m.productos === d.productos.filter(p => p.precioDocumento != null).length ? (n: number) => enMoneda(m.monedas[0], n) : pesos; };
 const ESTADOS = {
   calzan: { color: '#059669', corto: 'Cuentas comprobadas' },
   no_calzan: { color: '#dc2626', corto: 'No calza con el documento' },
@@ -28,7 +31,7 @@ type CuerpoCorreccion = { filas?: Array<{ origen: number | null; tipo: string; m
 export function ResumenCuentas({ d, ocupado, onCorregir, onEditar }: { d: DocumentoCotizacionDTO; ocupado: boolean; onCorregir: (c: CuerpoCorreccion) => void; onEditar: () => void }) {
   const c = d.cuentas;
   if (!c) return null;
-  const e = ESTADOS[c.estado];
+  const e = ESTADOS[c.estado], pesos = enSuMoneda(d);
   const documento = [c.neto != null ? `neto ${pesos(c.neto)}` : '', c.total != null ? `total ${pesos(c.total)}` : ''].filter(Boolean).join(' · ');
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-linea px-4 py-3 dark:border-slate-800">
@@ -59,10 +62,11 @@ const Rotulo = ({ children }: { children: string }) => <span className="mb-0.5 b
 const COLUMNAS = '@3xl:grid-cols-[minmax(0,2.4fr)_minmax(0,1fr)_minmax(0,1.2fr)_5.5rem_7.5rem_7rem_2rem]';
 
 export function EditorLectura({ d, ocupado, onGuardar, onCancelar }: { d: DocumentoCotizacionDTO; ocupado: boolean; onGuardar: (c: CuerpoCorreccion) => void; onCancelar: () => void }) {
+  const pesos = enSuMoneda(d);
   const [filas, setFilas] = useState<FilaEditada[]>(() => d.productos.map(p => ({
-    clave: `p${p.idx}`, origen: p.idx, tipo: p.tipo || (p.marca || p.modelo ? '' : p.nombre), marca: p.marca, modelo: p.modelo, cantidad: escribir(p.cantidad ?? 1), precio: escribir(p.precio), cargo: p.esCargo,
+    clave: `p${p.idx}`, origen: p.idx, tipo: p.tipo || (p.marca || p.modelo ? '' : p.nombre), marca: p.marca, modelo: p.modelo, cantidad: escribir(p.cantidad ?? 1), precio: escribir(p.precioDocumento), cargo: p.esCargo,
   })));
-  const ivas = new Set(d.productos.filter(p => p.precio != null).map(p => p.iva));
+  const ivas = new Set(d.productos.filter(p => p.precioDocumento != null).map(p => p.iva));
   const [iva, setIva] = useState<string>(ivas.size === 1 && !ivas.has('no_declarado') ? [...ivas][0] : '');
   const cambiar = (clave: string, x: Partial<FilaEditada>) => setFilas(fs => fs.map(f => f.clave === clave ? { ...f, ...x } : f));
   const total = (f: FilaEditada) => leer(f.cantidad) * leer(f.precio);
@@ -74,7 +78,7 @@ export function EditorLectura({ d, ocupado, onGuardar, onCancelar }: { d: Docume
   const tolerancia = Math.max(2, filas.length, suma * 0.00005), calza = meta.find(m => Math.abs(m.v - suma) <= tolerancia);
   return (
     <div className="@container">
-      <p className="mb-3 text-[13px] text-tinta-2 dark:text-slate-300">Deja la tabla como está en el documento: el precio es por unidad y con su descuento ya aplicado. La lectura anterior queda en el historial.</p>
+      <p className="mb-3 text-[13px] text-tinta-2 dark:text-slate-300">Deja la tabla como está en el documento: el precio es por unidad y con su descuento ya aplicado{d.moneda && ', en la moneda del documento (no en pesos)'}. La lectura anterior queda en el historial.</p>
       <div className={`hidden gap-2 px-1 pb-1 text-[11px] text-tinta-2 dark:text-slate-400 @3xl:grid ${COLUMNAS}`}>
         <span>Producto</span><span>Marca</span><span>Modelo</span><span className="text-right">Cantidad</span><span className="text-right">Precio unitario</span><span className="text-right">Total</span><span />
       </div>

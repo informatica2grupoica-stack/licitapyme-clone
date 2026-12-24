@@ -71,16 +71,18 @@ export interface SalidaLector {
   observaciones?: string[];
 }
 /** Lo que se guarda en auditor_extraccion.extraccion_json. */
-/** Tipo de cambio (CLP por 1 unidad) del día en que se leyó el documento, por moneda extranjera. Queda guardado con la lectura: la conversión no cambia al día siguiente. */
+/** Tipo de cambio (CLP por 1 unidad) del día en que una persona pasó la cotización a pesos, por moneda. Queda guardado con la lectura: la conversión no cambia al día siguiente. */
 export type TiposCambioLectura = Record<string, { valor: number; fecha: string; fuente: string }>;
-export interface ExtraccionGuardada { modo: ModoLector; salida: SalidaLector; texto: string; metodoTexto: string; tiposCambio?: TiposCambioLectura }
+export interface ExtraccionGuardada { modo: ModoLector; salida: SalidaLector; texto: string; metodoTexto: string; tiposCambio?: TiposCambioLectura;
+  /** Una persona respondió que la cotización se queda en su moneda: no se vuelve a preguntar. */
+  dejarMoneda?: boolean }
 
-/** Monedas extranjeras que usan los productos leídos (USD, EUR…) con su tipo de cambio de hoy. Sin fuente → esa moneda no se incluye (nunca se inventa). */
+/** Monedas extranjeras que usan los productos leídos (USD, EUR, UF) con su valor de hoy. Sin fuente → esa moneda no se incluye (nunca se inventa). */
 export async function tiposCambioDeLaLectura(salida: SalidaLector): Promise<TiposCambioLectura | undefined> {
   const monedas = new Set<string>();
   for (const p of salida.productos || []) {
     const m = monedaDeTexto(p.comercial?.moneda);
-    if (m === 'USD' || m === 'EUR') monedas.add(m);
+    if (m === 'USD' || m === 'EUR' || m === 'UF') monedas.add(m);
   }
   if (!monedas.size) return undefined;
   const { obtenerTipoCambio } = await import('@/app/lib/tipo-cambio');
@@ -298,6 +300,8 @@ export async function leerYGuardarDocumento(params: {
   opcionId?: number | null; respaldoId?: number | null;
   /** Re-análisis: transcribe con los dos OCR y los junta (ver transcribirDocumento). */
   combinarOCR?: boolean;
+  /** Re-análisis: lo que ya se respondió sobre pasar la cotización a pesos. */
+  moneda?: Pick<ExtraccionGuardada, 'tiposCambio' | 'dejarMoneda'>;
 }): Promise<{ id: number; error: string | null }> {
   const { negocioId, url, nombre, modo = 'comercial', opcionId = null, respaldoId = null, combinarOCR = false } = params;
   const ahora = ahoraChileSQL();
@@ -308,7 +312,7 @@ export async function leerYGuardarDocumento(params: {
       const [propias] = await pool.query(`SELECT e.rut, e.razon_social FROM empresas e JOIN negocios n ON n.cliente_id = e.cliente_id WHERE n.id = ?`, [negocioId]) as any;
       limpiarProveedorPropio(salida, propias as any[]);
     } catch { /* sin tabla de empresas: se guarda tal cual */ }
-    const guardada: ExtraccionGuardada = { modo, salida, texto: textoParaLector(texto, modo === 'comercial' ? MAX_TEXTO_COTIZACION : undefined), metodoTexto: metodo, tiposCambio: await tiposCambioDeLaLectura(salida) };
+    const guardada: ExtraccionGuardada = { modo, salida, texto: textoParaLector(texto, modo === 'comercial' ? MAX_TEXTO_COTIZACION : undefined), metodoTexto: metodo, ...params.moneda };
     const [ins] = await pool.query(
       `INSERT INTO auditor_extraccion (negocio_id, documento_url, documento_nombre, opcion_id, respaldo_id, modo, extraccion_json, motor, creado_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,

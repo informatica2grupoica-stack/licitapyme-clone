@@ -6,6 +6,7 @@
 // más el cuadro comparativo técnico de la línea).
 import type { PanelAuditorDTO, LineaAuditorDTO, OpcionDTO } from '@/app/lib/auditor-opciones';
 import type { PosicionGuardadaDTO } from '@/app/lib/auditor-posicion';
+import { enMoneda } from '@/app/lib/moneda-texto';
 
 export type Bloque =
   | { t: 'h1' | 'h2' | 'h3'; texto: string }
@@ -163,8 +164,8 @@ export function construirInformeAuditor(panel: PanelAuditorDTO, meta: { licitaci
       ? `Leída · ${d.proveedor || 'proveedor sin identificar'}${d.rut ? ` · RUT ${d.rut}` : ''}${d.fechaEmision ? ` · emitida ${d.fechaEmision}` : ''}${d.formalidad ? ` · ${d.formalidad}` : ''} · ${d.productos.length} producto(s).`
       : `Sin leer${d.error ? ` — ${d.error}` : ''}.` });
     if (d.productos.length) b.push({ t: 'tabla', cabecera: ['Producto', 'Precio', 'IVA', 'Cantidad', 'Asignación'], filas: d.productos.map(p => [
-      p.nombre, clp(p.precio), p.iva === 'no_declarado' ? 'no declarado' : p.iva === 'incluido' ? 'con IVA' : '+ IVA', v(p.cantidad),
-      p.filaId ? `→ ítem ${panel.lineas.find(l => l.filaId === p.filaId)?.item ?? '?'}` : p.esCargo ? 'cargo aparte (no es producto)' : p.precio != null ? 'SIN EMPAREJAR' : 'sin precio legible']) });
+      p.nombre, p.otraMoneda ? `${enMoneda(p.otraMoneda.moneda, p.otraMoneda.precio)} (sin pasar a pesos)` : clp(p.precio), p.iva === 'no_declarado' ? 'no declarado' : p.iva === 'incluido' ? 'con IVA' : '+ IVA', v(p.cantidad),
+      p.filaId ? `→ ítem ${panel.lineas.find(l => l.filaId === p.filaId)?.item ?? '?'}` : p.esCargo ? 'cargo aparte (no es producto)' : p.precioDocumento != null ? 'SIN EMPAREJAR' : 'sin precio legible']) });
   }
 
   b.push({ t: 'h2', texto: `Costos asociados (${panel.costosAsociados.length}) — total estimado ${clp(panel.totalCostosAsociados)}` });

@@ -127,8 +127,10 @@ export function corregirAMano(salida: SalidaLector, filas: FilaCorregida[], iva:
     if (!Number.isFinite(f.precio) || f.precio < 0) throw new Error(`La fila ${i + 1} no tiene un precio válido.`);
     if (f.origen != null && !viejos[f.origen]) throw new Error(`La fila ${i + 1} no corresponde a esta lectura.`);
   }
+  // Una fila agregada a mano va en la moneda del documento, si todo lo demás viene en la misma.
+  const monedas = new Set(viejos.map(v => v.comercial?.moneda)), moneda = monedas.size === 1 ? [...monedas][0] : undefined;
   const productos = filas.map((f): ProductoLector => {
-    const v = f.origen != null ? viejos[f.origen] : {}, c = v.comercial ?? {};
+    const v: ProductoLector = f.origen != null ? viejos[f.origen] : moneda ? { comercial: { moneda } } : {}, c = v.comercial ?? {};
     return {
       ...v, probado: { cantidad: f.cantidad, precio: f.precio, ...(f.cargo ? { cargo: true } : {}) },
       producto: { ...v.producto, tipo: f.tipo.trim(), marca: f.marca.trim(), modelo: f.modelo.trim(), version: '' },
