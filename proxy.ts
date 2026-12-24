@@ -48,12 +48,12 @@ const PREFIJOS_IGNORAR = [
 const RUTAS_ADMIN = ['/admin', '/api/admin'];
 
 // Rutas de administración que un perfil NO admin puede usar si tiene el permiso (23-nov-2026, menú de privilegios).
-// Lo que no figura aquí (clientes, prefiltro…) sigue siendo solo para admin.
+// Lo que no figura aquí (clientes, prefiltro, gasto-ia…) sigue siendo solo para admin.
 const PERMISO_DE_RUTA_ADMIN: Array<[RegExp, Permiso]> = [
   [/^\/(api\/)?admin\/usuarios(\/|$)/, 'admin_usuarios'],
   [/^\/api\/admin\/whatsapp\/avisos(\/|$)/, 'admin_usuarios'],
   [/^\/admin\/etiquetas(\/|$)/, 'admin_etiquetas'],
-  [/^\/(api\/)?admin\/(errores|reportes-error|gasto-ia|avisos-extension|test-email|whatsapp)(\/|$)/, 'soporte_tecnico'],
+  [/^\/(api\/)?admin\/(errores|reportes-error|avisos-extension|test-email|whatsapp)(\/|$)/, 'soporte_tecnico'],
 ];
 
 // Rol EXTERNO (trabajador externo): acceso MUY restringido.

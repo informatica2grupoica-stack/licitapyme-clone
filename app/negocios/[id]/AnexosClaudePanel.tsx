@@ -17,7 +17,7 @@ import { useToast } from '@/app/components/ui/toast';
 import { IconAlertTriangle, IconCopy, IconExternalLink, IconFileText, IconListCheck, IconBook, IconFilePencil, IconRefresh, IconDownload, IconTrash, IconPencil } from '@tabler/icons-react';
 
 interface Pedido { estado: 'PENDIENTE' | 'HECHO' | 'RECHAZADO'; pidio: string | null; resumen: string | null }
-interface Generacion { estado: 'EN_CURSO' | 'HECHO' | 'ERROR'; resumen: string | null; costoUsd: number; pidio: string | null }
+interface Generacion { estado: 'EN_CURSO' | 'HECHO' | 'ERROR'; resumen: string | null; costoUsd?: number; pidio: string | null }
 interface Info {
   codigo: string; tieneEmpresa: boolean; esAdmin: boolean; hayApi: boolean;
   pedido: Pedido | null; generacion: Generacion | null; borradores: { nombre: string; url: string }[];
@@ -76,7 +76,7 @@ function GenerarAnexos({ negocioId, info, onGeneracion }: { negocioId: number; i
           </div>
         )
         : g?.resumen && <p className="max-h-48 overflow-y-auto text-xs whitespace-pre-line text-tinta-2 dark:text-slate-400">{g.resumen}</p>}
-      {g && !andando && info.esAdmin && <p className="text-xs tabular-nums text-tinta-3">Costo aproximado: US$ {g.costoUsd.toFixed(2).replace('.', ',')}</p>}
+      {g && !andando && g.costoUsd != null && <p className="text-xs tabular-nums text-tinta-3">Costo aproximado: US$ {g.costoUsd.toFixed(2).replace('.', ',')}</p>}
       <div className="flex items-center gap-3 flex-wrap">
         <label className="flex items-center gap-2 text-[13px] text-tinta dark:text-slate-200">
           <input type="checkbox" checked={firmar} onChange={e => setFirmar(e.target.checked)} className="accent-marca" />

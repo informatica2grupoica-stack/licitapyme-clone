@@ -337,8 +337,8 @@ export function GestionAside({
   const [mostrarReasignar, setMostrarReasignar] = useState(false);
   const [historial, setHistorial] = useState<EventoLic[]>([]);
   const [historialOpen, setHistorialOpen] = useState(false);
-  // Costo de IA de esta licitación: solo lo ve quien entra a «Gasto de IA». Si falla, el botón no aparece.
-  const veGastoIA = variante === 'barra' && (usuario?.rol === 'admin' || !!pc?.soporte_tecnico);
+  // Costo de IA de esta licitación: solo lo ve un admin (la ruta lo exige igual). Si falla, el botón no aparece.
+  const veGastoIA = variante === 'barra' && usuario?.rol === 'admin';
   const [gastoIA, setGastoIA] = useState<GastoIA | null>(null);
   useEffect(() => {
     if (!veGastoIA) return;

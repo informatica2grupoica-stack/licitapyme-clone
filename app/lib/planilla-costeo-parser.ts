@@ -86,7 +86,7 @@ function csvSplit(line: string): string[] {
 }
 
 // Convierte una línea del texto en celdas, o null si no parece tabular.
-function celdasDe(line: string): string[] | null {
+export function celdasDe(line: string): string[] | null {
   const t = line.trim();
   if (!t) return null;
   if (t.startsWith('|')) {
@@ -1317,7 +1317,7 @@ function parsearCatalogoValorUnitario(doc: DocTexto): PlanillaParseResult | null
 // antes, sin columna de cantidad) no fijan col → sus filas se ignoran. Numeración 1..N ⇒ suma alzada.
 // GLM-OCR escribe la pulgada como «&quot;»: sin decodificar, el producto llegaba al costeo como
 // «Manguera Espiralada 2&quot;x50(m)» (3712-74-LP26).
-const decodificarEntidades = (s: string) => s
+export const decodificarEntidades = (s: string) => s
   .replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&nbsp;/g, ' ').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/&amp;/g, '&');
 

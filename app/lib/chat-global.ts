@@ -387,6 +387,8 @@ export interface OpcionesChat {
   clienteId: number;
   /** Perfil normal: solo ve lo asignado a él. */
   restringidoUserId?: number | null;
+  /** Sin esto no se entregan los menús `soloAdmin` (gasto de IA). */
+  esAdmin?: boolean;
 }
 
 export async function responderGlobal(pregunta: string, historial: MensajeHistorial[], opts: OpcionesChat): Promise<{ respuesta: string; sql?: string; filas?: number }> {
@@ -396,7 +398,7 @@ export async function responderGlobal(pregunta: string, historial: MensajeHistor
   // El historial sirve para entender a qué se refiere la pregunta; las cifras salen siempre de la consulta nueva.
   const contexto = historial.length ? `CONVERSACIÓN PREVIA (solo para entender la pregunta; sus cifras pueden estar equivocadas: NO las copies, vuelve a calcular todo con la base):\n${resumenHistorial(historial)}\n\n` : '';
   // Chat general: base de 13 tablas + las de los menús que toca la pregunta.
-  const menus = sec ? [] : await elegirMenus(pregunta, contexto);
+  const menus = sec ? [] : (await elegirMenus(pregunta, contexto)).filter(m => opts.esAdmin || !m.soloAdmin);
   const extras = [...new Set(menus.flatMap(m => m.tablas))].filter(t => !TABLAS_PERMITIDAS.includes(t));
   const tablas = sec ? sec.tablas : [...TABLAS_PERMITIDAS, ...extras];
   const { accesibles } = await filtrosDeAcceso(tablas, alcance);

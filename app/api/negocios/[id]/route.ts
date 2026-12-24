@@ -12,8 +12,8 @@ import { getEstadoPipeline, puedeCambiarEstadoPipeline } from '@/app/lib/pipelin
 import { resolverClaveEtapa } from '@/app/lib/etapas-cliente';
 import { puedeVerNegocioAsignado, tienePermiso } from '@/app/lib/api-auth';
 import { aplicarCambioEtapa } from '@/app/lib/negocio-etapa';
+import { moverNegocio } from '@/app/lib/mover-negocio';
 import { cambioDeDato, montoOfertadoValido } from '@/app/lib/negocio-etapa-core';
-import { ahoraChileSQL } from '@/app/lib/tz';
 import { bloqueoEnProceso } from '@/app/lib/viabilidad-vista';
 
 function getUser(req: NextRequest) {
@@ -283,25 +283,7 @@ export async function PATCH(request: NextRequest, { params }: Params) {
     if (asignado_a !== undefined && (await tienePermiso(request, 'reasignar_negocios'))) {
       const nuevo = Number(asignado_a);
       if (nuevo && nuevo !== Number(neg.asignado_a)) {
-        // Evita el choque con la unique (asignado_a, licitacion_codigo). OJO: la unique NO mira
-        // `activo`, así que desactivar el duplicado del destino no basta — CUALQUIER fila suya
-        // (activa o inactiva) bloquea el UPDATE. Se FUSIONA: sus comentarios/etiquetas pasan al
-        // negocio vigente (que conserva historial y estado) y la fila fantasma se elimina.
-        const [dups] = await pool.query(
-          `SELECT id FROM negocios WHERE licitacion_codigo = ? AND asignado_a = ? AND id <> ?`,
-          [neg.licitacion_codigo, nuevo, id],
-        );
-        for (const dup of dups as { id: number }[]) {
-          await pool.query(`UPDATE comentarios_negocio SET negocio_id = ? WHERE negocio_id = ?`, [id, dup.id]);
-          // UPDATE IGNORE: si el negocio vigente ya tiene esa etiqueta, el duplicado se descarta abajo.
-          await pool.query(`UPDATE IGNORE negocios_etiquetas SET negocio_id = ? WHERE negocio_id = ?`, [id, dup.id]);
-          await pool.query(`DELETE FROM negocios_etiquetas WHERE negocio_id = ?`, [dup.id]);
-          await pool.query(`DELETE FROM negocios WHERE id = ?`, [dup.id]);
-        }
-        await pool.query(
-          `UPDATE negocios SET asignado_a = ?, asignado_por = ?, updated_at = ? WHERE id = ?`,
-          [nuevo, userId, ahoraChileSQL(), id],
-        );
+        await moverNegocio(Number(id), nuevo, Number(userId));   // si quien recibe ya tuvo esta licitación, esa fila se conserva inactiva
         registrarActividad({
           usuarioId: userId, accion: 'asignacion',
           entidadTipo: 'negocio', entidadId: String(id),

@@ -92,6 +92,13 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-06 · **Regla / decisión:** no bajar el Auditor ni el prefiltro de K3 sin repetir estas pruebas. Kimi SÍ permite apagar el razonamiento: `thinking:{type:'disabled'}` con `temperature` 0.6 obligatoria (razonando, solo 1); otro valor = 400. `response_format` se sigue quitando en Kimi (claves rotas en K3).
 - 2026-10-27 · **Regla:** el `TZ: America/Denver` del servicio `db` en `docker-compose.yml` se dejó a propósito (cambiarlo recrea la BD en el próximo deploy); manda el `SET PERSIST`. `ahoraChileSQL()` y la hora chilena escrita a mano siguen siendo correctas. Las fechas leídas con mysql2 desde el PC salen corridas de hora: formatearlas en SQL (`DATE_FORMAT`) para mirarlas.
 
+## 2026-12-24 — El gasto de IA lo ve solo un admin (pedido del dueño; sin commit ni desplegar)
+Qué pasaba: el botón «IA US$ …» del negocio, `/admin/gasto-ia` y sus 3 rutas se abrían también con el permiso «Soporte técnico»; el chat del menú
+Gasto de IA respondía a cualquiera con `chat_licitacion`, el chat general podía leer `ia_uso`, y el costo de «Generar con Claude» viajaba al navegador aunque no se mostrara.
+Qué se cambió: rutas con `esAdmin`, fuera de los permisos de `proxy.ts` y del menú, `soloAdmin` en `chat-secciones.ts`, costo solo a admin en `anexos-claude/route.ts`.
+**Regla / decisión (dueño):** todo lo que muestre gasto, costo o saldo de IA es solo para el rol admin; ningún permiso lo abre. «Soporte técnico» conserva errores, correo y WhatsApp.
+**Verificado:** `gasto-ia-solo-admin.test.mts`, tipos, y `proxy` y rutas reales contra la BD local con un admin y un perfil con «Soporte técnico» simulado. NO visto en navegador ni en producción.
+
 ## 2026-12-23 — Saldo de las cuentas de IA en «Gasto de IA» (pedido del dueño; sin commit ni desplegar)
 Tarjeta «Saldo que queda» en `/admin/gasto-ia` (`SaldosIA.tsx`, `/api/admin/gasto-ia/saldos`, `ia-saldos-proveedor.ts`): saldo preguntado al proveedor en el momento y días que alcanza al ritmo de 7 días.
 Kimi y DeepSeek lo informan; Z.AI y Claude no tienen consulta que sirva con nuestras llaves: van sin número y con enlace. Nunca se estima. El 23-dic: Kimi US$1,46, DeepSeek US$3,88.
@@ -117,7 +124,7 @@ Kimi y DeepSeek lo informan; Z.AI y Claude no tienen consulta que sirva con nues
 ## 2026-12-23 — Gasto de IA por licitación (pedido del dueño)
 Qué pasaba: `ia_uso` solo anotaba la licitación en la viabilidad. Del 6-oct al 23-dic, US$ 419 de US$ 599 quedaron sin licitación (Auditor US$ 285, Compras US$ 78, chat US$ 34).
 Qué se cambió: `ia-uso.ts` saca la licitación de la ruta de la petición (`x-ruta`) o de la pantalla (`referer`); la cola de fichas la fija con `conUsuarioIA({ negocioId })`;
-«Generar con Claude» ahora también se anota (`anexos.claude`). Se ve en la barra del negocio (botón «IA US$ …») y en `/admin/gasto-ia` → «Por licitación». Permiso `soporte_tecnico`.
+«Generar con Claude» ahora también se anota (`anexos.claude`). Se ve en la barra del negocio (botón «IA US$ …») y en `/admin/gasto-ia` → «Por licitación». Solo admin desde el 2026-12-24.
 **Regla / decisión:** lo anterior NO se reparte por estimación: se probó con la bitácora contra las huellas del Auditor y Compras y coincidieron solo 54 %. Sale marcado «incompleto».
 Una IA nueva que corra sin petición (cron, cola) tiene que envolverse con `conUsuarioIA({ negocioId })` o `{ licitacion }`, o su gasto queda sin licitación.
 **Multiempresa:** el catastro filtra por `cliente_id` de la sesión.

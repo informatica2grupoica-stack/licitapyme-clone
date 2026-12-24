@@ -1,17 +1,17 @@
 // app/api/admin/gasto-ia/licitaciones/route.ts
 // GET — catastro: cuánto costó en IA cada licitación, desde que existe el registro (06-oct-2026) y separado por módulo.
-// ?codigo=… → solo esa (botón «IA» de la barra del negocio). Permiso soporte_tecnico, igual que el resto de Gasto de IA.
+// ?codigo=… → solo esa (botón «IA» de la barra del negocio). Solo admin, igual que el resto de Gasto de IA.
 // Multiempresa: solo el gasto de la empresa de quien consulta (dos empresas pueden trabajar la misma licitación).
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
-import { tienePermiso } from '@/app/lib/api-auth';
+import { esAdmin } from '@/app/lib/api-auth';
 import { clienteDeHeader } from '@/app/lib/tenant';
 import { obtenerTipoCambio } from '@/app/lib/tipo-cambio';
 
 const num = (x: unknown) => Number(x ?? 0);
 
 export async function GET(req: NextRequest) {
-  if (!(await tienePermiso(req, 'soporte_tecnico'))) return NextResponse.json({ error: 'Sin permisos de administrador' }, { status: 403 });
+  if (!(await esAdmin(req))) return NextResponse.json({ error: 'Sin permisos de administrador' }, { status: 403 });
   const clienteId = clienteDeHeader(req);
   if (!clienteId) return NextResponse.json({ error: 'No autenticado' }, { status: 401 });
   const codigo = req.nextUrl.searchParams.get('codigo');

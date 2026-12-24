@@ -24,6 +24,8 @@ export interface SeccionChat {
   sugerencias: string[];
   /** Notas por tabla que ayudan a la IA a elegir bien (se agregan al esquema automático). */
   notas?: Record<string, string>;
+  /** Solo lo responde a un admin, también en el chat general. */
+  soloAdmin?: boolean;
 }
 
 const TABLAS_NEGOCIO = ['negocios', 'licitaciones_cache', 'adjudicacion_cache', 'oferta_competencia'];
@@ -193,7 +195,7 @@ export const SECCIONES: SeccionChat[] = [
     notas: { usuarios: 'Solo nombre, cargo y rol del equipo.' },
   },
   {
-    id: 'gasto-ia', nombre: 'Gasto de IA', ruta: /^\/admin\/gasto-ia(\/|$)/, rutaModulo: '/admin/gasto-ia',
+    id: 'gasto-ia', nombre: 'Gasto de IA', ruta: /^\/admin\/gasto-ia(\/|$)/, rutaModulo: '/admin/gasto-ia', soloAdmin: true,
     tablas: ['ia_uso', 'usuarios'],
     que: 'cuánto se gasta en inteligencia artificial, por módulo y por persona',
     sugerencias: ['¿Cuánto gastamos en IA este mes?', '¿Qué módulo gasta más?', '¿Quién consume más IA?'],

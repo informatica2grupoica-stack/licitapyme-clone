@@ -2,6 +2,18 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-24 · Reasignar mueve el mismo negocio; ya no lo parte en dos ni borra (sin commit ni desplegar)
+
+Caso real: 759-38-LE26. Ganada a las 10:34; a las 10:38 se reasignó desde «Asignar» y el sistema desactivó el 1631 (costeo, Auditor, Compras) y creó el 2057 vacío. El Auditor quedaba en blanco.
+- **Regla (el dueño dijo «Recuperar y corregir»):** reasignar cambia el responsable del MISMO negocio, con su etapa y todo su trabajo, desde el radar, el puente o la ficha. Un solo camino: `moverNegocio` (`mover-negocio.ts`).
+- Si quien recibe ya tuvo esa licitación, su fila se conserva inactiva (antes la ficha la BORRABA). Si el movimiento falla, no se asigna nada.
+- Una descartada que se reasigna desde el radar o el puente vuelve a «Asignado».
+- `AuditorOpcionesPanel` dice por qué no cargó y ofrece «Reintentar».
+**Datos (con OK del dueño, en producción):** 1631 reactivado y 2057 desactivado (solo `activo`; el 2057 no se borró y conserva un comentario de Carolina). Responsable: Consuelo.
+**Verificado:** todas las pruebas y tsc; reasignaciones reales en la base local; el aviso en pantalla (local). Con datos de producción el panel del 1631 arma 20 líneas, 15 opciones y 13 documentos.
+**Pendiente:** hasta desplegar, producción sigue con la falla: no reasignar licitaciones ya trabajadas desde «Asignar».
+**Multiempresa:** la búsqueda del negocio va por `cliente_id`; sin tablas nuevas.
+
 ## 2026-12-23 · Corregidas las fallas de 1274565-23-LE26 y test repetido: 201 de 201 (sin commit ni desplegar)
 
 El dueño dijo «si es una mejora que realmente funcione, realízalas y repite el test». Mismo negocio 1994, copia aislada (borrada), sin IA.

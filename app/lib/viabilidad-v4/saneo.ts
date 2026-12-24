@@ -34,6 +34,8 @@ export function problemasCalidadGrupo(nombre: string, valor: any, reparado = fal
     if (ceros >= 3) out.push(`${ceros} puntajes mínimos escritos como 0`);
     if (crit && Array.isArray(crit.criterios) && crit.criterios.length === 0 && crit.fuente_datos !== 'incompleto') out.push('criterios de evaluación vacíos');
   }
+  // 3797-59-LE26: respondió «items: []» y se dio por buena: se perdieron 3 de las 5 líneas.
+  if (nombre === 'productos' && !valor.productos?.items?.length) out.push('la lista de productos vino vacía');
   if (nombre === 'decisiones') {
     const p = valor.presupuesto;
     if (p && (p.caracter === 'EXCLUYENTE' || p.caracter === 'REFERENCIAL') && !String(p.cita?.frase || '').trim()) out.push('carácter del presupuesto sin cita');

@@ -6,14 +6,34 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 > Historial: `docs/memoria/historial/costeo.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-24 — Una línea entera ya no se pierde si la IA no la lee (3797-59-LE26, sin commit ni desplegar)
+El dueño veía 4 líneas y son 5. Un análisis real (copia local, US$0,125) dio 71 productos en 2 líneas: la IA respondió `productos.items: []`, se dio por bueno y el lector de planillas juntó solo los anexos 1 y 5 (la 5 como 2). No se vio el informe de producción (túnel cerrado): el «4» exacto no está confirmado, la falla sí.
+- **Regla:** si hay un formulario económico por cada línea de Mercado Público (todas, una vez cada una), la línea que la IA no leyó o numeró mal se copia de su formulario (`formulariosPorLinea` en `lista-copiada.ts`).
+- La lista de productos vacía cuenta como mala respuesta y se pide de nuevo con el modelo mayor (`problemasCalidadGrupo`).
+- Si va por línea y alguna queda sin productos, el informe lo avisa con su número. En la copia local saldría en 14 de 1.127 informes.
+**Verificado:** el mismo análisis repetido con esa respuesta vacía guardada y sin red da 80 productos en 5 líneas (39/3/4/2/32), iguales al informe anterior. Pruebas completas y `tsc`. Un segundo análisis en vivo (US$0,094) dio las mismas 80, todas con ficha, aunque 75 solo repiten el nombre (los anexos no dicen más) y la del barniz (línea 2) trae mezcladas las pinturas; esa vez la IA leyó las 80, así que NO se ha visto con IA real el nuevo pedido tras una lista vacía.
+**Pendiente:** el informe y el costeo de producción (negocio 2040) no cambian hasta desplegar y re-analizar. Repetir sin gastar IA: `scripts/scratch/_v3797rep.mts` (la respuesta guardada dura 3 h).
+
+## 2026-12-24 — La lista del costeo se copia de la tabla, la IA ya no la reescribe (sin commit ni desplegar)
+Aprobado por el dueño («realizalo y vamos haciendo pruebas»). `app/lib/lista-copiada.ts`, conectado en `viabilidad-ia.ts` y en `cv/viabilidad-ia.ts`.
+- **Regla:** nombre, cantidad y unidad salen de la fila de la tabla. La lista de la IA solo sirve para reconocer cuál es la tabla, qué columna es cada cosa y a qué línea va cada fila. Si hay tabla no corren los arreglos posteriores; si no la hay, sigue el camino de antes.
+- Nada entra ni sale en silencio: el informe dice con nombre qué cantidades cambiaron, qué entró, qué salió por título o repetido y qué queda POR CONFIRMAR (lo leyó la IA y no está en la tabla: se deja en la lista).
+- La columna se elige por su contenido, no por el encabezado. Manda el anexo económico; no se copia del convenio que financia ni de consumos históricos (2711-20-LP26).
+- Se mantiene la extracción «LÍNEA DE PRODUCTO N°X» cuando la tabla solo nombra cada línea (2410-107-LE26: 3 filas, 36 con accesorios).
+**Medido** en la copia local, sin IA, 526 listas de 3 o más productos desde el 1-oct: 366 se copian. Ganan filas que la IA había cortado: 1002588-102 (74 → 168), 1057536-159 (151 → 209), 2467-136 (116 → 194), 937232-89 (127 → 156). Donde hay una fila por línea de Mercado Público, 57 de 68 calzan en todas las cantidades.
+**Verificado:** pruebas completas, `tsc` y `lista-copiada.test.mts`. NO se probó un análisis de punta a punta, porque gasta saldo de IA.
+**Pendiente:**
+- 160 listas sin tabla reconocida; las de PDF digital (3986-67, 1036569-22) necesitan armar las filas por coordenadas (`pdf-texto-por-filas.ts`).
+- Los costeos ya guardados no cambian. 3232-54-LE26 (negocio 1526) y 997-48-LE26 (negocio 1647) siguen con cantidades malas en producción: falta el OK del dueño. El segundo no lo resuelve el lector nuevo.
+- Comparar con costeos hechos a mano en Excel. Medición: `scripts/scratch/_diag-final.mts` (4 partes en paralelo).
+
 ## 2026-12-24 — Diagnóstico: por qué el costeo digital falla donde el manual no (solo lectura, sin cambios de código)
 Pedido del dueño. Medido en la copia local del VPS, sin IA, con los informes desde el 1-oct: 339 listas de 8 o más productos; en 232 la lista final la escribió la IA.
 Contra los documentos: de las 232, 27 cuadran, 84 difieren y 121 no se pueden comprobar; de las 96 copiadas de una tabla, 47 / 42 / 7. Ojo: el control usa el mismo lector que las tablas y da algunas falsas alarmas; no es una revisión a mano.
 - Causa: el documento se aplana a texto, la IA reescribe la lista y al menos 8 pasos de `viabilidad-ia.ts` la reemplazan o corrigen.
 - El lector no usa `colspan` (2427-109-LE26 no se lee); el PDF digital de las bases no se arma por filas (3986-67, 1036569-22); 3797-59-LE26 trae un anexo por línea y solo junta 2 de 5.
 - Errores guardados: 3232-54-LE26 (negocio 1526) tiene 5 cantidades 10 veces menores (1.500 → 150); 997-48-LE26 (negocio 1647) dice 1.000 y se piden 8; el informe de 3695-41-LE26 tiene 156 cantidades × 100 («17.00» → 1700). El lector actual ya lee bien 3232-54 y 3695-41.
-**Propuesta, sin aprobar:** el código copia las filas de la tabla y la IA solo indica cuál es la tabla y a qué línea va cada fila; cada fila guarda documento y texto de origen; probar contra Excel hechos a mano.
-**Pendiente:** decisión del dueño y corregir esos tres. Medición: `scripts/scratch/_diag-costeo-origen.mts`.
+**Resuelto** en la entrada de arriba. Medición: `scripts/scratch/_diag-costeo-origen.mts`.
 
 ## 2026-12-23 — El control no da falsas alarmas por plural, y el Excel exportado vuelve completo (2446-384-LE26 y 2422-194-LE26, sin commit ni desplegar)
 - **Regla:** el nombre se sigue marcando ante cualquier diferencia con el documento (18-dic). Única salvedad: singular/plural cuando OTRA parte de los documentos lo escribe literal como en el costeo (`conVariantes`: las bases dicen «CASCO PARA MOTORISTA» y el formulario «CASCOS PARA MOTORISTAS»). En 282 costeos reales cambian 4 avisos de 100.

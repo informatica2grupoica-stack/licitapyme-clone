@@ -88,3 +88,8 @@ test('Carácter del presupuesto corregido: el score lo avisa en pantalla', () =>
   } as any, cfg, { codigo: '1057448-45-LP26', utm: 72_151, ahora: new Date('2026-10-05T12:00:00Z') });
   assert.ok(s.avisos.some(a => /carácter del presupuesto/i.test(a)));
 });
+
+test('problemasCalidadGrupo: la lista de productos vacía no se da por buena (3797-59-LE26)', () => {
+  assert.equal(problemasCalidadGrupo('productos', { productos: { total_items: 0, items: [] } }).length, 1);
+  assert.deepEqual(problemasCalidadGrupo('productos', { productos: { items: [{ nombre: 'Barniz' }] } }), []);
+});

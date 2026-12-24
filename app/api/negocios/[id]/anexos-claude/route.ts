@@ -15,13 +15,19 @@ import { crearGeneracion, generarAnexos, hayLlave, ultimaGeneracion } from '@/ap
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+/** El costo de IA solo viaja al navegador de un admin. */
+async function generacionPara(e: { usuario: { rol: string }; clienteId: number; negocioId: number }) {
+  const g = await ultimaGeneracion(e.clienteId, e.negocioId);
+  return g && e.usuario.rol !== 'admin' ? { ...g, costoUsd: undefined } : g;
+}
+
 export async function GET(req: NextRequest, ctx: Ctx) {
   const e = await entrar(req, ctx);
   if (e instanceof NextResponse) return e;
   return NextResponse.json({
     codigo: e.codigo, tieneEmpresa: e.tieneEmpresa, esAdmin: e.usuario.rol === 'admin',
     borradores: await borradoresDeClaude(e.codigo), pedido: await ultimoPedido(e.clienteId, e.negocioId),
-    generacion: await ultimaGeneracion(e.clienteId, e.negocioId), hayApi: hayLlave(),
+    generacion: await generacionPara(e), hayApi: hayLlave(),
   });
 }
 
@@ -40,7 +46,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       { id: e.usuario.id, rol: e.usuario.rol, clienteId: e.clienteId },
       { id, codigo: e.codigo, firmar: body.firmar === true, nota: String(body.nota ?? '').trim().slice(0, 500) },
     ));
-    return NextResponse.json({ generacion: await ultimaGeneracion(e.clienteId, e.negocioId) });
+    return NextResponse.json({ generacion: await generacionPara(e) });
   }
   await pedirAnexos(e.clienteId, e.negocioId, e.usuario.id, body.firmar === true, String(body.nota ?? ''));
   return NextResponse.json({ pedido: await ultimoPedido(e.clienteId, e.negocioId) });

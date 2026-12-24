@@ -38,6 +38,7 @@ import { parsearPlanillaCosteo, detectarOfertaTotalUnico, detectarLenguajePorLin
 // pueda usarlo sin crear una importación circular — ver el comentario de la función).
 export { esFilaNoProducto };
 import { planillaReconoceElListado } from '@/app/lib/fila-no-producto';
+import { manifiestoCopiado } from '@/app/lib/lista-copiada';
 import { listaDelAnexoEconomico, alinearConAnexo, formulariosPorLinea, igualarAFormularios } from '@/app/lib/costeo-validacion-fuentes';
 import { tablasConEspecificacion, especificacionPorProducto, nombreConMedida } from '@/app/lib/especificaciones-tabla';
 import { desplegarItemsDesdeCaracteristicas } from '@/app/lib/manifiesto-desde-caracteristicas';
@@ -1873,10 +1874,34 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
         descartados.slice(0, 8).map(d => `"${d.descripcion.slice(0, 60)}"`).join(', '));
     }
   }
+  let documentoDeLaLista = ''; // de qué anexo o formularios salió la lista igualada (puede no haber `planilla`)
+  let alineadoAlAnexo = false; // la lista es la del anexo: la lectura de la IA y sus unidades ya no sirven de referencia
+  // SE COPIA DE LA TABLA (24-dic-2026): si la lista de la IA reconoce una tabla de productos, las filas son las de la tabla
+  // tal cual y no pasan por los arreglos de más abajo, que quedan para cuando no hay tabla.
+  let estructuraCosteo: 'por_categoria' | null = null;
+  let copiada = false;
+  try {
+    const c = manifiestoCopiado<ManifiestoLinea>(fuentes, manifiesto, lineasApi, linea => ({ linea, categoria: null, descripcion: '', modelo: '',
+      cantidad: null, unidad_medida: '', unidad_inferida: true, presupuesto_linea: null, tipo: 'generico', ruta: '' }));
+    if (c && !problemasCalidadManifiesto(c.lista).length) {
+      // La ficha de cada producto se busca por nombre: toma el nombre copiado.
+      for (const [ia, fila] of c.pares) itemsFuente[manifiestoDelModelo.indexOf(ia)].nombre = fila.descripcion;
+      const numerada = tipoCosteo === 'por_linea' ? numerarTablaComoLineasMP(c.lista.map(m => ({ ...m, linea: 1 })), ctx.itemsMP || []) : null;
+      manifiesto = numerada ?? c.lista;
+      const rubros = planilla?.estructura === 'por_categoria' ? manifiesto.map(m => planilla!.items.find(i => i.descripcion === m.descripcion && i.cantidad === m.cantidad)?.categoria) : [];
+      if (rubros.length && rubros.every(Boolean)) { estructuraCosteo = 'por_categoria'; manifiesto = manifiesto.map((m, i) => ({ ...m, categoria: rubros[i]! })); }
+      manifiesto = manifiesto.map(m => ({ ...m, presupuesto_linea: presupuestoDeLinea(m.linea) }));
+      copiada = alineadoAlAnexo = true;
+      origenManifiesto = 'planilla';
+      documentoDeLaLista = c.documento;
+      if (c.aviso) aRevision(c.aviso);
+      console.log(`[viabilidad-ia-v4] ${codigo}: lista copiada de la tabla de "${c.documento}" — ${manifiesto.length} productos (la IA leyó ${manifiestoDelModelo.length}).`);
+    }
+  } catch (e) { console.warn(`[viabilidad-ia-v4] ${codigo}: copiar la lista de la tabla falló:`, String(e).slice(0, 140)); }
   // CONTRASTE CONTRA LA TABLA CANÓNICA DE LAS BASES TÉCNICAS (17-ago / 3-sep-2026).
   try {
     const canonica = extraerListadoCanonicoBases(fuentes.map(d => ({ nombre: d.nombre, categoria: d.categoria, texto: d.texto, metodo: d.metodo })));
-    if (canonica.length >= 3 && manifiesto.length > 0) {
+    if (!copiada && canonica.length >= 3 && manifiesto.length > 0) {
       const dec = decidirReemplazoPorCanonica(manifiesto, canonica);
       if (dec.reemplazar) {
         console.warn(`[viabilidad-ia-v4] ${codigo}: el manifiesto traía ${manifiesto.length} ítems pero la tabla canónica de las bases lista ${canonica.length} (${dec.motivo}) → se recorta a la canónica.`);
@@ -1890,7 +1915,6 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     }
   } catch (e) { console.warn(`[viabilidad-ia-v4] ${codigo}: contraste con tabla canónica falló:`, String(e).slice(0, 140)); }
 
-  let estructuraCosteo: 'por_categoria' | null = null;
   // GATE DE CALIDAD para que el parser de planilla pise al modelo (2178-14-LE26, 2981-225-LE26,
   // 1057922-23-LE26): descripciones reales, sin rótulos, sin degradar las líneas, y que RECONOZCA el
   // listado que el modelo ya identificó.
@@ -1924,7 +1948,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     && new Set(planilla.items.map(i => i.linea || 1)).size === lineasApi;
   const planillaReconoceAlLLM = solape.reconoce || planillaDetallaLineasApi;
   const planillaGanaManifiesto = !!(planilla && planillaSana && !planillaDegradaLineas && planillaReconoceAlLLM
-      && (planilla.tablaChica ? solape.reconoce : (planilla.items.length >= manifiesto.length && planilla.items.length >= 8)));
+      && !copiada && (planilla.tablaChica ? solape.reconoce : (planilla.items.length >= manifiesto.length && planilla.items.length >= 8)));
   if (planillaGanaManifiesto) {
     manifiesto = planilla!.items.map(it => ({
       linea: it.linea || 1, categoria: it.categoria, descripcion: it.descripcion, modelo: '',
@@ -1947,6 +1971,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
           for (const m of extra) m.presupuesto_linea = presupuestoDeLinea(m.linea);
           manifiesto = extra;
           origenManifiesto = 'extraccion_lineas_producto';
+          copiada = alineadoAlAnexo = false; // la tabla copiada solo nombraba cada línea y aquí está su detalle (2410-107-LE26: 3 → 36)
         }
       }
     } catch (e) { console.warn(`[viabilidad-ia-v4] ${codigo}: extracción dedicada falló:`, String(e).slice(0, 140)); }
@@ -1954,7 +1979,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   // V-23 (control de calidad del manifiesto): si la lista que salió del código (planilla, tabla canónica,
   // extracción dedicada) trae rótulos o números de fila como productos y la del modelo está limpia, manda
   // la del modelo (golden Valdivia 1057937-12-LP26: 13 "productos" que eran encabezados de la ficha).
-  if (origenManifiesto !== 'modelo') {
+  if (!copiada && origenManifiesto !== 'modelo') {
     const prob = problemasCalidadManifiesto(manifiesto);
     const filasRotulo = manifiesto.filter(m => esFilaNoProducto(m.descripcion)).length;
     // Señal extra: la lista del código es >2× la de la API y la del modelo calza con la API (cada línea = un producto).
@@ -1972,8 +1997,6 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
   }
   // EL COSTEO SOLO LLEVA LO QUE LA LICITACIÓN PIDE: si el anexo económico se lee con claridad y es la misma lista que armó
   // la IA, manda el anexo (nombre y cantidad tal cual). La IA mezcla las bases técnicas: agrega especificaciones, parte o duplica productos.
-  let documentoDeLaLista = ''; // de qué anexo o formularios salió la lista igualada (puede no haber `planilla`)
-  let alineadoAlAnexo = false; // la lista es la del anexo: la lectura de la IA y sus unidades ya no sirven de referencia
   const igualarAlAnexo = () => {
     try {
       const anexo = listaDelAnexoEconomico(fuentes.map(d => ({ nombre: d.nombre, categoria: d.categoria, texto: d.texto })));
@@ -2009,7 +2032,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
       return true;
     } catch (e) { console.warn('[viabilidad-ia-v4] ' + codigo + ': igualar con los formularios por línea falló:', String(e).slice(0, 140)); return false; }
   };
-  if (!(tipoCosteo === 'por_linea' && igualarAFormulariosPorLinea()) && origenManifiesto === 'modelo') igualarAlAnexo();
+  if (!copiada && !(tipoCosteo === 'por_linea' && igualarAFormulariosPorLinea()) && origenManifiesto === 'modelo') igualarAlAnexo();
   // LO LEÍDO DE LAS TABLAS NO SE PIERDE: la tabla de una sola línea no reemplaza la lista, pero lo que falte se suma.
   if (planilla && planillaSana && planillaDegradaLineas && planillaReconoceAlLLM && origenManifiesto === 'modelo') {
     const suma = sumarFaltantesDeTabla<ManifiestoLinea>(manifiesto, planilla.items, planilla.fuenteDoc,
@@ -2140,6 +2163,11 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
     if (it) it.caracteristicas = [...new Set([...it.caracteristicas, ...(ficha?.caracteristicas?.length ? ficha.caracteristicas : [m.descripcion])])];
   }
   p3.manifiesto_productos = manifiesto;
+  // Una línea entera sin productos no puede pasar callada (3797-59-LE26: 5 líneas en las bases y 2 en la lista).
+  if (tipoCosteo === 'por_linea' && manifiesto.length) {
+    const vacias = Array.from({ length: lineasApi }, (_, i) => i + 1).filter(n => !manifiesto.some(m => m.linea === n));
+    if (vacias.length) aRevision(`Productos: la licitación tiene ${lineasApi} líneas y la lista quedó sin productos en ${vacias.length === 1 ? 'la línea' : 'las líneas'} ${vacias.slice(0, 20).join(', ')}${vacias.length > 20 ? '…' : ''}: revisar en las bases antes de costear.`);
+  }
   // Lo que leyó la IA antes de que el código reemplazara o completara la lista: el control del costeo lo usa como segunda lectura.
   p3.lectura_modelo = alineadoAlAnexo ? [] : manifiestoDelModelo; // igualada al anexo: el control compara directo contra el documento
   if (huboDescartes) {
@@ -2347,7 +2375,7 @@ async function _analizarViabilidadIAV4Intento(codigo: string, onFase?: (fase: Fa
         : 'listado directo del modelo (sin planilla que lo reemplazara)',
       candidatos: planilla?.candidatos ?? [],
       discrepancias: planilla?.discrepancias ?? [],
-      planillaRechazada: (planilla && !planillaGanaManifiesto) ? {
+      planillaRechazada: (planilla && !planillaGanaManifiesto) && !copiada ? {
         fuenteDoc: planilla.fuenteDoc,
         items: planilla.items.length,
         motivo: !planillaSana ? 'trae filas que no son productos (rótulos, criterios, prosa)'

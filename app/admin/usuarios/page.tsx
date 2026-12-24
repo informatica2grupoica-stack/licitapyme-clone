@@ -164,7 +164,7 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
   { key: 'buscador_precios', label: 'Buscador de precios', desc: 'Buscador de precios de mercado: un producto o una cotización por lote, para costeo y re-precio.', categoria: 'sistema' },
   { key: 'memoria_experiencia', label: 'Casos de experiencia', desc: 'Memoria de experiencia (OC ↔ factura): cargar, actualizar y borrar casos.', categoria: 'sistema' },
   { key: 'anexos_feedback', label: 'Enseñar al motor de anexos', desc: 'Corregir una casilla que el motor de anexos llenó mal: la corrección se convierte en regla para los análisis futuros de todo el equipo.', categoria: 'sistema' },
-  { key: 'soporte_tecnico', label: 'Soporte técnico', desc: 'Gasto de IA por perfil, bandeja de reportes de error de todos, prueba de correo (SMTP) y la conexión de WhatsApp (QR y cola de avisos).', categoria: 'sistema' },
+  { key: 'soporte_tecnico', label: 'Soporte técnico', desc: 'Bandeja de reportes de error de todos, prueba de correo (SMTP) y la conexión de WhatsApp (QR y cola de avisos).', categoria: 'sistema' },
   { key: 'fuera_de_metricas', label: 'No contar en las métricas', desc: 'Para cuentas de demostración o de prueba: sus negocios y descartes no entran en las cifras del Dashboard.', categoria: 'sistema' },
   { key: 'avisos_admin', label: 'Recibir avisos de administrador', desc: 'Recibe los avisos y resúmenes dirigidos al grupo «administrador» (por ejemplo el resumen global de la empresa).', categoria: 'sistema' },
   { key: 'solo_compras',        label: 'Encerrar en Compras (restricción)', desc: 'Su menú queda limitado a los módulos de Compras. Úsalo junto con los permisos de arriba.', categoria: 'compras' },

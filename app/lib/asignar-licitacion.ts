@@ -9,7 +9,7 @@
 //
 // Lo que hace una asignación, en orden:
 //   1. Limpia el texto (nombre/organismo pueden venir con acentos rotos desde el cliente).
-//   2. Mueve: desactiva cualquier otra asignación activa del mismo código (una licitación = un perfil).
+//   2. Mueve: si ya la tiene otro perfil, ESE negocio cambia de responsable con todo su trabajo (mover-negocio.ts).
 //   3. Inserta/actualiza la fila de `negocios` y sus etiquetas.
 //   4. Marca la alerta del radar como leída (asignar == revisar).
 //   5. Notifica: bitácora + historial/campana + correo (opcional).
@@ -19,6 +19,8 @@
 
 import pool from '@/app/lib/db';
 import { registrarActividad } from '@/app/lib/actividad';
+import { moverNegocio } from '@/app/lib/mover-negocio';
+import { aplicarCambioEtapa, type NegocioParaEtapa } from '@/app/lib/negocio-etapa';
 import { registrarEvento } from '@/app/lib/historial';
 import { publicarCambio } from '@/app/lib/sse-bus';
 import { textoLimpioDeLicitacion } from '@/app/lib/texto-limpio';
@@ -91,17 +93,25 @@ export async function asignarLicitacion(o: OpcionesAsignacion): Promise<Resultad
       await textoLimpioDeLicitacion(codigo, o.licitacion_nombre ?? null, o.licitacion_organismo ?? null);
 
     // ¿Ya estaba asignada a alguien distinto? → es una REASIGNACIÓN.
-    let prevAsignado: number | null = null;
+    let prevAsignado: number | null = null, previo: (NegocioParaEtapa & { id: number }) | null = null;
     try {
       const [prev] = await pool.query(
-        `SELECT asignado_a FROM negocios WHERE licitacion_codigo = ? AND activo = TRUE AND cliente_id = ? ORDER BY id DESC LIMIT 1`,
+        `SELECT id, asignado_a, licitacion_codigo, licitacion_nombre, estado_pipeline FROM negocios WHERE licitacion_codigo = ? AND activo = TRUE AND cliente_id = ? ORDER BY id DESC LIMIT 1`,
         [codigo, clienteId]);
-      prevAsignado = (prev as any[])[0]?.asignado_a ?? null;
+      previo = (prev as any[])[0] ?? null;
+      prevAsignado = previo?.asignado_a ?? null;
     } catch { /* tabla nueva */ }
     const reasignacion = prevAsignado != null && Number(prevAsignado) !== Number(o.asignado_a);
 
-    // REGLA: una licitación pertenece a UN SOLO perfil. Antes de asignar, desactivamos cualquier
-    // OTRA asignación activa del mismo código → reasignar = MOVER, nunca duplicar.
+    // REGLA: una licitación pertenece a UN SOLO perfil → reasignar = MOVER el mismo negocio, nunca duplicar. Si falla, no se sigue:
+    // lo de abajo desactivaría el negocio con el trabajo y crearía uno vacío. Lo que quede activo en otro perfil es un duplicado viejo.
+    if (reasignacion && previo) {
+      await moverNegocio(previo.id, Number(o.asignado_a), Number(o.asignado_por));
+      // Una descartada que se le pasa a otra persona es para trabajarla: vuelve a «Asignado», como antes (nacía un negocio nuevo).
+      if (previo.estado_pipeline === 'DESCARTADA') await aplicarCambioEtapa({
+        negocioId: previo.id, neg: previo, clienteId, estado: 'ASIGNADO', etapaId: null, motivo: '', userId: Number(o.asignado_por), nombreActor: '', comentarMotivo: false,
+      });
+    }
     try {
       await pool.query(
         `UPDATE negocios SET activo = FALSE
@@ -116,6 +126,7 @@ export async function asignarLicitacion(o: OpcionesAsignacion): Promise<Resultad
          licitacion_descripcion, asignado_a, asignado_por, cliente_id
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
+         id = LAST_INSERT_ID(id),
          licitacion_nombre = COALESCE(VALUES(licitacion_nombre), licitacion_nombre),
          licitacion_estado = COALESCE(VALUES(licitacion_estado), licitacion_estado),
          asignado_a = VALUES(asignado_a),

@@ -28,6 +28,7 @@ async function autorizar(request: NextRequest, idSeccion: string | null) {
   const sec = idSeccion ? seccionPorId(idSeccion) : null;
   if (!sec || sec.id === 'dashboard') return { error: NextResponse.json({ error: 'Este menú no tiene chat propio.' }, { status: 404 }) };
   if (u.rol !== 'admin') {
+    if (sec.soloAdmin) return { error: NextResponse.json({ error: 'Este chat es solo para administradores.' }, { status: 403 }) };
     const p = await permisosDeUsuario(u.id, u.rol);
     if (!p.chat_licitacion) return { error: NextResponse.json({ error: 'No tienes permiso para usar el chat IA.' }, { status: 403 }) };
   }
@@ -66,7 +67,7 @@ export async function POST(request: NextRequest) {
   try {
     const historial = await obtenerHistorial(codigoDe(sec.id), sesionDe(usuario.id));
     const { respuesta, sql, filas } = await responderGlobal(pregunta, historial, {
-      seccion: sec.id, clienteId, restringidoUserId: await restringidoPara(usuario),
+      seccion: sec.id, clienteId, restringidoUserId: await restringidoPara(usuario), esAdmin: usuario.rol === 'admin',
     });
     await guardarTurno(codigoDe(sec.id), sesionDe(usuario.id), pregunta, respuesta, ETIQUETA_MOTOR_SQL, usuario.id ?? null);
     registrarActividadDiaria({

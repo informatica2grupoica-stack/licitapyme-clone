@@ -167,7 +167,7 @@ const NAV_GROUPS: NavGroup[] = [
 const PERMISO_DE_NAV: Record<string, 'ver_descartadas' | 'analisis_licitacion' | 'ver_analizadas' | 'ver_historial' | 'buscador_licitaciones' | 'admin_etiquetas' | 'admin_usuarios' | 'soporte_tecnico' | 'config_empresa'> = {
   '/descartadas': 'ver_descartadas', '/analisis-licitacion': 'analisis_licitacion', '/analizadas': 'ver_analizadas', '/alertas': 'ver_historial',
   '/': 'buscador_licitaciones', '/admin/etiquetas': 'admin_etiquetas', '/admin/usuarios': 'admin_usuarios',
-  '/admin/errores': 'soporte_tecnico', '/admin/soporte': 'soporte_tecnico', '/admin/gasto-ia': 'soporte_tecnico', '/admin/avisos-extension': 'soporte_tecnico', '/admin/whatsapp': 'soporte_tecnico', '/empresas': 'config_empresa',
+  '/admin/errores': 'soporte_tecnico', '/admin/soporte': 'soporte_tecnico', '/admin/avisos-extension': 'soporte_tecnico', '/admin/whatsapp': 'soporte_tecnico', '/empresas': 'config_empresa',
 };
 const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/compras/facturas-recibidas', '/logistica/fleteros', '/logistica/notas-venta', '/logistica/guias-sin-licitacion', '/ordenes-compra', '/entregas', '/mis-reportes', '/soporte'];
 const PAGINAS_SOLO_COMPRAS = ['/compras', '/logistica', '/ordenes-compra', '/entregas', '/perfil', '/mis-reportes', '/soporte', '/negocios/', '/licitacion/'];

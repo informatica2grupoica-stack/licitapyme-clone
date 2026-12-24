@@ -40,7 +40,7 @@ export async function contextoAuditor(request: NextRequest, params: Promise<{ id
   // Multiempresa: el negocio tiene que ser de la empresa de quien pide (no basta con el permiso del Auditor).
   if (!(await negocioEsDeMiEmpresa(request, id))) return NextResponse.json({ error: 'No encontrado' }, { status: 404 });
   const negocio = await cargarNegocio(id);
-  if (!negocio) return NextResponse.json({ error: 'No encontrado' }, { status: 404 });
+  if (!negocio) return NextResponse.json({ error: 'Este negocio ya no está activo: lo eliminaron o quedó reemplazado por otro. Búscalo de nuevo en Negocios.' }, { status: 404 });
   if (!(await puedeVerNegocioAsignado(userId, rol, negocio.asignado_a))) return NextResponse.json({ error: 'Sin permisos' }, { status: 403 });
   const nombre = request.headers.get('x-user-nombre') || (await nombreDe(userId)) || 'Usuario';
   return { userId, perm, negocio, actor: { id: userId, nombre } };

@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
   const sesionId = `g-${usuario.id}`;
   try {
     const historial = await obtenerHistorial(CODIGO_GLOBAL, sesionId);
-    const { respuesta, sql, filas } = await responderGlobal(pregunta, historial, { seccion: 'dashboard', clienteId: a.clienteId!, restringidoUserId: a.restringido });
+    const { respuesta, sql, filas } = await responderGlobal(pregunta, historial, { seccion: 'dashboard', clienteId: a.clienteId!, restringidoUserId: a.restringido, esAdmin: usuario.rol === 'admin' });
     await guardarTurno(CODIGO_GLOBAL, sesionId, pregunta, respuesta, ETIQUETA_MOTOR_SQL, usuario.id ?? null);
     registrarActividadDiaria({
       usuarioId: usuario.id, accion: 'chat_ia',

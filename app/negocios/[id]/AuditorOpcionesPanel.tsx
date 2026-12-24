@@ -7,6 +7,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Fragment, createContext, useContext } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { Modal } from '@/app/components/ui/Modal';
+import { Banner } from '@/app/components/ui/Banner';
 import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { resumenLicitacion, type LineaParaResumen } from '@/app/lib/auditor-resumen-licitacion';
@@ -81,6 +82,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   const yaIntentadas = useRef<Set<number>>(new Set());   // opciones a las que la verificación automática ya lo intentó en esta sesión
   panelRef.current = panel;
   const [cargando, setCargando] = useState(!panelInicial && !ultimoJson(`/api/negocios/${negocioId}/auditor`));
+  const [errorCarga, setErrorCarga] = useState<string | null>(null);   // sin panel no hay nada que mostrar: se dice por qué, no se deja en blanco
   const [leyendo, setLeyendo] = useState<Set<string>>(new Set());
   const [ocupado, setOcupado] = useState<number | null>(null);
   const [accionEnCurso, setAccionEnCurso] = useState<string | null>(null);   // qué hace la opción ocupada (para avisar la pasada final)
@@ -121,6 +123,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       setPanel(data);
       return data as PanelAuditorDTO;
     } catch (e: any) {
+      setErrorCarga(e.message);
       toast.error('No se pudo cargar el Auditor', e.message);
       return null;
     } finally {
@@ -819,7 +822,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   if (cargando) {
     return <div className="bg-white dark:bg-slate-900 rounded-2xl border border-linea shadow-tarjeta p-10 flex items-center justify-center gap-2 text-slate-500"><Loader2 size={18} className="animate-spin" /> Cargando Auditor…</div>;
   }
-  if (!panel) return null;
+  if (!panel) return <Banner variante="error" accion={{ label: 'Reintentar', onClick: () => { void cargar(); } }}>No se pudo cargar el Auditor. {errorCarga}</Banner>;
   if (panel.sinCosteo) {
     return <div className="bg-white dark:bg-slate-900 rounded-2xl border border-linea shadow-tarjeta p-10 text-center text-[13px] text-slate-600">Este negocio todavía no tiene un Costeo guardado: el Auditor trabaja sobre sus ítems.</div>;
   }
