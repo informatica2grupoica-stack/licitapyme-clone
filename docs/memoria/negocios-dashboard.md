@@ -9,7 +9,7 @@ Caso real: 759-38-LE26. Ganada a las 10:34; a las 10:38 se reasignó desde «Asi
 - Si quien recibe ya tuvo esa licitación, su fila se conserva inactiva (antes la ficha la BORRABA). Si el movimiento falla, no se asigna nada.
 - Una descartada que se reasigna desde el radar o el puente vuelve a «Asignado».
 - `AuditorOpcionesPanel` dice por qué no cargó y ofrece «Reintentar».
-**Datos (con OK del dueño, en producción):** 1631 reactivado y 2057 desactivado (solo `activo`; el 2057 no se borró y conserva un comentario de Carolina). Responsable: Consuelo.
+**Datos (con OK del dueño, en producción):** 1631 reactivado y 2057 desactivado (no se borró). Después el dueño pidió pasarlo a Carolina Gonzalez, con campana y correo: hecho con `moverNegocio`; el 2057 quedó inactivo a nombre de Consuelo.
 **Verificado:** todas las pruebas y tsc; reasignaciones reales en la base local; el aviso en pantalla (local). Con datos de producción el panel del 1631 arma 20 líneas, 15 opciones y 13 documentos.
 **Pendiente:** hasta desplegar, producción sigue con la falla: no reasignar licitaciones ya trabajadas desde «Asignar».
 **Multiempresa:** la búsqueda del negocio va por `cliente_id`; sin tablas nuevas.
