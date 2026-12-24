@@ -13,7 +13,7 @@ import { cargarEmpresaEnriquecida, obtenerDatosAuditorParaAnexo, obtenerItemsCos
 import { construirFuentes } from '@/app/lib/anexos-claude-core';
 import { yaCongelado } from '@/app/lib/congelamiento';
 import { registrarActividad } from '@/app/lib/actividad';
-import type { UsuarioConector } from '@/app/lib/claude-conexion';
+import type { UsuarioConector } from '@/app/lib/anexos-claude-mcp';
 
 /** Ancho de la hoja como la ve Claude: las posiciones se piden en estos píxeles. */
 const ANCHO_VISTA = 1000;

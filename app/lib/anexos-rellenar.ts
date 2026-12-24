@@ -44,10 +44,11 @@ import { resolverTablaProductosEnBlanco, RE_DESCRIPCION_DE_PRODUCTOS_OFERTADOS, 
 import { resolverTablaPorOrden, resolverDescripcionDeItems } from '@/app/lib/anexos-tabla-por-orden';
 import { resolverMontoUnicoOferta, resolverPieApilado, porcentajeIvaDeclarado, totalNetoDeItemsCosteo, montoEnPalabras } from '@/app/lib/anexos-monto-oferta';
 import {
-  resolverTablaConAuditor, resolverPreciosConAuditor, resolverCamposSueltosConAuditor, plazoSinUnidadImpresa, resolverFichaTecnicaConAuditor,
+  resolverTablaConAuditor, resolverCamposSueltosConAuditor, plazoSinUnidadImpresa, resolverFichaTecnicaConAuditor,
   type DatosAuditorAnexo,
 } from '@/app/lib/anexos-auditor-fuente';
-import { calcularTotalesPorSeccion, calcularTotalesAlPie, calcularTotalesPorLinea, calcularMontosTotalesPorLineaSinUnitario, celdasDeRellenoDelPie, anotarCantidadDeFila, resolverTablaResumen, tituloDeTabla, encabezadosLibres, type TituloCercano } from '@/app/lib/anexos-totales-seccion';
+import type { TotalEscrito } from '@/app/lib/anexos-total-costeo';
+import { calcularTotalesPorSeccion, calcularTotalesAlPie, conTotalSueltoBajoLaTabla, calcularTotalesPorLinea, calcularMontosTotalesPorLineaSinUnitario, celdasDeRellenoDelPie, anotarCantidadDeFila, resolverTablaResumen, tituloDeTabla, encabezadosLibres, type TituloCercano } from '@/app/lib/anexos-totales-seccion';
 import { detectarFormularios, RE_ENCABEZADO_FORMULARIO, type FormularioDetectado } from '@/app/lib/anexos-dividir';
 import { construirDocumentoUI, leerNumeracion, type BloqueUI, type Resuelto } from '@/app/lib/anexos-documento-ui';
 import { analizarSeccionesEscaneadas, type SeccionEscaneada } from '@/app/lib/anexos-imagen-escaneada';
@@ -136,6 +137,7 @@ export interface CampoResuelto {
   // párrafo YA tiene texto (la etiqueta misma), así que se escribe con rellenarFinDeParrafo
   // (agrega al final), nunca con rellenarCeldaVacia (que exige la celda vacía y revienta si no).
   dosPuntos?: boolean;
+  itemCosteo?: string; // descripción del ítem del costeo de donde salió el precio unitario
 }
 
 // ── Resolución unificada: celda + "Etiqueta:" + inline en UNA sola llamada al motor ──────────
@@ -363,14 +365,13 @@ async function resolverTodo(
   // AUDITOR (checklist_comercial ya aprobado): fuente PRIMERA para técnico/comercial — ya pasó
   // por Aprobaciones, así que es más autoritativa que el Costeo, y hoy es la ÚNICA fuente para el
   // anexo técnico (ver anexos-auditor-fuente.ts). Corre ANTES del Costeo: lo que el Auditor ya
-  // resolvió no llega siquiera al paso de abajo.
+  // resolvió no llega siquiera al paso de abajo. Los PRECIOS no salen de acá: el Auditor guarda el total
+  // de la línea, titulado con su primer producto, y quedaba como unitario de esa fila (3797-59-LE26).
   let pendientesTrasAuditor = pendientes;
   if (datosAuditor && (datosAuditor.lineasTecnicas.length || datosAuditor.itemsComerciales.length)) {
     const etiquetasPendientes = pendientes.map(c => c.etiqueta);
     const matchesAuditor = [
       ...resolverTablaConAuditor(etiquetasPendientes, datosAuditor),
-      ...resolverPreciosConAuditor(etiquetasPendientes, datosAuditor).map(m =>
-        ({ ...m, valor: fmtNumeroCL(precioSegunColumna(m.etiqueta, Number(m.valor.replace(/\D/g, '')), parrafos)) })),
       ...resolverCamposSueltosConAuditor(etiquetasPendientes, datosAuditor),
     ];
     const mapaAuditor = new Map(matchesAuditor.map(m => [m.etiqueta, m]));
@@ -441,7 +442,7 @@ async function resolverTodo(
     pendientesTrasPrecio = [];
     for (const [k, c] of pendientesTrasAuditor.entries()) {
       const m = matchesPrecio[k];
-      if (m) { matcheados.push({ c, campo: 'precio_unitario_costeo', valor: fmtNumeroCL(precioSegunColumna(c.etiqueta, m.precioUnitario, parrafos)), via: 'costeo', ...(c.dosPuntos ? { dosPuntos: true } : {}) }); pendientesConMotivo.delete(c.indice); }
+      if (m) { matcheados.push({ c, campo: 'precio_unitario_costeo', valor: fmtNumeroCL(precioSegunColumna(c.etiqueta, m.precioUnitario, parrafos)), via: 'costeo', itemCosteo: m.itemDescripcion, ...(c.dosPuntos ? { dosPuntos: true } : {}) }); pendientesConMotivo.delete(c.indice); }
       else pendientesTrasPrecio.push(c);
     }
   }
@@ -667,7 +668,7 @@ function aplicarTotalesPorSeccion(
   tablasCrudo: TablaCruda[], parrafos: Parrafo[], indicesEnTablas: Set<number>,
   matcheados: CampoResuelto[], pendientes: CandidatoCelda[], costeoCubierto: boolean, respuestas?: Record<string, string>,
   itemsCosteo?: ItemCosteoPrecio[], datosAuditor?: DatosAuditorAnexo,
-): { matcheadosExtra: CampoResuelto[]; pendientesFiltrados: CandidatoCelda[]; titulos: TituloCercano[]; totalesPie: { etiqueta: string; valor: string; holguraRedondeoIva?: number }[] } {
+): { matcheadosExtra: CampoResuelto[]; pendientesFiltrados: CandidatoCelda[]; titulos: TituloCercano[]; totalesPie: TotalEscrito[] } {
   const titulos: TituloCercano[] = encabezadosLibres(parrafos, indicesEnTablas);
   const valoresPrecio = new Map(
     matcheados.filter(m => m.via === 'costeo').map(m => [m.c.indice, Number(m.valor.replace(/\./g, '').replace(',', '.'))]),
@@ -716,7 +717,13 @@ function aplicarTotalesPorSeccion(
       campo: 'producto_oferta_tecnica', valor: r.valor, via: 'costeo',
     });
   }
-  const totalesPie: { etiqueta: string; valor: string; holguraRedondeoIva?: number }[] = [];
+  // Neto del costeo de los productos que suma un total: con anexos separados por línea, ese total se compara con lo suyo.
+  const itemDePrecio = new Map(matcheados.filter(m => m.itemCosteo).map(m => [m.c.indice, itemsCosteo?.find(i => i.descripcion === m.itemCosteo)]));
+  const netoDeSusItems = (indices: number[] = []) => {
+    const items = indices.map(i => itemDePrecio.get(i));
+    return items.length && items.every(i => i?.cantidad) ? items.reduce((s, i) => s + i!.cantidad! * i!.precioUnitario, 0) : undefined;
+  };
+  const totalesPie: TotalEscrito[] = [];
   // Tabla con solo el N.º de ítem (2013-22-LE26): la línea N del costeo va en la fila N — ver
   // anexos-tabla-por-orden.ts. Los totales neto y bruto entran al guardarraíl contra el costeo.
   for (const r of [...resolverTablaPorOrden(tablasCrudo, itemsCosteo ?? []), ...resolverDescripcionDeItems(tablasCrudo, itemsCosteo ?? [])]) {
@@ -728,12 +735,12 @@ function aplicarTotalesPorSeccion(
       campo: 'costeo_por_orden', valor: r.valor, via: 'costeo',
     });
   }
-  for (const r of calcularTotalesAlPie(tablasCrudo, valorResuelto, { lineasSinPrecioNoOfertadas: costeoCubierto })) {
+  for (const r of calcularTotalesAlPie(conTotalSueltoBajoLaTabla(tablasCrudo, parrafos), valorResuelto, { lineasSinPrecioNoOfertadas: costeoCubierto })) {
     paraIdsResueltos.add(r.paraId);
     // Se guarda lo que de verdad quedó escrito en la casilla de TOTAL del anexo: es el número que
     // va a leer el organismo, y contra el que se compara el costeo aprobado antes de subir el
     // archivo (ver auditor-verificacion-total.ts).
-    totalesPie.push({ etiqueta: r.etiqueta, valor: r.valor, ...(r.holguraRedondeoIva ? { holguraRedondeoIva: r.holguraRedondeoIva } : {}) });
+    totalesPie.push({ etiqueta: r.etiqueta, valor: r.valor, netoDeSusItems: netoDeSusItems(r.indicesPrecio), ...(r.holguraRedondeoIva ? { holguraRedondeoIva: r.holguraRedondeoIva } : {}) });
     matcheadosExtra.push(r.anexar && r.indiceParrafoReal != null
       ? { c: { etiqueta: r.etiqueta, paraId: r.paraId, indice: r.indiceParrafoReal }, campo: 'total_calculado', valor: r.valor, via: 'costeo', dosPuntos: true }
       : { c: { etiqueta: r.etiqueta, paraId: r.paraId, indice: r.indiceGlobal }, campo: 'total_calculado', valor: r.valor, via: 'costeo', ...(r.dosPuntos ? { dosPuntos: true } : {}) });
@@ -765,7 +772,10 @@ function aplicarTotalesPorSeccion(
       });
     }
   }
-  const pendientesFiltrados = pendientes.filter(c => !paraIdsResueltos.has(c.paraId));
+  // El renglón vacío que sigue a un «VALOR TOTAL $» ya escrito no es otra casilla.
+  const totalesEnSuRotulo = matcheadosExtra.filter(m => m.campo === 'total_calculado' && m.dosPuntos).map(m => m.c);
+  const pendientesFiltrados = pendientes.filter(c => !paraIdsResueltos.has(c.paraId)
+    && !totalesEnSuRotulo.some(t => t.etiqueta.trim() === c.etiqueta.trim() && c.indice > t.indice && c.indice - t.indice <= 3));
   return { matcheadosExtra, pendientesFiltrados, titulos, totalesPie };
 }
 
@@ -1242,7 +1252,7 @@ export interface ResultadoGeneracion {
    * costeo aprobado antes de subir el archivo — ver auditor-verificacion-total.ts. Vacío si el
    * documento no tiene tabla de precios (todos los anexos administrativos).
    */
-  totalesEscritos: { etiqueta: string; valor: string; holguraRedondeoIva?: number }[];
+  totalesEscritos: TotalEscrito[];
   /** true si el documento tiene al menos un lugar de firma detectado (analisis.lineasFirma) — ver
    *  el guardarraíl en /api/anexos/generar: ese endpoint nunca estampa firma, así que si el
    *  documento la requiere, generar ahí en vez de por /api/anexos/generar-firmado dejaría un

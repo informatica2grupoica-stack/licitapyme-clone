@@ -37,8 +37,3 @@ export async function guardarReglas(
   }
   return guardadas;
 }
-
-export async function olvidarRegla(clienteId: number, reglaId: number): Promise<boolean> {
-  const [r] = await pool.query<ResultSetHeader>(`DELETE FROM claude_notas WHERE id = ? AND cliente_id = ?`, [reglaId, clienteId]);
-  return r.affectedRows > 0;
-}

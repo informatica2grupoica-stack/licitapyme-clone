@@ -173,6 +173,9 @@ columna del encabezado que ocupa según su ancho, en `pct` o en `dxa` (si encabe
 si no, como antes). Una fila que empieza más a la derecha (`<w:gridBefore>` + `<w:wBefore>`) se corre ese espacio.
 Una celda de más a la derecha (columna fantasma) cae en la última columna y no recibe datos (4170-63-LE26, 5827-4-LE26).
 
+**Columnas vacías que separan** (`columnasSeparadoras`, 3797-59-LE26): en una tabla de precios pareja, una columna vacía de
+arriba abajo (encabezado incluido) no es casilla y no impide reconocer el encabezado.
+
 **Tabla PRODUCTO | ESPECIFICACIÓN | CANTIDAD en blanco** (anexo técnico, 4022-19-LE26): el producto i
 del costeo va en la fila i (`anexos-oferta-tecnica-tabla.ts`). ESPECIFICACIÓN no se toca; si hay más
 productos que filas o alguna fila trae texto, no se escribe nada.
@@ -340,7 +343,7 @@ imprime la unidad después de la raya (`____ días hábiles`), va solo el númer
 corridos y el papel hábiles (o al revés), queda pendiente (`plazoSinUnidadImpresa`).
 
 **Precio unitario CON IVA** (`VALOR UNITARIO CON IVA`, `Valor bruto`, `(Impuestos incluidos)`): el
-costeo y el Auditor guardan el neto; en esa columna va neto × (1 + IVA) redondeado al peso (19% si el
+costeo guarda el neto (el unitario sale solo de ahí: el Auditor guarda el total de la línea); en esa columna va neto × (1 + IVA) redondeado al peso (19% si el
 documento no declara otra tasa). El total de la línea va en la columna total de la **misma base**
 (cantidad × unitario con IVA) y el pie «Total con IVA» es la suma de esos totales; neto e IVA al pie de
 esa tabla quedan para el equipo. El guardarraíl acepta contra costeo × 1,19 hasta ½ peso por unidad
@@ -350,6 +353,9 @@ esa tabla quedan para el equipo. El guardarraíl acepta contra costeo × 1,19 ha
 de columna — una fila con «$» no se toma por encabezado. El número va pegado al signo, en lugar de los
 espacios (`$602.771`), para que no se parta en una columna angosta. Una casilla que el costeo calcula
 (total de línea, pie) no la disputa ninguna otra capa (`sinCasillasCalculadas`).
+
+**«VALOR TOTAL $» como párrafo bajo la tabla** (`conTotalSueltoBajoLaTabla`): vale como fila de pie de esa tabla, si es el primer
+texto después de ella y hay uno solo. En una licitación por línea, el guardarraíl compara el total con los productos de esa tabla.
 
 **Pie de tabla «Valor total / Neto / Con IVA»**: una fila que dice solo «Neto» es pie si la tabla ya
 tiene otro pie; con neto y bruto explícitos, un «total» que no dice cuál es se deja vacío.

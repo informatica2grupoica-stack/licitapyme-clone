@@ -202,7 +202,7 @@ const RE_FILA_SOLO_NETO = /^(?:(?:valor|monto|precio|total)\s+)?net[oa]s?(?:\s+\
 
 // `anexar`: el monto se agrega al final del texto de la celda del propio rótulo (no hay casilla vacía a su derecha).
 // `dosPuntos`: la celda ya trae un «$» impreso y el monto se escribe a continuación, en el mismo párrafo.
-export interface RellenoPie { paraId: string; indiceGlobal: number; valor: string; etiqueta: string; anexar?: boolean; indiceParrafoReal?: number; dosPuntos?: boolean; holguraRedondeoIva?: number }
+export interface RellenoPie { paraId: string; indiceGlobal: number; valor: string; etiqueta: string; anexar?: boolean; indiceParrafoReal?: number; dosPuntos?: boolean; holguraRedondeoIva?: number; indicesPrecio?: number[] }
 
 // Celda cuyo único contenido es el signo de moneda («$»): es la casilla del monto, no texto propio.
 const soloMoneda = (c: { texto: string }) => /^(?:US\$|CLP\$|\$)$/.test(c.texto.trim());
@@ -232,6 +232,27 @@ function rotuloAmbiguo(rotulo: string): boolean {
   return /\bnet[oa]s?\b/.test(limpio) && /\biva\b|\bimpuestos?\b/.test(limpio);
 }
 
+/** «VALOR TOTAL $» como párrafo suelto justo debajo de la tabla de precios (3797-59-LE26): se agrega como una fila de pie
+ *  más, así usa las mismas reglas que el total dentro de la tabla. Solo el primer texto tras la tabla, y solo si es uno. */
+export function conTotalSueltoBajoLaTabla(tablasCrudo: TablaCruda[], parrafos: Parrafo[]): TablaCruda[] {
+  const enTablas = new Set(tablasCrudo.flatMap(t => t.filas.flatMap(f => f.celdas.flatMap(c => c.indicesParrafos))));
+  const esMonto = (p?: Parrafo) => !!p && !enTablas.has(p.indice) && /\$\s*$/.test(p.texto);
+  return tablasCrudo.map(t => {
+    const header = t.filas[0]?.celdas.map(c => c.texto) ?? [];
+    const iPrecio = header.findIndex(h => esCandidatoDePrecioUnitario(`x — ${h}`));
+    if (iPrecio < 1 || t.filas.slice(1).some(f => pareceFilaDePie(f.celdas, textoDeFila(f.celdas)))) return t;
+    const ultimo = Math.max(...t.filas.flatMap(f => f.celdas.flatMap(c => c.indicesParrafos)));
+    const [total, despues] = parrafos.filter(p => p.indice > ultimo && p.texto.trim());
+    if (!esMonto(total) || esMonto(despues)) return t;
+    const iTotal = columnaTotalLinea(header, iPrecio);
+    const celdas: CeldaTablaCruda[] = header.map((_, i) => i === (iTotal >= 0 ? iTotal : iPrecio)
+      ? { texto: total.texto.trim(), indiceGlobal: null, anchoPct: null, ultimoParaId: total.paraId, indicesParrafos: [total.indice] }
+      // La primera celda solo marca que el monto va a continuación del rótulo (ver `anexar`).
+      : { texto: '', indiceGlobal: i === 0 ? -1 : null, anchoPct: null, ultimoParaId: i === 0 ? total.paraId : null, indicesParrafos: [] });
+    return pareceFilaDePie(celdas, total.texto) ? { ...t, filas: [...t.filas, { celdas }] } : t;
+  });
+}
+
 export function calcularTotalesAlPie(
   tablasCrudo: TablaCruda[], valorResuelto: (indiceGlobal: number) => number | null,
   { lineasSinPrecioNoOfertadas = false }: { lineasSinPrecioNoOfertadas?: boolean } = {},
@@ -254,6 +275,7 @@ export function calcularTotalesAlPie(
     let sumaUnitarios = 0;
     let itemsConDato = 0;
     let completo = true;
+    const indicesPrecio: number[] = [];
     for (const fila of t.filas.slice(1)) {
       const rotulo = textoDeFila(fila.celdas);
       if (pareceFilaDePie(fila.celdas, rotulo)) {
@@ -277,6 +299,7 @@ export function calcularTotalesAlPie(
         continue;
       }
       itemsConDato++;
+      indicesPrecio.push(celdaPrecio.indiceGlobal ?? -1);
       sumaUnitarios += precio;
       if (iCantidad >= 0) {
         const cantidad = cantidadDeCelda(fila.celdas[iCantidad]?.texto);
@@ -342,12 +365,12 @@ export function calcularTotalesAlPie(
       if (valor == null) continue; // sin porcentaje declarado no se adivina — la casilla queda pendiente
       const monto = new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(valor);
       if (anexar) {
-        out.push({ paraId: celdaRotulo.ultimoParaId!, indiceGlobal: -1, indiceParrafoReal: celdaRotulo.indicesParrafos[celdaRotulo.indicesParrafos.length - 1], anexar: true, etiqueta: fila.rotulo.slice(0, 80), valor: monto });
+        out.push({ paraId: celdaRotulo.ultimoParaId!, indiceGlobal: -1, indiceParrafoReal: celdaRotulo.indicesParrafos[celdaRotulo.indicesParrafos.length - 1], anexar: true, etiqueta: fila.rotulo.slice(0, 80), valor: monto, indicesPrecio, ...(unitarioConIva ? { holguraRedondeoIva: Math.ceil(unidades / 2) } : {}) });
         continue;
       }
       out.push({
         paraId: celda!.ultimoParaId!, indiceGlobal: celda!.indiceGlobal!, etiqueta: fila.rotulo.slice(0, 80),
-        valor: monto, ...(soloMoneda(celda!) ? { dosPuntos: true } : {}),
+        valor: monto, indicesPrecio, ...(soloMoneda(celda!) ? { dosPuntos: true } : {}),
         // Cada unitario con IVA se redondeó al peso: el total puede alejarse de costeo × 1,19 hasta
         // ½ peso por unidad. El guardarraíl contra el costeo (auditor-verificacion-total.ts) lo admite.
         ...(unitarioConIva ? { holguraRedondeoIva: Math.ceil(unidades / 2) } : {}),

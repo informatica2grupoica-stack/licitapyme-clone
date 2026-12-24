@@ -1,16 +1,15 @@
 // app/lib/anexos-claude-api.ts
 // «Generar con Claude»: los anexos se hacen en el servidor con la API de Anthropic (ANTHROPIC_API_KEY), usando las
-// mismas herramientas del conector MCP, así el motor y sus reglas no cambian. Corre en segundo plano (migration-228).
+// herramientas de anexos-claude-mcp.ts. Corre en segundo plano (migration-228).
 // Multiempresa: la llave es una sola y es de Grupo ICA; para otro cliente hay que darle la suya.
 import Anthropic from '@anthropic-ai/sdk';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { herramientasPdf } from '@/app/lib/anexos-claude-pdf';
-import { herramientasDe, negocioListo } from '@/app/lib/anexos-claude-mcp';
+import { herramientasDe, negocioListo, type UsuarioConector } from '@/app/lib/anexos-claude-mcp';
 import { INSTRUCCIONES } from '@/app/lib/anexos-claude-core';
 import { AvisoMcp } from '@/app/lib/mcp-protocolo';
 import { conUsuarioIA, registrarUsoIA } from '@/app/lib/ia-uso';
-import type { UsuarioConector } from '@/app/lib/claude-conexion';
 
 const MODELO = process.env.ANEXOS_API_MODELO || 'claude-sonnet-5-5';
 const TOPE_USD = Number(process.env.ANEXOS_API_TOPE_USD) || 3;

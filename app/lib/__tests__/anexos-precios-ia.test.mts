@@ -122,3 +122,15 @@ test('matchearFilasDePrecio: la misma fila impresa dos veces (un solo ítem) lle
   const f = { etiqueta: 'MOLDAJE — Precio unitario', cantidad: 4 };
   assert.deepEqual((await matchearFilasDePrecio([f, f], [it('Moldaje', 900, 4)])).map(m => m?.precioUnitario), [900, 900]);
 });
+
+test('«de preferencia» y «o similar calidad» ↔ «o equivalente técnico» no impiden cruzar el mismo producto (3797-59-LE26)', async () => {
+  const items = [
+    { descripcion: 'Basurero, modelo TOR, marca Novatilu, Ref. UP21PT o superior calidad - Novatilu', precioUnitario: 954927, unidad: 'unidad', cantidad: 14 },
+    { descripcion: 'Bicicletero, modelo "Moscú" de 180 cm, marca PlayPlaza o equivalente técnico - PlayPlaza (o equivalente técnico)', precioUnitario: 381958, unidad: 'unidad', cantidad: 7 },
+  ];
+  const r = await matchearFilasDePrecio([
+    { etiqueta: 'Basurero, de preferencia, modelo TOR, marca Novatilu, Ref. UP21PT o superior calidad — VALOR CON IVA', cantidad: 14 },
+    { etiqueta: 'Bicicletero, de preferencia,  modelo “Moscú” de 180 cm, marca Playplaza o similar calidad. — VALOR CON IVA', cantidad: 7 },
+  ], items);
+  assert.deepEqual(r.map(m => m?.precioUnitario), [954927, 381958]);
+});

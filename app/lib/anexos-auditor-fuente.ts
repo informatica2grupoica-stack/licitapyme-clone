@@ -228,30 +228,6 @@ export function plazoSinUnidadImpresa(valor: string, textoDespues: string): stri
   return m[1];
 }
 
-/** Precio por línea del bloque COMERCIAL — mismo rol que matchearPreciosConIA pero desde el
- *  Auditor ya aprobado en vez del Costeo. Se intenta ANTES que el Costeo (ver anexos-rellenar.ts):
- *  si el Auditor ya tiene el precio visado, es más autoritativo que la planilla que lo calculó. */
-export function resolverPreciosConAuditor(etiquetas: string[], datos: DatosAuditorAnexo): MatchAuditor[] {
-  if (!datos.itemsComerciales.length) return [];
-  const resultados: MatchAuditor[] = [];
-  for (const etiqueta of etiquetas) {
-    const partes = etiqueta.split(' — ');
-    if (partes.length < 2) continue;
-    const fila = partes.slice(0, -1).join(' — ').trim();
-    const t = normalizarParaMatchExacto(fila);
-    if (!t) continue;
-    const candidatos = datos.itemsComerciales.filter(i => {
-      if (i.tipo !== 'precio' || i.valorNumero == null) return false;
-      const nombre = normalizarParaMatchExacto(tituloSinPrefijoLinea(i.titulo));
-      return nombre && (t.includes(nombre) || nombre.includes(t));
-    });
-    if (candidatos.length === 1) {
-      resultados.push({ etiqueta, valor: new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(candidatos[0].valorNumero!) });
-    }
-  }
-  return resultados;
-}
-
 // ── Ficha de especificaciones contra el Auditor NUEVO (opción aprobada + comparador) ─────────────
 // Forma real (1057922-28-LP26, «FORMULARIO N°2 ESPECIFICACIONES TÉCNICAS <EQUIPO>»): arriba
 // «Marca | Modelo | Fabricante | País/Año de Fabricación» y abajo una fila por requisito de las bases

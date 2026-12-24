@@ -4,6 +4,7 @@
 // más) — ver docs/archivo/BITACORA-CAMBIOS-VIABILIDAD.md para el detalle de cada hallazgo.
 import { listarParrafos, listarBlancosInline, parrafoEstaVacio, decodificarXml, textoDeRuns, iterarTablas, type Parrafo, absorbeAntesDelBlanco } from '@/app/lib/anexos-docx';
 import { RE_ENCABEZADO_FORMULARIO } from '@/app/lib/anexos-dividir';
+import { esCandidatoDePrecioUnitario } from '@/app/lib/anexos-precios-columnas';
 import { rolesPieApilado, type RolPieApilado } from '@/app/lib/anexos-monto-oferta';
 
 // Vocabulario de ROL cercano a una etiqueta duplicada ("<contexto> — <campo>", ver
@@ -618,6 +619,15 @@ function parrafosQueNuncaSonCampoEnTabla(xml: string): Set<number> {
       if (indice != null) excluidos.add(indice);
     }
   }
+  for (const tabla of iterarTablas(xml)) {
+    const filas = [...tabla.cuerpo.matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g)];
+    const separadoras = columnasSeparadoras(filas.map(f => f[1]));
+    if (!separadoras.size) continue;
+    for (const f of filas) {
+      const celdas = extraerCeldasDeFila(f[1], tabla.indexCuerpo + f.index! + f[0].indexOf(f[1]), offsetsIndices);
+      for (const i of separadoras) for (const idx of celdas[i].indicesParrafos) excluidos.add(idx);
+    }
+  }
   return excluidos;
 }
 
@@ -919,9 +929,22 @@ function filaTieneCeldaCombinada(filaXml: string): boolean {
   return /<w:gridSpan\b/.test(filaXml);
 }
 
-function filaTieneTodasSusCeldasConTexto(filaXml: string): boolean {
+function filaTieneTodasSusCeldasConTexto(filaXml: string, separadoras: Set<number>): boolean {
   const textos = textosDeFila(filaXml);
-  return textos.length > 0 && textos.every(t => t !== '');
+  return textos.length > 0 && textos.every((t, i) => t !== '' || separadoras.has(i));
+}
+
+// Columnas vacías que solo separan a las de verdad («PRODUCTO | | UNIDAD | | CANTIDAD | | VALOR CON IVA»,
+// 3797-59-LE26): con ellas ninguna fila contaba como encabezado, las casillas salían en las columnas
+// vacías y la de precio no existía. Solo en una tabla de precios pareja (mismas celdas en todas las
+// filas, sin combinar) y si la columna está vacía de arriba abajo, encabezado incluido.
+function columnasSeparadoras(filasXml: string[]): Set<number> {
+  const filas = filasXml.map(textosDeFila);
+  const header = filas[0] ?? [];
+  if (filas.length < 2 || header.filter(t => t !== '').length < 3
+    || !header.some(t => esCandidatoDePrecioUnitario(`x — ${t}`))
+    || filas.some(f => f.length !== header.length) || filasXml.some(filaTieneCeldaCombinada)) return new Set();
+  return new Set(header.map((_, i) => i).filter(i => filas.every(f => f[i] === '')));
 }
 
 function extraerCeldasDeFila(filaXml: string, offsetFila: number, offsetsIndices: Map<number, number>): CeldaCruda[] {
@@ -1014,10 +1037,11 @@ export function detectarCandidatosTabla(xml: string): CandidatoCelda[] {
     // intenta el respaldo (siguienteEncabezadoTablaExtenso): puede haber uno o más encabezados más
     // adelante en la MISMA tabla física (ver su comentario — caso real ANEXO 11). Si tampoco
     // encuentra nada, la tabla es de formulario y la cubre el patrón 1.
+    const separadoras = columnasSeparadoras(filas.map(f => f[1]));
     const filasInfo = filas.map(f => {
       const textos = textosDeFila(f[1]);
       return {
-        completa: filaTieneTodasSusCeldasConTexto(f[1]), numCeldas: textos.length,
+        completa: filaTieneTodasSusCeldasConTexto(f[1], separadoras), numCeldas: textos.length,
         numCeldasConTexto: textos.filter(t => t !== '' && !RE_PREFIJO_MONEDA.test(t)).length,
         tieneCeldaCombinada: filaTieneCeldaCombinada(f[1]),
         celdaLarga: filaEsCeldaLarga(textos),
@@ -1156,7 +1180,8 @@ export function detectarCandidatosTabla(xml: string): CandidatoCelda[] {
         // relleno en cantidad y posición distintas fila a fila — con índices, cualquier fila que no
         // calzara con el patrón asumido perdía su candidato real de PRECIO (o lo etiquetaba con la
         // columna equivocada).
-        const columnaDeCadaCelda = columnasPorAncho(...anchosParaAlinear(celdasEncabezado, celdas));
+        const columnaDeCadaCelda = separadoras.size
+          ? celdas.map((_, i) => i) : columnasPorAncho(...anchosParaAlinear(celdasEncabezado, celdas));
 
         // Qué texto de la fila la identifica. El criterio "la celda con más texto" funciona en la
         // mayoría de las tablas, pero se equivoca justo donde más duele: BUG REAL
@@ -1189,7 +1214,7 @@ export function detectarCandidatosTabla(xml: string): CandidatoCelda[] {
         // ninguna, la caja salía en pantalla sin una sola casilla.
 
         celdas.forEach((c, colIndex) => {
-          if (!c.vacio || c.indiceGlobal == null || !c.paraId) return;
+          if (!c.vacio || c.indiceGlobal == null || !c.paraId || separadoras.has(colIndex)) return;
           // Celda angosta a propósito (relleno de layout, ver ANCHO_PCT_MINIMO_COLUMNA_REAL) —
           // nunca es un dato real que pedir, se ignora aunque esté "vacía".
           const nombreColumna = hayEncabezado ? nombresColumna[columnaDeCadaCelda[colIndex]] : '';
@@ -1249,10 +1274,11 @@ function indicesEnCeldasDeDatosDeTabla(xml: string): Set<number> {
     const offsetTabla = tabla.indexCuerpo;
     const filas = [...cuerpoTabla.matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g)];
     if (filas.length < 2) continue;
+    const separadoras = columnasSeparadoras(filas.map(f => f[1]));
     const filasInfo = filas.map(f => {
       const textos = textosDeFila(f[1]);
       return {
-        completa: filaTieneTodasSusCeldasConTexto(f[1]), numCeldas: textos.length,
+        completa: filaTieneTodasSusCeldasConTexto(f[1], separadoras), numCeldas: textos.length,
         numCeldasConTexto: textos.filter(t => t !== '' && !RE_PREFIJO_MONEDA.test(t)).length,
         tieneCeldaCombinada: filaTieneCeldaCombinada(f[1]),
         celdaLarga: filaEsCeldaLarga(textos),
@@ -3221,10 +3247,11 @@ export function extraerTablasCrudo(xml: string): TablaCruda[] {
     const indicePrimero = primerParrafo ? (offsetsIndices.get(offsetTabla + primerParrafo.index!) ?? null) : null;
 
     const filasXml = [...cuerpoTabla.matchAll(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g)];
+    const separadoras = columnasSeparadoras(filasXml.map(f => f[1]));
     const filasCrudo: FilaTablaCruda[] = filasXml.map(filaM => {
       const offsetFila = offsetTabla + filaM.index! + filaM[0].indexOf(filaM[1]);
       const celdas = extraerCeldasDeFila(filaM[1], offsetFila, offsetsIndices);
-      return { celdas: celdas.map(c => ({ texto: c.texto, indiceGlobal: c.indiceGlobal, anchoPct: c.anchoPct, anchoGeo: c.anchoGeo, anchoTipo: c.anchoTipo, antesGeo: c.antesGeo, ultimoParaId: c.ultimoParaId, indicesParrafos: c.indicesParrafos })) };
+      return { celdas: celdas.map((c, i) => ({ texto: c.texto, indiceGlobal: separadoras.has(i) ? null : c.indiceGlobal, anchoPct: c.anchoPct, anchoGeo: c.anchoGeo, anchoTipo: c.anchoTipo, antesGeo: c.antesGeo, ultimoParaId: separadoras.has(i) ? null : c.ultimoParaId, indicesParrafos: c.indicesParrafos })) };
     });
 
     // Se alinea contra el encabezado REAL (que puede no ser la fila 0 si la tabla abre con un
@@ -3232,7 +3259,7 @@ export function extraerTablasCrudo(xml: string): TablaCruda[] {
     // sola columna y se perdían todas las casillas de las filas de datos.
     const iEncabezado = indiceFilaEncabezado(
       filasCrudo.map((f, i) => ({
-        completa: f.celdas.length > 0 && f.celdas.every(c => c.texto.trim() !== ''),
+        completa: f.celdas.length > 0 && f.celdas.every((c, j) => c.texto.trim() !== '' || separadoras.has(j)),
         numCeldas: f.celdas.length,
         tieneCeldaCombinada: filaTieneCeldaCombinada(filasXml[i][1]),
       })),

@@ -84,15 +84,6 @@ test('Claude: no salen cuentas bancarias ni imágenes de firma', () => {
   assert.equal(f.ficha, 'razon_social: X');
 });
 
-test('proyecto de claude.ai: solo se acepta el enlace de un proyecto', async () => {
-  const { idDeProyecto } = await import('../anexos-claude-core');
-  const id = '01a2425a-5f03-73b1-aef2-446b14831c58';
-  assert.equal(idDeProyecto(` https://claude.ai/project/${id} `), id);
-  assert.equal(idDeProyecto(`https://claude.ai/chat/${id}`), null);
-  assert.equal(idDeProyecto(`https://otro.cl/project/${id}`), null);
-  assert.equal(idDeProyecto('https://claude.ai/project/abc&q=x'), null);
-});
-
 test('documentos de la empresa: los bancarios no salen hacia Claude', async () => {
   const { esDocumentoBancario } = await import('../anexos-claude-core');
   for (const n of ['Certificado bancario', 'certificado_Banco_Estado.pdf', 'Datos cuenta corriente']) assert.equal(esDocumentoBancario(n), true, n);

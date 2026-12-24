@@ -16,7 +16,7 @@ import { resolverDeterminista, campoDeBlancoInline } from '../anexos-determinist
 import { tipoDeMontoDeOferta } from '../anexos-monto-oferta';
 import { resolverTablaPorOrden, resolverDescripcionDeItems } from '../anexos-tabla-por-orden';
 import { esCandidatoDePrecioUnitario, esPrecioUnitarioConIva } from '../anexos-precios-columnas';
-import { calcularTotalesAlPie, pareceFilaDePie, calcularTotalesPorSeccion, resolverTablaResumen, calcularTotalesPorLinea, cantidadDeCelda, celdasDeRellenoDelPie } from '../anexos-totales-seccion';
+import { calcularTotalesAlPie, pareceFilaDePie, calcularTotalesPorSeccion, resolverTablaResumen, calcularTotalesPorLinea, cantidadDeCelda, celdasDeRellenoDelPie, conTotalSueltoBajoLaTabla } from '../anexos-totales-seccion';
 
 const NS = '<w:document xmlns:w="urn:w" xmlns:w14="urn:w14"><w:body>';
 const FIN = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>';
@@ -3123,4 +3123,30 @@ test('columna «N° Item» con numeración automática de Word: no se ofrece com
     ...['Pala', 'Rastrillo'].map(x => `<w:tr>${num}${celda('2')}${celda(x)}${celda('')}</w:tr>`)));
   const filas = extraerTablasCrudo(xml)[0].filas;
   for (const f of filas.slice(1)) { assert.equal(f.celdas[0].indiceGlobal, null); assert.notEqual(f.celdas[3].indiceGlobal, null); }
+});
+
+// 3797-59-LE26, ANEXO ECONÓMICO Líneas 2 a 4: columnas vacías entre las de verdad y «VALOR TOTAL $» fuera de la tabla.
+test('columnas vacías intercaladas: la casilla es la del precio, y el total suelto suma cantidad × precio con IVA', () => {
+  const vacias = ['PRODUCTO', '', 'UNIDAD', '', 'CANTIDAD', '', 'VALOR CON IVA'];
+  const { xml } = normalizarParaIds(NS + p('LINEA 3') + tabla(fila(...vacias), fila('Bolardo', '', 'unidad', '', '52', '', ''),
+    fila('Soleras', '', 'ml', '', '15', '', ''), fila('', '', '', '', '', '', '')) + p('VALOR TOTAL $') + p('') + p('Firma') + FIN);
+  const analisis = analizarAnexo(xml);
+  assert.deepEqual(analisis.candidatosCelda.map(c => c.etiqueta).filter(e => e.includes(' — ')), ['Bolardo — VALOR CON IVA', 'Soleras — VALOR CON IVA']);
+  const tablas = extraerTablasCrudo(xml);
+  const separadores = new Set(tablas[0].filas.flatMap(f => [1, 3, 5].flatMap(i => f.celdas[i].indicesParrafos)));
+  assert.ok(analisis.candidatosCelda.every(c => !separadores.has(c.indice)), 'ninguna casilla en las columnas vacías');
+  assert.ok(tablas[0].filas.every(f => [1, 3, 5].every(i => f.celdas[i].indiceGlobal === null && f.celdas[i].ultimoParaId === null)));
+  const [bolardo, soleras] = [1, 2].map(i => tablas[0].filas[i].celdas[6].indiceGlobal);
+  const total = (precios: Record<number, number>) => calcularTotalesAlPie(conTotalSueltoBajoLaTabla(tablas, listarParrafos(xml)), i => precios[i] ?? null);
+  const [r] = total({ [bolardo!]: 1190, [soleras!]: 100 });
+  assert.equal(r.valor, '63.380');
+  assert.equal(r.anexar, true);
+  assert.equal(listarParrafos(xml)[r.indiceParrafoReal!].texto, 'VALOR TOTAL $');
+  assert.deepEqual(r.indicesPrecio, [bolardo, soleras]);
+  assert.deepEqual(total({ [bolardo!]: 1190 }), [], 'con un producto sin precio no se escribe el total');
+});
+
+test('una columna sin título pero con datos no es separadora', () => {
+  const { xml } = normalizarParaIds(NS + tabla(fila('', 'PRODUCTO', 'CANTIDAD', 'VALOR CON IVA'), fila('a)', 'Pala', '2', '')) + FIN);
+  assert.equal(extraerTablasCrudo(xml)[0].filas[0].celdas[0].ultimoParaId !== null, true);
 });

@@ -86,7 +86,6 @@ const REGLAS: Regla[] = [
   { modulo: 'radar',   re: /^\/admin\/etiquetas(\/|$)/ },
   { modulo: 'interno', re: /^\/(admin|memoria)(\/|$)/ },
   { modulo: 'interno', re: /^\/api\/(admin|cron|debug|memoria|obuma-compras)(\/|$)/ },
-  { modulo: 'interno', re: /^\/api\/mcp(\/|$)/ },   // conector de Claude: hoy solo Grupo ICA
 
   // ── Módulos que NO se venden en la Fase 1 (más específicos primero) ──
   // La viabilidad de Grupo ICA (motor v4, sus reglas y tablas) es SOLO de ICA. Una empresa-cliente con el módulo usa su propia viabilidad: /api/cv.

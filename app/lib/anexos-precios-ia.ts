@@ -83,8 +83,11 @@ export function matchExacto(etiquetas: string[], items: ItemCosteoPrecio[]): { m
 // está casi todo en la fila, los NÚMEROS (medidas, capacidades, modelos) son los mismos, y un solo
 // ítem cumple. Con dos candidatos o una medida distinta (150 ≠ 180 cm) no resuelve: va a la IA o
 // queda pendiente — nunca se adivina.
+// «de preferencia» y «o similar / superior calidad / equivalente técnico» no dicen qué producto es: el anexo y el costeo las
+// escriben distinto para el mismo ítem (3797-59-LE26: el bicicletero quedaba sin precio).
+const RE_FRASE_DE_RELLENO = /\bde preferencia\b|\b(?:o\s+)?(?:de\s+)?(?:similar|superior|equivalente)(?:\s+o\s+superior)?\s+(?:calidad|tecnico)\b|\bo\s+(?:similar|equivalente)\b/g;
 function tokensDeMatch(s: string): string[] {
-  const n = s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const n = s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(RE_FRASE_DE_RELLENO, ' ');
   return [...new Set(n.replace(/[^a-z0-9]+/g, ' ').split(' ').filter(t => t.length >= 3 || /^\d+$/.test(t)))];
 }
 

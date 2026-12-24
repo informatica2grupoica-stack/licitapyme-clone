@@ -96,6 +96,25 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-10-26 · **Regla / decisión:** las cuatro las pidió el dueño; el 19% reemplaza la regla vieja de dejar el IVA pendiente. Siempre reglas generales, nunca arreglos para una licitación.
 - 2026-10-26 · **Regla / decisión:** la respuesta SÍ/NO de integridad la elige siempre el oferente.
 
+## 2026-12-24 — «Generar con Claude» solo para administradores y se quitó el conector MCP (sin commit ni desplegar)
+- **Decidido (dueño):** los anexos con la API de Claude los generan solo Carolina González y los administradores. Carolina González ya es `admin` (usuario 12), así que la regla en el servidor es `rol === 'admin'`. «Generar anexo» (sin Claude) sigue con el permiso `anexos` para todos, y los borradores los ve y edita quien tenga ese permiso.
+- **Quitado:** `/api/mcp`, `/api/perfil/claude`, claves personales, «Abrir en Claude», «Pedir anexos al administrador» y las herramientas que solo usaba el conector (listar_licitaciones, historial_resultados, paquete_postulacion, guardar_regla, olvidar_regla, pedidos). Reemplaza las entradas del conector y de los pedidos de más abajo. Las tablas `claude_conexion` y `claude_pedido` siguen en la base, sin uso.
+- **Consecuencia:** las reglas de `claude_notas` se siguen aplicando, pero ya no hay pantalla ni herramienta para agregarlas o borrarlas.
+- **3797-59-LE26 (negocio 2040):** la corrida de Carolina se cortó porque el contenedor del VPS se reinició a las 16:55 UTC. `deploy.sh` espera a los análisis de viabilidad, pero no a `claude_generacion`.
+- **Segunda corrida (17:18 UTC, US$ 0,35):** 10 borradores firmados (Económico Línea 2 repetido). **Fallas del motor (corregidas, ver abajo):** no puso precios en Económico L2 a L4; en L2 dejó como total $30.199.470 (toda la oferta neta; la línea con IVA es $8.257.242) y en L5 el primer unitario quedó 5.334.468 en vez de ~19.210; rechazó las correcciones. L1 sin anexo: el costeo no trae las herramientas manuales. El informe da el cierre en UTC (18:01) y son las 15:01 de Chile.
+- **Ojo:** el candado de anexos solo rige en ANEXOS, ANEXO_LISTO y VISADO; en EN_PROCESO «Generar con Claude» también hace los económicos aunque falten líneas por aprobar en el Auditor.
+- **Multiempresa:** sigue solo para Grupo ICA; la llave de la API es una sola.
+
+## 2026-12-24 — Económicos por línea sin precios ni total (3797-59-LE26, sin commit ni desplegar)
+- **Precios en blanco (L2 a L4):** la tabla trae columnas vacías entre las de verdad y el motor no reconocía el encabezado. Ahora esas columnas se ignoran (`columnasSeparadoras`).
+- **5.334.468 en el primer producto (L5):** el Auditor guarda el **total de la línea** titulado con su primer producto, y se escribía como precio unitario. **Regla: el precio unitario sale solo del costeo, nunca del Auditor** (se quitó `resolverPreciosConAuditor`).
+- **«VALOR TOTAL $» fuera de la tabla:** se llena con la suma de cantidad × precio de esa tabla (`conTotalSueltoBajoLaTabla`). Si falta un precio, queda en blanco. Ya no se escribe el total de toda la oferta en el anexo de una línea.
+- **Control contra el costeo:** si la licitación es por línea, el total del anexo se compara con sus propios productos, no con todo el costeo (`netoDeSusItems`).
+- **Cruce de nombres:** «de preferencia», «o similar calidad» y «o equivalente técnico» ya no impiden reconocer el mismo producto.
+- **Probado** en local con los 5 Word reales y sin IA: L2 $11.973.002, L3 $14.141.847, L4 $19.090.792 y L5 $5.625.580 con IVA, los cuatro calzan con el costeo de ese momento. No se probó con «Generar con Claude» ni en pantalla.
+- **Pendiente:** la línea 1 queda sin precios porque el costeo no trae sus herramientas. `deploy.sh` no espera a que terminen los anexos de Claude.
+- **Multiempresa:** sirve para cualquier cliente; no hay datos de empresa en el código.
+
 ## 2026-12-22 — Anexo económico: filas con el mismo nombre recibían el mismo precio (1274285-66-L126, sin commit ni desplegar)
 - El Anexo 5 escribe «Tornillos» en cinco filas y «Puerta» en tres: todas llevaban el precio de la primera. Ahora `matchearFilasDePrecio` (anexos-precios-ia.ts, Word y Excel) las cruza por orden y solo si hay un ítem para cada una y las cantidades calzan; si no, quedan pendientes.
 - Un cruce hecho por la IA no puede traer otra cantidad: a la fila de 1 plancha le puso el precio de la de 4.
