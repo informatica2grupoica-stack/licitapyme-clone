@@ -163,6 +163,15 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-11-05 · (mismo día) **Regla nueva (pedido del dueño):** al crear el SKU en Obuma, si el producto **no está en ningún escenario de compra** (no se cotizó, ej. Vacuolavadora DB51 en 979) el precio de costo neto **se escribe a mano** en el paso 5 (antes decía «Falta elegir el escenario» y no dejaba crear). Si hay escenario, manda el escenario y no se ofrece el campo. Se confirma igual en el paso 6 («Confirmo que este costo puesto a mano…»). Servidor (`crearSku` en `compras-aprobaciones.ts`, campo `costoManual` en la ruta `sku`): sin escenario y sin costo manual → error; con escenario y costo manual sin `costoEsperado` → rechaza («ya tiene costo en el escenario, vuelve a abrir»). El evento `COMPRAS_SKU_CREADO` dice «Costo puesto a mano: $X» y guarda `costo_manual` en metadata. El costo manual NO se guarda en el escenario ni en el costeo (solo va a Obuma). tsc ok; sin probar contra la BD ni creando un producto real en Obuma.
 - 2026-11-19 · **Regla de presión PN:** `conflictosMedibles` ordena PN: una presión MAYOR a la pedida es «superior» (PN16 por PN10: se asigna con aviso «trae más de lo pedido»); una MENOR solo se avisa. Probé hacerla grave (PN10 por PN16 se descarta) y bajó la coincidencia con el Excel del 1356 de 82 a 78 % (gemini) y de 76 a 72 % (glm): el equipo compró válvulas PN10 donde se pedía PN16. Quedó solo la parte «mayor sirve». El caso r118 (copla 110: IA asignó INGAP PN10 y no vio Dicran PN16) lo resuelve el panel a mano, no la regla.
 
+## 2026-12-24 · 1356: «No encuentro cotizaciones de ese proveedor» al emitir la OC de DIMACO (arreglado, sin commit ni desplegar)
+
+- **Causa:** al editar la cotización 407 para ponerle el RUT, tomó el nombre del catálogo («DIMACO SAC») y la compra elegida siguió diciendo
+  «DIMACO SpA.». La OC cruza por nombre: quedaba sin RUT ni cotización, y escribir el RUT a mano tampoco servía.
+- **Arreglo:** `proveedoresParaOrdenCompra` usa el nombre de hoy de la cotización elegida (`proveedoresRenombrados`, por el id de la clave) si el nombre
+  guardado ya no es de ninguna cotización; una OC emitida con el nombre viejo sigue contando. `actualizarCotizacion` también renombra en la compra
+  elegida (`renombrarEnCompraElegida`), salvo que otra cotización use todavía el nombre anterior.
+- **Pendiente:** ver la OC de DIMACO en pantalla después de desplegar (no se emitió nada).
+
 ## 2026-12-23 · Dólares en una cotización (entera o mezclada con pesos): el sistema PREGUNTA; y precio por metro contra tira o rollo (sin commit ni desplegar)
 **Regla del dueño:** «los dólares, que pregunte si los cambia a peso o no». El sistema no convierte dólares solo.
 - **Mezcla** = unas líneas con US$ y otras con $ en el mismo documento (`marcarLineasEnDolares`, `compras-cotizacion-dolares-core.ts`). La cotización queda en CLP y esas líneas se guardan en la tabla como «precio unitario US$ 3.3674»: `lineasDesdeTabla` les deja precio y total en **null** (`precioUsd` aparte), así ninguna pantalla ni cálculo las toma por pesos.

@@ -13,11 +13,11 @@ import { conCandado } from '@/app/lib/candado-bd';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
-import { motivoNoEmitirPorCotizacion, type CotizacionDeItem } from '@/app/lib/compras-oc-cotizacion-core';
+import { motivoNoEmitirPorCotizacion, proveedoresRenombrados, type CotizacionDeItem } from '@/app/lib/compras-oc-cotizacion-core';
 import { productosSoloEnOcAnuladas } from '@/app/lib/compras-oc-anuladas-core';
 import { repartirLineasOc, ocDistintaDeObuma, type ItemOc } from './compras-oc-lineas-core';
 import { numerosDeCotizacion } from '@/app/lib/compras-vinculos-core';
-import { seleccionDesdeClave } from '@/app/lib/compras-auditor';
+import { seleccionDesdeClave, renombrarEnCompraElegida } from '@/app/lib/compras-auditor';
 import { marcarHitoReparto, obtenerReparto } from '@/app/lib/compras-reparto';
 import { listarAprobacionesLinea } from '@/app/lib/compras-aprobacion-lineas';
 import { listarProductosCompra, sincronizarTareaOcProveedores } from '@/app/lib/compras';
@@ -212,6 +212,13 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     (skuRows as any[]).map(r => [r.producto_id, { obumaProductoId: r.obuma_producto_id, obumaCodigoComercial: r.obuma_codigo_comercial }]),
   );
 
+  // Cotización renombrada después de elegir la compra: se usa el nombre que tiene hoy. La compra rápida lleva su propia tienda.
+  const elegidas = seleccionDesdeClave(detalle?.clave);
+  const conTienda = new Set(rapidas.filter(r => r.estado === 'APROBADA').map(r => r.productoId));
+  const renombrados = proveedoresRenombrados(cubiertos.filter(p => !conTienda.has(p.productoId)), elegidas, cotRows as any[], nombreComparable);
+  for (const p of cubiertos) p.proveedor = renombrados.get(p.productoId)?.ahora ?? p.proveedor;
+  const nombreHoy = new Map([...renombrados.values()].map(r => [nombreComparable(r.antes), r.ahora]));
+
   // proveedor_id/rut reales: los que YA quedaron guardados en la cotización que ganó — es la fuente
   // de verdad de a quién se le está comprando, no un texto libre que puede escribirse distinto.
   const fichaPorNombre = new Map<string, { proveedorId: number | null; rut: string | null }>();
@@ -275,7 +282,9 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       for (const i of guardados) if (comparten.has(Number(i.productoId))) juntos.set(Number(i.productoId), { precio: Number(i.precioUnitario), subtotal: Number(i.subtotal) });
     } catch { /* items_json corrupto: se asume que cubre todo */ }
     const oc: OcLicitank = { obumaCompraOcId: r.obuma_compra_oc_id, folio: r.obuma_folio, total: Number(r.total_neto), fechaOc: r.fecha_oc, productos: productos?.size ? productos : null, creadoPor: r.creado_por_nombre ?? null, juntos };
-    for (const k of clavesProveedor(r.proveedor_rut, r.proveedor_nombre)) ocsLicitankPorProveedor.set(k, [...(ocsLicitankPorProveedor.get(k) ?? []), oc]);
+    // Una OC emitida con el nombre anterior sigue siendo de este proveedor: si no, se podría emitir dos veces.
+    const hoy = nombreHoy.get(nombreComparable(r.proveedor_nombre));
+    for (const k of new Set([...clavesProveedor(r.proveedor_rut, r.proveedor_nombre), ...(hoy ? clavesProveedor(null, hoy) : [])])) ocsLicitankPorProveedor.set(k, [...(ocsLicitankPorProveedor.get(k) ?? []), oc]);
   }
   const idsOcLicitank = new Set((ocRows as any[]).map(r => String(r.obuma_compra_oc_id)));
 
@@ -290,7 +299,6 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
   const rapidasSinAprobar = new Map(rapidas.filter(c => c.estado !== 'APROBADA').map(c => [c.productoId, c.estado]));
 
   // De qué cotización sale cada producto: la compra elegida lo dice en su clave («producto:cotización»); si no, la del mismo proveedor y precio.
-  const elegidas = seleccionDesdeClave(detalle?.clave);
   const numeroDe = numerosDeCotizacion(cotRows as any[]);
   const cotPorId = new Map<number, any>((cotRows as any[]).map(c => [Number(c.id), c]));
   const cotizacionDe = (productoId: number, proveedor: string, precio: number): CotizacionDeItem | null => {
@@ -1517,10 +1525,7 @@ export async function usarNombreRealDeObuma(negocioId: number, nombreActual: str
   await pool.query(`UPDATE compras_cotizacion SET proveedor_nombre = ? WHERE negocio_id = ? AND proveedor_nombre = ?`, [nuevo, negocioId, nombreActual]);
   const provIds = (cots as any[]).map(c => c.proveedor_id).filter((x: unknown): x is number => typeof x === 'number');
   if (provIds.length) await pool.query(`UPDATE compras_proveedor SET nombre_empresa = ? WHERE id IN (${provIds.map(() => '?').join(',')}) AND nombre_empresa = ?`, [nuevo, ...provIds, nombreActual]).catch(() => {});
-  // El nombre también vive dentro del detalle de la compra elegida (JSON): solo se reemplaza si ninguno de los dos nombres necesita escapes de JSON.
-  if (!/["\\\u0000-\u001f]/.test(nombreActual + nuevo)) {
-    await pool.query(`UPDATE compras_escenario SET detalle_json = REPLACE(detalle_json, ?, ?) WHERE negocio_id = ?`, [nombreActual, nuevo, negocioId]).catch(() => {});
-  }
+  await renombrarEnCompraElegida(negocioId, nombreActual, nuevo);
   return true;
 }
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type ItemCotizado } from '../compras-oc-cotizacion-core';
+import { separarPorCotizacion, motivoNoEmitirPorCotizacion, proveedoresRenombrados, type ItemCotizado } from '../compras-oc-cotizacion-core';
 
 const cot = (id: number, numero: number, extra: Partial<{ moneda: string; tipoCambio: number; flete: number }> = {}) => ({ id, numero, moneda: null, tipoCambio: null, flete: null, ...extra });
 const item = (productoId: number, c: ReturnType<typeof cot> | null, extra: Partial<ItemCotizado> = {}): ItemCotizado =>
@@ -44,4 +44,15 @@ test('bajo el 20 %, sin costo conocido o rechazado, el margen se aprueba aparte'
   assert.match(motivoNoEmitirPorCotizacion(items, { ...sinCompuertas, margen: { margenPct: 60, fueraDelEscenario: [{ descripcion: 'Mesa', costo: null }] } })!, /sin costo: «Mesa»/);
   assert.match(motivoNoEmitirPorCotizacion(items, { ...sinCompuertas, margen: null })!, /No se puede calcular/);
   assert.match(motivoNoEmitirPorCotizacion(items, { ...sinCompuertas, margenEstado: 'RECHAZADA' })!, /rechazó el margen/);
+});
+
+test('cotización renombrada después de elegir la compra (1356): el producto sigue a su cotización; un nombre vigente no se toca', () => {
+  const comparable = (n: string) => n.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+  const cotizaciones = [{ id: 407, proveedor_nombre: 'DIMACO SAC' }, { id: 435, proveedor_nombre: 'INGAP' }];
+  const comprados = [
+    { productoId: 721, proveedor: 'DIMACO SpA.' },   // renombrada
+    { productoId: 684, proveedor: 'Ingap' },         // su nombre sigue vigente aunque la clave apunte a otra
+    { productoId: 999, proveedor: 'Otro' },          // sin cotización elegida: no se adivina
+  ];
+  assert.deepEqual([...proveedoresRenombrados(comprados, { 721: 407, 684: 407 }, cotizaciones, comparable)], [[721, { antes: 'DIMACO SpA.', ahora: 'DIMACO SAC' }]]);
 });

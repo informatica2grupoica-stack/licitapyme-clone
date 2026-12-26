@@ -300,7 +300,7 @@ export async function actualizarCotizacion(
   negocioId: number, cotizacionId: number, datos: DatosEdicionCotizacion, actorId: number, actorNombre: string | null,
 ): Promise<void> {
   resolverFlete(datos);
-  const [existe] = await pool.query(`SELECT id FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]) as any;
+  const [existe] = await pool.query(`SELECT id, proveedor_nombre FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]) as any;
   if (!(existe as any[])[0]) throw new Error('Cotización no encontrada.');
   if (!datos.proveedorNombre?.trim()) throw new Error('Falta el proveedor.');
 
@@ -377,6 +377,12 @@ export async function actualizarCotizacion(
       cotizacionId, negocioId,
     ],
   );
+  // Cambió el nombre del proveedor: la compra elegida lo sigue (1356), salvo que otra cotización todavía use el nombre anterior.
+  const nombreAntes = String((existe as any[])[0].proveedor_nombre || '');
+  if (nombreAntes !== proveedorNombre.slice(0, 300)) {
+    const [otras] = await pool.query(`SELECT 1 FROM compras_cotizacion WHERE negocio_id = ? AND proveedor_nombre = ? LIMIT 1`, [negocioId, nombreAntes]) as any;
+    if (!(otras as any[]).length) await renombrarEnCompraElegida(negocioId, nombreAntes, proveedorNombre.slice(0, 300));
+  }
 
   await guardarDespacho(cotizacionId, datos);
 
@@ -1500,6 +1506,12 @@ async function etiquetarConClasicos(negocioId: number, combs: Combinacion[]): Pr
     const firma = e.detalle.porProducto.filter(d => d.proveedor).map(d => `${d.productoId}:${d.proveedor}:${d.precioUnitario}`).sort().join('|');
     for (const c of combs) if (c.items.map(x => `${x.productoId}:${x.proveedor}:${x.precioUnitario}`).sort().join('|') === firma && !c.etiquetas.includes(e.tipo)) c.etiquetas.push(e.tipo);
   }
+}
+
+/** El nombre del proveedor también vive dentro del detalle de la compra elegida (JSON): solo se reemplaza si ninguno de los dos necesita escapes de JSON. */
+export async function renombrarEnCompraElegida(negocioId: number, antes: string, ahora: string): Promise<void> {
+  if (!antes || antes === ahora || /["\\\u0000-\u001f]/.test(antes + ahora)) return;
+  await pool.query(`UPDATE compras_escenario SET detalle_json = REPLACE(detalle_json, ?, ?) WHERE negocio_id = ?`, [antes, ahora, negocioId]).catch(() => {});
 }
 
 /** "232:50|233:62" → { 232: 50, 233: 62 } (la clave de una combinación es producto:cotización por cada producto). */

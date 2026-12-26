@@ -424,6 +424,40 @@ export function sustituirCamposFormularioLegado(xml: string): string {
   });
 }
 
+// El valor va con la letra de SU FILA, no con la que quedó en la celda vacía (3797-59-LE26: la casilla
+// del precio venía en Calibri 5 azul y el resto de la tabla en Consolas 10 negro). Copia fuente, tamaño
+// y color de la celda con texto más cercana (primero a la izquierda). La negrita no: es del rótulo.
+function conLetraDeLaFila(xml: string, posParrafo: number, cuerpo: string, texto: string): string {
+  const inicioFila = Math.max(xml.lastIndexOf('<w:tr>', posParrafo), xml.lastIndexOf('<w:tr ', posParrafo));
+  if (inicioFila < 0 || xml.lastIndexOf('</w:tr>', posParrafo) > inicioFila) return cuerpo;
+  const runConTexto = (tramo: string) => [...tramo.matchAll(/<w:r(?:\s[^>]*)?>(?:(?!<\/w:r>)[\s\S])*<\/w:r>/g)].map(r => r[0]).filter(r => textoDeRuns(r).trim());
+  const vecino = runConTexto(xml.slice(inicioFila, posParrafo)).pop()
+    ?? runConTexto(xml.slice(posParrafo, xml.indexOf('</w:tr>', posParrafo)))[0];
+  if (!vecino) return cuerpo;
+  const rPrDe = (run: string) => run.match(/<w:rPr>([\s\S]*?)<\/w:rPr>/)?.[1] ?? '';
+  return cuerpo.replace(/<w:r(?:\s[^>]*)?>(?:(?!<\/w:r>)[\s\S])*<\/w:r>/g, run => {
+    if (!run.includes(texto)) return run;
+    let rPr = rPrDe(run);
+    const letra = rPrDe(vecino);
+    // Lo que el vecino no declara lo hereda del estilo del documento: se quita también aquí.
+    const poner = (etiqueta: string, antesDe: RegExp) => {
+      const re = new RegExp(`<w:${etiqueta}\\b[^>]*/>`);
+      const nueva = letra.match(re)?.[0] ?? '';
+      rPr = rPr.replace(re, '');
+      const pos = rPr.search(antesDe);
+      rPr = pos < 0 ? rPr + nueva : rPr.slice(0, pos) + nueva + rPr.slice(pos);
+    };
+    // El esquema de Word exige orden dentro de <w:rPr>: de atrás hacia adelante.
+    const trasTamano = 'highlight|u|effect|bdr|shd|fitText|vertAlign|rtl|cs|em|lang|eastAsianLayout|specVanish|oMath';
+    poner('szCs', new RegExp(`<w:(?:${trasTamano})\\b`));
+    poner('sz', new RegExp(`<w:(?:szCs|${trasTamano})\\b`));
+    poner('color', new RegExp(`<w:(?:spacing|w|kern|position|sz|szCs|${trasTamano})\\b`));
+    poner('rFonts', /<w:(?!rStyle\b)/);
+    const sinRPr = run.replace(/<w:rPr>[\s\S]*?<\/w:rPr>/, '');
+    return rPr ? sinRPr.replace(/^<w:r(?:\s[^>]*)?>/, apertura => `${apertura}<w:rPr>${rPr}</w:rPr>`) : sinRPr;
+  });
+}
+
 // ── Patrón 1: celda de tabla vacía ───────────────────────────────────────────────────────
 // Inserta el valor DENTRO del <w:p> vacío identificado por su paraId — nunca agrega/quita
 // párrafo. Reutiliza el rPr existente para heredar la misma fuente que el resto del formulario.
@@ -501,6 +535,7 @@ export function rellenarCeldaVacia(xml: string, paraId: string, valor: string): 
     const sinNegativos = indParrafo[0].replace(/\sw:(left|start|right|end)="-\d+"/g, '');
     cuerpoNuevo = cuerpoNuevo.replace(indParrafo[0], sinNegativos);
   }
+  cuerpoNuevo = conLetraDeLaFila(xml, m.index ?? 0, cuerpoNuevo, texto);
 
   return xml.slice(0, m.index) + apertura + cuerpoNuevo + cierre + xml.slice((m.index ?? 0) + entero.length);
 }

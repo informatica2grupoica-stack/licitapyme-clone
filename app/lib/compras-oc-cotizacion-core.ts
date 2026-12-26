@@ -52,6 +52,23 @@ export function separarPorCotizacion<I extends ItemCotizado, P extends Tarjeta<I
   });
 }
 
+/** La compra elegida guarda el NOMBRE del proveedor; si después se editó la cotización y cambió de nombre (1356: «DIMACO SpA.» → «DIMACO SAC» al
+ *  ponerle el RUT), ese nombre ya no es de ninguna cotización y la OC quedaba sin RUT ni cotización. Devuelve, por producto, el nombre de antes y
+ *  el de hoy según la cotización elegida. Un nombre que todavía es de alguna cotización no se toca. */
+export function proveedoresRenombrados(
+  comprados: Array<{ productoId: number; proveedor: string | null }>, elegidas: Record<number, number>,
+  cotizaciones: Array<{ id: number; proveedor_nombre: string }>, comparable: (n: string) => string,
+): Map<number, { antes: string; ahora: string }> {
+  const vigentes = new Set(cotizaciones.map(c => comparable(c.proveedor_nombre)));
+  const porId = new Map(cotizaciones.map(c => [Number(c.id), c.proveedor_nombre]));
+  const out = new Map<number, { antes: string; ahora: string }>();
+  for (const p of comprados) {
+    const ahora = porId.get(Number(elegidas[p.productoId]));
+    if (p.proveedor && ahora && !vigentes.has(comparable(p.proveedor))) out.set(p.productoId, { antes: p.proveedor, ahora });
+  }
+  return out;
+}
+
 const nombres = (items: ItemCotizado[]) => items.map(i => `«${i.descripcion.split(' - ')[0].slice(0, 60)}»`).join(', ');
 
 /** Por qué NO se puede emitir en modo «Por cotización» (null = se puede). La usan la pantalla y el servidor: la regla es una sola.

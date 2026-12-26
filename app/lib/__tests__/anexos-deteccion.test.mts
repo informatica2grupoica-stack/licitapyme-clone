@@ -3150,3 +3150,15 @@ test('una columna sin título pero con datos no es separadora', () => {
   const { xml } = normalizarParaIds(NS + tabla(fila('', 'PRODUCTO', 'CANTIDAD', 'VALOR CON IVA'), fila('a)', 'Pala', '2', '')) + FIN);
   assert.equal(extraerTablasCrudo(xml)[0].filas[0].celdas[0].ultimoParaId !== null, true);
 });
+
+// 3797-59-LE26: la casilla del precio venía en Calibri 5 azul; el resto de la fila en Consolas 10.
+test('el valor de una celda va con la letra, el tamaño y el color de su fila', () => {
+  const conLetra = (rPr: string, texto: string, id: string) => `<w:tc><w:p w14:paraId="${id}"><w:pPr><w:rPr>${rPr}</w:rPr></w:pPr><w:r><w:rPr>${rPr}</w:rPr><w:t>${texto}</w:t></w:r></w:p></w:tc>`;
+  const consolas = '<w:rFonts w:ascii="Consolas"/><w:sz w:val="20"/><w:szCs w:val="20"/>';
+  const calibri5 = '<w:rFonts w:ascii="Calibri"/><w:color w:val="0F04FB"/><w:sz w:val="10"/><w:szCs w:val="10"/><w:lang w:val="es-CL"/>';
+  const doc = (vecina: string) => `${NS}<w:tbl><w:tr>${conLetra(vecina, 'Pala', 'AAAA0001')}${conLetra(calibri5, NBSP, 'AAAA0002')}</w:tr></w:tbl>${FIN}`;
+  const run = (xml: string) => xml.match(/<w:r><w:rPr>((?:(?!<\/w:rPr>).)*)<\/w:rPr><w:t xml:space="preserve">1\.000<\/w:t>/)?.[1];
+  assert.equal(run(rellenarCeldaVacia(doc(consolas), 'AAAA0002', '1.000')), consolas + '<w:lang w:val="es-CL"/>');
+  // La negrita del rótulo no se copia; lo que el rótulo hereda del estilo, el valor también.
+  assert.equal(run(rellenarCeldaVacia(doc('<w:b/>'), 'AAAA0002', '1.000')), '<w:lang w:val="es-CL"/>');
+});

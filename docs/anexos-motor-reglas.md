@@ -173,6 +173,9 @@ columna del encabezado que ocupa según su ancho, en `pct` o en `dxa` (si encabe
 si no, como antes). Una fila que empieza más a la derecha (`<w:gridBefore>` + `<w:wBefore>`) se corre ese espacio.
 Una celda de más a la derecha (columna fantasma) cae en la última columna y no recibe datos (4170-63-LE26, 5827-4-LE26).
 
+**Letra del valor** (`conLetraDeLaFila`): lo escrito en una celda vacía toma fuente, tamaño y color de la celda con texto más
+cercana de su fila, no lo que traía la casilla. La negrita del rótulo no se copia.
+
 **Columnas vacías que separan** (`columnasSeparadoras`, 3797-59-LE26): en una tabla de precios pareja, una columna vacía de
 arriba abajo (encabezado incluido) no es casilla y no impide reconocer el encabezado.
 

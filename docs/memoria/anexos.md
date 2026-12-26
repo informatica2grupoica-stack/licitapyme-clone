@@ -105,6 +105,12 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - **Ojo:** el candado de anexos solo rige en ANEXOS, ANEXO_LISTO y VISADO; en EN_PROCESO «Generar con Claude» también hace los económicos aunque falten líneas por aprobar en el Auditor.
 - **Multiempresa:** sigue solo para Grupo ICA; la llave de la API es una sola.
 
+## 2026-12-24 — El valor va con la letra de su fila (sin commit ni desplegar)
+- **Regla del dueño:** «la tipografía tiene que ser la misma que los anexos». En 3797-59-LE26 la plantilla traía la casilla del precio en Calibri 5 azul y el resto de la tabla en Consolas 10; el motor copiaba el formato de la casilla y hubo que agrandarlo a mano.
+- **Ahora** `rellenarCeldaVacia` copia fuente, tamaño y color de la celda con texto más cercana de la fila (`conLetraDeLaFila`). La negrita del rótulo no se copia. Vale para todos los Word y para las correcciones de Claude.
+- **Probado** con los Word reales, sin IA. No cubre PDF ni Excel.
+- **Multiempresa:** general, sin datos de empresa.
+
 ## 2026-12-24 — Económicos por línea sin precios ni total (3797-59-LE26, sin commit ni desplegar)
 - **Precios en blanco (L2 a L4):** la tabla trae columnas vacías entre las de verdad y el motor no reconocía el encabezado. Ahora esas columnas se ignoran (`columnasSeparadoras`).
 - **5.334.468 en el primer producto (L5):** el Auditor guarda el **total de la línea** titulado con su primer producto, y se escribía como precio unitario. **Regla: el precio unitario sale solo del costeo, nunca del Auditor** (se quitó `resolverPreciosConAuditor`).
