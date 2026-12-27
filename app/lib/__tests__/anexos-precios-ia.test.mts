@@ -134,3 +134,9 @@ test('«de preferencia» y «o similar calidad» ↔ «o equivalente técnico» 
   ], items);
   assert.deepEqual(r.map(m => m?.precioUnitario), [954927, 381958]);
 });
+
+test('filas en el mismo orden y cantidades del costeo se cruzan por su lugar, sin IA (2408-179-LE26)', async () => {
+  const items = [['Set de plumón 1 plaza', 150, 10], ['Set de plumón 2 plazas', 100, 20], ['Frazada', 300, 30]].map(([descripcion, cantidad, precioUnitario]) => ({ descripcion, cantidad, precioUnitario, unidad: null })) as ItemCosteoPrecio[];
+  const filas = [['Set plumón 1 plaza debe incluir sábanas y funda', 150], ['Set plumón 2 plazas debe incluir sábanas y funda', 100], ['Frazada polar hipoalergénica', 300]].map(([t, cantidad]) => ({ etiqueta: `${t} — UNITARIO NETO`, cantidad: cantidad as number }));
+  assert.deepEqual((await matchearFilasDePrecio(filas, items)).map(m => m?.precioUnitario), [10, 20, 30]);
+});

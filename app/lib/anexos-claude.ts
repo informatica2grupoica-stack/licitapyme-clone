@@ -21,7 +21,7 @@ import { AvisoMcp } from '@/app/lib/mcp-protocolo';
 import { documentosDeEmpresa, textoDeDocumento } from '@/app/lib/claude-empresa';
 import { casillasExtra, completarMarcadores, escribirExtras, sinLlenar } from '@/app/lib/anexos-claude-extras';
 import { corregirCeldas, corregirParrafos, documentoNumerado, loEscrito, type Correccion } from '@/app/lib/anexos-claude-corregir';
-import { recolectarPendientes, filtrarPropuestas, construirFuentes, respuestasDeFirma, type Propuesta } from '@/app/lib/anexos-claude-core';
+import { recolectarPendientes, filtrarPropuestas, construirFuentes, respuestasDeFirma, conNumeroDeCuenta, type Propuesta } from '@/app/lib/anexos-claude-core';
 import { repararLetras } from '@/app/lib/reparar-letras';
 
 const CONTENT_TYPE_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -124,7 +124,7 @@ async function guardarBorradorExcel(n: NegocioAnexo, documentoId: string, respue
   const conFirma = firmar && !!a.form.firma;
   const firma = conFirma ? await imagenConTamano(a.empresa.firma_url) : null;
   const timbre = conFirma && pideTimbre ? await imagenConTamano(a.empresa.timbre_url) : null;
-  const { completados, totalNeto } = rellenarFormularioExcel(a.wb, a.form, a.matches, [...aceptadas, ...corregidas.aceptadas], firma, timbre);
+  const { completados, totalNeto } = rellenarFormularioExcel(a.wb, a.form, a.matches, [...conNumeroDeCuenta(aceptadas, (a.empresa as unknown as Record<string, unknown>).banco_numero), ...corregidas.aceptadas], firma, timbre);
   const borrador = await subirBorrador(n, a.nombreOriginal, Buffer.from(await a.wb.xlsx.writeBuffer()), usuarioId);
 
   const avisos: string[] = [];
@@ -185,7 +185,7 @@ async function prepararAnexo(n: NegocioAnexo, documentoId: string) {
   const extras = casillasExtra(marcado.xml).filter(e => !delAnalisis.some(p => p.id.includes(e.id.split(':')[1])));
   return {
     bufferOriginal, nombreOriginal, empresa, costeo, basesMotor, auditor, experiencia, analisis, xmlDelMotor: marcado.xml,
-    pendientes: [...delAnalisis, ...extras], fuentes: construirFuentes(empresa, costeo, auditor, bases),
+    pendientes: [...delAnalisis, ...extras], fuentes: construirFuentes(empresa, costeo, auditor, bases, experiencia),
   };
 }
 
@@ -214,7 +214,7 @@ export async function verAnexo(n: NegocioAnexo, documentoId: string) {
       lugares: firma.lugares.map(l => ({ lugar: l.contexto.slice(0, 140), con_firmar_se_estampa: l.porDefecto })),
       la_empresa_tiene_firma: firma.disponible, la_empresa_tiene_timbre: firma.timbreDisponible,
     },
-    fuentes: { ficha: a.fuentes.ficha, costeo: a.fuentes.costeo, auditor: a.fuentes.auditor },
+    fuentes: { ficha: a.fuentes.ficha, costeo: a.fuentes.costeo, auditor: a.fuentes.auditor, ordenes_compra: a.fuentes.ordenes_compra },
     documento: documentoNumerado(a.xmlDelMotor).slice(0, 60_000),
   };
 }
@@ -233,16 +233,18 @@ export async function guardarBorrador(
   if (await esAnexoExcel(n, documentoId)) return guardarBorradorExcel(n, documentoId, respuestas, correcciones, firmar, usuarioId);
   const a = await prepararAnexo(n, documentoId);
   const { aceptadas, rechazadas } = filtrarPropuestas(respuestas, a.pendientes, { ...a.fuentes, documentos: await documentosCitados(n, respuestas) });
+  const numeroCuenta = (a.empresa as unknown as Record<string, unknown>).banco_numero;
+  const aEscribir = conNumeroDeCuenta(aceptadas, numeroCuenta);
   const { lugares } = a.analisis.firma;
   const resultado = await generarAnexoFinal(
     a.bufferOriginal, a.empresa,
-    { ...Object.fromEntries(aceptadas.map(x => [x.id, x.valor])), ...(firmar ? respuestasDeFirma(lugares) : {}) },
+    { ...Object.fromEntries(aEscribir.map(x => [x.id, x.valor])), ...(firmar ? respuestasDeFirma(lugares) : {}) },
     a.costeo, a.basesMotor, a.auditor, a.experiencia,
   );
   if (!resultado.integridad.parrafosIguales) throw new AvisoMcp('El documento generado no calza con el original. No se guardó.');
   const generado = await abrirDocx(resultado.buffer);
   const marcado = completarMarcadores(generado.xml, datosDeMarcadores(n, a.empresa));
-  const extra = escribirExtras(marcado.xml, aceptadas);
+  const extra = escribirExtras(marcado.xml, aEscribir);
   const corregido = corregirParrafos(extra.xml, correcciones, a.fuentes.ficha);
   const buffer = await guardarDocx(generado.zip, corregido.xml);
   const xml = verificarXmlBienFormado(corregido.xml);
@@ -268,8 +270,8 @@ export async function guardarBorrador(
     decididas_por_ti_para_revisar: escritas.filter(x => x.fuente === 'decision'),
     rechazadas,
     correcciones_rechazadas: corregido.rechazadas,
-    como_quedo: loEscrito((await abrirDocx(a.bufferOriginal)).xml, corregido.xml),
-    casillas_en_blanco: a.pendientes.filter(p => !aceptadas.some(x => x.id === p.id)).map(p => p.etiqueta.slice(0, 140)),
+    como_quedo: loEscrito((await abrirDocx(a.bufferOriginal)).xml, corregido.xml).map(t => (numeroCuenta ? t.replaceAll(String(numeroCuenta), '(número de cuenta puesto)') : t)),
+    casillas_en_blanco: a.pendientes.filter(p => !aEscribir.some(x => x.id === p.id)).map(p => p.etiqueta.slice(0, 140)),
     avisos,
   };
 }

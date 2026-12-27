@@ -221,6 +221,23 @@ async function matchearVarios(etiquetas: string[], items: ItemCosteoPrecio[], ta
 // que la línea entera se quede sin total (ver calcularTotalesPorSeccion: nunca escribe un total
 // parcial). El segundo intento usa lotes más chicos (menos ítems compitiendo por la atención del
 // modelo) para lo que quedó pendiente — no repite lo que ya calzó bien.
+/** Las filas que son la lista del costeo (o un tramo seguido de ella) en el mismo orden y con las mismas cantidades se cruzan por
+ *  su lugar aunque estén escritas distinto (5040-11-LE26, 2408-179-LE26), sin IA. Exige que ningún otro ítem se parezca más
+ *  a la fila que el que le toca, que lo ya cruzado calce con ese orden y que haya un solo tramo posible. */
+function porLugar(filas: { etiqueta: string; cantidad?: number | null }[], items: ItemCosteoPrecio[], out: (MatchPrecio | null)[]): void {
+  const idx = filas.flatMap((f, i) => (esCandidatoDePrecioUnitario(f.etiqueta) ? [i] : []));
+  if (idx.length < 2 || idx.length > items.length || idx.some(i => filas[i].cantidad == null)) return;
+  const tokens = items.map(it => new Set(tokensDeMatch(it.descripcion)));
+  const parecido = idx.map(i => { const t = tokensDeMatch(filas[i].etiqueta.split(' — ')[0]); return tokens.map(s => t.filter(p => s.has(p)).length); });
+  const tramos = Array.from({ length: items.length - idx.length + 1 }, (_, d) => d).filter(d => idx.every((i, k) => {
+    const p = parecido[k][d + k];
+    return p > 0 && p === Math.max(...parecido[k]) && items[d + k].cantidad === filas[i].cantidad
+      && (!out[i] || out[i]!.itemDescripcion === items[d + k].descripcion);
+  }));
+  if (tramos.length !== 1) return;
+  idx.forEach((i, k) => { const it = items[tramos[0] + k]; out[i] ??= { etiqueta: filas[i].etiqueta, precioUnitario: it.precioUnitario, itemDescripcion: it.descripcion }; });
+}
+
 /**
  * Precio de CADA fila (mismo orden que `filas`). El anexo a veces escribe solo el nombre genérico y lo repite: «Tornillos» en
  * cinco filas, cada una con su tornillo en el costeo (1274285-66-L126). Cruzar por el texto les ponía a las cinco el mismo
@@ -268,6 +285,9 @@ export async function matchearFilasDePrecio(
       idx.forEach((i, k) => { usados.add(cands[k]); out[i] = { etiqueta, precioUnitario: cands[k].precioUnitario, itemDescripcion: cands[k].descripcion }; });
     } else if (cands.length <= 1 && new Set(idx.map(i => filas[i].cantidad ?? null)).size === 1) porTexto.push(etiqueta); // la misma fila impresa dos veces
   }
+  porLugar(filas, items, out);
+  for (const m of out) if (m) items.filter(it => it.descripcion === m.itemDescripcion).forEach(it => usados.add(it));
+  for (const e of [...porTexto]) if (grupos.get(e)!.every(i => out[i])) porTexto.splice(porTexto.indexOf(e), 1);
   const libres = items.filter(it => !usados.has(it));
   const matches = new Map((await matchearPreciosConIA(porTexto, libres)).map(m => [m.etiqueta, m]));
   // Lo que cruza la IA (no el mismo texto) no puede traer otra cantidad: a la fila de 1 plancha le ponía el precio de la de 4.

@@ -515,6 +515,11 @@ Límite honesto, para no prometer de más:
 - **Los `.doc` legados** necesitan el conversor (`DOC_CONVERSOR_URL`, microservicio `conversor-doc/`
   con LibreOffice). Sin él se avisa; no se adivina.
 
+- **El aviso «solo UTP» vale por anexo**, no por archivo: en un Word con varios anexos pegados los demás se llenan igual.
+- **Totales por línea:** un «Total» que va después de la fila de IVA es neto + IVA. Con dos o más «TOTAL LÍNEA N°…» en la misma tabla no se escribe ninguno.
+- **Plazo de entrega por línea:** cada casilla recibe solo el de su línea o rubro.
+- **Claude** puede usar `ordenes_compra` solo para experiencia y `{{banco_numero}}` solo en la casilla de la cuenta.
+
 ---
 
 ## Cobertura de pruebas

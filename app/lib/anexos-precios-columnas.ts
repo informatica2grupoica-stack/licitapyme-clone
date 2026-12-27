@@ -31,6 +31,8 @@ const RE_UNITARIO = /\b(unitarios?|unit\.?|c\/u|por\s+unidad)\b/;
 // pero solo a través de RE_PIDE_IVA: quien la llena tiene que preguntar esPrecioUnitarioConIva y
 // escribir neto × (1 + IVA), nunca el neto pelado (4844-24-LE26, Anexo N°5, 2026-11-05).
 const RE_PIDE_IVA = /\b(con\s+iva|c\/\s*iva|iva\s+inclu\w*|impuestos?\s+inclu\w*|brut[oa]s?)\b/;
+// «NETO UNITARIO», «UNITARIO NETO» o «UNITARIO» sin la palabra precio (5040-11-LE26, 2408-179-LE26).
+const RE_SOLO_UNITARIO = /^(?:netos?\s+unitarios?|unitarios?(?:\s+netos?)?)(?:\s+\$)?$/;
 const RE_ENCABEZADO_NEUTRO = /^(precio|valor|monto|costo)s?(\s+(neto|netos|ofertado|ofertados|oferta|final|\$|clp))*$/;
 
 function normalizarColumna(s: string): string {
@@ -54,7 +56,9 @@ export function esCandidatoDePrecioUnitario(etiqueta: string): boolean {
   if (col == null) return false;
   // «Valor unitario con IVA» se evalúa como «valor unitario»; el IVA lo agrega quien escribe.
   const columna = col.replace(RE_PIDE_IVA, ' ').replace(/\s+/g, ' ').trim();
-  if (!RE_MONEDA.test(columna) || RE_NO_ES_UNITARIO.test(columna)) return false;
+  if (RE_NO_ES_UNITARIO.test(columna)) return false;
+  if (RE_SOLO_UNITARIO.test(columna)) return true;
+  if (!RE_MONEDA.test(columna)) return false;
   return RE_UNITARIO.test(columna) || RE_ENCABEZADO_NEUTRO.test(columna);
 }
 

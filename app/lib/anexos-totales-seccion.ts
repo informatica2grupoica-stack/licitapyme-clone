@@ -125,7 +125,9 @@ export function cantidadDeCelda(texto: string | null | undefined): number {
   const m = String(texto ?? '').trim().match(/^(\d{1,3}(?:\.\d{3})+|\d+)(?:[.,](\d+))?\s*(?:(?:m[23]|[a-záéíóúñ./()²³]+)\s*){0,3}(?:\([^)]*\))?$/i); // «2 sacos (10 kg)»: 2
   return m ? Number(`${m[1].replace(/\./g, '')}.${m[2] ?? 0}`) : NaN;
 }
-const RE_COLUMNA_CANTIDAD = /^cantidad(es)?\s*(\(\s*[a-z]\s*\))?$/i;
+const RE_COLUMNA_CANTIDAD = /^cant(?:idad(?:es)?|\.)?\s*(\(\s*[a-z]\s*\))?$/i;
+// Columna del IVA de cada línea: «IVA», «IVA 19% ($)».
+const RE_COLUMNA_IVA = /^i\.?v\.?a\.?(?:\s*\(?\d+\s*%\)?)?(?:\s*\(?\$\)?)?$/i;
 // Columna del total de CADA línea: "Total Neto(A*B)", "Subtotal", "Valor total".
 const RE_COLUMNA_TOTAL_LINEA = /\b(sub\s*)?total(es)?\b|\b[a-z]\s*[*x×]\s*[a-z]\b/i;
 // El orden importa: "TOTAL IVA INCLUIDO" tiene que caer en `bruto`, no en `neto` ni en `iva`.
@@ -154,6 +156,7 @@ const PALABRAS_DE_PIE = new RegExp(
     // Sacados de los rótulos reales del corpus: "IMPUESTO AL VALOR AGREGADO 19%", "TOTAL IVA
     // INC.", "Total a ofertar $", "TOTAL C/IVA $", "Total Valor Neto (*)", "VALOR TOTAL (**) $".
     'agregado', 'al', 'inc', 'ofertar', 'c', '\\*+',
+    'lineas?', 'n?\\s*[°º]\\s*\\d*', // «TOTAL LÍNEA N°1 · Neto» (1030177-16-LE26)
   ].join('|') + ')(\\s+|$)',
   'i',
 );
@@ -253,12 +256,20 @@ export function conTotalSueltoBajoLaTabla(tablasCrudo: TablaCruda[], parrafos: P
   });
 }
 
+/** Tabla de precios que abre con filas de título de una sola celda (2408-179-LE26): el encabezado pasa a ser la fila 0. */
+export function sinTitulosSobreElEncabezado(tablas: TablaCruda[]): TablaCruda[] {
+  return tablas.map(t => {
+    const i = t.filas.findIndex(f => f.celdas.length > 1);
+    return i > 0 && t.filas[i].celdas.some(c => esCandidatoDePrecioUnitario(`x — ${c.texto}`)) ? { ...t, filas: t.filas.slice(i) } : t;
+  });
+}
+
 export function calcularTotalesAlPie(
   tablasCrudo: TablaCruda[], valorResuelto: (indiceGlobal: number) => number | null,
   { lineasSinPrecioNoOfertadas = false }: { lineasSinPrecioNoOfertadas?: boolean } = {},
 ): RellenoPie[] {
   const out: RellenoPie[] = [];
-  for (const t of tablasCrudo) {
+  for (const t of sinTitulosSobreElEncabezado(tablasCrudo)) {
     if (t.filas.length < 3) continue; // encabezado + al menos un ítem + al menos una fila de pie
     const header = t.filas[0].celdas.map(c => c.texto);
     const iPrecio = header.findIndex(h => esCandidatoDePrecioUnitario(`x — ${h}`));
@@ -315,6 +326,8 @@ export function calcularTotalesAlPie(
     if (filasPie.length) filasPie.push(...netosSueltos);
     else if (netosSueltos.length && !lineasSinPrecioNoOfertadas) completo = false;
     if (!completo || itemsConDato === 0 || filasPie.length === 0) continue;
+    // Un total por línea dentro de la misma tabla: la suma de toda la tabla no es la de ninguna. Queda para el equipo.
+    if (new Set(filasPie.map(f => f.rotulo.match(/\bl[ií]nea\s*(?:n?\s*[°º]?\s*)?(\d+)/i)?.[1]).filter(Boolean)).size > 1) continue;
 
     // «Valor total» a secas encima de «Neto» y «Con IVA» (2827-102-LE26) es el rótulo del grupo, no
     // un tercer monto: con neto y bruto explícitos, un «total» que no dice cuál de los dos es se
@@ -330,6 +343,7 @@ export function calcularTotalesAlPie(
     const unitarioConIva = esPrecioUnitarioConIva(`x — ${header[iPrecio]}`);
     for (const fila of filasPie) {
       if (rotuloAmbiguo(fila.rotulo)) continue;
+      const ivaMasArriba = filasPie.slice(0, filasPie.indexOf(fila)).some(f => RE_PIE_IVA.test(f.rotulo));
       const totalSinDecirCual = !RE_PIE_BRUTO.test(fila.rotulo) && !RE_PIE_IVA.test(fila.rotulo)
         && !/\bnet[oa]s?\b|\bsin iva\b/.test(rotuloPie(fila));
       if (totalSinDecirCual && hayNetoExplicito && hayBruto) continue;
@@ -354,7 +368,7 @@ export function calcularTotalesAlPie(
       } else if (RE_PIE_IVA.test(fila.rotulo)) {
         const pct = porcentajeIva(fila.rotulo, filasPie);
         valor = pct == null ? null : Math.round(neto * pct / 100);
-      } else if (totalSinDecirCual && hayNetoExplicito && hayIvaEnElPie && !hayBruto) {
+      } else if (totalSinDecirCual && (hayNetoExplicito || ivaMasArriba) && hayIvaEnElPie && !hayBruto) {
         // «NETO / IVA / VALOR TOTAL» (3712-74-LP26): con neto e IVA explícitos, el «total» a secas es
         // el bruto, neto + IVA. Escribir el neto ahí dejaba un total que no suma con las líneas de arriba.
         const pct = porcentajeIva(fila.rotulo, filasPie);
@@ -425,7 +439,7 @@ export function calcularTotalesPorLinea(
   tablasCrudo: TablaCruda[], valorResuelto: (indiceGlobal: number) => number | null,
 ): RellenoPie[] {
   const out: RellenoPie[] = [];
-  for (const t of tablasCrudo) {
+  for (const t of sinTitulosSobreElEncabezado(tablasCrudo)) {
     if (t.filas.length < 2) continue;
     const header = t.filas[0].celdas.map(c => c.texto);
     const iPrecio = header.findIndex(h => esCandidatoDePrecioUnitario(`x — ${h}`));
@@ -433,18 +447,29 @@ export function calcularTotalesPorLinea(
     const iCantidad = header.findIndex(h => RE_COLUMNA_CANTIDAD.test(h.trim()));
     const iTotal = columnaTotalLinea(header, iPrecio);
     // Con unitario neto, la columna «precio total con IVA» de al lado es el total de la línea + IVA (1274285-66-L126).
-    const iTotalIva = esPrecioUnitarioConIva(`x — ${header[iPrecio]}`) ? -1
-      : header.findIndex((h, i) => i > iPrecio && RE_COLUMNA_TOTAL_LINEA.test(h) && RE_TOTAL_CON_IVA_COLUMNA.test(h));
+    const unitarioConIva = esPrecioUnitarioConIva(`x — ${header[iPrecio]}`);
+    // Tras el total neto, «IVA» es el de la línea y el «total» que le sigue es neto + IVA (1035-27-LE26, 1173467-1-LE26).
+    // «CANT | VALOR NETO | IVA | TOTAL CON IVA» (1197594-19-LP26) no trae total neto: el IVA de la línea es el mismo.
+    const iIva = unitarioConIva ? -1 : header.findIndex((h, i) => i > Math.max(iPrecio, iTotal) && RE_COLUMNA_IVA.test(h.trim()));
+    const iTotalIva = unitarioConIva ? -1
+      : header.findIndex((h, i) => i > iPrecio && RE_COLUMNA_TOTAL_LINEA.test(h) && (RE_TOTAL_CON_IVA_COLUMNA.test(h) || (iIva >= 0 && i > iIva && !/\bnet[oa]s?\b/i.test(h))));
     if (iCantidad < 0 || (iTotal < 0 && iTotalIva < 0)) continue;
     const conIva = 1 + (porcentajeIva(header.join(' '), []) ?? IVA_CHILE_POR_DEFECTO) / 100;
+    const sumas = new Map<number, number>();
+    const filasPie: CeldaTablaCruda[][] = [];
+    let completa = true;
     for (const fila of t.filas.slice(1)) {
+      const rotulo = textoDeFila(fila.celdas);
+      if (pareceFilaDePie(fila.celdas, rotulo)) { filasPie.push(fila.celdas); continue; }
       const celdaPrecio = fila.celdas[iPrecio];
+      if (celdaPrecio?.indiceGlobal == null || valorResuelto(celdaPrecio.indiceGlobal) == null) completa &&= !rotulo;
       if (celdaPrecio?.indiceGlobal == null) continue;
       const cantidad = cantidadDeCelda(fila.celdas[iCantidad]?.texto);
       const precio = valorResuelto(celdaPrecio.indiceGlobal);
       if (!Number.isFinite(cantidad) || cantidad <= 0 || precio == null) continue;
       const neto = Math.round(cantidad * precio);
-      for (const [col, monto] of [[iTotal, neto], [iTotalIva, Math.round(neto * conIva)]]) {
+      for (const [col, monto] of [[iTotal, neto], [iIva, Math.round(neto * conIva) - neto], [iTotalIva, Math.round(neto * conIva)]]) {
+        if (col >= 0) sumas.set(col, (sumas.get(col) ?? 0) + monto);
         const celdaTotal = col >= 0 ? fila.celdas[col] : null;
         if (celdaTotal?.indiceGlobal == null || !celdaTotal.ultimoParaId) continue;
         out.push({
@@ -454,6 +479,17 @@ export function calcularTotalesPorLinea(
           ...(soloMoneda(celdaTotal) ? { dosPuntos: true } : {}),
         });
       }
+    }
+    // Una sola fila de total con casilla bajo «IVA» y bajo «total con IVA»: la suma de cada columna. El neto lo pone el pie.
+    if (iIva < 0 || !completa || filasPie.length !== 1 || filasPie[0].length !== header.length) continue;
+    for (const col of [iIva, iTotalIva]) {
+      const celda = filasPie[0][col];
+      if (col < 0 || !sumas.has(col) || celda?.indiceGlobal == null || !celda.ultimoParaId || (celda.texto.trim() && !soloMoneda(celda))) continue;
+      out.push({
+        paraId: celda.ultimoParaId, indiceGlobal: celda.indiceGlobal, etiqueta: `${textoDeFila(filasPie[0]).slice(0, 60)} — ${header[col]}`,
+        valor: new Intl.NumberFormat('es-CL', { maximumFractionDigits: 0 }).format(sumas.get(col)!),
+        ...(soloMoneda(celda) ? { dosPuntos: true } : {}),
+      });
     }
   }
   return out;
@@ -465,7 +501,7 @@ export function calcularTotalesPorLinea(
 /** Deja en cada casilla la cantidad de su fila: distingue filas con el mismo nombre genérico (ver matchearFilasDePrecio). */
 export function anotarCantidadDeFila(candidatos: CandidatoCelda[], tablasCrudo: TablaCruda[]): void {
   const porIndice = new Map<number, number>();
-  for (const t of tablasCrudo) {
+  for (const t of sinTitulosSobreElEncabezado(tablasCrudo)) {
     const iCantidad = (t.filas[0]?.celdas ?? []).findIndex(c => RE_COLUMNA_CANTIDAD.test(c.texto.trim()));
     if (iCantidad < 0) continue;
     for (const f of t.filas.slice(1)) {

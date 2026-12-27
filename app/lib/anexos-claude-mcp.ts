@@ -212,7 +212,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
               type: 'object', required: ['id', 'valor', 'fuente', 'cita'],
               properties: {
                 id: texto('id de la casilla, tal como lo entrega ver_anexo'), valor: texto('Lo que se escribe; en casillas para marcar, el id de la opción'),
-                fuente: { type: 'string', enum: ['ficha', 'costeo', 'auditor', 'bases', 'documento', 'persona', 'decision'] },
+                fuente: { type: 'string', enum: ['ficha', 'costeo', 'auditor', 'bases', 'ordenes_compra', 'documento', 'persona', 'decision'] },
                 cita: texto('Fragmento literal de la fuente; en "persona", lo que respondió; en "decision", el sustento'),
                 documento_id: texto('Solo con fuente "documento": documento_id de listar_empresas'),
               },

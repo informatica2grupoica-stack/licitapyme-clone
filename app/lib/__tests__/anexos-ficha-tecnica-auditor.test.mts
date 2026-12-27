@@ -2,7 +2,7 @@
 // Caso real: 1057922-28-LP26, «FORMULARIO N°2 ESPECIFICACIONES TÉCNICAS <EQUIPO>».
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolverFichaTecnicaConAuditor, fichaDelDocumento, type DatosAuditorAnexo } from '../anexos-auditor-fuente';
+import { resolverFichaTecnicaConAuditor, resolverCamposSueltosConAuditor, fichaDelDocumento, type DatosAuditorAnexo } from '../anexos-auditor-fuente';
 
 const datos = (aprobada: boolean): DatosAuditorAnexo => ({
   lineasTecnicas: [], itemsComerciales: [],
@@ -71,4 +71,12 @@ test('plazo en raya con la unidad impresa: va solo el número', async () => {
   assert.equal(plazoSinUnidadImpresa('5 días corridos', ' días hábiles'), null, 'corridos ≠ hábiles: no se convierte');
   assert.equal(plazoSinUnidadImpresa('1 día habil', ' a contar de la orden'), '1 día habil', 'sin unidad impresa, va completo');
   assert.equal(plazoSinUnidadImpresa('Inmediato', ' días hábiles'), 'Inmediato');
+});
+
+test('plazo por línea en un solo texto: cada casilla recibe el suyo (3797-59-LE26)', () => {
+  const datos: DatosAuditorAnexo = { lineasTecnicas: [], itemsComerciales: [{ lineaNumero: null, titulo: 'PLAZO DE ENTREGA', tipo: 'dato', descripcion: null, valorNumero: null, valorTexto: '1. Herramientas\t 7 días\tcorridos\n2. Pinturas y barnices\t15 días\tcorridos' }] };
+  const v = (e: string) => resolverCamposSueltosConAuditor([e], datos)[0]?.valor;
+  assert.equal(v('Línea 2 — Plazo de entrega'), '15 días corridos');
+  assert.equal(v('Herramientas — Plazo de entrega'), '7 días corridos');
+  assert.equal(v('Plazo de entrega'), '1. Herramientas 7 días corridos\n2. Pinturas y barnices 15 días corridos');
 });

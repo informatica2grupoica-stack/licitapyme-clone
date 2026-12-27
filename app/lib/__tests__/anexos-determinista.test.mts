@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   resolverDeterminista, campoDeEtiquetaInequivoca, resolverPeladaPorBloque,
   campoDeBlancoInline, clasificarPendiente, normalizarEtiqueta, direccionSinComuna,
-  esBloqueDesignadoPorNosotros, encabezadoDeSeccionMasCercano, esFilaDeSocioPosterior, campoDeFechaEnFormula, campoDeCodigoEnPartes,
+  esBloqueDesignadoPorNosotros, encabezadoDeSeccionMasCercano, esFilaDeSocioPosterior, campoDeFechaEnFormula, campoDeCodigoEnPartes, etiquetaPropia,
 } from '../anexos-determinista';
 import type { EmpresaCampos, Resolucion } from '../anexos-ia-motor';
 import type { CandidatoCelda, CandidatoInline } from '../anexos-detectar';
@@ -2092,4 +2092,23 @@ test('«Razón Social o nombre completo persona natural»: el remate no se come 
   assert.equal(campoDeEtiquetaInequivoca('Razón Social o nombre completo persona natural'), 'razon_social');
   assert.equal(campoDeEtiquetaInequivoca('Razón social o nombre persona natural'), 'razon_social');
   assert.equal(normalizarEtiqueta('RUT persona natural o jurídica'), 'rut');
+});
+
+test('etiquetas de la ficha con otra redacción, numeración «1.3.» y columna «DESCRIPCIÓN»', () => {
+  const casos: [string, string | null][] = [
+    ['RAZON SOCIAL U OFERENTE', 'razon_social'], ['Nombre / razón social del oferente', 'razon_social'], ['1.1. Nombre o Razón Social', 'razon_social'],
+    ['RUT o RUN del oferente', 'rut'], ['1.3. R.U.T.', 'rut'], ['RUBRO O GIRO', 'giro'], ['Con domicilio en', 'direccion'],
+    ['Correo elctrónico', 'email1'], ['EMAIL OBLIGATORIO', 'email1'], ['CÉDULA IDENTIDAD', 'representante_rut'],
+    ['N.º de cuenta', 'banco_numero'], ['NOMBRE DE LA PROPUESTA', 'licitacion_nombre'],
+    ['RUT o RUN', null], // sin decir de quién, no se adivina
+  ];
+  for (const [etiqueta, campo] of casos) assert.equal(campoDeEtiquetaInequivoca(etiqueta), campo, etiqueta);
+  assert.equal(etiquetaPropia('1.3.  R.U.T. — DESCRIPCIÓN'), '1.3.  R.U.T.');
+  assert.equal(etiquetaPropia('REPRESENTANTE — NOMBRE'), 'NOMBRE');
+});
+
+test('«servicio técnico… mediante terceros (indicar nombre y dirección)» no lleva la dirección de la empresa (1274565-23-LE26)', () => {
+  const con = (antes: string) => { const m = '(indicar nombre y dirección)'; return campoDeBlancoInline(blanco(`${antes} ${m}`, antes.length + 1, { textoMarcador: m, largo: m.length })); };
+  assert.equal(con('Servicio técnico especializado disponible en Chile, propio o mediante terceros'), null);
+  assert.equal(con('El oferente'), 'direccion');
 });

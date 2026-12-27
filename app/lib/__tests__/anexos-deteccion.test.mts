@@ -16,7 +16,7 @@ import { resolverDeterminista, campoDeBlancoInline } from '../anexos-determinist
 import { tipoDeMontoDeOferta } from '../anexos-monto-oferta';
 import { resolverTablaPorOrden, resolverDescripcionDeItems } from '../anexos-tabla-por-orden';
 import { esCandidatoDePrecioUnitario, esPrecioUnitarioConIva } from '../anexos-precios-columnas';
-import { calcularTotalesAlPie, pareceFilaDePie, calcularTotalesPorSeccion, resolverTablaResumen, calcularTotalesPorLinea, cantidadDeCelda, celdasDeRellenoDelPie, conTotalSueltoBajoLaTabla } from '../anexos-totales-seccion';
+import { calcularTotalesAlPie, pareceFilaDePie, calcularTotalesPorSeccion, resolverTablaResumen, calcularTotalesPorLinea, cantidadDeCelda, celdasDeRellenoDelPie, conTotalSueltoBajoLaTabla, anotarCantidadDeFila } from '../anexos-totales-seccion';
 
 const NS = '<w:document xmlns:w="urn:w" xmlns:w14="urn:w14"><w:body>';
 const FIN = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:body></w:document>';
@@ -3161,4 +3161,64 @@ test('el valor de una celda va con la letra, el tamaño y el color de su fila', 
   assert.equal(run(rellenarCeldaVacia(doc(consolas), 'AAAA0002', '1.000')), consolas + '<w:lang w:val="es-CL"/>');
   // La negrita del rótulo no se copia; lo que el rótulo hereda del estilo, el valor también.
   assert.equal(run(rellenarCeldaVacia(doc('<w:b/>'), 'AAAA0002', '1.000')), '<w:lang w:val="es-CL"/>');
+});
+
+const precios = (xmlTabla: string, valores: number[]) => {
+  const { xml } = normalizarParaIds(NS + xmlTabla + FIN);
+  const tablas = extraerTablasCrudo(xml);
+  const cands = detectarCandidatosTabla(xml).filter(c => esCandidatoDePrecioUnitario(c.etiqueta));
+  const mapa = new Map(cands.map((c, i) => [c.indice, valores[i]]));
+  const de = (i: number) => mapa.get(i) ?? null;
+  const v = (rs: { etiqueta: string; valor: string }[]) => rs.map(r => [r.etiqueta.trim(), r.valor]);
+  return { cands, tablas, linea: v(calcularTotalesPorLinea(tablas, de)), pie: v(calcularTotalesAlPie(tablas, de)) };
+};
+
+test('columnas IVA y total por línea, y su suma al pie (1035-27-LE26, 1173467-1-LE26)', () => {
+  const r = precios(tabla(fila('PRODUCTO', 'CANTIDAD', 'VALOR UNITARIO NETO', 'VALOR TOTAL NETO', 'IVA 19% ($)', 'VALOR TOTAL OFERTADO'),
+    fila('Pala', '2', '', '', '', ''), fila('Pico', '1', '', '', '', ''), fila('TOTAL', '', '', '', '', '')), [100, 1000]);
+  assert.deepEqual(r.linea.map(x => x[1]), ['200', '38', '238', '1.000', '190', '1.190', '228', '1.428']);
+});
+
+test('«CANT | VALOR NETO | IVA | TOTAL CON IVA» sin total neto (1197594-19-LP26)', () => {
+  assert.deepEqual(precios(tabla(fila('MAQUINARIA', 'CANT', 'VALOR NETO', 'IVA', 'TOTAL CON IVA'), fila('Rastra', '1', '', '', '')), [1000]).linea.map(x => x[1]), ['190', '1.190']);
+});
+
+test('«TOTAL LÍNEA N°1 · Neto / Iva / Total»: el total después del IVA es con IVA (1030177-16-LE26)', () => {
+  const items = [fila('Producto', 'Cantidad', '', 'Precio unitario neto', 'Total neto').replace('<w:p/>', p('Unidad')), fila('Juego', '2', 'un', '', '')];
+  const pie = (rotulo: string) => precios(tabla(...items, fila(rotulo, '', '', 'Neto', ''), fila('', '', '', 'Iva', ''), fila('', '', '', 'Total', '')), [1000]).pie.map(x => x[1]);
+  assert.deepEqual(pie('TOTAL LÍNEA N°1'), ['2.000', '380', '2.380']);
+  // Aunque el rótulo del neto no se reconozca, el total nunca repite el neto.
+  assert.equal(pie('RESUMEN ZZ').at(-1), undefined);
+});
+
+test('títulos de una celda sobre el encabezado: «UNITARIO NETO» se reconoce y los totales salen (2408-179-LE26)', () => {
+  const r = precios(tabla(fila('ANEXO 4 OFERTA'), fila('EQUIPAMIENTO'), fila('PRODUCTO REQUERIDO', 'CANTIDAD', 'UNITARIO NETO', 'TOTAL NETO'), fila('Frazada', '3', '', ''), fila('TOTAL NETO', '', '', ''), fila('IVA', '', '', '')), [100]);
+  assert.deepEqual([...r.linea, ...r.pie].map(x => x[1]), ['300', '300', '57']);
+  const c = r.cands.map(x => ({ ...x })); anotarCantidadDeFila(c, r.tablas);
+  assert.equal(c[0].cantidadFila, 3);
+});
+
+test('si la columna descriptiva solo trae el número, la fila se nombra por su texto (1274565-23-LE26)', () => {
+  assert.equal(precios(tabla(fila('Ítem', 'Equipamiento', 'Cant.', 'Precio unitario neto'), fila('1', 'Subwoofer activo', '2', '')), [1]).cands[0].etiqueta, 'Subwoofer activo — Precio unitario neto');
+});
+
+test('varios anexos en un Word: el «solo UTP» de uno no deja vacíos los demás (5040-11-LE26)', () => {
+  const doc = (primero: string) => normalizarParaIds(NS + p('FORMULARIO N°1') + p(primero) + tabla(fila('RUT', '')) + p('texto')
+    + p('FORMULARIO N°2') + p('(ESTE ANEXO DEBERÁ SER COMPLETADO EXCLUSIVAMENTE POR PROPONENTES QUE PRESENTEN SU OFERTA A TRAVÉS DE UNA UNIÓN TEMPORAL DE PROVEEDORES)')
+    + tabla(fila('RUT', '')) + p('Yo ____________ declaro') + FIN).xml;
+  const a = analizarAnexo(doc('IDENTIFICACIÓN DEL OFERENTE'));
+  assert.equal(a.avisoNoAplica, null);
+  const ruts = a.candidatosCelda.filter(c => /RUT/.test(c.etiqueta)).map(c => a.indicesSoloManual.has(c.indice));
+  assert.deepEqual(ruts, [false, true]);
+  assert.ok(a.blancosInline.every(b => a.indicesSoloManual.has(b.indiceParrafo)));
+});
+
+test('«firmado exclusivamente por el representante legal…, o bien, persona natural» sí nos corresponde (2785-91-LP26)', () => {
+  const { xml } = normalizarParaIds(NS + p('ANEXO N° 5') + p('Asimismo, este anexo deberá ser firmado exclusivamente por el representante legal del adjudicatario o apoderado con poder suficiente, o bien, persona natural, según proceda.') + FIN);
+  assert.equal(analizarAnexo(xml).avisoNoAplica, null);
+});
+
+test('dos «TOTAL LÍNEA N°…» en la misma tabla: no se escribe la suma de todo en cada uno', () => {
+  const r = precios(tabla(fila('Producto', 'Cantidad', 'Precio unitario neto'), fila('Juego', '1', ''), fila('TOTAL LÍNEA N°1', '', ''), fila('Piano', '1', ''), fila('TOTAL LÍNEA N°2', '', '')), [1000, 500]);
+  assert.deepEqual(r.pie, []);
 });

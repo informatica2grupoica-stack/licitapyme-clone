@@ -9,8 +9,8 @@ import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { AvisoMcp } from '@/app/lib/mcp-protocolo';
 import { exigirCandado, imagenConTamano, subirBorrador, textoBasesCompleto, type NegocioAnexo } from '@/app/lib/anexos-claude';
-import { cargarEmpresaEnriquecida, obtenerDatosAuditorParaAnexo, obtenerItemsCosteoParaAnexo } from '@/app/lib/anexos-datos';
-import { construirFuentes } from '@/app/lib/anexos-claude-core';
+import { cargarEmpresaEnriquecida, obtenerDatosAuditorParaAnexo, obtenerExperienciaOcParaAnexo, obtenerItemsCosteoParaAnexo } from '@/app/lib/anexos-datos';
+import { construirFuentes, MARCA_CUENTA } from '@/app/lib/anexos-claude-core';
 import { yaCongelado } from '@/app/lib/congelamiento';
 import { registrarActividad } from '@/app/lib/actividad';
 import type { UsuarioConector } from '@/app/lib/anexos-claude-mcp';
@@ -132,7 +132,6 @@ export async function pdfDe(codigo: string, documentoId: unknown) {
 }
 
 /** El número de cuenta no se le entrega a la IA: escribe esta marca y el servidor pone el número. */
-const MARCA_CUENTA = '{{banco_numero}}';
 
 const NUM = { type: 'number' };
 const DOC = { type: 'string', description: 'documento_id de listar_pdf' };
@@ -163,18 +162,19 @@ export function herramientasPdf(u: UsuarioConector, negocio: () => Promise<Negoc
         const n = await negocio();
         const { nombre, buffer } = await pdfDe(n.codigo, documento_id);
         const inicio = Math.max(1, Number(desde) || 1);
-        const [{ total, hojas }, empresa, costeo, auditor, bases] = await Promise.all([
+        const [{ total, hojas }, empresa, costeo, auditor, bases, experiencia] = await Promise.all([
           hojasDePdf(buffer, Array.from({ length: PAGINAS_POR_VEZ }, (_, i) => inicio + i)),
           cargarEmpresaEnriquecida(n.codigo, String(n.empresaId)),
           obtenerItemsCosteoParaAnexo(n.codigo),
           obtenerDatosAuditorParaAnexo(n.codigo),
           textoBasesCompleto(n.codigo),
+          obtenerExperienciaOcParaAnexo(n.empresaId),
         ]);
-        const f = construirFuentes(empresa, costeo, auditor, bases);
+        const f = construirFuentes(empresa, costeo, auditor, bases, experiencia);
         const e = empresa as unknown as Record<string, unknown>;
         const cuenta = e.banco_numero ? { banco: e.banco_nombre, tipo: e.banco_tipo_cuenta, numero: MARCA_CUENTA } : null;
         return [
-          { type: 'text', text: JSON.stringify({ archivo: nombre, paginas: total, la_empresa_tiene_firma: !!empresa.firma_url, la_empresa_tiene_timbre: !!empresa.timbre_url, ficha: f.ficha, cuenta, costeo: f.costeo, auditor: f.auditor }) },
+          { type: 'text', text: JSON.stringify({ archivo: nombre, paginas: total, la_empresa_tiene_firma: !!empresa.firma_url, la_empresa_tiene_timbre: !!empresa.timbre_url, ficha: f.ficha, cuenta, costeo: f.costeo, auditor: f.auditor, ordenes_compra: f.ordenes_compra }) },
           ...bloques(hojas),
         ];
       },

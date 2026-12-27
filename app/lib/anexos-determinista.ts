@@ -139,7 +139,7 @@ export function normalizarEtiqueta(s: string): string {
     // La viñeta de NÚMERO también va pegada a la palabra («3.-NOMBRE DEL REPRESENTANTE LEGAL»,
     // 2827-102-LE26): ahí no hay «R.U.T.» que proteger — un número seguido de su signo y una
     // letra no puede ser otra cosa que una viñeta.
-    .replace(/^\s*(?:\d+\s*[.)-]+(?:\s+|(?=[a-z]))|[a-z]\s*[.)-]+\s+|[-•*]\s+)/, ' ')
+    .replace(/^\s*(?:\d+(?:\.\d+)*\s*[.)-]+(?:\s+|(?=[a-z]))|\d+(?:\.\d+)+\s+(?=[a-z])|[a-z]\s*[.)-]+\s+|[-•*]\s+)/, ' ')
     // BUG REAL (1-sep-2026, FORMATO N°1 IDENTIFICACIÓN DEL PROPONENTE, 4328-32-LP26, reportado por
     // el usuario: "por qué no me pone la dirección del oferente ni del representante legal"):
     // "Domicilio del Oferente*" y "Domicilio del Representante Legal*" traen un asterisco de
@@ -165,6 +165,8 @@ export function normalizarEtiqueta(s: string): string {
     // del diccionario depende de que un guion sobreviva a mitad de etiqueta (verificado), así que
     // se suma acá con los demás signos de puntuación/relleno.
     .replace(/[.:;,_·"'“”*\-–—]+/g, ' ')                  // puntuación y rayas de relleno
+    .replace(/\bn\s+([°º])/g, 'n$1')                      // «N.º de cuenta», «N ° cuenta»
+    .replace(/\bcorreo\s+el[a-z]{2,6}nico\b/g, 'correo electronico') // «correo elctrónico» (3797-50-LE26)
     .replace(/\s+/g, ' ')
     .trim()
     .replace(RE_CEDULA_DE_IDENTIFICACION, '$1$2 identidad')
@@ -267,7 +269,8 @@ export const DICCIONARIO: Entrada[] = [
     new RegExp(`^nombre\\s+(?:completo\\s+)?(?:del?\\s+|de\\s+la\\s+)(?:empresa|oferente|proponente|participante|postulante|sociedad|entidad|institucion|firma)$`),
     /^nombre (?:completo )?(?:del? (?:proponente|oferente)) o razon social$/,
     /^(?:identificacion|individualizacion) del (?:oferente|proponente|contribuyente)$/,
-    /^empresa$/, /^empresa oferente$/, /^nombre de fantasia$/,
+    /^empresa$/, /^empresa oferente$/, /^nombre de fantasia(?: si corresponde)?$/,
+    /^razon social u oferente$/, new RegExp(`^nombre\\s*\\/\\s*razon\\s+social${OFERENTE}$`),
     // "Mi representada ______" / "Mi representada es ______" — fórmula estándar con la que el
     // representante legal nombra a SU empresa en una declaración jurada. Medida por la auditoría
     // del 28-ago-2026 en 20 licitaciones de organismos distintos (24 casillas), todas quedando en
@@ -314,7 +317,7 @@ export const DICCIONARIO: Entrada[] = [
     /^rut (?:de la )?(?:empresa|sociedad|entidad|razon social)$/,
     // "R.U.T. N°:" (1058086-43-LP26) — tras normalizar queda "r u t n°", con el signo de grado
     // intacto a propósito (ver normalizarEtiqueta: quitarlo confundiría "N°" con "No").
-    /^r\s*u\s*t\s*(?:n[°º]?)?$/, /^rut\/run$/,
+    /^r\s*u\s*t\s*(?:n[°º]?)?$/, /^rut\/run$/, new RegExp(`^rut\\s+o\\s+run${OFERENTE_OBLIGATORIO}$`),
     // "RUT o C.I:" (2296-48-LE26, FORMATO Nº1-A/Nº1-B) — el organismo ofrece las dos formas en la
     // MISMA casilla porque el oferente puede ser empresa o persona natural. Para nosotros
     // (persona jurídica) es el RUT de la empresa; el RUT del representante tiene su propia
@@ -353,7 +356,7 @@ export const DICCIONARIO: Entrada[] = [
   ] },
   { campo: 'giro', patrones: [
     new RegExp(`^giro(?:\\s+(?:comercial|del\\s+negocio|o\\s+actividad))?${OFERENTE}$`),
-    /^actividad (?:economica|comercial)$/, /^rubro$/,
+    /^actividad (?:economica|comercial)$/, /^rubro$/, /^rubro o giro$/, /^giro o rubro$/,
     // "GIRO SII:" / "GIRO SERVICIOS DE IMPUESTOS INTERNOS:" (2296-48-LE26) — el organismo aclara
     // de dónde sale el giro (el registrado en el SII), que es exactamente el que guarda la ficha.
     /^giro s\s*i\s*i$/, /^giro servicios de impuestos internos$/,
@@ -364,7 +367,7 @@ export const DICCIONARIO: Entrada[] = [
   ] },
   { campo: 'direccion', patrones: [
     new RegExp(`^(?:direccion|domicilio)(?:\\s+(?:comercial|legal|particular|de\\s+la\\s+empresa))?${OFERENTE}$`),
-    /^direccion completa$/, /^domicilio (?:para efectos de )?(?:esta )?(?:licitacion|propuesta)$/,
+    /^direccion completa$/, /^con domicilio en$/, /^calle numero .*comuna region$/, /^domicilio (?:para efectos de )?(?:esta )?(?:licitacion|propuesta)$/,
     // Evidencia de anexos reales ya presentados: el humano escribe la dirección completa (con la
     // comuna dentro) en una sola casilla cuando la etiqueta pide las dos cosas juntas.
     /^(?:direccion|domicilio) y comuna$/, /^comuna y (?:direccion|domicilio)$/,
@@ -447,7 +450,7 @@ export const DICCIONARIO: Entrada[] = [
     // bancarios: el fallback "1d" de resolverDeterminista ya sube esto a `banco_email` cuando la
     // ficha lo tiene cargado, así que agregar acá no arriesga mandar el correo comercial a un
     // formulario de pago.
-    /^correo de contacto para informar pago$/,
+    /^correo de contacto para informar pago$/, /^(?:e ?mail|correo electronico) obligatorio$/,
   ] },
   // "FECHA:" suelta (un solo blanco, no un triplete día/mes/año — esos ya los resuelve entero
   // detectarTripletesFecha antes de llegar acá) → fecha larga con la que se firma la oferta.
@@ -553,7 +556,7 @@ export const DICCIONARIO: Entrada[] = [
     /^rut representante$/, /^(?:n[°º]?\s*(?:de\s+)?)?cedula (?:nacional )?de identidad(?: nacional)?$/,
     // "CEDULA IDENTIDAD/PASAPORTE" — el organismo cubre también al extranjero sin RUT chileno.
     // Sinónimo medido en el banco de 300 anexos (1-sep-2026, 12 casillas / 2 licitaciones).
-    /^cedula identidad\/pasaporte$/,
+    /^cedula identidad\/pasaporte$/, /^cedula identidad$/,
     // "RUT Socio" → el RUT del representante legal, porque por política de la empresa el socio
     // único ES el representante legal (mismo criterio que socio_nombre/socio_participacion, ya
     // documentado en el instructivo interno y en el prompt de anexos-ia-motor.ts). No se crea un
@@ -617,7 +620,7 @@ export const DICCIONARIO: Entrada[] = [
     /^adquisicion(?: chile\s*compra)? id(?: n[°º]?)?$/,
   ] },
   { campo: 'licitacion_nombre', patrones: [
-    /^nombre(?: de(?: la)?)? licitacion(?: publica)?$/, /^licitacion publica$/,
+    /^nombre(?: de(?: la)?)? (?:licitacion|propuesta)(?: publica)?$/, /^licitacion publica$/,
     /^nombre del (?:proceso|proyecto|servicio licitado)$/, /^denominacion de la licitacion$/,
     // «I.- IDENTIFICACION DEL PROYECTO:» del formulario económico (2827-102-LE26): la casilla es el nombre.
     /^(?:[ivx]+ )?identificacion del (?:proyecto|proceso)$/,
@@ -926,6 +929,9 @@ export function titularVigenteAntesDe(parrafos: Parrafo[], indice: number): 'per
 
 /** De "IDENTIFICACIÓN DEL REPRESENTANTE — NOMBRE" devuelve solo "NOMBRE". */
 export function etiquetaPropia(etiqueta: string): string {
+  // «1.3. R.U.T. — DESCRIPCIÓN»: la columna solo dice «aquí va el dato»; la etiqueta es la de la fila (1004823-11-LE26).
+  const fila = etiqueta.match(/^(.+?)\s+—\s+(?:descripci[oó]n|informaci[oó]n|datos?|respuesta|completar|antecedentes?)\s*:?$/i)?.[1];
+  if (fila) return fila;
   return etiqueta.match(/^(?:.+?)\s+—\s+(.+)$/)?.[1] ?? etiqueta;
 }
 
@@ -1439,6 +1445,8 @@ export function campoDeBlancoInline(b: CandidatoInline): Campo | null {
     if (/^\W*ciudad\W*$/i.test(b.textoMarcador) && !antesDelMarcador.replace(/[\s<]/g, '') && /^[>\s,]*<\s*d(?:[ií]a|d?)\s*[/\-.]\s*m/i.test(trasElMarcador)) return 'licitacion_comuna';
     // «<Nombre y firma> <Representante Legal o persona natural…>»: el segundo dice en qué calidad firma, no pide el nombre otra vez.
     if (/^\W*representante\s+legal\b/i.test(b.textoMarcador) && /<\s*nombre[^<>]*>\s*<?\s*$/i.test(antesDelMarcador)) return 'representante_cargo';
+    // «Servicio técnico…, propio o mediante terceros (indicar nombre y dirección)»: es el taller, no la empresa (1274565-23-LE26).
+    if (/\b(?:servicio t[eé]cnico|mediante terceros?)\b/i.test(antesDelMarcador)) return null;
     const m = REGLAS_MARCADOR.find(r => r.re.test(b.textoMarcador!));
     if (m) return m.campo;
     // BUG REAL (medido en el barrido de 300 documentos reales, 2-sep-2026: "Nombre y firma" sin

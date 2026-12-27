@@ -3,7 +3,7 @@
 // documento. Probado contra 4 anexos reales de 4 organismos (Chile Chico, Lo Barnechea, y 2
 // más) — ver docs/archivo/BITACORA-CAMBIOS-VIABILIDAD.md para el detalle de cada hallazgo.
 import { listarParrafos, listarBlancosInline, parrafoEstaVacio, decodificarXml, textoDeRuns, iterarTablas, type Parrafo, absorbeAntesDelBlanco } from '@/app/lib/anexos-docx';
-import { RE_ENCABEZADO_FORMULARIO } from '@/app/lib/anexos-dividir';
+import { RE_ENCABEZADO_FORMULARIO, detectarFormularios } from '@/app/lib/anexos-dividir';
 import { esCandidatoDePrecioUnitario } from '@/app/lib/anexos-precios-columnas';
 import { rolesPieApilado, type RolPieApilado } from '@/app/lib/anexos-monto-oferta';
 
@@ -1203,9 +1203,10 @@ export function detectarCandidatosTabla(xml: string): CandidatoCelda[] {
         const textosDescriptivos = columnasDescriptivas
           .map(col => celdas.find((_, i) => columnaDeCadaCelda[i] === col)?.texto ?? '')
           .filter(t => t);
-        const elegido = textosDescriptivos.find(t => !RE_SOLO_NUMERO_DE_ORDEN.test(t.trim())) ?? textosDescriptivos[0];
+        const elegido = textosDescriptivos.find(t => !RE_SOLO_NUMERO_DE_ORDEN.test(t.trim()));
         if (elegido) filaContexto = elegido;
         // Sin columna descriptiva (o con esa celda vacía) se mantiene el criterio de siempre.
+        // «Ítem | Equipamiento | Cant.» (1274565-23-LE26): si la columna descriptiva solo trae el número de orden, también.
         if (!filaContexto) for (const c of celdas) if (c.texto.length > filaContexto.length) filaContexto = c.texto;
         // Una fila SIN NINGÚN texto propio sigue siendo válida: en una tabla que se llena entera
         // (especificaciones técnicas, participantes de una capacitación) TODAS las filas están en
@@ -2706,6 +2707,8 @@ const RE_SOLO_PARA = /(?:exclusivamente|[uú]nicamente)\s+(?:por|para|a|en\s+cas
 export function detectarAvisoNoAplica(parrafos: Parrafo[]): AvisoNoAplica | null {
   for (const p of parrafos) {
     if (!RE_NO_PRESENTAR.test(p.texto) && !RE_SOLO_PARA.test(p.texto)) continue;
+    // «firmado exclusivamente por el representante legal…, o bien, persona natural, según proceda» (2785-91-LP26) nos incluye.
+    if (!RE_NO_PRESENTAR.test(p.texto) && /\bo\s+bien\b|jur[ií]dica/i.test(p.texto.match(RE_SOLO_PARA)?.[0] ?? '')) continue;
     // Solo interesa la condición que NO cumplimos: la empresa postula como persona jurídica
     // individual. Una nota tipo "las personas jurídicas no deben presentar este anexo" es
     // justamente la que aplica; una que hable de otra cosa se ignora.
@@ -2720,6 +2723,16 @@ export function detectarAvisoNoAplica(parrafos: Parrafo[]): AvisoNoAplica | null
     };
   }
   return null;
+}
+
+/** El aviso vale para SU anexo. En un Word con varios pegados, el «solo UTP» de uno dejaba vacíos los demás, precios incluidos
+ *  (5040-11-LE26): ahí se devuelven los tramos que no corresponden, y el aviso general solo si no corresponde ninguno. */
+export function avisoNoAplicaPorAnexo(xml: string, parrafos: Parrafo[]): { aviso: AvisoNoAplica | null; tramos: { indiceInicio: number; indiceFin: number }[] } {
+  const aviso = detectarAvisoNoAplica(parrafos);
+  if (!aviso) return { aviso, tramos: [] };
+  const anexos = detectarFormularios(xml);
+  const tramos = anexos.filter(f => detectarAvisoNoAplica(parrafos.filter(p => p.indice >= f.indiceInicio && p.indice <= f.indiceFin)));
+  return anexos.length < 2 || !tramos.length || tramos.length === anexos.length ? { aviso, tramos: [] } : { aviso: null, tramos };
 }
 
 // ── Checkboxes NATIVOS de Word (☐/☒, controles de contenido `<w14:checkbox>`) ─────────────
@@ -2941,8 +2954,10 @@ export function analizarAnexo(xml: string, { postulaComoUTP = false }: { postula
   const candidatosCeldaTodos = [...candidatosTabla, ...candidatosCeldaCrudos, ...candidatosPlaceholderReemplazar, ...candidatosRotuloSolo];
   const indicesDeTabla = new Set(candidatosTabla.map(c => c.indice));
   const habilitados = new Set(acotarASeccionesHabilitadas(candidatosCeldaTodos, secciones, indicesDeTabla).map(c => c.indice));
+  const { aviso: avisoNoAplica, tramos: tramosQueNoAplican } = avisoNoAplicaPorAnexo(xml, parrafos);
+  const enAnexoAjeno = (indice: number) => !postulaComoUTP && tramosQueNoAplican.some(t => indice >= t.indiceInicio && indice <= t.indiceFin);
   const indicesSoloManual = new Set(
-    candidatosCeldaTodos.filter(c => c.soloManual || !habilitados.has(c.indice)).map(c => c.indice),
+    candidatosCeldaTodos.filter(c => c.soloManual || !habilitados.has(c.indice) || enAnexoAjeno(c.indice)).map(c => c.indice),
   );
 
   // Cualquier etiqueta que mencione "firma" (ej. "Firma y Timbre del Oferente o Representante
@@ -3041,7 +3056,8 @@ export function analizarAnexo(xml: string, { postulaComoUTP = false }: { postula
   const indicesYaClaimedosPorCandidato = new Set(candidatosCelda.map(c => c.indice));
   const todasLasLineasFirma = detectarLineasFirma(parrafos, indicesConBordeSuperiorDeCeldaVisible(xml))
     .filter(f => !indicesTapadosPorCuadro.has(f.indice))
-    .filter(f => !indicesYaClaimedosPorCandidato.has(f.indice));
+    .filter(f => !indicesYaClaimedosPorCandidato.has(f.indice))
+    .filter(f => !enAnexoAjeno(f.indice));
   // BLOQUES DE FIRMA AMBIGUOS — no se estampan (esRayaFirmaPropia los descarta a propósito, ver
   // arriba: "no se adivina cuál raya es cuál"), pero hasta hoy desaparecían del todo: ni firma, ni
   // aviso. Caso real (26-ago-2026, auditoría, 1057480-41-LP26 ANEXO_N°7): "FIRMA Y TIMBRE
@@ -3164,7 +3180,9 @@ export function analizarAnexo(xml: string, { postulaComoUTP = false }: { postula
   const camposConDosPuntos = camposConDosPuntosSinFirma
     .filter(c => !yaCubiertos.has(c.indice) && !yaCubiertosComoVacio.has(c.indice + 1))
     .filter(c => !indicesTituloMergeado.has(c.indice))
-    .filter(c => !etiquetasYaCubiertasComoRotuloArriba.has(c.etiqueta));
+    .filter(c => !etiquetasYaCubiertasComoRotuloArriba.has(c.etiqueta))
+    .filter(c => !enAnexoAjeno(c.indice));
+  for (const b of blancosInline) if (enAnexoAjeno(b.indiceParrafo)) indicesSoloManual.add(b.indiceParrafo);
 
   return {
     parrafos, secciones, blancosInline, lineasFirma, indicesSoloManual, bloquesFirmaAmbiguos,
@@ -3173,7 +3191,7 @@ export function analizarAnexo(xml: string, { postulaComoUTP = false }: { postula
     // acá mismo (`campoFijo`), sin pasar por la IA — ver asignarCamposDeBloqueFirma.
     candidatosCelda: asignarCamposDeBloqueFirma(candidatosCelda, lineasFirma),
     camposConDosPuntos: asignarCamposDeBloqueFirma(camposConDosPuntos, lineasFirma),
-    avisoNoAplica: detectarAvisoNoAplica(parrafos),
+    avisoNoAplica,
     tripletesFecha: detectarTripletesFecha(blancosInline),
     alternativasExcluyentes: detectarAlternativasExcluyentes(blancosInline),
     gruposCheckbox: [...detectarGruposCheckbox(xml), ...detectarGruposParentesis(parrafos)],

@@ -96,6 +96,20 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-10-26 · **Regla / decisión:** las cuatro las pidió el dueño; el 19% reemplaza la regla vieja de dejar el IVA pendiente. Siempre reglas generales, nunca arreglos para una licitación.
 - 2026-10-26 · **Regla / decisión:** la respuesta SÍ/NO de integridad la elige siempre el oferente.
 
+## 2026-12-26 — Que ningún anexo omita lo que tiene dato (sin commit ni desplegar)
+- **Pedido del dueño:** crear los anexos «al 100, sin omitir lo que se debe llenar en todos los tipos». Regla que se mantiene: lo que no tiene dato en la ficha, el costeo, el Auditor o las OC queda pendiente; no se inventa.
+- **Medido** con 309 Word reales, sin IA: casillas llenas de 3.470 a 4.059; ningún documento baja.
+- **Aviso «solo UTP» por tramo:** en un Word con varios anexos, el «solo UTP» de uno dejaba vacío todo el documento (7 de 309). Ahora afecta solo a su anexo (`avisoNoAplicaPorAnexo`). «Firmado por el representante legal… o bien persona natural» ya no cuenta como aviso.
+- **Económicos:** reconoce «UNITARIO NETO», «CANT.», columnas IVA y total con IVA por línea y su suma, y encabezados bajo filas de título. Si las filas siguen el orden y las cantidades del costeo, se cruzan sin IA (`porLugar`).
+- **Dato malo corregido:** en «TOTAL LÍNEA N°1 · Neto / Iva / Total» el Total salía con el neto (1030177-16-LE26). Con dos o más totales por línea en la misma tabla no se escribe ninguno.
+- **Dato malo corregido:** «servicio técnico… mediante terceros (indicar nombre y dirección)» recibía la dirección de la empresa (1274565-23-LE26).
+- **Etiquetas:** numeración «1.3.», «N.º», «rubro o giro», «rut o run del oferente», «nombre de la propuesta» y columna «DESCRIPCIÓN» como casilla de la fila.
+- **Plazo por línea:** si el Auditor trae varias líneas en un texto, cada casilla recibe el suyo (`plazoDeLaCasilla`).
+- **«Generar con Claude»:** fuente nueva `ordenes_compra` para la experiencia; `{{banco_numero}}` para el número de cuenta (el real lo pone LICITANK y no pasa por Claude); acepta contar los productos ofrecidos si los nombra.
+- **Sin probar:** no se corrió ninguna generación con Claude (no gastar saldo). No se midieron `.doc`, Excel ni PDF; el PDF usa el mismo diccionario de etiquetas.
+- **Queda en blanco:** fax, estado civil y casilla postal (no existen en la ficha); empresas con la ficha casi vacía; plazo no cargado en el Auditor; marca y modelo sin opción aprobada; SÍ/NO y «cumple»; «CUENTA» a secas; un producto del anexo que el costeo parte en dos precios (2981-334-LE26).
+- **Multiempresa:** general, sin datos de empresa en el código; lo que se llena depende de la ficha de cada empresa.
+
 ## 2026-12-24 — «Generar con Claude» solo para administradores y se quitó el conector MCP (sin commit ni desplegar)
 - **Decidido (dueño):** los anexos con la API de Claude los generan solo Carolina González y los administradores. Carolina González ya es `admin` (usuario 12), así que la regla en el servidor es `rol === 'admin'`. «Generar anexo» (sin Claude) sigue con el permiso `anexos` para todos, y los borradores los ve y edita quien tenga ese permiso.
 - **Quitado:** `/api/mcp`, `/api/perfil/claude`, claves personales, «Abrir en Claude», «Pedir anexos al administrador» y las herramientas que solo usaba el conector (listar_licitaciones, historial_resultados, paquete_postulacion, guardar_regla, olvidar_regla, pedidos). Reemplaza las entradas del conector y de los pedidos de más abajo. Las tablas `claude_conexion` y `claude_pedido` siguen en la base, sin uso.

@@ -274,7 +274,9 @@ async function resolverTodo(
   const inlineFecha: { b: CandidatoInline; valor: string; pegadoALaIzquierda?: boolean }[] = [];
   const inlineAlternativa: CandidatoInline[] = [];
   const blancosParaIA: CandidatoInline[] = [];
+  const inlineAjenos = blancosInline.filter(b => soloManual?.has(b.indiceParrafo));
   for (const b of blancosInline) {
+    if (soloManual?.has(b.indiceParrafo)) continue;
     const rol = tripletesFecha.get(`${b.indiceRun}:${b.posEnTexto}`);
     const valor = rol ? valorTripleteFecha(rol, empresa) : null;
     // 'anio_2digitos'/'anio_1digito': el SIGLO ya viene IMPRESO justo a la izquierda del blanco
@@ -489,6 +491,7 @@ async function resolverTodo(
   for (const { b, valor, pegadoALaIzquierda } of inlineFecha) {
     inlineAuto.push({ b, valor, etiqueta: (b.contexto || '').replace(/\s*:\s*$/, ''), via: 'ia', pegadoALaIzquierda });
   }
+  for (const b of inlineAjenos) inlinePendientes.push({ b, categoria: 'no_aplica_al_oferente', motivo: MOTIVO_SOLO_MANUAL });
   for (const b of inlineAlternativa) {
     inlinePendientes.push({
       b, categoria: 'decision_del_usuario',

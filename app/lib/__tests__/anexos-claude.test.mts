@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { filtrarPropuestas, recolectarPendientes, construirFuentes, type Pendiente, type Fuentes } from '../anexos-claude-core';
+import { filtrarPropuestas, recolectarPendientes, construirFuentes, conNumeroDeCuenta, type Pendiente, type Fuentes } from '../anexos-claude-core';
 
 const fuentes: Fuentes = {
   ficha: 'giro: Venta de equipos\nrazon_social: Comercial Prueba SpA',
   costeo: '1. Camilla de transporte | cantidad: 2 | precio unitario neto: 150000',
   auditor: 'Plazo de entrega: 10 días hábiles',
+  ordenes_compra: '',
   bases: 'La Unidad de Abastecimiento administra el contrato. El plazo máximo de entrega es de 20 días.',
 };
 const pendientes: Pendiente[] = [
@@ -88,4 +89,20 @@ test('documentos de la empresa: los bancarios no salen hacia Claude', async () =
   const { esDocumentoBancario } = await import('../anexos-claude-core');
   for (const n of ['Certificado bancario', 'certificado_Banco_Estado.pdf', 'Datos cuenta corriente']) assert.equal(esDocumentoBancario(n), true, n);
   for (const n of ['Programa de Integridad', 'Certificado ChileProveedores', 'Experiencia banca municipal']) assert.equal(esDocumentoBancario(n), false, n);
+});
+
+test('Claude: número de cuenta por marcador, productos contados y experiencia desde las OC', () => {
+  const f = { ...fuentes, costeo: '1. Camilla | cantidad: 2\n2. Biombo | cantidad: 1', ordenes_compra: 'N° OC 1057-3-SE25 | Fecha: 3 de mayo de 2025 | Cliente/mandante: Hospital Uno | Objeto: Camillas | Monto: CLP 1.500.000' };
+  const lista: Pendiente[] = [{ id: 'a', etiqueta: 'N° de cuenta', categoria: 'perfil_bancario' }, { id: 'b', etiqueta: 'Cantidad de productos ofrecidos' },
+    { id: 'c', etiqueta: 'EXPERIENCIA · MONTO DEL CONTRATO $' }, { id: 'd', etiqueta: 'Precio unitario neto' }, { id: 'e', etiqueta: 'Teléfono' }, { id: 'g', etiqueta: 'Cantidad de productos línea 2' }];
+  const oc = 'Monto: CLP 1.500.000';
+  const { aceptadas, rechazadas } = filtrarPropuestas([
+    { id: 'a', valor: '{{banco_numero}}', fuente: 'ficha', cita: '' }, { id: 'b', valor: '2', fuente: 'costeo', cita: 'Camilla; Biombo' },
+    { id: 'c', valor: '$ 1.500.000', fuente: 'ordenes_compra', cita: oc }, { id: 'd', valor: '1.500.000', fuente: 'ordenes_compra', cita: oc },
+    { id: 'e', valor: '{{banco_numero}}', fuente: 'ficha', cita: '' }, { id: 'g', valor: '3', fuente: 'costeo', cita: 'Camilla; Biombo; Silla' },
+  ], lista, f);
+  assert.deepEqual(aceptadas.map(a => a.id), ['a', 'b', 'c']);
+  assert.equal(rechazadas.length, 3);
+  assert.equal(conNumeroDeCuenta(aceptadas, '0012')[0].valor, '0012');
+  assert.deepEqual(conNumeroDeCuenta(aceptadas, null).map(a => a.id), ['b', 'c']);
 });
