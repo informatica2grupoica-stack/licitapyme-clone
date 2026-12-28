@@ -96,6 +96,15 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-10-26 · **Regla / decisión:** las cuatro las pidió el dueño; el 19% reemplaza la regla vieja de dejar el IVA pendiente. Siempre reglas generales, nunca arreglos para una licitación.
 - 2026-10-26 · **Regla / decisión:** la respuesta SÍ/NO de integridad la elige siempre el oferente.
 
+## 2026-12-28 — Documentos de Inversiones Claro cargados en Empresas
+
+- **Cargado en producción** (`empresa_documentos`, empresa 1): el programa de integridad firmado ante notario y la carpeta administrativa de diciembre 2026, cada uno con una descripción de datos revisados a mano.
+- **La descripción se lee antes que el archivo** (`conDescripcion`, sin desplegar): el escaneo del programa trae el RUT como «l6.902.659~2». Claude la puede citar como fuente «documento». La pantalla Empresas todavía no deja escribirla.
+- **El motor propio llena desde la ficha, no desde estos archivos.** El SÍ/NO de integridad sigue a mano (decisión 2026-09-08).
+- **Ficha corregida en producción** (OK del dueño): constitución 06-08-2018, Registro de Empresas y Sociedades, según el certificado oficial. Antes decía 20-08-2018, Segunda Notaría La Serena; los anexos ya generados conservan el dato viejo.
+- **Pendiente del dueño:** renovar antecedentes laborales (03/12/2025) y revisar la deuda de Tesorería que muestra el certificado del 02-12-2026.
+- **Multiempresa:** sirve para cualquier cliente; los datos están en la base, no en el código.
+
 ## 2026-12-26 — Que ningún anexo omita lo que tiene dato (sin commit ni desplegar)
 - **Pedido del dueño:** crear los anexos «al 100, sin omitir lo que se debe llenar en todos los tipos». Regla que se mantiene: lo que no tiene dato en la ficha, el costeo, el Auditor o las OC queda pendiente; no se inventa.
 - **Medido** con 309 Word reales, sin IA: casillas llenas de 3.470 a 4.059; ningún documento baja.

@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { casillasExtra, completarMarcadores, escribirExtras, sinLlenar } from '../anexos-claude-extras';
+import { conDescripcion } from '../anexos-claude-core';
 import { listarParrafos } from '../anexos-docx';
 
 let id = 0;
@@ -69,4 +70,12 @@ test('sobre un .docx sin ids de párrafo (como sale de la pantalla): pone ID y d
 
   const nada = await docx('<w:p><w:r><w:t>Nada que completar</w:t></w:r></w:p>');
   assert.equal(await completarMarcadoresDeDocx(nada, '1-1-LE26', { fecha_hoy_dia: '9' }), nada);
+});
+
+test('Documento de la empresa: la descripción revisada va antes que un escaneo dañado, y sola si no hay texto', () => {
+  const t = conDescripcion('RUT 76.902.659-2', 'R~T: l6.902.659~2')!;
+  assert.ok(t.indexOf('76.902.659-2') < t.indexOf('l6.902.659~2'));
+  assert.match(conDescripcion('Vigencia: indefinida', null)!, /Vigencia: indefinida/);
+  assert.equal(conDescripcion(null, 'texto'), 'texto');
+  assert.equal(conDescripcion(null, ''), null);
 });

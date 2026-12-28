@@ -3,7 +3,7 @@
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { descargarYExtraerTexto } from '@/app/lib/document-extraction';
-import { esDocumentoBancario, fichaEnTexto } from '@/app/lib/anexos-claude-core';
+import { conDescripcion, esDocumentoBancario, fichaEnTexto } from '@/app/lib/anexos-claude-core';
 
 export interface DocumentoEmpresa { id: number; tipo: string; titulo: string; descripcion: string | null; nombre: string | null; url: string | null }
 
@@ -18,11 +18,10 @@ export async function documentosDeEmpresa(clienteId: number, empresaId: number):
   return (rows as unknown as DocumentoEmpresa[]).filter(d => !esDocumentoBancario(`${d.titulo} ${d.nombre ?? ''}`));
 }
 
-/** Texto de un documento (Word, Excel o PDF, también escaneado), o null si no se puede leer. */
+/** Texto de un documento (su descripción y el Word, Excel o PDF, también escaneado), o null si no hay nada que leer. */
 export async function textoDeDocumento(d: DocumentoEmpresa): Promise<string | null> {
-  if (!d.url) return null;
-  const r = await descargarYExtraerTexto(d.url, d.nombre ?? d.titulo);
-  return r?.texto?.trim() || null;
+  const r = d.url ? await descargarYExtraerTexto(d.url, d.nombre ?? d.titulo) : null;
+  return conDescripcion(d.descripcion, r?.texto);
 }
 
 /** Las empresas del cliente con su ficha. Sin datos bancarios; de firma, timbre y logo solo se dice si están cargados. */

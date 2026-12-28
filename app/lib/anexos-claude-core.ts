@@ -165,6 +165,10 @@ export function conNumeroDeCuenta<T extends { valor: string }>(respuestas: T[], 
   return respuestas.filter(r => cuenta || !r.valor.includes(MARCA_CUENTA)).map(r => ({ ...r, valor: r.valor.replaceAll(MARCA_CUENTA, cuenta) }));
 }
 
+/** La descripción escrita en Empresas va primero: un escaneo puede traer el texto dañado («l6.902.659~2») y de ahí no se copia un dato. */
+export const conDescripcion = (descripcion: string | null, texto: string | null | undefined): string | null =>
+  [descripcion?.trim() && `[[RESUMEN REVISADO: si el texto del archivo dice otra cosa, vale este]]\n${descripcion.trim()}`, texto?.trim()].filter(Boolean).join('\n\n') || null;
+
 /** Certificados de cuenta y similares: no se entregan a Claude. */
 export const esDocumentoBancario = (nombre: string) => /\bbanc(o|aria|ario)s?\b|cuenta (corriente|vista|rut)/.test(normalizarTexto(nombre.replace(/[_.-]+/g, ' ')));
 
