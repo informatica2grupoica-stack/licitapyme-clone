@@ -23,6 +23,7 @@ import { BuscarPagosBanco } from './BuscarPagosBanco';
 import { DetallePagoBanco } from './DetallePagoBanco';
 import { OrdenCompraVisor } from './OrdenCompraVisor';
 import { ModificarOcObumaModal } from './ModificarOcObumaModal';
+import { EliminarOcPendienteModal } from './EliminarOcPendienteModal';
 import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorObumaModal';
 import { ElegirExtranjero } from './ElegirExtranjero';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
@@ -217,6 +218,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const [ocModificando, setOcModificando] = useState<{ obumaCompraOcId: string; folio: string | null; proveedor: string } | null>(null);
   const [ocSincronizando, setOcSincronizando] = useState<string | null>(null);
   const [ocAgregando, setOcAgregando] = useState<string | null>(null);
+  const [ocEliminando, setOcEliminando] = useState<{ ocId: string; folio: string | null; proveedor: string; productoIds: number[] } | null>(null);
   const [trayendo, setTrayendo] = useState(false);
   const sincronizarOc = async (ocId: string) => {
     setOcSincronizando(ocId);
@@ -719,6 +721,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       {facturaAbierta && <FacturaVisor negocioId={negocioId} dteId={facturaAbierta} onCerrar={() => setFacturaAbierta(null)} />}
       {parte !== 'hitos' && botonTraer}
       {parte !== 'hitos' && !proyectoOk && tarjetaProyecto}
+      {ocEliminando && <EliminarOcPendienteModal negocioId={Number(negocioId)} {...ocEliminando} onCerrar={() => setOcEliminando(null)}
+        onListo={() => { setOcEliminando(null); void cargar(); recargarCompartido(); }} />}
       {revisandoOc && <CompraAsistida negocioId={Number(negocioId)} puedeOperar={puedeOperar} inicial={revisandoOc} onCerrar={() => setRevisandoOc(null)} onCambio={() => { void cargar(); recargarCompartido(); }}
         oculta={x => esProveedorOcultado(x, ocultarProveedor) || (ocultarProductos.length > 0 && x.items.length > 0 && x.items.every(i => ocultarProductos.includes(i.productoId)))} />}
       {parte === 'oc' && proveedoresOC.length === 0 && (
@@ -818,15 +822,21 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                         )}
                         {(() => {
                           const ocExistente = proveedoresOC.find(q => q.yaCreada && q !== p && ((rutComp(q.proveedorRut) && rutComp(q.proveedorRut) === rutComp(p.proveedorRut)) || q.proveedorNombre.trim().toUpperCase() === p.proveedorNombre.trim().toUpperCase()));
-                          if (!ocExistente || porCot) return null;
-                          return (
-                            <button onClick={() => void agregarAOc(ocExistente.yaCreada!.obumaCompraOcId, idsSel(p), p.proveedorNombre)} disabled={idsSel(p).length === 0 || !puedeEmitirOC(p) || ocAgregando === p.proveedorNombre}
+                          if (!ocExistente) return null;
+                          return (<>
+                            <button type="button" onClick={() => setOcEliminando({ ocId: ocExistente.yaCreada!.obumaCompraOcId, folio: ocExistente.yaCreada!.folio, proveedor: p.proveedorNombre, productoIds: p.items.map(it => it.productoId) })}
+                              data-testid={`oc-eliminar-pendiente-${p.proveedorNombre}`}
+                              title={`Saca esta orden pendiente porque sus productos ya se compraron en la OC ${ocExistente.yaCreada!.folio ?? ''}`}
+                              className="text-[12.5px] font-semibold text-red-700 border border-red-200 hover:bg-red-50 px-3.5 py-2 rounded-lg whitespace-nowrap">
+                              Eliminar
+                            </button>
+                            {!porCot && <button onClick={() => void agregarAOc(ocExistente.yaCreada!.obumaCompraOcId, idsSel(p), p.proveedorNombre)} disabled={idsSel(p).length === 0 || !puedeEmitirOC(p) || ocAgregando === p.proveedorNombre}
                               data-testid={`oc-agregar-${ocExistente.yaCreada!.folio ?? ocExistente.yaCreada!.obumaCompraOcId}`}
                               title="Este proveedor ya tiene una orden: suma estos productos a ella en Obuma (una sola orden por proveedor)"
                               className="flex items-center gap-1.5 text-[12.5px] font-semibold text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-40 disabled:cursor-not-allowed px-3.5 py-2 rounded-lg whitespace-nowrap">
                               {ocAgregando === p.proveedorNombre ? 'Agregando…' : `Agregar a la OC ${ocExistente.yaCreada!.folio ?? ''}`}
-                            </button>
-                          );
+                            </button>}
+                          </>);
                         })()}
                         <button onClick={() => abrirOC(p)} disabled={idsSel(p).length === 0 || !puedeEmitirOC(p)}
                           title={!puedeEmitirOC(p) ? (esDeCotizacion(p) ? motivoCot(p, idsSel(p)) ?? 'Marca al menos un producto' : 'Falta aprobar la compra y el margen (o la compra rápida de estos productos)') : undefined}

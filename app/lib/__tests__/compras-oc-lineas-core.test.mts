@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emparejarLineasOc, repartirLineasOc, ocDistintaDeObuma, cambiosExagerados } from '../compras-oc-lineas-core';
+import { emparejarLineasOc, repartirLineasOc, ocDistintaDeObuma, cambiosExagerados, ubicarYaIncluidos } from '../compras-oc-lineas-core';
 
 const item = (descripcion: string, cantidad: number, precioUnitario: number, cod: string) => ({ descripcion, cantidad, precioUnitario, obumaProductoId: null, obumaCodigoComercial: cod });
 const linea = (nombre: string, cantidad: number, precio: number, cod: string) => ({ nombre, cantidad, precio, productoId: '0', codigoComercial: cod });
@@ -120,4 +120,27 @@ test('OC distinta de Obuma: también si solo cambió el producto de una línea',
   const con = (productoId: string) => ({ lineas: [{ nombre: 'X', cantidad: 150, precio: 46490, productoId }], total: 8298465 });
   assert.equal(ocDistintaDeObuma(g, con('96026767216')), false);
   assert.equal(ocDistintaDeObuma(g, con('960264231414')), true);
+});
+
+test('«Eliminar» 4169: los pendientes van a la línea que trae unidades de más, y la suma de la OC no cambia', () => {
+  const items = [{ ...item('BOMBA SS642', 2, 2829689, 'A'), productoId: 717, subtotal: 5659378 }, { ...item('BOMBA F14', 4, 887040, 'B'), productoId: 722, subtotal: 3548160 }];
+  const r = ubicarYaIncluidos(items, [{ productoId: 740, descripcion: 'x', cantidad: 1, precioUnitario: 2829689 }, { productoId: 753, descripcion: 'y', cantidad: 2, precioUnitario: 887040 }], new Map([[717, 1], [722, 2]]));
+  assert.deepEqual(r.incluidos.map(i => [i.productoId, i.unidoA, i.cantidad, i.cantidadLinea]), [[740, 717, 1, 2], [753, 722, 2, 4]]);
+  assert.deepEqual(r.sinCalce, []);
+  assert.equal(r.items.reduce((s, i) => s + i.subtotal!, 0), 5659378 + 3548160);
+  assert.deepEqual(r.items.map(i => i.cantidad), [1, 2, 1, 2]);
+  assert.equal(items[0].cantidad, 2, 'no cambia lo que recibe');
+});
+
+test('«Eliminar» 4167: 3 rollos de 100 m van en los 300 m que le sobran a la línea', () => {
+  const items = [{ ...item('TUBO 75MM', 600, 2358.06, 'A'), productoId: 706, subtotal: 1414836 }, { ...item('TUBO 63MM', 100, 1671.25, 'B'), productoId: 728, subtotal: 167125 }];
+  const r = ubicarYaIncluidos(items, [{ productoId: 757, descripcion: 'rollos', cantidad: 3, precioUnitario: 2350.59 }], new Map([[706, 300], [728, 100]]));
+  assert.deepEqual(r.incluidos.map(i => [i.unidoA, i.cantidad, i.cantidadLinea]), [[706, 300, 600]]);
+});
+
+test('«Eliminar»: sin unidades de más, o ya usadas por otro pendiente, el producto no se puede sacar', () => {
+  const items = [{ ...item('BOMBA', 2, 1000, 'A'), productoId: 1, subtotal: 2000 }];
+  const p = (productoId: number) => ({ productoId, descripcion: `p${productoId}`, cantidad: 1, precioUnitario: 1000 });
+  assert.deepEqual(ubicarYaIncluidos(items, [p(2)], new Map([[1, 2]])).sinCalce.map(s => s.productoId), [2]);
+  assert.deepEqual(ubicarYaIncluidos(items, [p(2), p(3)], new Map([[1, 1]])).sinCalce.map(s => s.productoId), [3]);
 });

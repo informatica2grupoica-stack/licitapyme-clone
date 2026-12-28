@@ -100,6 +100,36 @@ export function repartirLineasOc(
   return { grupos, sinLinea: principales.filter((p, i) => !calce.includes(i) && !puestos.has(p)), soltados: unidos.filter(u => !puestos.has(u)), skuCambiados };
 }
 
+export interface YaIncluido { productoId: number; descripcion: string; cantidad: number; unidoA: number; lineaDescripcion: string; cantidadLinea: number; precioLinea: number }
+
+/** Productos pendientes que la orden YA trae sumados en la línea de otro producto igual (4167 y 4169 de 727202-72-LP26). Los pide la persona, así
+ *  que acepta lo que `repartirLineasOc` no adivina: un precio casi igual (5 %) y rollos comprados por metro (3 rollos = 300 m de la línea). Solo usa
+ *  lo que a la línea le SOBRA sobre lo que pide su propio producto; lo que no calza vuelve en `sinCalce` y no se puede sacar. */
+export function ubicarYaIncluidos(
+  items: ItemOc[], pendientes: { productoId: number; descripcion: string; cantidad: number; precioUnitario: number }[], cantidadDe: Map<number, number>,
+): { incluidos: YaIncluido[]; sinCalce: { productoId: number; descripcion: string }[]; items: ItemOc[] } {
+  const nuevos = items.map(i => ({ ...i }));
+  const incluidos: YaIncluido[] = [], sinCalce: { productoId: number; descripcion: string }[] = [];
+  const multiplo = (total: number, n: number) => n > 0 && total >= n - 0.001 && Math.abs(total / n - Math.round(total / n)) < 0.001;
+  for (const p of pendientes) {
+    const conSobra = nuevos.filter(i => i.unidoA == null && i.productoId != null && nuevos.filter(x => x.unidoA == null && x.productoId === i.productoId).length === 1)
+      .map(i => ({ i, precio: Number(i.precioUnitario), sobra: Math.round((Number(i.cantidad) - (cantidadDe.get(i.productoId!) ?? Infinity)) * 1000) / 1000 }))
+      .filter(x => x.sobra > 0.001 && x.precio > 0);
+    const mismoPrecio = conSobra.filter(x => Math.abs(x.precio - p.precioUnitario) < 1 && x.sobra >= p.cantidad - 0.001);
+    const parecidas = conSobra.filter(x => Math.abs(x.precio - p.precioUnitario) <= x.precio * 0.05 && multiplo(x.sobra, p.cantidad));
+    const elegida = mismoPrecio.length ? (mismoPrecio.length === 1 ? { ...mismoPrecio[0], cantidad: p.cantidad } : null)
+      : parecidas.length === 1 ? { ...parecidas[0], cantidad: parecidas[0].sobra } : null;
+    if (!elegida || !(p.cantidad > 0)) { sinCalce.push({ productoId: p.productoId, descripcion: p.descripcion }); continue; }
+    const { i: base, precio, cantidad } = elegida;
+    const cantidadLinea = Number(base.cantidad), subtotal = Math.round(cantidad * precio);
+    base.cantidad = Math.round((cantidadLinea - cantidad) * 1000) / 1000;
+    base.subtotal = Number(base.subtotal ?? Math.round(cantidadLinea * precio)) - subtotal;
+    nuevos.push({ ...p, cantidad, precioUnitario: precio, subtotal, obumaProductoId: base.obumaProductoId, obumaCodigoComercial: base.obumaCodigoComercial, unidoA: base.productoId });
+    incluidos.push({ productoId: p.productoId, descripcion: p.descripcion, cantidad, unidoA: base.productoId!, lineaDescripcion: String(base.descripcion ?? ''), cantidadLinea: nuevos.filter(x => x === base || x.unidoA === base.productoId).reduce((s, x) => s + Number(x.cantidad), 0), precioLinea: precio });
+  }
+  return { incluidos, sinCalce, items: nuevos };
+}
+
 /** ¿La OC que guarda Licitank quedó distinta de la copia de Obuma? Compara el total, las unidades por precio (así una línea que junta dos
  *  productos no cuenta como diferencia) y si a una línea le cambiaron el producto (sale un SKU y entra otro). El combustible se guarda en una línea y va en dos a Obuma: ahí solo manda el total. */
 export function ocDistintaDeObuma(

@@ -15,7 +15,7 @@ import { registrarEvento } from '@/app/lib/historial';
 import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
 import { motivoNoEmitirPorCotizacion, proveedoresRenombrados, type CotizacionDeItem } from '@/app/lib/compras-oc-cotizacion-core';
 import { productosSoloEnOcAnuladas } from '@/app/lib/compras-oc-anuladas-core';
-import { repartirLineasOc, ocDistintaDeObuma, type ItemOc } from './compras-oc-lineas-core';
+import { repartirLineasOc, ocDistintaDeObuma, ubicarYaIncluidos, type ItemOc, type YaIncluido } from './compras-oc-lineas-core';
 import { numerosDeCotizacion } from '@/app/lib/compras-vinculos-core';
 import { seleccionDesdeClave, renombrarEnCompraElegida } from '@/app/lib/compras-auditor';
 import { marcarHitoReparto, obtenerReparto } from '@/app/lib/compras-reparto';
@@ -1256,6 +1256,44 @@ export async function agregarProductosAOcNegocio(
     forzarFacturada: false,
   }, actorId, actorNombre);
   return { ...r, agregados: elegidos.length };
+}
+
+/** «Eliminar» de una orden pendiente: sus productos ya se compraron sumados en la línea de otro producto igual de una OC emitida. No crea ni cambia
+ *  nada en Obuma: solo los anota en esa OC, así dejan de salir «Sin emitir» y quedan «Comprado». Sin `confirmar` solo muestra dónde van. */
+export async function sacarPendientesYaIncluidos(
+  negocioId: number, obumaCompraOcId: string, productoIds: number[], confirmar: boolean, actorId: number, actorNombre: string | null,
+): Promise<{ folio: string | null; incluidos: YaIncluido[]; sinCalce: { productoId: number; descripcion: string }[]; aplicado: boolean }> {
+  const ids = [...new Set(productoIds.filter(n => Number.isInteger(n) && n > 0))];
+  if (ids.length === 0) throw new Error('No hay productos que sacar.');
+  const [[rows], [cantRows], grupos] = await Promise.all([
+    pool.query(`SELECT id, obuma_folio, proveedor_nombre, proveedor_rut, items_json FROM compras_orden_compra_obuma WHERE negocio_id = ? AND obuma_compra_oc_id = ? LIMIT 1`, [negocioId, obumaCompraOcId]) as any,
+    pool.query(`SELECT id, cantidad FROM compras_producto WHERE negocio_id = ?`, [negocioId]) as any,
+    proveedoresParaOrdenCompra(negocioId, { buscarDuplicados: false }),
+  ]);
+  const fila = (rows as any[])[0];
+  if (!fila) throw new Error('Esa orden de compra no pertenece a este negocio.');
+  const rut = esRutGenericoExtranjero(fila.proveedor_rut) ? null : rutNormalizado(fila.proveedor_rut);
+  const delProveedor = grupos.filter(g => (!!rut && rutNormalizado(g.proveedorRut) === rut) || nombreComparable(g.proveedorNombre) === nombreComparable(fila.proveedor_nombre));
+  // Una OC anulada en Obuma no sale como emitida: no cuenta como compra.
+  if (!delProveedor.some(g => g.yaCreada?.obumaCompraOcId === obumaCompraOcId)) throw new Error('Esa orden no está vigente para este proveedor.');
+  const pendientes = delProveedor.filter(g => !g.yaCreada && !g.ocRealObuma).flatMap(g => g.items).filter(it => ids.includes(it.productoId));
+  if (pendientes.length !== ids.length) throw new Error('Estos productos ya no están pendientes. Actualiza la página.');
+  let items: ItemOc[];
+  try { items = JSON.parse(fila.items_json || '[]'); } catch { throw new Error('No se pudieron leer las líneas de esa orden. Usa «Actualizar desde Obuma» y vuelve a intentar.'); }
+  const r = ubicarYaIncluidos(items, pendientes, new Map((cantRows as any[]).map(c => [Number(c.id), Number(c.cantidad) || 0])));
+  const folio: string | null = fila.obuma_folio;
+  if (!confirmar) return { folio, incluidos: r.incluidos, sinCalce: r.sinCalce, aplicado: false };
+  if (r.sinCalce.length) throw new Error(`La OC ${folio ?? ''} no trae cantidad de más para ${r.sinCalce.map(s => `«${s.descripcion.slice(0, 50)}»`).join(', ')}.`);
+  // Solo si nadie cambió la orden mientras tanto.
+  const [u] = await pool.query(`UPDATE compras_orden_compra_obuma SET items_json = ? WHERE id = ? AND items_json = ?`, [JSON.stringify(r.items), fila.id, fila.items_json]) as any;
+  if (!u.affectedRows) throw new Error('La orden cambió mientras tanto. Actualiza la página y vuelve a intentar.');
+  await registrarEvento({
+    tipo: 'COMPRAS_OC_PENDIENTE_ELIMINADA', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
+    mensaje: `Se eliminó la orden pendiente de ${fila.proveedor_nombre}: ya estaba comprado en la OC ${folio ?? obumaCompraOcId}. ${r.incluidos.map(i => `«${i.descripcion.slice(0, 60)}» va en la línea «${i.lineaDescripcion.slice(0, 60)}» (${i.cantidad} de ${i.cantidadLinea})`).join('; ')}.`,
+    metadata: { negocio_id: negocioId, obuma_compra_oc_id: obumaCompraOcId, productos: ids },
+  }).catch(() => {});
+  await sincronizarTrasCambioDeOc(negocioId);
+  return { folio, incluidos: r.incluidos, sinCalce: [], aplicado: true };
 }
 
 export interface ItemOrdenCompraVista {
