@@ -66,7 +66,7 @@ Para cada módulo: tablas con dueño → todas sus rutas con chequeo de cliente 
 - [x] Costeo — 2026-11-10: activable (rutas con dueño, lee viabilidad de la empresa, documentos por empresa); falta prueba visual con un cliente real (`checklist_comercial*`, `negocio_costeo_editor`, `negocio_lineas_oferta`; 10 rutas `/api/negocios/[id]/comercial/*`).
 - [ ] Auditor (`auditor_*`; rutas `/api/negocios/[id]/auditor*` y `prepostulacion`).
 - [ ] Anexos (`empresa_documentos`, `empresa_firmas`, motor `anexos-*.ts` con datos de ICA escritos).
-- [ ] Compras (el más grande: 90 rutas, proveedores, historial OC, Obuma, OC propia de Comercial MP).
+- **No va (decisión del dueño, 2026-12-29): Compras no se vende, es solo para Grupo ICA.** Era: Compras (el más grande: 90 rutas, proveedores, historial OC, Obuma, OC propia de Comercial MP).
 
 ### Etapa 4 — Legal y alta sin intervención (en paralelo)
 - [x] 2026-11-10 — Baja de una empresa (`app/lib/borrar-cliente.ts`): vista previa, exportar todo en JSON (sin claves ni credenciales) y borrar en una transacción. En `/admin/clientes`, solo con la empresa SUSPENDIDA y escribiendo su nombre exacto. Tablas descubiertas solas (cliente_id / negocio_id / empresa_id / usuario_id); `ia_uso` se anonimiza, `mp_api_uso_cliente` se conserva, la ficha queda «BAJA» sin RUT ni contacto, bitácora con una línea del borrado.
