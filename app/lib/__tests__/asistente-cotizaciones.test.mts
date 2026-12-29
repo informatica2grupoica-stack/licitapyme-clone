@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fraseDeGrupos, grupoDelItem, pasoConCotizaciones, resumenPorGrupos, resumenAlTerminar, type CotizacionPaso, type ItemPaso } from '../asistente-licitacion-core';
-import { conPrecioDeCotizacion, type EstadoCosteoEditor } from '../costeo-editor-fusion';
+import { fraseDeGrupos, grupoDelItem, avisosDePrecio, marcadaAlPartir, pasoCotizar, type Cotizar, type OpcionCosto, pasoConCotizaciones, resumenPorGrupos, resumenAlTerminar, type CotizacionPaso, type ItemPaso } from '../asistente-licitacion-core';
+import { conPrecioDeCotizacion, conPreciosDeCotizaciones, type EstadoCosteoEditor } from '../costeo-editor-fusion';
+import type { PasoNegocio } from '../negocio-siguiente-paso';
 import { plazoDeCotizacion, plazoExcedido } from '../auditor-opciones-core';
 import { lineasDelCosteo } from '../auditor-compras-core';
 
@@ -106,4 +107,41 @@ test('licitación grande: van todos los productos, agrupados por lo que les falt
   assert.deepEqual(dos, { proveedores: 1, productos: 2, detalle: [{ proveedor: 'A', cuantos_productos: 2, items: 'línea 1 ítem 1, línea 2 ítem 1' }] });
   const corto = resumenPorGrupos(grande, 1000);
   assert.equal(corto.grupos.faltan_datos!.length + corto.productos_que_no_cupieron!, 237);
+});
+
+test('varios precios de una vez: no pisa lo que ya tiene costo y dice lo que no está', () => {
+  const fila = (id: string, valorConIva: number | null) => ({ id, item: 1, lineaReal: 1, detalle: id, unidad: 'UN', skuProveedor: '', cantidad: 2, valorConIva, costoRealUnitario: null, link1: '', link2: '', link3: '' });
+  const estado: EstadoCosteoEditor = { modalidad: 'suma_alzada', margenVenta: 27, grupos: [{ nombre: 'Costeo', linea: null, ofertamos: true, filas: [fila('a', null), fila('b', 1190), fila('c', null)] }] };
+  const r = conPreciosDeCotizaciones(estado, [{ filaId: 'a', neto: 333333, respaldo: 'Cotización de Uno' }, { filaId: 'b', neto: 5, respaldo: 'x' }, { filaId: 'c', neto: 700, respaldo: 'Cotización de Dos' }, { filaId: 'zz', neto: 5, respaldo: 'x' }]);
+  assert.deepEqual([r.puestos, r.conCosto, r.noEstan], [['a', 'c'], ['b'], ['zz']]);
+  assert.deepEqual(lineasDelCosteo(r.estado).map(l => l.costoRegistradoNeto), [333333, 1000, 700]);
+  assert.equal(r.estado.grupos[0].filas[2].link1, 'Cotización de Dos');
+  assert.equal(estado.grupos[0].filas[0].valorConIva, null);
+});
+
+test('parte marcada solo la única (o la elegida) sin avisos; con dos y ninguna elegida, pregunta', () => {
+  const o = (id: number, x: Partial<OpcionCosto> = {}): OpcionCosto => ({ id, proveedor: 'P', neto: 100, elegida: false, avisos: [], ...x });
+  const m = (...opciones: OpcionCosto[]) => marcadaAlPartir({ filaId: 'a', item: '1', producto: 'x', cantidad: 1, opciones });
+  assert.equal(m(o(1)), 1);
+  assert.equal(m(o(1, { avisos: [{ texto: 'Cotizado por caja', frena: true }] })), null);
+  assert.equal(m(o(1, { avisos: [{ texto: 'Venció', frena: false }] })), 1);
+  assert.equal(m(o(1), o(2)), null);
+  assert.equal(m(o(1), o(2, { elegida: true })), 2);
+  assert.equal(m(o(1), o(2, { neto: null })), null);
+  assert.equal(m(o(1, { neto: null })), null);
+});
+
+test('solo frena lo que hace dudar del precio: ni flete ni datos del proveedor', () => {
+  const a = (codigo: string, mensaje: string, nivel = 'amarillo') => ({ codigo, mensaje, nivel });
+  const r = avisosDePrecio({ noCumple: 0, bloqueos: [a('V1', 'El respaldo no identifica marca'), a('V1', 'El respaldo es de otro producto (X)')], alertas: [
+    a('V5', 'Costo que podría no estar en el costeo: despacho'), a('V6', 'Stock: 0', 'rojo'), a('V2', 'Cotizado por envase de 12'), a('V3', 'Se asumió con IVA', 'info'), a('V7', 'La cotización venció', 'rojo'), a('LECTURA', 'Documento leído parcialmente: membrete cortado')] });
+  assert.deepEqual(r.map(x => [x.texto.slice(0, 22), x.frena]), [['El respaldo es de otro', true], ['Cotizado por envase de', true], ['Documento leído parcia', false], ['La cotización venció', false]]);
+});
+
+test('con la lista a la vista, el paso cuenta solo los que traen precio y conserva el camino a mano', () => {
+  const op = (neto: number | null): OpcionCosto => ({ id: 1, proveedor: 'P', neto, elegida: false, avisos: [] });
+  const c: Cotizar = { dudas: [], destinos: [], costos: [op(1), op(2), op(null)].map((o, k) => ({ filaId: String(k), item: String(k), producto: 'x', cantidad: 1, opciones: [o] })) };
+  const p = pasoCotizar<Omit<PasoNegocio, 'n'>>({ titulo: 'Pasa 3', detalle: '', destino: 'costeo', boton: 'Abrir costeo' }, c);
+  assert.match(p.titulo, /2 productos$/);
+  assert.deepEqual([p.boton, p.otro?.destino], ['', 'costeo']);
 });

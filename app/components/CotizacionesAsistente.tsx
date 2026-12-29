@@ -16,7 +16,7 @@ export const AUDITOR_CAMBIO = 'lk:auditor-cambio';
 /** % sobre la venta. El mismo piso que usa el Auditor (PARAMS.margenMinimo). */
 const MARGEN_MINIMO = 20;
 
-const plata = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+export const plata = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
 const pct = (n: number) => `${n.toLocaleString('es-CL')} %`;
 
 function veredicto(c: CotizacionPaso): [string, string] {
@@ -29,7 +29,7 @@ function veredicto(c: CotizacionPaso): [string, string] {
   return c.falta ? ['#d97706', c.falta === 1 ? 'Falta 1 dato' : `Faltan ${c.falta} datos`] : lista;
 }
 
-async function pedir(url: string, method = 'GET', cuerpo?: unknown) {
+export async function pedir(url: string, method = 'GET', cuerpo?: unknown) {
   const r = await fetch(url, cuerpo === undefined ? { method } : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
   const d = await r.json().catch(() => ({}));
   if (!r.ok || d.success === false) throw new Error(d.error || 'No se pudo completar.');

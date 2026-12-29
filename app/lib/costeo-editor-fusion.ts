@@ -667,3 +667,16 @@ export function conPrecioDeCotizacion(estado: EstadoCosteoEditor, filaId: string
   }));
   return esta ? { ...estado, grupos } : null;
 }
+
+/** Varios precios de cotización de una vez. Lo que alguien ya costeó mientras tanto no se pisa: se devuelve en `conCosto`; lo que ya no está, en `noEstan`. */
+export function conPreciosDeCotizaciones(estado: EstadoCosteoEditor, precios: Array<{ filaId: string; neto: number; respaldo: string }>): { estado: EstadoCosteoEditor; puestos: string[]; conCosto: string[]; noEstan: string[] } {
+  const out = { estado, puestos: [] as string[], conCosto: [] as string[], noEstan: [] as string[] };
+  const filas = new Map(estado.grupos.flatMap(g => g.filas.map(f => [f.id, f] as const)));
+  for (const p of precios) {
+    const fila = filas.get(p.filaId);
+    if (fila?.valorConIva || fila?.costoRealUnitario) { out.conCosto.push(p.filaId); continue; }
+    const nuevo = conPrecioDeCotizacion(out.estado, p.filaId, p.neto, p.respaldo);
+    if (nuevo) { out.estado = nuevo; out.puestos.push(p.filaId); } else out.noEstan.push(p.filaId);
+  }
+  return out;
+}

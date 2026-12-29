@@ -22,5 +22,6 @@ export function monedaDeTexto(texto: string | null | undefined): string {
   if (/EURO|€/.test(t)) return 'EUR';
   if (/\bPESOS?\b|CHILEN/.test(t) || t.replace(/\s/g, '') === '$') return 'CLP';
   if (/^NO[ _](DECLARAD|INDICAD|ESPECIFICAD|INFORMAD)[OA]/.test(t)) return 'CLP';   // «no declarada» es lo mismo que el campo vacío (2422-194-LE26)
+  if (/^\$.*\bNO[ _](DECLARAD|INDICAD|ESPECIFICAD|INFORMAD)[OA]/.test(t)) return 'CLP';   // «$ (código de moneda no declarado)» es el mismo «$» solo (564953-95-LP26)
   return t;                                             // desconocida: se deja tal cual para que el verificador avise
 }

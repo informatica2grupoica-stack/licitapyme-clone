@@ -42,3 +42,9 @@ test('el precio con una frase de moneda ya no queda bloqueado (cinturón EQ-27)'
   assert.equal(p.moneda, 'CLP');
   assert.equal(p.conversion, undefined);
 });
+
+test('«$» sin código declarado son pesos; con dólar a la vista, no', () => {
+  assert.equal(monedaDeTexto('$ (código de moneda no declarado)'), 'CLP');
+  assert.equal(monedaDeTexto('US$ (código no declarado)'), 'USD');
+  assert.equal(monedaDeTexto('$ (dólares, código no declarado)'), 'USD');
+});

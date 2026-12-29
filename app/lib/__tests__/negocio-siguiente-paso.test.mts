@@ -112,3 +112,18 @@ test('dice cuántas cotizaciones tienen ficha y de quién falta', () => {
   assert.match(p.titulo, /2 de 3/);
   assert.match(p.detalle, /Sin ficha: Uno/);
 });
+
+test('sin costo: primero lo cotizado, después pedir cotizaciones y al final escribir precios a mano', () => {
+  const p = (x: Partial<AvanceNegocio>) => paso('EN_PROCESO', true, { ...listo, productos: 44, sinCosto: 40, sinAprobar: 44, ...x })!;
+  assert.equal(p({ porUnir: 2, porConfirmar: 1, cotizadosSinCosto: 5, sinCotizacion: 35 }).destino, 'unir');
+  assert.deepEqual([p({ porConfirmar: 1, cotizadosSinCosto: 5, sinCotizacion: 35 }).boton, p({ porConfirmar: 1 }).n], ['Ver propuestas', 2]);
+  assert.match(p({ cotizadosSinCosto: 5, sinCotizacion: 35 }).titulo, /^Pasa al costeo el precio de 5/);
+  const subir = p({ sinCotizacion: 40 });
+  assert.deepEqual([subir.boton, subir.otro?.destino], ['Subir cotizaciones', 'costeo']);
+  assert.match(p({ sinCotizacion: 0 }).titulo, /^Ponle costo a 40/);
+});
+
+test('una propuesta dudosa se confirma antes de pedir más cotizaciones, y no tapa un rechazo', () => {
+  assert.deepEqual([paso('EN_PROCESO', true, { ...listo, sinAprobar: 5, sinCotizacion: 3, porConfirmar: 1 })!.boton], ['Ver propuestas']);
+  assert.match(paso('EN_PROCESO', true, { ...listo, sinAprobar: 5, rechazados: 1, porConfirmar: 1 })!.titulo, /^Rechazaron/);
+});

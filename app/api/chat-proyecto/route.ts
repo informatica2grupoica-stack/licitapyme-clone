@@ -49,7 +49,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Esta licitación está asignada a otro perfil: solo puedes usar el chat en tus licitaciones.' }, { status: 403 });
   if (sp.get('soloPaso')) {
     const s = asistenteActivo() ? await situacionDe({ id: u.id, rol: u.rol, clienteId: u.clienteId }, codigo) : null;
-    return NextResponse.json({ paso: s?.paso ?? null, items: s?.items ?? [], conteo: s?.conteo ?? '' });
+    return NextResponse.json({ paso: s?.paso ?? null, items: s?.items ?? [], conteo: s?.conteo ?? '', cotizar: s?.cotizar ?? null });
   }
   const sesionId = sesionDeEmpresa(u.clienteId, (sp.get('sesionId') || 'corpus').slice(0, 40));
   return NextResponse.json({ codigo, mensajes: await obtenerHistorial(codigo, sesionId, u.id) });

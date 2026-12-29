@@ -1,10 +1,22 @@
 # Chat IA (ankIA): burbuja, un chat por menú y chat general
 
-## 2026-12-29 — El asistente ya está desplegado, pero apagado en producción
-- El código subió con el commit 1e08cea9. En el VPS falta `ASISTENTE_HAIKU=1` en el .env y recrear el contenedor; mientras tanto responde el chat de siempre (Kimi).
+## 2026-12-29 — Paso «Cotizar» del asistente: costeo de una vez, pareos y orden (local, sin desplegar)
+
+Pedido del dueño («Sí, las tres»). Se ve arriba de la conversación, en `CotizarAsistente.tsx`:
+- **Orden** (`negocio-siguiente-paso.ts`, vale también para la franja): unir → confirmar ítem → pasar precios cotizados al costeo → subir cotizaciones (con «Poner precios a mano» al lado) → recién ahí «Ponle costo». Un rechazo va antes que una duda si ya está todo cotizado.
+- **Pareos**: «Sí», «Cambiar» (buscador de ítems) o «No va en ninguno». Van todos los dudosos, también los que no tienen propuesta. Usa `asignar_producto` e `ignorar_producto` del Auditor.
+- **Costeo de una vez**: solo productos SIN costo que ya tienen cotización. Con dos cotizaciones y ninguna elegida, pregunta. Un solo guardado, con confirmación; no pisa un costo que otro puso mientras tanto (`conPreciosDeCotizaciones`). Requiere el permiso del costeo.
+- **Qué parte desmarcado** (`avisosDePrecio`): lo que hace dudar del precio (envase o cantidad, otro producto, varios precios, no cumple, plazo). Flete, stock, marca y datos del proveedor no se muestran ahí. Vencida y «leída parcialmente» se muestran, pero no desmarcan.
+- **Moneda**: «$ (código de moneda no declarado)» ahora se lee como pesos (`moneda-texto.ts`); bloqueaba precios de 564953-95-LP26. Ahí quedan 2 productos cuya cotización no dice si el precio lleva IVA: no se supone.
+- **Probado** con escrituras bloqueadas: 10 vigentes, y 45 licitaciones con el costo borrado solo en memoria (707 productos, 329 marcados, 200 con más de una cotización, 0 diferencias de conteo). En navegador con una página temporal: 1 pareo y 29 precios en un solo guardado, interceptado. Visto en escritorio claro; a 375 px sin desborde medido, **sin captura en celular ni en oscuro**.
+- **Falta:** verlo dentro del asistente real y hacer el primer guardado de verdad.
+- **Multiempresa:** usa las rutas y permisos de siempre; nada de ICA escrito en el código.
+
+## 2026-12-29 — El asistente quedó encendido en producción, con permiso para quienes hacen licitaciones
+- El código subió con el commit 1e08cea9. Encendido el 29-dic a las 12:20 (`ASISTENTE_HAIKU=1` en el .env del VPS); sin esa línea responde Kimi.
 - **Regla del dueño (29-dic):** el asistente lo tienen los perfiles que hacen licitaciones (Fernanda, Lenia, Nicolás, Felipe), cada uno ve SOLO lo suyo; solo un admin ve todo.
-- **Huecos cerrados (en código, sin desplegar):** (1) los antecedentes traían costos y proveedores de otros perfiles → `postuladasPara`; (2) el permiso `chat_licitacion` abre también el chat de cada menú, y ahí las tablas con `cliente_id` no se recortaban por persona (comentarios, historial, Obuma, cancelaciones) → `filtrosDeAcceso`; (3) los recuerdos siguen sirviendo a todos, pero sin decir de quién ni de qué licitación → `sinOrigenAjeno`.
-- **Orden obligado:** primero desplegar esto y DESPUÉS dar el permiso a los cuatro (al 29-dic no se ha dado). Al revés se filtran datos.
+- **Huecos cerrados (desplegado, d282ee5e):** (1) los antecedentes traían costos y proveedores de otros perfiles → `postuladasPara`; (2) el permiso `chat_licitacion` abre también el chat de cada menú, y ahí las tablas con `cliente_id` no se recortaban por persona (comentarios, historial, Obuma, cancelaciones) → `filtrosDeAcceso`; (3) los recuerdos siguen sirviendo a todos, pero sin decir de quién ni de qué licitación → `sinOrigenAjeno`.
+- Permiso `chat_licitacion` dado a los cuatro el 29-dic, después de desplegar. A quien se le dé, además se le abre el chat de cada menú.
 - Costo de la regla: cada perfil aprende solo de sus propias postuladas (0 a 4 hoy); un admin, de las 334.
 - **Multiempresa:** el recorte sirve igual para cualquier cliente. Pruebas: `chat-perfiles.test.mts`.
 - Sirve en licitaciones ya comenzadas: calcula el paso con lo que ya está guardado. En postuladas o cerradas solo responde preguntas.

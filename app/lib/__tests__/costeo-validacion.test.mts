@@ -223,3 +223,10 @@ test('fuentesDeDocumentos: la tabla de integrantes de la UTP no son productos', 
   const nombres = f.flatMap(x => x.items.map(i => i.nombre));
   assert.ok(!nombres.some(n => /calidad|apoderado|miembro/i.test(n)), `no debe leer integrantes como productos: ${nombres.join(', ')}`);
 });
+
+test('«Línea | Material | Cantidad | Descripción»: el N° de línea no se lee como cantidad (564953-95-LP26)', () => {
+  const cab = 'Línea\nMaterial (ítem)\nCantidad\nDescripción técnica genérica\nGarantía ofertada en meses\n¿ADJUNTA FICHA TÉCNICA O CATALOGO?\n';
+  const texto = `${cab}6\nTablero de alumbrado\n7\nEntrenador modular de instalaciones.\nGarantía mínima: 12 meses.\n${cab}7\nPartidor suave\n1\nArrancador suave.\nGarantía mínima: 12 meses.\nVariador de frecuencia\n2\nVariador trifásico.\nGarantía mínima: 12 meses.\n13\nMesón de trabajo\n5\nMesón armable.\n`;
+  assert.deepEqual(fuentesDeDocumentos([{ nombre: 'Anexo 6.docx', texto }]).map(f => f.items.map(i => [i.nombre, i.cantidad])),
+    [[['Tablero de alumbrado', 7], ['Partidor suave', 1], ['Variador de frecuencia', 2], ['Mesón de trabajo', 5]]]);
+});

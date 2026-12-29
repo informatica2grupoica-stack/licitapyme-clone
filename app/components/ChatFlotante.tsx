@@ -22,8 +22,9 @@ import { rutaPermitida, type Modulo } from '@/app/lib/modulos';
 import { seccionDeRuta, type SeccionChat } from '@/app/lib/chat-secciones';
 import { PASOS_NEGOCIO, type PasoNegocio } from '@/app/lib/negocio-siguiente-paso';
 import { DATOS_NUEVOS } from '@/app/lib/pedir-json';
-import { resumenAlTerminar, type ItemPaso } from '@/app/lib/asistente-licitacion-core';
+import { resumenAlTerminar, type Cotizar, type ItemPaso } from '@/app/lib/asistente-licitacion-core';
 import { CotizacionesAsistente } from '@/app/components/CotizacionesAsistente';
+import { CotizarAsistente } from '@/app/components/CotizarAsistente';
 import { ListaRecuerdos, ProponerRecuerdo } from '@/app/components/RecuerdosAsistente';
 import { useToast } from '@/app/components/ui/toast';
 
@@ -158,8 +159,8 @@ function TextoRespuesta({ texto }: { texto: string }) {
 }
 
 /** Arriba del asistente, siempre a la vista: en qué paso va el negocio, qué toca y el botón para hacerlo. */
-function CabeceraAsistente({ paso, enviando, hayMensajes, onCerrar, onBorrar, onExplicar, onIr }: {
-  paso: Paso | null; enviando: boolean; hayMensajes: boolean; onCerrar: () => void; onBorrar: () => void; onExplicar: () => void; onIr: () => void;
+function CabeceraAsistente({ paso, enviando, hayMensajes, onCerrar, onBorrar, onExplicar, onIr, onOtro }: {
+  paso: Paso | null; enviando: boolean; hayMensajes: boolean; onCerrar: () => void; onBorrar: () => void; onExplicar: () => void; onIr: () => void; onOtro: () => void;
 }) {
   const n = paso?.n ?? 1;
   const boton = 'rounded-lg p-1.5 text-teal-50 transition-colors hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
@@ -190,6 +191,7 @@ function CabeceraAsistente({ paso, enviando, hayMensajes, onCerrar, onBorrar, on
           <div className="mt-3 flex flex-wrap gap-2">
             {paso.espera ? <p className="inline-flex items-center gap-2 text-[13px] text-tinta-2 dark:text-slate-300" role="status"><IconLoader2 size={16} className="animate-spin text-marca" />Trabajando…</p> : <>
               {paso.boton && <Boton variante="primario" onClick={onIr}>{paso.boton}<IconArrowRight size={16} stroke={1.75} /></Boton>}
+              {paso.otro && <Boton onClick={onOtro}>{paso.otro.boton}</Boton>}
               <Boton onClick={onExplicar} disabled={enviando}>{paso.pregunta ?? 'Explícame cómo'}</Boton>
             </>}
           </div>
@@ -216,6 +218,7 @@ export function ChatFlotante() {
   const [paso, setPaso] = useState<Paso | null>(null);
   const [items, setItems] = useState<ItemPaso[]>([]);
   const [conteo, setConteo] = useState('');
+  const [cotizar, setCotizar] = useState<Cotizar | null>(null);
   // Mientras el Auditor lee y compara se vuelve a preguntar solo; al terminar lo avisa en la conversación (sin IA).
   const [esperando, setEsperando] = useState(false);
   const [hayRecuerdos, setHayRecuerdos] = useState(false);
@@ -255,7 +258,7 @@ export function ChatFlotante() {
 
   // Al cambiar de menú o de licitación se carga SU historial.
   useEffect(() => {
-    setMensajes([]); setError(null); setConfirmaBorrar(false); setVerRapidas(false); setVerRecuerdos(false); setPaso(null); setItems([]); setEsperando(false);
+    setMensajes([]); setError(null); setConfirmaBorrar(false); setVerRapidas(false); setVerRecuerdos(false); setPaso(null); setItems([]); setCotizar(null); setEsperando(false);
     if (!usuario || !alcance || !habilitado) return;
     let vivo = true;
     const url = alcance.tipo === 'licitacion'
@@ -274,7 +277,7 @@ export function ChatFlotante() {
   useEffect(() => {
     if ((!abierto && !esperando) || !conPaso) return;
     let vivo = true;
-    const recibir = (nuevo: Paso | null, cotizaciones: ItemPaso[], cuenta: string) => {
+    const recibir = (nuevo: Paso | null, cotizaciones: ItemPaso[], cuenta: string, porCotizar: Cotizar | null) => {
       const e = espera.current, ahora = Date.now();
       if (nuevo?.espera) { e.vista = true; e.quietoDesde = 0; setEsperando(true); }
       else if (esperando) {
@@ -285,10 +288,10 @@ export function ChatFlotante() {
         if (nuevo) setMensajes(m => [...m, { rol: 'asistente', mensaje: resumenAlTerminar(nuevo, cotizaciones, cuenta) }]);
         if (!abierto) toast.success('Terminé de leer y comparar', 'Abre el asistente para ver qué sigue.');
       }
-      setPaso(nuevo); setItems(cotizaciones); setConteo(cuenta);
+      setPaso(nuevo); setItems(cotizaciones); setConteo(cuenta); setCotizar(porCotizar);
     };
     const pedir = () => fetch(`/api/chat-proyecto?negocioId=${claveAlcance.split(':')[1]}&soloPaso=1`).then(r => (r.ok ? r.json() : null))
-      .then(d => { if (vivo && d) recibir(d.paso ?? null, d.items ?? [], d.conteo ?? ''); }).catch(() => { /* sin paso, queda la conversación */ });
+      .then(d => { if (vivo && d) recibir(d.paso ?? null, d.items ?? [], d.conteo ?? '', d.cotizar ?? null); }).catch(() => { /* sin paso, queda la conversación */ });
     pedirPaso.current = pedir;
     pedir();
     const reloj = esperando ? setInterval(pedir, 6_000) : undefined;
@@ -338,9 +341,11 @@ export function ChatFlotante() {
     setMensajes(m => [...m, { rol: 'usuario', mensaje: `Adjunté ${archivos.length === 1 ? '1 archivo' : `${archivos.length} archivos`}:\n${archivos.map(f => f.name).join('\n')}` },
       { rol: 'asistente', mensaje: 'Los mandé al Auditor: ahí se separan las cotizaciones de las fichas, se leen y cada ficha se une con su cotización. Te aviso aquí cuando termine.' }]);
     espera.current = { desde: Date.now(), vista: false, quietoDesde: 0 };
-    setEsperando(true); setPaso(LEYENDO); setItems([]);
+    setEsperando(true); setPaso(LEYENDO); setItems([]); setCotizar(null);
     if (window.innerWidth < 1024) setAbierto(false);
   };
+
+  const irA = (destino: PasoNegocio['destino']) => { window.dispatchEvent(new CustomEvent(IR_AL_PASO, { detail: destino })); if (window.innerWidth < 1024) setAbierto(false); };
 
   const boton = useArrastre(posBoton, setPosBoton, TAM_BOTON, TAM_BOTON, LS_BOTON, () => setAbierto(true));
   const panel = useArrastre(posPanel, setPosPanel, ANCHO_PANEL, ALTO_PANEL, LS_PANEL);
@@ -408,7 +413,8 @@ export function ChatFlotante() {
             {conPaso ? (
               <CabeceraAsistente paso={paso} enviando={enviando} hayMensajes={mensajes.length > 0} onCerrar={() => setAbierto(false)} onBorrar={() => setConfirmaBorrar(c => !c)}
                 onExplicar={() => paso && enviar(paso.pregunta ?? `¿Cómo hago esto? ${paso.titulo}`)}
-                onIr={() => { if (!paso) return; if (paso.boton === 'Subir cotizaciones' || paso.boton === 'Subir fichas') { elegirArchivos(); return; } window.dispatchEvent(new CustomEvent(IR_AL_PASO, { detail: paso.destino })); if (window.innerWidth < 1024) setAbierto(false); }} />
+                onIr={() => { if (!paso) return; if (paso.boton === 'Subir cotizaciones' || paso.boton === 'Subir fichas') { elegirArchivos(); return; } irA(paso.destino); }}
+                onOtro={() => paso?.otro && irA(paso.otro.destino)} />
             ) : <div
               {...panel.handlers}
               style={{ touchAction: 'none' }}
@@ -432,6 +438,7 @@ export function ChatFlotante() {
               </button>
             </div>}
 
+            {conPaso && cotizar && !paso?.espera && <CotizarAsistente key={claveAlcance} negocioId={claveAlcance.split(':')[1]} cotizar={cotizar} onCambio={() => pedirPaso.current()} />}
             {conPaso && items.length > 0 && <CotizacionesAsistente negocioId={claveAlcance.split(':')[1]} items={items} conteo={conteo} onCambio={() => pedirPaso.current()} />}
 
             {confirmaBorrar && (

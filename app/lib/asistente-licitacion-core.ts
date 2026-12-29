@@ -121,6 +121,42 @@ export interface CotizacionPaso {
 }
 export interface ItemPaso { filaId: string; item: number; producto: string; costeo: number | null; cotizaciones: CotizacionPaso[] }
 
+// ── Paso «Cotizar»: a qué ítem va lo dudoso y qué precios pasan al costeo ─────────────────────────
+/** Un producto cotizado que el sistema no se atrevió a poner solo en un ítem. `filaId` = el que propone; null = no propone ninguno. */
+export interface Duda { extraccionId: number; idx: number; producto: string; proveedor: string; neto: number | null; filaId: string | null; motivo: string }
+/** `frena`: hace dudar del precio, así que no parte marcado. */
+export interface AvisoPrecio { texto: string; frena: boolean }
+export interface OpcionCosto { id: number; proveedor: string; /** null = no hay un precio que se pueda usar. */ neto: number | null; elegida: boolean; avisos: AvisoPrecio[] }
+/** Un producto sin costo que ya tiene cotización. */
+export interface ItemCosto { filaId: string; item: string; producto: string; cantidad: number | null; opciones: OpcionCosto[] }
+export interface Cotizar { dudas: Duda[]; costos: ItemCosto[]; /** Los ítems a los que se puede mandar una duda. */ destinos: Array<{ filaId: string; item: string; producto: string }> }
+
+/** De lo que revisó el Auditor, solo lo que hace dudar del PRECIO. Flete, stock, marca o datos del proveedor se ven al aprobar: aquí solo estorban. */
+export function avisosDePrecio(o: { plazo?: string | null; noCumple: number; bloqueos: Array<{ codigo: string; mensaje: string }>; alertas: Array<{ codigo: string; nivel: string; mensaje: string }> }): AvisoPrecio[] {
+  const revisado = [...o.bloqueos, ...o.alertas.filter(a => a.nivel !== 'info')];
+  return [
+    ...(o.plazo ? [{ texto: o.plazo, frena: true }] : []),
+    ...(o.noCumple ? [{ texto: `No cumple ${o.noCumple} de lo que piden las bases`, frena: true }] : []),
+    ...revisado.filter(a => ['SIN_RESPALDO', 'V2', 'V3', 'V4', 'LECTURA'].includes(a.codigo) || (a.codigo === 'V1' && /otro producto/.test(a.mensaje)) || (a.codigo === 'V5' && /otros precios|cambia según/.test(a.mensaje))).map(a => ({ texto: a.mensaje, frena: !a.mensaje.startsWith('Documento leído parcialmente') })),
+    ...revisado.filter(a => a.codigo === 'V7').map(a => ({ texto: a.mensaje, frena: false })),   // vencida: el precio es ese, pero hay que revalidarlo
+  ];
+}
+
+/** Cuál va marcada al abrir la lista: la única (o la elegida) si no hay nada que mirarle. Con dos o más y ninguna elegida, decide la persona. */
+export function marcadaAlPartir(i: ItemCosto): number | null {
+  const con = i.opciones.filter(o => o.neto != null), una = i.opciones.find(o => o.elegida) ?? (i.opciones.length === 1 ? con[0] : undefined);
+  return una && una.neto != null && !una.avisos.some(a => a.frena) ? una.id : null;
+}
+
+/** Con las listas a la vista, el paso dice lo que se hace en ellas y su botón sobra. */
+export function pasoCotizar<P extends Omit<PasoNegocio, 'n'>>(paso: P, c: Cotizar): P {
+  const auditor = { destino: 'auditor' as const, boton: 'Verlo en el Auditor' };
+  if (paso.boton === 'Ver propuestas' && c.dudas.length) return { ...paso, detalle: 'El sistema propone un ítem, pero no está seguro. Dime si va ahí o cámbialo, uno por uno, aquí abajo.', boton: '', otro: auditor };
+  if (paso.boton !== 'Abrir costeo' || !c.costos.length) return paso;
+  const listos = c.costos.filter(i => i.opciones.some(o => o.neto != null)).length;
+  return { ...paso, titulo: `Pasa al costeo el precio de ${listos === 1 ? '1 producto' : `${listos} productos`}`, detalle: 'Revisa la lista aquí abajo, desmarca lo que no vaya y pásalos todos juntos. Nada se guarda hasta que confirmes.', boton: '', otro: { destino: 'costeo', boton: 'Poner precios a mano' } };
+}
+
 const leFalta = (c: CotizacionPaso) => [
   c.plazo && `no cumple el plazo (${c.plazo.charAt(0).toLowerCase()}${c.plazo.slice(1)})`,
   c.noCumple && `no cumple ${c.noCumple === 1 ? '1 requisito' : `${c.noCumple} requisitos`}`,

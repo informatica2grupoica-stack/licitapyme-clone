@@ -7,6 +7,8 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { avisarPagoFuera } from '@/app/lib/compras-pago-canales';
+import { cuentasEnCotizaciones } from '@/app/lib/cuenta-cotizacion';
+import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
 import { listarPagosOc, ocsConFacturas, foliosComoGasto, type AdjuntoPago, type OcConFacturas } from '@/app/lib/compras-pagos-oc';
 import { crearProveedor, validarProveedorObuma } from '@/app/lib/compras-proveedores';
 import { rutPlanoProveedor, rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
@@ -90,7 +92,7 @@ async function fichaDeOc(oc: OcConFacturas): Promise<FichaProveedor | null> {
   };
 }
 
-export interface OcParaMandar extends Disponible { folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor }
+export interface OcParaMandar extends Disponible { folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor; /** Si no tiene cuenta guardada: la de una cotización ya leída, para que la persona la confirme. */ cuentaPropuesta?: CuentaPropuesta | null }
 
 export async function revisarOc(oc: OcConFacturas, disp: Disponible): Promise<OcParaMandar & { proveedorId: number | null }> {
   const ficha = await fichaDeOc(oc);
@@ -107,6 +109,9 @@ export async function revisarParaMandar(clienteId: number, negocioId: number, fo
   const [ctx, pagos, solicitudes] = await Promise.all([leerContexto(negocioId), listarPagosOc(negocioId), listarSolicitudes(clienteId, negocioId)]);
   const out: OcParaMandar[] = [];
   for (const oc of ctx.ocs.filter(o => folios.includes(o.folio)).slice(0, MAX_OC_POR_ENVIO)) out.push(await revisarOc(oc, saldoDe(oc, ctx, pagos, solicitudes)));
+  const sinCuenta = out.filter(o => !o.proveedor.banco && !o.proveedor.extranjero && !o.proveedor.bloqueo && o.proveedor.rut);
+  const propuestas = await cuentasEnCotizaciones(clienteId, sinCuenta.map(o => ({ rut: o.proveedor.rut!, nombre: o.proveedor.nombre })));
+  for (const o of sinCuenta) o.cuentaPropuesta = propuestas.get(rutPlanoProveedor(o.proveedor.rut!)) ?? null;
   return out;
 }
 

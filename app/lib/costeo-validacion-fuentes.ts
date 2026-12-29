@@ -7,7 +7,7 @@ import { tablasConEspecificacion, especificacionPorProducto, nombreConMedida } f
 
 export interface DocumentoTexto { nombre: string; categoria?: string | null; texto: string }
 
-const RE_NO_PRODUCTO = /d[ií]as?\s+(h[aá]biles|corridos)|^(monto|total|sub\s?total|iva\b|plazo|puntaje|f\.?n\.?d\.?r|calidad$|(apoderado|miembros?|integrantes?)(\s+utp)?$)/i;
+const RE_NO_PRODUCTO = /d[ií]as?\s+(h[aá]biles|corridos)|^(monto|total|sub\s?total|iva\b|plazo|puntaje|garant[ií]a\s+m[ií]nima|f\.?n\.?d\.?r|calidad$|(apoderado|miembros?|integrantes?)(\s+utp)?$)/i;
 const RE_LINEA = /^(?:#+\s*)?(?:\*\*)?\s*L[IÍ]NEA\s*(?:N\s*[°ºo.]*\s*)?0*(\d{1,3})\b/i;
 const RE_COL_UNIDAD = /^(unidad|u\.?\s?m(edida)?\.?$|u\/m|medida)/i;
 const RE_ENTERO = /^\d{1,3}(?:\.\d{3})+$|^\d{1,6}$/;
@@ -18,7 +18,7 @@ function celdaCantidad(s: string | undefined): { cantidad: number; unidad?: stri
   const m = (s ?? '').trim().match(RE_CANT_UNIDAD);
   return m ? { cantidad: entero(m[1]), ...(m[2] ? { unidad: m[2] } : {}) } : null;
 }
-const esNombre = (s: string) => s.length >= 4 && s.length <= 200 && /\p{L}{3}/u.test(s) && !/^\$|^(total|presupuesto|neto|iva|c[oó]digo|cantidad|precio|valor|producto tipo|unidad(es)?)\b/i.test(s);
+const esNombre = (s: string) => s.length >= 4 && s.length <= 200 && /\p{L}{3}/u.test(s) && !/^[$¿]|^(total|presupuesto|neto|iva|c[oó]digo|cantidad|precio|valor|producto tipo|unidad(es)?)\b/i.test(s);
 
 /** Tablas de Word extraídas «una celda por renglón»: nombre y, justo debajo, la cantidad (con o sin la celda de
  *  unidad en medio). Solo cuenta después de un encabezado «Cantidad», y «LÍNEA N° X» fija la línea. */
@@ -31,7 +31,9 @@ function leerCeldas(texto: string): ItemDocumento[] {
     if (m) { linea = Number(m[1]); enTabla = false; continue; }
     if (/^cant(idad|\.)?(\s*\(a\))?$/i.test(L[i])) {
       const conU = RE_COL_UNIDAD.test(L[i + 1] ?? '');
-      if (!/^(detalle|descripci|producto|art[ií]culo)/i.test(L[i + (conU ? 2 : 1)] ?? '')) { enTabla = true; continue; }
+      // «Material | Cantidad | Descripción técnica»: el nombre va antes; leerlo al revés tomaba el N° de línea por cantidad (564953-95-LP26).
+      const nombreAntes = /^(material|producto|art[ií]culo|nombre|bien|equip|insumo|especie|implemento)/i.test(L[i - 1] ?? '');
+      if (nombreAntes || !/^(detalle|descripci|producto|art[ií]culo)/i.test(L[i + (conU ? 2 : 1)] ?? '')) { enTabla = true; continue; }
       // «CANT · U.MEDIDA · DETALLE»: cada producto viene como cantidad, unidad, nombre.
       let k = i + 1;
       while (k < L.length && !RE_ENTERO.test(L[k])) { if (k - i > 5) break; k++; }

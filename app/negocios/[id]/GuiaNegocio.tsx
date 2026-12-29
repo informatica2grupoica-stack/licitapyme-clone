@@ -127,6 +127,11 @@ export function GuiaNegocio({ negocioId, etapa, viabilidadVista, refresco, puede
               {puedeIr('postulacion') && <Boton variante="secundario" onClick={() => onIr('postulacion')}>Revisar la oferta</Boton>}
               <Boton variante="primario" onClick={() => onDecidir('POSTULADA')}>{paso.boton}<IconArrowRight size={16} stroke={1.75} /></Boton>
             </div>
+          : paso.otro && puedeIr(paso.otro.destino)
+          ? <div className="flex flex-wrap items-center gap-2">
+              <Boton variante={puedeIr(paso.destino) ? 'secundario' : 'primario'} onClick={() => onIr(paso.otro!.destino)}>{paso.otro.boton}</Boton>
+              {puedeIr(paso.destino) && <Boton variante="primario" onClick={() => onIr(paso.destino)}>{paso.boton}<IconArrowRight size={16} stroke={1.75} /></Boton>}
+            </div>
           : puedeIr(paso.destino)
           ? <Boton variante="primario" onClick={() => (porVer?.length ? onSeguirViabilidad() : onIr(paso.destino))}>{paso.boton}<IconArrowRight size={16} stroke={1.75} /></Boton>
           : <p className="text-[13px] text-tinta-2 dark:text-slate-400">Lo hace otra persona de tu equipo: tu usuario no tiene ese permiso.</p>}

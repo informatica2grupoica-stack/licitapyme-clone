@@ -99,6 +99,7 @@ export async function avanceDeNegocio(negocioId: number, codigo: string, u: { id
     trabajando: enCola.filter(f => urlsDocs.has(f.documento_url)).length + sinLeer.length,
     porUnir: sinAprobar.length ? solas.length : 0,
     porConfirmar: sinItem.filter(c => c.filaId).length - solas.length,
+    cotizadosSinCosto: lineas.filter(l => !l.costoRegistradoNeto && opciones.has(l.id)).length,
     sinElegir: sinElegir.length,
     fichasSueltas: propios.filter(d => d.subcategoria === 'fichas_tecnicas' && !fichasEnUso.has(d.documento_url_local)).length,
     cotizados: lineas.filter(l => l.costoRegistradoNeto && opciones.has(l.id)).length,

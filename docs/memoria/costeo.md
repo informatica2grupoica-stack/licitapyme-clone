@@ -11,6 +11,7 @@ La línea 7 pide 5 productos y el costeo (negocio 1955) tenía solo «Partidor s
 - **Regla:** una tabla con el mismo encabezado que la anterior es otra línea del mismo formulario: se copia aunque la IA haya leído una sola fila (`mismoFormulario` en `lista-copiada.ts`).
 - **Producción, corregido sin IA a pedido del dueño (12:15):** informe y costeo de 40 a 44 productos (PLC 11, regulador 12, variador 2, sensor 12), cada ficha en su producto; ningún precio, link ni fila anterior cambió. Respaldo `scripts/scratch/respaldo-564953-95-LP26-escritura.json`, script `_v564corrige.mts`.
 **Verificado:** 3.043 pruebas, y antes/después sobre 698 informes de la copia local: ninguna otra lista cambia (`_cmp564.mts`).
+**Falsa alarma «NO cuadra con Anexo_N6» (mismo día, sin commit ni desplegar):** con las 44 filas buenas el control seguía en rojo. En «Línea | Material | Cantidad | Descripción», `leerCeldas` (`costeo-validacion-fuentes.ts`) leía al revés y tomaba el N° de línea por cantidad. Ahora, si antes de «Cantidad» está la columna del nombre, lee en ese orden: «44 de 44» con los documentos reales. Medido en 183 de 282 costeos de la copia local: ningún otro aviso cambia (`_cmpctl.mts`).
 **Pendiente:** desplegar antes de re-analizar esta licitación. «CASIO» en la calculadora sale de una foto referencial de las bases, no es exigencia.
 
 ## 2026-12-24 — En el costeo grande las alertas van en una línea, no encima de la planilla (sin commit ni desplegar)

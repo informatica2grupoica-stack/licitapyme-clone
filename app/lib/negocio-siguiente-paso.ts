@@ -27,6 +27,8 @@ export interface AvanceNegocio {
   trabajando?: number;
   /** Productos cotizados sin ítem: los que el sistema puede unir solo y los que necesitan que alguien diga su ítem. */
   porUnir?: number; porConfirmar?: number;
+  /** Ya cotizados, pero su precio todavía no está en el costeo. */
+  cotizadosSinCosto?: number;
   /** Productos con varias cotizaciones y ninguna elegida. */
   sinElegir?: number;
   /** Fichas subidas que todavía no se sabe de qué cotización son. */
@@ -52,7 +54,7 @@ function puntoPresupuesto(e: EstadoPresupuesto | null): PuntoPaso {
 }
 /** 'unir' = el Auditor, uniendo de inmediato cotizaciones, fichas e ítems. */
 export type DestinoPaso = 'unir' | 'viabilidad' | 'gestion' | 'costeo' | 'auditor' | 'anexos' | 'postulacion' | 'postular';
-export interface PasoNegocio { n: number; titulo: string; detalle: string; destino: DestinoPaso; boton: string; /** Lo que se le pregunta al asistente en este paso, en vez de «Explícame cómo». */ pregunta?: string; /** El sistema está trabajando: no hay nada que hacer todavía. */ espera?: boolean }
+export interface PasoNegocio { n: number; titulo: string; detalle: string; destino: DestinoPaso; boton: string; /** Lo que se le pregunta al asistente en este paso, en vez de «Explícame cómo». */ pregunta?: string; /** El sistema está trabajando: no hay nada que hacer todavía. */ espera?: boolean; /** Segundo camino para el mismo paso. */ otro?: { destino: DestinoPaso; boton: string } }
 
 const cuantos = (n: number) => (n === 1 ? '1 producto' : `${n} productos`);
 
@@ -70,13 +72,23 @@ export function siguientePasoNegocio(etapa: string, viabilidadVista: boolean, a:
   if (!['EN_PROCESO', 'ANEXOS', 'ANEXO_LISTO', 'VISADO'].includes(etapa) || !a) return null;
   if (a.productos === 0 && !a.aviso) return { n: 2, titulo: 'Arma la lista de productos', detalle: 'Abre el costeo y trae los productos que piden las bases.', destino: 'costeo', boton: 'Abrir costeo' };
   if (a.trabajando) return { n: a.sinCotizacion ? 2 : 3, titulo: 'Estoy leyendo y comparando', detalle: `${a.trabajando === 1 ? 'Queda 1 archivo' : `Quedan ${a.trabajando} archivos`}. No tienes que hacer nada: al terminar te digo qué sigue.`, destino: 'auditor', boton: 'Ver avance', espera: true };
+  const unir: PasoNegocio | null = a.porUnir ? { n: 2, titulo: 'Une las cotizaciones con sus fichas', detalle: `${a.porUnir === 1 ? 'Quedó 1 producto cotizado sin ítem' : `Quedaron ${a.porUnir} productos cotizados sin ítem`} y ya se sabe a cuál va. El sistema lo pone en su ítem y le une su ficha.`, destino: 'unir', boton: 'Unir ahora' } : null;
+  const faltaCotizar = a.sinCosto > 0 || a.sinCotizacion > 0;
+  const confirmar: PasoNegocio | null = a.sinAprobar > 0 && a.porConfirmar ? { n: faltaCotizar ? 2 : 3, titulo: `Confirma el ítem de ${a.porConfirmar === 1 ? '1 producto cotizado' : `${a.porConfirmar} productos cotizados`}`, detalle: 'El sistema propone uno, pero no está seguro. Acepta o cambia la propuesta.', destino: 'auditor', boton: 'Ver propuestas' } : null;
+  // Primero lo que ya se cotizó (dueño, 29-dic-2026): se une a su ítem y su precio pasa al costeo. Escribir precios a mano es lo último.
+  if (a.sinCosto > 0) {
+    if (unir ?? confirmar) return unir ?? confirmar;
+    const aMano = { destino: 'costeo' as const, boton: 'Poner precios a mano' };
+    if (a.cotizadosSinCosto) return { n: 2, titulo: `Pasa al costeo el precio de ${cuantos(a.cotizadosSinCosto)}`, detalle: 'Ya tienen cotización y todavía no tienen costo. En el asistente se pasan todos juntos; también puedes escribirlos en el costeo.', destino: 'costeo', boton: 'Abrir costeo' };
+    if (a.sinCotizacion > 0) return { n: 2, titulo: `Falta cotización y costo para ${cuantos(a.sinCosto)}`, detalle: `De ${a.productos} en total. Sube todas las cotizaciones juntas: el sistema las lee, las reparte y después pasas sus precios al costeo. Si el precio es de una tienda, ponlo a mano con su link.`, destino: 'auditor', boton: 'Subir cotizaciones', otro: aMano };
+  }
   if (a.sinCosto > 0) return { n: 2, titulo: `Ponle costo a ${cuantos(a.sinCosto)}`, detalle: `De ${a.productos} en total. Busca el precio en tiendas o proveedores y pega el link de donde lo sacaste.`, destino: 'costeo', boton: 'Abrir costeo' };
   if (a.presupuesto === 'pasa') return { n: 2, titulo: 'El precio pasa el presupuesto', detalle: 'Así la oferta puede quedar fuera. Busca costos más bajos o ajusta el margen antes de seguir.', destino: 'costeo', boton: 'Ajustar costeo' };
-  if (a.porUnir) return { n: 2, titulo: 'Une las cotizaciones con sus fichas', detalle: `${a.porUnir === 1 ? 'Quedó 1 producto cotizado sin ítem' : `Quedaron ${a.porUnir} productos cotizados sin ítem`} y ya se sabe a cuál va. El sistema lo pone en su ítem y le une su ficha.`, destino: 'unir', boton: 'Unir ahora' };
-  if (a.sinCotizacion > 0) return { n: 2, titulo: `Falta cotización para ${cuantos(a.sinCotizacion)}`, detalle: 'Sube todas las cotizaciones juntas: el sistema las lee y las reparte en cada producto.', destino: 'auditor', boton: 'Subir cotizaciones' };
+  if (unir) return unir;
+  if (a.sinCotizacion > 0) return confirmar ?? { n: 2, titulo: `Falta cotización para ${cuantos(a.sinCotizacion)}`, detalle: 'Sube todas las cotizaciones juntas: el sistema las lee y las reparte en cada producto.', destino: 'auditor', boton: 'Subir cotizaciones' };
   if (a.rechazados > 0) return { n: 3, titulo: `Rechazaron ${cuantos(a.rechazados)}`, detalle: a.motivoRechazo ?? 'Revisa el motivo en el Auditor, corrígelo y vuelve a mandarlo.', destino: 'auditor', boton: 'Corregir' };
   if (a.sinAprobar > 0 && a.sinAprobar === a.enAprobacion) return { n: 3, titulo: `Esperando la aprobación de ${cuantos(a.enAprobacion)}`, detalle: 'Ya se mandaron a aprobar. Falta la respuesta de quien aprueba.', destino: 'auditor', boton: 'Ver productos' };
-  if (a.sinAprobar > 0 && a.porConfirmar) return { n: 3, titulo: `Confirma el ítem de ${a.porConfirmar === 1 ? '1 producto cotizado' : `${a.porConfirmar} productos cotizados`}`, detalle: 'El sistema propone uno, pero no está seguro. Acepta o cambia la propuesta en Cotizaciones.', destino: 'auditor', boton: 'Ver propuestas' };
+  if (confirmar) return confirmar;
   if (a.sinAprobar > 0 && a.fichasSueltas) return { n: 3, titulo: a.fichasSueltas === 1 ? 'Hay 1 ficha sin su cotización' : `Hay ${a.fichasSueltas} fichas sin su cotización`, detalle: 'Puede que aún se estén leyendo. Si no, sube la cotización de ese proveedor y se unen solas, o borra la ficha si no va.', destino: 'auditor', boton: 'Ver fichas' };
   if (a.sinFicha) return { n: 3, titulo: a.sinFicha === a.cotizaciones || !a.cotizaciones ? (a.sinFicha === 1 ? 'Falta la ficha técnica de la cotización' : `Faltan las fichas técnicas de las ${a.sinFicha} cotizaciones`) : `${a.sinFicha === 1 ? 'Falta 1 ficha técnica' : `Faltan ${a.sinFicha} fichas técnicas`}: hay ${a.cotizaciones - a.sinFicha} de ${a.cotizaciones}`, detalle: `${a.pendientes?.sinFicha.length ? `Sin ficha: ${enLista(a.pendientes.sinFicha.length > 3 ? [...a.pendientes.sinFicha.slice(0, 3), `${a.pendientes.sinFicha.length - 3} más`] : a.pendientes.sinFicha)}. ` : ''}Súbelas todas juntas: se unen a su cotización y se comparan solas.`, destino: 'auditor', boton: 'Subir fichas' };
   if (a.sinElegir) return { n: 3, titulo: `Revisa las cotizaciones de ${cuantos(a.sinElegir)}`, detalle: 'El asistente te dice cuál conviene, qué le falta a cada una y cómo queda el margen. Tú eliges.', destino: 'auditor', boton: 'Ver cotizaciones', pregunta: '¿Cuál cotización conviene?' };
