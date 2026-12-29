@@ -26,6 +26,62 @@ const RAZON: Record<string, { t: string; c: string }> = {
 const seleccionDe = (c: Comb): Record<number, number> => Object.fromEntries(c.items.map(i => [i.productoId, i.cotizacionId]));
 const mismaSeleccion = (a: Record<number, number>, b: Record<number, number>) => { const ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every(k => a[Number(k)] === b[Number(k)]); };
 
+const motivoPrecioDeHoy = (guardado: number) => `Actualizada a los precios de hoy (estaba en ${clp(guardado)})`;
+
+/** La compra elegida quedó guardada con un total y hoy, con los mismos proveedores, suma otro. */
+function AvisoPrecioViejo({ guardado, hoy, puedeOperar, actualizando, onActualizar }: { guardado: number; hoy: number; puedeOperar: boolean; actualizando: boolean; onActualizar: () => void }) {
+  return (
+    <div className="space-y-1.5 pt-1" data-testid="compra-precio-viejo">
+      <p className="flex items-start gap-1.5 text-[13px] text-amber-800 dark:text-amber-300"><AlertTriangle size={15} className="mt-0.5 flex-shrink-0" />
+        <span>Cambió un precio después de elegir esta compra: quedó guardada en <b className="font-semibold tabular-nums">{clp(guardado)}</b> y hoy suma <b className="font-semibold tabular-nums">{clp(hoy)}</b>. Actualízala antes de mandarla a aprobar.</span></p>
+      {puedeOperar && (
+        <>
+          <button type="button" onClick={onActualizar} disabled={actualizando}
+            className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 px-3.5 py-2 rounded-lg">
+            {actualizando ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} {actualizando ? 'Actualizando…' : 'Actualizar a los precios de hoy'}
+          </button>
+          <p className="text-[11.5px] text-zinc-500">No cambia ningún proveedor. Si ya la mandaste, vuelve a enviarla; si ya estaba aprobada, hay que aprobarla de nuevo.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** El mismo aviso en el paso «Aprobación y SKU», que es donde se manda a aprobar y donde se nota que el total no es el de hoy. */
+export function PrecioDeHoy({ negocioId, puedeOperar, refresco, onActualizada }: { negocioId: number; puedeOperar: boolean; refresco: string; onActualizada: () => Promise<void> | void }) {
+  const toast = useToast();
+  const [dato, setDato] = useState<{ guardado: number; elegida: Comb } | null>(null);
+  const [actualizando, setActualizando] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    fetch(`/api/compras/${negocioId}/escenarios`).then(r => r.json()).then(d => {
+      if (vivo) setDato(d.success && d.elegida && d.elegidoCostoGuardado != null ? { guardado: d.elegidoCostoGuardado, elegida: d.elegida } : null);
+    }).catch(() => { /* sin este dato la pantalla se ve igual que antes */ });
+    return () => { vivo = false; };
+  }, [negocioId, refresco]);
+
+  if (!dato || Math.abs(dato.elegida.costoTotal - dato.guardado) <= 1) return null;
+  const actualizar = async () => {
+    setActualizando(true);
+    try {
+      const res = await fetch(`/api/compras/${negocioId}/escenarios`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tipo: 'SELECCION', seleccion: seleccionDe(dato.elegida), justificacion: motivoPrecioDeHoy(dato.guardado) }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.success) throw new Error(d.error || 'No se pudo actualizar');
+      toast.success('Precio actualizado', 'Ahora envíala a aprobar con el total de hoy.');
+      setDato(null);
+      await onActualizada();
+    } catch (e: any) { toast.error('No se pudo actualizar el precio', e.message); } finally { setActualizando(false); }
+  };
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30 px-3.5 py-2.5">
+      <AvisoPrecioViejo guardado={dato.guardado} hoy={dato.elegida.costoTotal} puedeOperar={puedeOperar} actualizando={actualizando} onActualizar={actualizar} />
+    </div>
+  );
+}
+
 /** Producto cuya cantidad a comprar se cambió en Compara precios (migration-179): se avisa aquí para que se vea antes de mandar a aprobar. */
 export interface CambioCantidad { productoId: number; descripcion: string; cantidad: number | null; costeo: number | null; motivo: string; por: string | null }
 
@@ -241,19 +297,8 @@ export function ArmarCompra({ negocioId, recomendadas, elegida, costoGuardado, c
             )}
 
             {precioViejo && !evaluando && evaluacion?.errores.length === 0 ? (
-              <div className="space-y-1.5 pt-1" data-testid="compra-precio-viejo">
-                <p className="flex items-start gap-1.5 text-[13px] text-amber-800 dark:text-amber-300"><AlertTriangle size={15} className="mt-0.5 flex-shrink-0" />
-                  <span>Cambió un precio después de elegir esta compra: quedó guardada en <b className="font-semibold tabular-nums">{clp(costoGuardado)}</b> y hoy suma <b className="font-semibold tabular-nums">{clp(comb!.costoTotal)}</b>. Actualízala antes de mandarla a aprobar.</span></p>
-                {puedeOperar && (
-                  <>
-                    <button type="button" onClick={() => elegir(compra, `Actualizada a los precios de hoy (estaba en ${clp(costoGuardado)})`)} disabled={eligiendo}
-                      className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 px-3.5 py-2 rounded-lg">
-                      {eligiendo ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} {eligiendo ? 'Actualizando…' : 'Actualizar a los precios de hoy'}
-                    </button>
-                    <p className="text-[11.5px] text-zinc-500">No cambia ningún proveedor. Si la compra ya estaba aprobada, hay que aprobarla de nuevo.</p>
-                  </>
-                )}
-              </div>
+              <AvisoPrecioViejo guardado={costoGuardado!} hoy={comb!.costoTotal} puedeOperar={puedeOperar} actualizando={eligiendo}
+                onActualizar={() => elegir(compra, motivoPrecioDeHoy(costoGuardado!))} />
             ) : esLaElegida ? (
               <p className="flex items-center gap-1.5 text-[13px] font-semibold text-emerald-700"><CheckCircle2 size={15} /> Esta es la compra elegida: pide su aprobación en el paso siguiente.</p>
             ) : puedeOperar && comb && evaluacion && evaluacion.errores.length === 0 && (

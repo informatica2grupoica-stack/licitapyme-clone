@@ -11,7 +11,7 @@ import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';
 import { TablaAprobacionCompra } from './TablaAprobacionCompra';
 import { PrecioYMargen } from './PrecioYMargen';
 import { DetalleCompuerta } from './DetalleCompuerta';
-import { CargarCompraAlCosteo } from './ArmarCompra';
+import { CargarCompraAlCosteo, PrecioDeHoy } from './ArmarCompra';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Modal } from '@/app/components/ui/Modal';
 import { useConfirm } from '@/app/components/ui/confirm';
@@ -725,6 +725,7 @@ export function AprobacionesCompraCard({ negocioId, puedeOperar, parte = 'todo' 
     <div className="space-y-3">
       {parte !== 'sku' && (<>
       <SelectorAgrupar id="aprobacion" valor={agrupar} onCambio={setAgrupar} />
+      <PrecioDeHoy negocioId={negocioId} puedeOperar={puedeOperar} refresco={`${escenarioElegidoActual?.costoTotal}|${escenarioElegidoActual?.elegidoAt}`} onActualizada={cargar} />
       {agrupar === 'cotizacion' ? (
         <AprobacionPorCotizacion negocioId={negocioId} puedeOperar={puedeOperar} onCambio={cargar}
           refresco={`${compra?.estado}|${margen?.estado}|${margen?.propuestoAt}|${skus.length}`}

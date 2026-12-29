@@ -85,8 +85,8 @@ export function PrecioYMargen({ negocioId, compra, margen, escenario, margenActu
 
   const todas: [TipoCompuerta, Compuerta | null][] = [['COMPRA', compra], ['MARGEN', margen]];
   const pendientes = todas.filter(([, a]) => a?.estado === 'PENDIENTE').map(([t]) => t);
-  const porEnviar = todas.filter(([t, a]) => !a || a.estado === 'RECHAZADA'
-    || (a.estado === 'PENDIENTE' && (reenviando || (t === 'COMPRA' && compraDesactualizada)))).map(([t]) => t);
+  const porEnviar = todas.filter(([, a]) => !a || a.estado === 'RECHAZADA'
+    || (a.estado === 'PENDIENTE' && (reenviando || compraDesactualizada))).map(([t]) => t);
 
   const motivos = [porEnviar.includes('COMPRA') ? motivosCompra : null, porEnviar.includes('MARGEN') ? motivoMargen : null].filter(Boolean);
   const sinEscenario = porEnviar.includes('COMPRA') && !escenario;
