@@ -8,6 +8,7 @@ import { IconCheck as Check, IconCopy as Copy, IconLoader2 as Loader2, IconPaper
 import { Modal } from '@/app/components/ui/Modal';
 import { Banner } from '@/app/components/ui/Banner';
 import { useToast } from '@/app/components/ui/toast';
+import { useConfirm } from '@/app/components/ui/confirm';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
@@ -52,6 +53,13 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
       onCambio(d.pagos);
     } catch (e: any) { toast.error(falla, e.message); } finally { setCambiando(false); }
   };
+  // El robot trabaja en el servidor: mientras carga un pago, la lista se actualiza sola.
+  const cargando = pagos.some(p => p.robotSituacion === 'en_curso');
+  useEffect(() => {
+    if (!cargando) return;
+    const t = setInterval(() => fetch('/api/compras/pagos-por-hacer', { cache: 'no-store' }).then(r => r.json()).then(d => { if (d.success) onCambio(d.pagos); }).catch(() => {}), 5000);
+    return () => clearInterval(t);
+  }, [cargando, onCambio]);
   const elegirBanco = (ids: number[], banco: BancoPago) => mandar({ accion: 'banco', ids: ids.join(','), banco }, 'No se pudo elegir el banco');
 
   return (
@@ -80,7 +88,7 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
 
       <div className="space-y-3 pb-24">
         {lista.map(p => (
-          <TarjetaPago key={p.id} p={p} ocupado={cambiando} onBanco={b => elegirBanco([p.id], b)} onRevisado={() => mandar({ accion: 'revisado', ids: String(p.id), visto: p.riesgo?.color ?? '' }, 'No se pudo guardar la revisión')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
+          <TarjetaPago key={p.id} p={p} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={noEsta => mandar({ accion: 'robot', ids: String(p.id), ...(noEsta ? { noEsta: '1' } : {}) }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onRevisado={() => mandar({ accion: 'revisado', ids: String(p.id), visto: p.riesgo?.color ?? '' }, 'No se pudo guardar la revisión')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
             onElegir={v => setMarcados(m => v ? [...m, p.id] : m.filter(x => x !== p.id))} onAccion={tipo => setAccion({ tipo, pagos: [p] })} onCuenta={() => setCuentaDe(p)} />
         ))}
       </div>
@@ -98,10 +106,25 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
   );
 }
 
-function TarjetaPago({ p, ocupado, onBanco, onRevisado, elegible, elegido, onElegir, onAccion, onCuenta }: {
-  p: PagoPorHacer; ocupado: boolean; onBanco: (b: BancoPago) => void; onRevisado: () => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
+function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegido, onElegir, onAccion, onCuenta }: {
+  p: PagoPorHacer; ocupado: boolean; onRobot: (noEsta: boolean) => void; onBanco: (b: BancoPago) => void; onRevisado: () => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
 }) {
-  const prov = p.proveedor, abierta = p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO';
+  const prov = p.proveedor, abierta = p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO', toast = useToast();
+  const llenable = p.estado === 'POR_REVISAR' && p.banco === 'security' && !!prov?.banco && !p.faltaRevisar && !p.problema;
+  const confirmar = useConfirm(), conRobot = llenable && p.hayRobot && !prov?.extranjero, enCurso = p.robotSituacion === 'en_curso', dudoso = p.robotSituacion === 'dudoso';
+  const subirConRobot = async () => {
+    const partes = p.robot?.partes.some(x => x.estado !== 'PENDIENTE') ? p.robot.partes : tramosDe(falta(p), bancoPago('security')!.tope).map(monto => ({ monto, estado: 'PENDIENTE' }));
+    const porCargar = partes.filter(x => x.estado !== 'ENVIADA');
+    if (await confirmar(dudoso
+      ? { titulo: '¿Ya miraste en Security?', mensaje: `Una transferencia de ${clp(partes.find(x => x.estado === 'ENVIANDO')?.monto)} a ${p.proveedorNombre} quedó a medio enviar. Búscala en «Operaciones pendientes» y en la cartola. Sigue solo si NO está; si está, usa «Marcar subido al banco».`, confirmarLabel: 'No está, cargarla' }
+      : { titulo: '¿Subir a Security?', mensaje: `El robot cargará ${porCargar.length === 1 ? 'una transferencia' : `${porCargar.length} transferencias`} (${porCargar.map(x => clp(x.monto)).join(' · ')}) a ${prov?.banco?.titular || p.proveedorNombre}, ${prov?.banco?.banco}, cuenta ${prov?.banco?.numero}. ${porCargar.length === 1 ? 'Queda' : 'Quedan'} esperando aprobación en el banco: todavía no se paga.`, confirmarLabel: 'Subir a Security' })) onRobot(dudoso);
+  };
+  // La extensión abre Security con la sesión de la persona y llena el formulario; nunca lo envía.
+  const llenarEnSecurity = () => {
+    if (!document.documentElement.dataset.extensionBancos) return toast.error('Falta la extensión', 'Instala o actualiza la extensión de bancos de LICITANK en este Chrome y recarga la página.');
+    window.postMessage({ licitankLlenarSecurity: p.id }, window.location.origin);
+    toast.info('Abriendo Security', 'Ingresa con tu clave si te la pide. Si no avanza solo, entra a «Transferir en línea a terceros».');
+  };
   const revision: { color: string; texto: string }[] = !prov || !abierta ? [] : [
     ...(prov.bloqueo ? [] : [{ color: '#059669', texto: prov.extranjero ? 'Proveedor extranjero' : 'RUT válido' }]),
     ...(prov.enObuma ? [{ color: '#059669', texto: 'Existe en Obuma' }] : []),
@@ -155,12 +178,22 @@ function TarjetaPago({ p, ocupado, onBanco, onRevisado, elegible, elegido, onEle
         {!p.subidoAt && p.estado === 'PAGADO' && <div className="mt-3 text-[13px]"><Estado color="#059669">Pagado</Estado></div>}
         {p.estado === 'DEVUELTO' && <div className="mt-3 text-[13px]"><Estado color="#dc2626">Devuelto: {p.motivo}</Estado></div>}
 
-        {abierta && (
+        {p.estado === 'POR_REVISAR' && p.robot && (enCurso || p.robot.error || dudoso) && (
+          <div className="mt-3 text-[13px]" role="status" data-testid={`robot-${p.id}`}>
+            {enCurso ? <span className="inline-flex items-center gap-2 text-tinta dark:text-slate-100"><Loader2 size={16} className="animate-spin text-slate-400" />{p.robot.paso}… Lo pidió {p.robot.por ?? 'alguien'}.</span>
+              : <p className={dudoso ? 'text-urgente' : 'text-alerta'}>{p.robot.error ?? 'El robot se cortó a medio enviar. Mira en Security si la transferencia se cargó.'}</p>}
+            {p.robot.partes.some(x => x.estado === 'ENVIADA') && <p className="mt-1 text-xs text-tinta-2 dark:text-slate-400">Ya en el banco: {p.robot.partes.filter(x => x.estado === 'ENVIADA').map(x => clp(x.monto)).join(' · ')}.</p>}
+          </div>
+        )}
+
+        {abierta && !enCurso && (
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-linea pt-3 dark:border-slate-800">
             {p.estado === 'SUBIDO' && <Link href={`/compras/${p.negocioId}?fase=compra`} className={`mr-auto text-[13px] ${ENLACE}`}>Buscar pagos en la licitación</Link>}
             {p.pagado === 0 && <Boton variante="fantasma" tamano="sm" onClick={() => onAccion('devolver')} data-testid={`devolver-${p.id}`}>Devolver</Boton>}
             {p.estado === 'POR_REVISAR'
-              ? <Boton variante="primario" tamano="sm" disabled={!!p.problema || p.faltaRevisar || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
+              ? <><Boton variante={llenable ? 'secundario' : 'primario'} tamano="sm" disabled={!!p.problema || p.faltaRevisar || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
+                {llenable && (!conRobot || p.robot?.error) && !dudoso && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && <Boton variante={conRobot ? 'secundario' : 'primario'} tamano="sm" onClick={llenarEnSecurity} data-testid={`llenar-${p.id}`}>Llenar en Security</Boton>}
+                {conRobot && <Boton variante="primario" tamano="sm" disabled={ocupado} onClick={subirConRobot} data-testid={`robot-subir-${p.id}`}>{dudoso ? 'Ya miré Security' : p.robot ? 'Reintentar en Security' : 'Subir a Security'}</Boton>}</>
               : <Boton variante="secundario" tamano="sm" disabled={!!p.problema} onClick={() => onAccion('pagado')} data-testid={`pagado-${p.id}`}>Marcar pagado</Boton>}
           </div>
         )}

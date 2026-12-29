@@ -839,6 +839,19 @@ export function verificarOpcion(e: EntradaVerificacion): ResultadoVerificacion {
   return base;
 }
 
+/** Regla del dueño (29-dic-2026): con cotización y ficha que cumple las bases se puede aprobar; marca, margen, mínimo de compra y ahorro solo avisan.
+ *  Sigue frenando lo que deja a la opción sin cotización útil: sin un precio en pesos que se pueda usar, o la cotización es de OTRO producto. */
+export function soloAvisar(v: ResultadoVerificacion): ResultadoVerificacion {
+  const frena = (b: Bloqueo) => v.costoNetoUnitario == null || ['SIN_RESPALDO', 'V3', 'LECTURA'].includes(b.codigo) || (b.codigo === 'V1' && b.accion !== 'pedir_proveedor');
+  const avisos = v.bloqueos.filter(b => !frena(b));
+  if (!avisos.length) return v;
+  const bloqueos = v.bloqueos.filter(frena);
+  return {
+    ...v, bloqueos, alertas: [...avisos.map((b): Alerta => ({ codigo: b.codigo, nivel: 'rojo', mensaje: b.mensaje, accion: b.accion })), ...v.alertas],
+    veredicto: bloqueos.length ? 'NO_VERIFICADO' : v.requiereHabilitacion ? 'REQUIERE_HABILITACION' : 'VERIFICADO_CON_ALERTAS',
+  };
+}
+
 // ── Identidad ficha ↔ opción (Prompt 4 v2.0 Parte III ②) ────────────────────────────────────────────
 // ¿La ficha que se sube a una opción es del MISMO producto? Compara marca, modelo y SKU sin distinguir mayúsculas, tildes ni
 // separadores ("LS-150" = "LS150"). Un modelo contenido en el otro ("EOS Rebel T7" ⊂ "Canon EOS Rebel T7 Kit") cuenta como el mismo.

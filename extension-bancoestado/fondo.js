@@ -50,14 +50,37 @@ const diagnosticar = async () => {
   return { faltan, sondeo: await sondear() };
 };
 
+// «Llenar en Security»: Licitank dice qué pago y la extensión abre el banco. El pedido vale 15 minutos (alcanza para ingresar) y se usa una vez.
+const pedidoSecurity = async tomar => {
+  const { security } = await chrome.storage.session.get('security');
+  if (tomar) await chrome.storage.session.remove('security');
+  return { id: security && Date.now() < security.hasta ? security.id : null };
+};
+const abrirSecurity = async id => {
+  await chrome.storage.session.set({ security: { id, hasta: Date.now() + 15 * 60_000 } });
+  const [abierta] = await chrome.tabs.query({ url: 'https://www.bancosecurity.cl/empresas/login/aceptado*' });
+  if (!abierta) return chrome.tabs.create({ url: 'https://www.bancosecurity.cl/empresas/ingreso-clientes/' });
+  await chrome.tabs.update(abierta.id, { active: true });
+  await chrome.windows.update(abierta.windowId, { focused: true });
+  await chrome.tabs.sendMessage(abierta.id, { irSecurity: true }).catch(() => {});   // abierta desde antes de instalar: la persona entra al formulario y ahí se llena
+};
+
 chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
+  if (Number.isInteger(mensaje?.abrirSecurity)) {
+    if (DIRECCIONES.includes(remitente.origin)) abrirSecurity(mensaje.abrirSecurity);
+    return false;
+  }
+  if (mensaje?.pendienteSecurity || mensaje?.tomarSecurity) { pedidoSecurity(!!mensaje.tomarSecurity).then(responder); return true; }
   if (mensaje?.avisar && remitente.tab) { avisar(mensaje.avisar).then(ok => responder({ ok })); return true; }
   if (mensaje?.diagnosticar) { diagnosticar().then(responder); return true; }
   if (mensaje?.sondear) { sondear().then(responder); return true; }
   if (!remitente.tab) return false;
   // Pagos por subir (solo lectura). 403/404 = ese usuario no sube pagos o Licitank todavía no los ofrece: el cuadro no los muestra.
   if (mensaje?.porSubir) {
-    llamar(null, RUTA + '/por-subir').then(r => responder(r.ok && r.d.success ? { ok: true, pagos: r.d.pagos, direccion: buena } : { ok: false, estado: r.status, error: r.status === 401 ? 'Inicia sesión en Licitank en este Chrome para ver los pagos por subir.' : r.status === 0 ? 'No pude conectar con Licitank.' : r.d.error || `Licitank respondió con error ${r.status}.` }));
+    const security = mensaje.porSubir === 'security';
+    llamar(null, RUTA + '/por-subir' + (security ? '?banco=security' : '')).then(r => responder(
+      // Un Licitank sin actualizar no conoce «banco» y devolvería los de BancoEstado: no se muestran en Security.
+      security && r.ok && r.d.banco !== 'security' ? { ok: false, error: 'Licitank todavía no está actualizado para Security.' } : r.ok && r.d.success ? { ok: true, pagos: r.d.pagos, direccion: buena } : { ok: false, estado: r.status, error: r.status === 401 ? 'Inicia sesión en Licitank en este Chrome para ver los pagos por subir.' : r.status === 0 ? 'No pude conectar con Licitank.' : r.d.error || `Licitank respondió con error ${r.status}.` }));
     return true;
   }
   const cuerpo = mensaje?.probar ? {} : { transferencias: mensaje?.transferencias ?? [], compras: mensaje?.compras ?? [] };

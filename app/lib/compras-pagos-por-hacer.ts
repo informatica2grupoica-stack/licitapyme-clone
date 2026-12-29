@@ -2,7 +2,7 @@
 // «PAGOS POR HACER» (docs/plan-mandar-a-pago.md): lo que los asistentes mandaron a pago, de todas las licitaciones de la empresa.
 // El contador o un administrador revisa y SUBE el pago al banco; el jefe entra a su banco y lo realiza. Subido NO es pagado: el pago se
 // registra cuando aparece en el banco («Buscar pagos») o a mano con respaldo, y ahí la solicitud se cierra sola (compras-solicitud-cierre.ts).
-// LICITANK no transfiere plata. Todo por cliente_id.
+// LICITANK no paga: a lo más el robot deja la transferencia esperando aprobación en el banco (compras-robot-security.ts). Todo por cliente_id.
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
@@ -13,6 +13,8 @@ import { asuntoDePago, BANCOS_PAGO, bancoPago, TOLERANCIA_PAGO_SOLICITUD, tramos
 import { revisarRiesgoRut } from '@/app/lib/proveedor-riesgo';
 import { cuentasEnCotizaciones } from '@/app/lib/cuenta-cotizacion';
 import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
+import { hayRobotSecurity } from '@/app/lib/banco-movimientos';
+import { situacionRobot, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
 import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import { revisionObligatoria, revisionVigente, type RevisionHecha, type Riesgo } from '@/app/lib/proveedor-riesgo-core';
 
@@ -45,6 +47,10 @@ export interface PagoPorHacer extends SolicitudPago {
   cuentaEscritaPor: string | null;
   /** No se puede subir: la OC cambió después de mandarla. */
   problema: string | null;
+  /** Lo que ha hecho el robot de Security con este pago, y cómo está ahora. */
+  robot: RobotSecurity | null; robotSituacion: ReturnType<typeof situacionRobot>;
+  /** La empresa tiene su cuenta de Security en el servidor. */
+  hayRobot: boolean;
 }
 
 interface Fila { id: number; negocioId: number; codigo: string; licitacion: string | null; rut: string | null; revision: string | null }
@@ -80,7 +86,8 @@ async function armarNegocio(clienteId: number, negocioId: number, filas: Fila[])
     const s = todas.find(x => x.id === f.id);
     if (!s) continue;
     const revision = f.revision ? JSON.parse(f.revision) : null, abierta = s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO', oc = ctx.ocs.find(o => o.folio === s.ocFolio);
-    const base = { ...s, negocioId, codigo: f.codigo, licitacion: f.licitacion, proveedorRut: f.rut, asunto: asuntoDePago(s.ocFolio, referencia.get(s.ocFolio)), proveedorId: null, riesgo: null, revisado: null, faltaRevisar: false, pagosHechos: { cantidad: 0, monto: 0 }, cuentaEscritaPor: (revision?.cuentaEscritaPor ?? null) as string | null };
+    const base = { ...s, negocioId, codigo: f.codigo, licitacion: f.licitacion, proveedorRut: f.rut, asunto: asuntoDePago(s.ocFolio, referencia.get(s.ocFolio)), proveedorId: null, riesgo: null, revisado: null, faltaRevisar: false, pagosHechos: { cantidad: 0, monto: 0 }, cuentaEscritaPor: (revision?.cuentaEscritaPor ?? null) as string | null,
+      robot: (revision?.robot ?? null) as RobotSecurity | null, robotSituacion: situacionRobot(revision?.robot ?? null, ahoraChileSQL()), hayRobot: hayRobotSecurity(clienteId) };
     if (!abierta) { out.push({ ...base, oc: null, proveedor: null, problema: null }); continue; }
     if (!oc) { out.push({ ...base, oc: null, proveedor: revision, problema: 'La orden ya no está en la licitación o quedó anulada.' }); continue; }
     if (!revisadas.has(oc.folio)) revisadas.set(oc.folio, await revisarOc(oc, saldoDe(oc, ctx, pagos, todas)));
@@ -126,7 +133,8 @@ export async function listarPorHacer(clienteId: number): Promise<PagoPorHacer[]>
 /** Lo que la extensión muestra dentro del banco: solo lo que hay que escribir en la transferencia, de los pagos por revisar de ESE banco. */
 export async function porSubirEn(clienteId: number, banco: BancoPago) {
   const pagos = await armar(clienteId, await filasDe(clienteId, "s.estado = 'POR_REVISAR' AND s.banco = ?", [banco]));
-  return pagos.filter(p => !p.problema).map(p => {
+  // Lo que tomó el robot no se ofrece en la extensión: se cargaría dos veces.
+  return pagos.filter(p => !p.problema && p.robotSituacion === 'libre' && !p.robot?.partes.some(x => x.estado === 'ENVIADA')).map(p => {
     const b = p.faltaRevisar ? null : p.proveedor?.banco;   // la cuenta aparece recién cuando lo revisaron
     return {
       id: p.id, proveedor: p.proveedorNombre ?? 'Proveedor sin nombre', ocFolio: p.ocFolio, codigo: p.codigo, asunto: p.asunto,
@@ -137,11 +145,16 @@ export async function porSubirEn(clienteId: number, banco: BancoPago) {
   });
 }
 
-async function elegidas(clienteId: number, ids: number[]): Promise<PagoPorHacer[]> {
+export async function elegidas(clienteId: number, ids: number[]): Promise<PagoPorHacer[]> {
   if (!ids.length) throw new Error('Elige al menos un pago.');
   const pagos = await armar(clienteId, await filasDe(clienteId, 's.id IN (?)', [ids]));
   if (pagos.length !== new Set(ids).size) throw new Error('Uno de los pagos ya no existe. Actualiza la lista.');
   return pagos;
+}
+
+/** Mientras el robot carga un pago nadie más lo mueve. */
+function sinRobot(pagos: PagoPorHacer[]) {
+  for (const p of pagos) if (p.robotSituacion === 'en_curso') throw new Error(`OC ${p.ocFolio}: el robot lo está cargando en Security. Espera a que termine.`);
 }
 
 /** Cambia todas o ninguna: si otra persona ya movió una, no se toca nada. */
@@ -159,7 +172,9 @@ async function cambiar(clienteId: number, ids: number[], desde: string[], set: s
 export async function elegirBanco(clienteId: number, ids: number[], banco: unknown): Promise<void> {
   const b = bancoPago(banco);
   if (!b) throw new Error('Elige el banco: Security o BancoEstado.');
-  if (!ids.length) throw new Error('Elige al menos un pago.');
+  const pagos = await elegidas(clienteId, ids);
+  sinRobot(pagos);
+  for (const p of pagos) if (p.banco !== b.id && p.robot?.partes.some(x => x.estado !== 'PENDIENTE')) throw new Error(`OC ${p.ocFolio}: el robot ya envió una parte por Security. Termínalo en ese banco.`);
   await cambiar(clienteId, ids, ['POR_REVISAR'], 'banco = ?', [b.id]);
 }
 
@@ -189,6 +204,7 @@ export async function subirAlBanco(clienteId: number, ids: number[], texto: stri
   if (t.length < TEXTO_MINIMO && !hayArchivos) throw new Error('Escribe el N° de operación o adjunta el respaldo del banco.');
   if (t.length > 500) throw new Error('El texto es muy largo (máximo 500 letras).');
   const pagos = await elegidas(clienteId, ids);
+  sinRobot(pagos);
   for (const p of pagos) {
     if (p.estado !== 'POR_REVISAR') throw new Error(`OC ${p.ocFolio}: ya no está por revisar. Actualiza la lista.`);
     if (p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema}`);
@@ -219,6 +235,7 @@ export async function devolver(clienteId: number, ids: number[], motivo: string,
   if (m.length < 5) throw new Error('Escribe el motivo, para que sepan qué corregir.');
   if (m.length > 500) throw new Error('El motivo es muy largo (máximo 500 letras).');
   const pagos = await elegidas(clienteId, ids);
+  sinRobot(pagos);
   for (const p of pagos) if (p.pagado > 0) throw new Error(`OC ${p.ocFolio}: ya se pagó ${plata(p.pagado)} de esta solicitud, no se puede devolver.`);
   await cambiar(clienteId, ids, ['POR_REVISAR', 'SUBIDO'], "estado = 'DEVUELTO', motivo = ?, resuelto_por = ?, resuelto_por_nombre = ?, resuelto_at = ?", [m, actor.id, actor.nombre, ahoraChileSQL()]);
   for (const p of pagos) await avisarPago(clienteId, { paso: 'devuelto', personas: [p.creadoPor], negocioId: p.negocioId, folios: [p.ocFolio], mensaje: `Devolvieron el pago de la OC ${p.ocFolio} (${p.codigo}): ${m}`, url: `/compras/${p.negocioId}?fase=compra` }, actor);

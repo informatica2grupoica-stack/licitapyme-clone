@@ -1835,7 +1835,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                                         </div>}
                                       </details>
                                     )}
-                                    {esElegida && !bloqueada && sinIdentificar(o) && (
+                                    {esElegida && !bloqueada && sinMarca(o) && (
                                       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-linea pt-2.5 dark:border-slate-800">
                                         <p className="min-w-0 flex-1 basis-[14rem] text-[13px] text-tinta dark:text-slate-100">La cotización no dice marca ni modelo.</p>
                                         <button disabled={enCurso} onClick={() => accion(o.id, 'corregir_producto', { marca: 'Genérico', modelo: '', motivo: 'Producto genérico: la cotización no trae marca ni modelo' }, 'Marcado como producto genérico')}
@@ -1858,6 +1858,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                                         : !enviada && !fichas.length && subirFichaAqui}
                                       <button onClick={() => { setOpcionVista(o.id); setPestanaLinea('cotizado'); }} className="text-[13px] font-medium text-teal-700 hover:underline">Ver detalle o corregir</button>
                                     </div>
+                                    {esElegida && !bloqueada && !falta && (o.verificacion?.alertas ?? []).filter(a => a.nivel === 'rojo' && !(a.codigo === 'V1' && sinMarca(o))).map((a, i) => <p key={i} className="mt-1.5 text-xs text-amber-800">Aviso: {a.mensaje}</p>)}
                                     {esElegida && falta && <p className="mt-1.5 text-xs text-amber-800">Para enviarla: {falta.charAt(0).toLowerCase()}{falta.slice(1)}. {(o.tecnico.resultado?.bloqueos.length ?? 0) > 0 && <button onClick={() => setPestanaLinea('ficha')} className="font-semibold text-teal-700 hover:underline">Ver requisitos</button>}</p>}
                                   </div>
                                 </li>
@@ -2794,7 +2795,7 @@ function CorregirProducto({ o, editable, ocupado, onAccion }: { o: OpcionDTO; ed
   const [modelo, setModelo] = useState('');
   const [motivo, setMotivo] = useState('');
   // Solo con bloqueo de identidad (V1): el respaldo nombra otro producto, o no dice marca ni modelo.
-  const v1 = o.verificacion?.bloqueos.find(b => b.codigo === 'V1');
+  const v1 = o.verificacion?.bloqueos.find(b => b.codigo === 'V1') ?? o.verificacion?.alertas.find(a => a.codigo === 'V1' && a.accion === 'pedir_proveedor');
   if (!editable || !v1) return null;
   const sinDato = v1.accion === 'pedir_proveedor';
   const campo = 'text-[12.5px] border border-zinc-200 rounded-md px-2 py-1 outline-none focus:border-amber-400';
@@ -4137,6 +4138,8 @@ function Casilla({ marcada, tenue }: { marcada: boolean; tenue?: boolean }) {
 }
 
 /** Ni la cotización ni la opción dicen marca o modelo: es genérico, o falta la ficha que lo diga. */
+/** Ni la cotización ni la persona dicen la marca: se ofrece marcarlo como genérico, frene o solo avise. */
+const sinMarca = (o: OpcionDTO) => !o.marca && !o.modelo && [...(o.verificacion?.bloqueos ?? []), ...(o.verificacion?.alertas ?? [])].some(x => x.codigo === 'V1' && x.accion === 'pedir_proveedor');
 const sinIdentificar = (o: OpcionDTO) => !o.marca && !o.modelo && !!o.verificacion?.bloqueos.some(b => b.codigo === 'V1');
 
 /** Datos que piden las bases y que ni la cotización ni la ficha traen: se escriben aquí, varios a la vez, sin ir a la tabla de requisitos. */

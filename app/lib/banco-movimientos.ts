@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { resolverChromium } from '@/app/lib/mp-descarga-browser';
-import { leerTransferencias, ErrorBanco, type TransferenciaSecurity } from '@/app/lib/banco-security';
+import { leerTransferencias, ErrorBanco, type OpcionesSecurity, type TransferenciaSecurity } from '@/app/lib/banco-security';
 import { proponerPagos, soloRut, descripcionTransferencia, descripcionCompra, comercioDe, PREFIJO_DEBITO, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { listarPagosOc, ocsConFacturas, registrarPagoOc, quitarPagoOc } from '@/app/lib/compras-pagos-oc';
@@ -92,6 +92,32 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
     leyendo = false;
   }
   return { lectura: (await ultimaLectura(clienteId))!, leyoAhora: true };
+}
+
+export const hayRobotSecurity = (clienteId: number) => !!credenciales(clienteId);
+
+/** ¿Se puede entrar ahora a subir pagos? Mismas protecciones que la lectura: una sesión a la vez y sin insistir después de una falla. */
+export async function revisarRobotSecurity(clienteId: number): Promise<void> {
+  if (!credenciales(clienteId)) throw new Error('No hay una cuenta de Banco Security conectada en el servidor.');
+  const ult = await ultimaLectura(clienteId), edad = ult ? ahoraMs() - aMs(ult.inicio) : Infinity;
+  if (leyendo || (ult?.estado === 'EN_CURSO' && edad < LECTURA_MUERTA_MS)) throw new Error('El robot ya está dentro del banco. Espera un par de minutos y vuelve a intentar.');
+  if (ult?.estado === 'ERROR' && edad < MIN_ENTRE_LECTURAS_MS) throw new Error(`El último ingreso al banco falló hace pocos minutos (${ult.error ?? 'sin detalle'}). Espera 10 minutos para no arriesgar el bloqueo de la cuenta.`);
+}
+
+/** Presta la sesión del robot para subir pagos (compras-robot-security.ts). Si el banco no deja entrar queda como lectura fallida, para que nadie insista. */
+export async function usarRobotSecurity<T>(clienteId: number, usuarioId: number, trabajo: (o: OpcionesSecurity) => Promise<T>, argsPrueba: string[] = []): Promise<T> {
+  await revisarRobotSecurity(clienteId);
+  if (leyendo) throw new Error('El robot ya está dentro del banco. Espera un par de minutos y vuelve a intentar.');
+  leyendo = true;
+  try {
+    const { executablePath, args } = await resolverChromium(), cred = credenciales(clienteId)!;
+    return await trabajo({ ...cred, executablePath, headless: true, args: [...(process.platform === 'linux' ? ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'] : args), ...argsPrueba] });
+  } catch (e) {
+    if (e instanceof ErrorBanco && (e.tipo === 'no_entro' || e.tipo === 'desafio')) await pool.query(
+      `INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, error_tipo, error_texto, inicio, fin) VALUES (?,?,'ERROR',?,?,?,?,?)`,
+      [clienteId, BANCO, usuarioId, e.tipo, e.message.slice(0, 300), ahoraChileSQL(), ahoraChileSQL()]);
+    throw e;
+  } finally { leyendo = false; }
 }
 
 /** Guarda transferencias de Security (las repetidas se ignoran). Devuelve cuántas eran nuevas. */

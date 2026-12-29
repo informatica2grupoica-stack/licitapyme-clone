@@ -29,8 +29,8 @@ const mismaSeleccion = (a: Record<number, number>, b: Record<number, number>) =>
 /** Producto cuya cantidad a comprar se cambió en Compara precios (migration-179): se avisa aquí para que se vea antes de mandar a aprobar. */
 export interface CambioCantidad { productoId: number; descripcion: string; cantidad: number | null; costeo: number | null; motivo: string; por: string | null }
 
-export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompra, evaluacion, evaluando, puedeOperar, onElegida, onCambiarFlete, cambiosCantidad = [] }: {
-  negocioId: number; recomendadas: Recomendada[]; elegida: Comb | null; compra: Record<number, number>; setCompra: (s: Record<number, number>) => void;
+export function ArmarCompra({ negocioId, recomendadas, elegida, costoGuardado, compra, setCompra, evaluacion, evaluando, puedeOperar, onElegida, onCambiarFlete, cambiosCantidad = [] }: {
+  negocioId: number; recomendadas: Recomendada[]; elegida: Comb | null; /** Total con que quedó guardada la compra elegida (el que se manda a aprobar). */ costoGuardado: number | null; compra: Record<number, number>; setCompra: (s: Record<number, number>) => void;
   evaluacion: EvaluacionCompra | null; evaluando: boolean; puedeOperar: boolean; onElegida: () => Promise<void>; onCambiarFlete?: (cotizacionId: number, elegido: boolean) => Promise<void>; cambiosCantidad?: CambioCantidad[];
 }) {
   const cambioDe = new Map(cambiosCantidad.map(c => [c.productoId, c]));
@@ -52,6 +52,8 @@ export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompr
   const esLaElegida = !!seleccionElegida && mismaSeleccion(compra, seleccionElegida);
   const comb = evaluacion?.combinacion ?? null;
   const esMasRapida = !!comb && comb.etiquetas.includes('MAS_RAPIDO');
+  // Mismos proveedores pero otro precio (se corrigió una cotización después de elegir): lo guardado, que es lo que se manda a aprobar, quedó viejo.
+  const precioViejo = esLaElegida && !!comb && costoGuardado != null && Math.abs(comb.costoTotal - costoGuardado) > 1;
   const n = Object.keys(compra).length;
 
   const elegir = async (seleccion: Record<number, number> = compra, justificacion: string | null = esMasRapida ? null : just.trim()) => {
@@ -238,7 +240,21 @@ export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompr
               <p className="text-[12.5px] text-rose-800 bg-rose-50 border border-rose-100 rounded px-2 py-1">Nadie cotizó todavía: {evaluacion.sinOferta.map(f => f.descripcion.slice(0, 45)).join(', ')}.</p>
             )}
 
-            {esLaElegida ? (
+            {precioViejo && !evaluando && evaluacion?.errores.length === 0 ? (
+              <div className="space-y-1.5 pt-1" data-testid="compra-precio-viejo">
+                <p className="flex items-start gap-1.5 text-[13px] text-amber-800 dark:text-amber-300"><AlertTriangle size={15} className="mt-0.5 flex-shrink-0" />
+                  <span>Cambió un precio después de elegir esta compra: quedó guardada en <b className="font-semibold tabular-nums">{clp(costoGuardado)}</b> y hoy suma <b className="font-semibold tabular-nums">{clp(comb!.costoTotal)}</b>. Actualízala antes de mandarla a aprobar.</span></p>
+                {puedeOperar && (
+                  <>
+                    <button type="button" onClick={() => elegir(compra, `Actualizada a los precios de hoy (estaba en ${clp(costoGuardado)})`)} disabled={eligiendo}
+                      className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-50 px-3.5 py-2 rounded-lg">
+                      {eligiendo ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />} {eligiendo ? 'Actualizando…' : 'Actualizar a los precios de hoy'}
+                    </button>
+                    <p className="text-[11.5px] text-zinc-500">No cambia ningún proveedor. Si la compra ya estaba aprobada, hay que aprobarla de nuevo.</p>
+                  </>
+                )}
+              </div>
+            ) : esLaElegida ? (
               <p className="flex items-center gap-1.5 text-[13px] font-semibold text-emerald-700"><CheckCircle2 size={15} /> Esta es la compra elegida: pide su aprobación en el paso siguiente.</p>
             ) : puedeOperar && comb && evaluacion && evaluacion.errores.length === 0 && (
               <div className="space-y-1.5 pt-1">

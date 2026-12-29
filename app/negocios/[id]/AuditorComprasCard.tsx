@@ -1531,7 +1531,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
       <div className={vista === 'elegir' ? 'space-y-3' : 'hidden'}>
       <GuiaPaso titulo="Qué hacer aquí" estado={elegidaComb ? { ok: true, texto: 'Ya hay una compra elegida. Pídela a aprobación en el paso «Aprobación y SKU».' } : { ok: false, texto: 'Todavía no has elegido tu compra.' }}
         pasos={['Mira las compras recomendadas (la más barata, la más rápida, a un solo proveedor) o la que armaste tú en el paso anterior.', 'Toca «Ver detalle» para revisar proveedores, precios y avisos, y pulsa «Elegir esta combinación» (si te apartas de la más rápida, escribe el motivo).', 'Listo: el jefe de ventas la aprueba en «Aprobación y SKU».']} />
-      <ArmarCompra negocioId={negocioId} recomendadas={recomendadas} elegida={elegidaComb} compra={compra} setCompra={setCompra}
+      <ArmarCompra negocioId={negocioId} recomendadas={recomendadas} elegida={elegidaComb} costoGuardado={elegidoCostoGuardado} compra={compra} setCompra={setCompra}
         evaluacion={evaluacion} evaluando={evaluando} puedeOperar={puedeOperar} onCambiarFlete={cambiarFlete} onElegida={async () => { await cargar(); recargarCompartido(); }}
         cambiosCantidad={productos.filter(p => p.cantidadMotivo).map(p => ({ productoId: p.id, descripcion: p.descripcion, cantidad: p.cantidad ?? null, costeo: p.cantidadCosteo ?? null, motivo: p.cantidadMotivo!, por: p.cantidadCambiadaPorNombre ?? null }))} />
       </div>

@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nombreDelProveedor, proveedorConForma } from '../auditor-complementos-core';
-import { normalizarExtraccion, factorSegunLinea, medidaPorEnvase, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
+import { soloAvisar, normalizarExtraccion, factorSegunLinea, medidaPorEnvase, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
 import type { LineaCosteo } from '../auditor-compras-core';
 import { textoParaLector, MAX_TEXTO_IA } from '../lectura-verificar';
 import type { SalidaLector } from '../auditor-lector';
@@ -192,6 +192,16 @@ test('V4-R2: alza que deja el margen del proyecto bajo el 20% bloquea', () => {
   assert.equal(r.direccion, 'MAS_CARO');
   assert.ok(codigos(r.bloqueos).includes('V4'));
   assert.equal(r.veredicto, 'NO_VERIFICADO');
+});
+
+test('ficha que cumple: marca y margen solo avisan; otro producto o precio sin IVA claro siguen frenando (2495-30-LE26)', () => {
+  const r = soloAvisar(verificarOpcion(entrada(prod({ marca: '', modelo: '', sku: '', precio: 440_000 }))));
+  assert.deepEqual(r.bloqueos, []);
+  assert.equal(r.veredicto, 'VERIFICADO_CON_ALERTAS');
+  assert.deepEqual(codigos(r.alertas.filter(a => a.nivel === 'rojo' && ['V1', 'V4'].includes(a.codigo))), ['V1', 'V4']);
+  const otro = soloAvisar(verificarOpcion(entrada(prod({ marca: 'LG', modelo: '55UR8750' }), { opcion: { marca: 'Samsung', modelo: 'UN55DU7000' } })));
+  assert.deepEqual(codigos(otro.bloqueos), ['V1']);
+  assert.ok(codigos(soloAvisar(verificarOpcion(entrada(prod({ iva: 'no_declarado' })))).bloqueos).includes('V3'));
 });
 
 test('V4: alza chica que NO toca el margen solo informa', () => {

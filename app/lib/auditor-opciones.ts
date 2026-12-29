@@ -41,6 +41,7 @@ import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, tot
 import {
   cotizacionDeFicha, plazoExcedido, normalizarProductos, normalizarExtraccion, conPrecioLeido, precioDelDocumento, emparejarProductos, puntuar, esDeOtroItem, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
   type ProductoNormalizado, type ResultadoVerificacion, type Emparejamiento,
+  soloAvisar,
 } from '@/app/lib/auditor-opciones-core';
 import { nombreMoneda } from '@/app/lib/moneda-texto';
 
@@ -394,6 +395,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
         comparador: ev.comparador, medianaReferencias: ev.medianaReferencias, dispersionActiva: ev.dispersion.activa, ahorroMaximoPct: ev.ahorroMaximoPct, justificada: justificadas.has(o.id),
       };
     }
+    if (verificacion && tecnico.estado === 'CUMPLE' && sostiene?.documento_url) Object.assign(verificacion, soloAvisar(verificacion));
     // Verificador de costo con IA: solo suma ALERTAS (con cita literal ya verificada); jamás un bloqueo ni el veredicto.
     const ci = costosIA.get(o.id) ?? null;
     let costoIA: CostoIADTO | null = null;

@@ -1,17 +1,50 @@
 {
   "manifest_version": 3,
-  "name": "Licitank – Pagos BancoEstado",
-  "version": "0.8.1",
-  "description": "Con la sesión que tú abriste, recorre BancoEstado Empresas y guarda en Licitank las transferencias y las compras con débito.",
+  "name": "Licitank – Pagos BancoEstado y Security",
+  "version": "0.10.0",
+  "description": "Con la sesión que tú abriste, recorre BancoEstado Empresas y guarda en Licitank las transferencias y las compras con débito. En Banco Security llena la transferencia; nunca la confirma.",
+  "permissions": [
+    "storage"
+  ],
   "host_permissions": [
     "https://licitank.cl/*",
     "https://www.licitank.cl/*",
-    "https://appempresas.bancoestado.cl/*"
+    "https://appempresas.bancoestado.cl/*",
+    "https://www.bancosecurity.cl/*"
   ],
   "background": {
     "service_worker": "fondo.js"
   },
   "content_scripts": [
+    {
+      "matches": [
+        "https://licitank.cl/*",
+        "https://www.licitank.cl/*"
+      ],
+      "js": [
+        "licitank.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.bancosecurity.cl/empresas/login/aceptado*"
+      ],
+      "js": [
+        "security-ir.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.bancosecurity.cl/empresas/login/aceptado*"
+      ],
+      "js": [
+        "security-menu.js"
+      ],
+      "run_at": "document_idle"
+    },
     {
       "matches": [
         "https://appempresas.bancoestado.cl/apps/*"
@@ -31,6 +64,16 @@
         "recorrido.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.bancosecurity.cl/ConvivenciaEmpresas/Transferencia/Tabs/Home*"
+      ],
+      "js": [
+        "security.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
     }
   ],
   "icons": {
@@ -46,7 +89,7 @@
       "48": "icono-48.png",
       "128": "icono-128.png"
     },
-    "default_title": "Licitank – Pagos BancoEstado",
+    "default_title": "Licitank – Pagos BancoEstado y Security",
     "default_popup": "popup.html"
   }
 }

@@ -6,6 +6,13 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-29 — Con cotización y ficha que cumple se puede aprobar (local, sin desplegar)
+Caso: 2495-30-LE26 (negocio 2041). La ficha cumplía, pero frenaban «sin marca ni modelo» (V1) y el margen bajo 20 % (V4), este último porque nadie había decidido el 6 % de descuento global.
+**Regla del dueño:** si hay cotización y la ficha pasa, es suficiente. Marca, margen, mínimo de compra y ahorro solo avisan en rojo (`soloAvisar` en `auditor-opciones-core.ts`, aplicado en `armarPanelAuditor`). Reemplaza el freno del 20 % (V4) en ese caso.
+Siguen frenando: la ficha que no cumple o con datos por confirmar, un precio que no se puede usar (sin IVA claro, otra moneda, dudoso) y una cotización de OTRO producto. Sin ficha comparada, o con solo un link, nada cambió.
+**Verificado:** 466 tests del Auditor y asistente, y el 2041 real en solo lectura (queda «verificada», sin bloqueos). **No verificado:** la pantalla en el navegador.
+**Pendiente:** el descuento global sin decidir sigue escondido en «Ver detalle o corregir»; si se aprueba así, el costo queda sin descuento.
+
 ## 2026-12-29 — Cinco arreglos salidos de 564953-95-LP26 (local, sin desplegar)
 Pedido del dueño («Sí, corrige los 5»):
 - **Neto por las sumas** (`ivaPorTotalesDelDocumento`): si neto + IVA da el total AL PESO, el IVA puede correrse hasta 0,002 % del neto. De 115 cotizaciones desde el 20-nov solo cambia Dartel 69540.
@@ -13,7 +20,7 @@ Pedido del dueño («Sí, corrige los 5»):
 - **Costo cruzado** (`costosCruzados`): el costo de un ítem es, al peso, el precio cotizado de otro. Sale en el asistente como pregunta con «Está bien así» (se recuerda en ese navegador). No bloquea nada.
 - **Asistente:** `comparar_cotizaciones` trae `fichas_ya_revisadas` y los costos dudosos; regla nueva: nunca recomendar, sumar ni combinar algo que no cumple.
 - **Comparación automática solo con ficha** (`autoVerificar` del panel). Sin ficha dice «Falta la ficha» y queda el botón «Comparar con las bases». Medido desde el 10-dic: 520 sin ficha, 463 «falta dato», 20 cumplían todo y 37 no cumplían; esas 57 ahora piden apretar el botón. La cola de fichas y Compras no cambian.
-- **Probado** solo leyendo, con 5 vigentes y cliente de IA falso (sin gastar). **Falta:** ver al asistente real contestar con la regla nueva y mirar el panel del Auditor en pantalla.
+- **Probado** solo leyendo, con 5 vigentes y cliente de IA falso (sin gastar). Después, 5 preguntas al asistente real (US$ 0,04): no recomienda lo que no cumple y avisa la Curvadora. Llamó proveedor a Comercial MP (el destinatario): regla nueva y aviso `proveedor_sin_identificar`; al repetir ya no lo hizo. **Falta:** mirar el panel del Auditor en pantalla.
 - **Multiempresa:** sin datos de empresa nuevos; sirve igual para otro cliente.
 
 ## 2026-12-29 — Revisión completa de 564953-95-LP26 (negocio 1955): fallas encontradas (las cinco primeras, corregidas arriba)

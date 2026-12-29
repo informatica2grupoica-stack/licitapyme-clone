@@ -1,5 +1,6 @@
 // app/lib/banco-security.ts
-// Robot de SOLO LECTURA para Banco Security Empresas (docs/memoria/bancos.md, 2026-12-11).
+// Robot de Banco Security Empresas (docs/memoria/bancos.md, 2026-12-11). Lee, y desde el 2026-12-29 también deja transferencias
+// «Enviadas a aprobación» (subirTransferencias, pedido del dueño). NUNCA paga ni autoriza.
 // Dos lecturas, ambas entran con RUT y clave y cierran la sesión al terminar:
 //  · leerTransferencias(): «Transferencias → Cartola de transferencias» (enviadas), mes en curso y anterior. Es la que usa la app:
 //    trae el Asunto (ahí el equipo escribe la OC), el RUT del destinatario y el N.º de transacción.
@@ -8,14 +9,15 @@
 // Reglas (decisión del dueño + límites del robot):
 //  · UN solo intento de ingreso. Si el banco no deja entrar, se detiene: no reintenta (no bloquear el usuario).
 //  · Navegador sin disfrazar (sin stealth). Si aparece un desafío «no soy un robot», se detiene y lo informa.
-//  · De Transferencias abre SOLO «Cartola de transferencias» (consulta); nunca formularios para transferir, autorizar ni pagar
-//    (autorizado por el dueño el 2026-12-14). Cierra la sesión siempre que haya entrado.
+//  · Las lecturas abren SOLO «Cartola de transferencias» (autorizado por el dueño el 2026-12-14). Cierra la sesión siempre que haya entrado.
+//  · subirTransferencias() solo aprieta el botón final si dice «Enviar a aprobación»; con «Pagar» o cualquier otro texto se detiene.
 //  · No imprime ni devuelve la clave.
 // Sin imports con «@/» a propósito: lo usan tanto la app como scripts/banco-security-prueba.mts (tsx).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer, { type Frame, type Page } from 'puppeteer-core';
+import { enviaAAprobacion, opcionDeBanco, tipoEnSecurity } from './compras-robot-security-core';
 
 const PORTADA = 'https://empresas.bancosecurity.cl/';
 const INGRESO = 'https://www.bancosecurity.cl/empresas/ingreso-clientes/';
@@ -38,7 +40,7 @@ export interface LecturaSecurity {
 }
 
 export class ErrorBanco extends Error {
-  constructor(message: string, readonly tipo: 'no_entro' | 'desafio' | 'pagina_cambio') { super(message); }
+  constructor(message: string, readonly tipo: 'no_entro' | 'desafio' | 'pagina_cambio' | 'detenido') { super(message); }
 }
 
 export interface OpcionesSecurity {
@@ -319,4 +321,116 @@ export function leerTransferencias(o: OpcionesSecurity, desde?: string): Promise
     }
     return { periodo: `Transferencias ${nombreMes(leido ?? inicio)} a ${nombreMes(hoy)}`, transferencias };
   });
+}
+
+export interface DestinoTransferencia { nombre: string; rut: string; cuenta: string; banco: string; tipo: string; correo: string; comentario: string }
+export interface AvisosSubida {
+  empieza: (i: number) => Promise<void>;
+  /** Se llama justo antes del clic final; si falla, no se envía. */
+  antesDeEnviar: (i: number) => Promise<void>;
+  enviada: (i: number, operacion: string | null) => Promise<void>;
+}
+const EN_FORMULARIO = '#no-preestablecidas-tab ';
+const soloNumeros = (t: string) => t.replace(/\D/g, '');
+
+/** Carga una transferencia por monto y la deja «Enviada a aprobación». No paga: si el banco ofrece otro botón, se detiene sin enviar. */
+export function subirTransferencias(o: OpcionesSecurity, d: DestinoTransferencia, montos: number[], avisos: AvisosSubida): Promise<void> {
+  return conSesion(o, async (page, log) => {
+    let alerta = '';
+    page.on('dialog', x => { alerta = x.message(); x.dismiss().catch(() => {}); });
+    const cuenta = soloNumeros(d.cuenta).replace(/^0+/, ''), rut = d.rut.replace(/[^0-9k]/gi, '').toUpperCase();
+    for (const [i, monto] of montos.entries()) {
+      await avisos.empieza(i);
+      log('Abriendo Transferencias → Transferir en línea a terceros');
+      await clicEnMarco(page, 'topFrame', 'Transferencias');
+      await clicEnMarco(page, 'leftFrame', 'Transferir en línea a terceros');
+      const f = await formularioVacio(page);
+
+      log('Llenando la transferencia');
+      const opciones = await f.$$eval(EN_FORMULARIO + '#destinatario-banco option', os => os.map(x => x.textContent ?? ''));
+      const banco = opcionDeBanco(d.banco, opciones), tipo = tipoEnSecurity(d.tipo);
+      if (banco == null) throw new ErrorBanco(`No pude reconocer el banco «${d.banco}» en la lista de Security. Carga este pago a mano.`, 'detenido');
+      if (!tipo) throw new ErrorBanco(`No pude reconocer el tipo de cuenta «${d.tipo}». Carga este pago a mano.`, 'detenido');
+      const quedo = await f.evaluate((en, v, iBanco, codTipo) => {
+        const campo = (id: string) => document.querySelector(en + '#' + id) as HTMLInputElement;
+        for (const [id, valor] of v) {
+          const c = campo(id);
+          c.focus(); c.value = valor;
+          for (const e of [new Event('input', { bubbles: true }), new KeyboardEvent('keyup', { bubbles: true }), new Event('change', { bubbles: true })]) c.dispatchEvent(e);
+          c.blur();
+        }
+        const b = document.querySelector(en + '#destinatario-banco') as HTMLSelectElement;
+        b.selectedIndex = iBanco; b.dispatchEvent(new Event('change', { bubbles: true }));
+        const t = document.querySelector(en + `input[name="tipo-cuenta"][value="${codTipo}"]`) as HTMLInputElement | null;
+        t?.click();
+        return { ...Object.fromEntries(v.map(([id]) => [id, campo(id).value])), banco: b.selectedIndex, tipo: !!t?.checked } as Record<string, unknown>;
+      }, EN_FORMULARIO, [['destinatario-nombre', d.nombre], ['destinatario-rut', rut], ['destinatario-cuenta', cuenta], ['Email', d.correo], ['Comentario', d.comentario.slice(0, 70).trim()], ['Monto', String(monto)]], banco, tipo);
+      if (soloNumeros(String(quedo.Monto)) !== String(monto) || quedo['destinatario-cuenta'] !== cuenta || String(quedo['destinatario-rut']).replace(/[^0-9k]/gi, '').toUpperCase() !== rut
+        || quedo['destinatario-nombre'] !== d.nombre || quedo.Email !== d.correo || quedo.Comentario !== d.comentario.slice(0, 70).trim() || quedo.banco !== banco || !quedo.tipo)
+        throw new ErrorBanco('El formulario del banco no aceptó los datos. No se envió nada.', 'detenido');
+      await quieto(f);
+
+      log('Pasando al paso 2');
+      await f.$eval(EN_FORMULARIO + '#enviar-paso-1', a => (a as HTMLElement).click());
+      const boton = await resultado(f, () => alerta, '#enviar-paso-2', 45);
+      if (boton.error) throw new ErrorBanco(`El banco no aceptó la transferencia: ${boton.error}`, 'detenido');
+      if (!boton.texto) throw new ErrorBanco('El banco no mostró el paso 2. No se envió nada.', 'detenido');
+      await quieto(f);   // el banco pregunta el rol del usuario y recién ahí rotula el botón
+      const antes = await resultado(f, () => alerta, '#enviar-paso-2', 1);
+      if (antes.error) throw new ErrorBanco(`El banco no aceptó la transferencia: ${antes.error}`, 'detenido');
+      const paso2 = await f.evaluate(en => ({ clave: !!(document.querySelector(en + '#clave-dinamica') as HTMLElement | null)?.offsetParent, boton: (document.querySelector(en + '#enviar-paso-2')?.textContent ?? '').trim(), texto: (document.querySelector(en + '#container-paso-2') as HTMLElement | null)?.innerText ?? '' }), EN_FORMULARIO);
+      if (!enviaAAprobacion(paso2.boton)) throw new ErrorBanco(/^pagar$/i.test(paso2.boton)
+        ? 'Con el usuario del servidor el banco muestra «Pagar», no «Enviar a aprobación». El robot se detuvo sin enviar nada: hace falta un usuario del banco sin poder de firma.'
+        : `El banco muestra «${paso2.boton.slice(0, 40)}» en vez de «Enviar a aprobación». El robot se detuvo sin enviar nada.`, 'detenido');
+      if (paso2.clave) throw new ErrorBanco('El banco pide una clave dinámica. El robot se detuvo sin enviar nada.', 'detenido');
+      // Lo que el banco va a enviar tiene que ser lo pedido.
+      const visto = (paso2.texto.match(/[\d.,-]+/g) ?? []).map(x => soloNumeros(x.replace(/,0{1,2}$/, '')).replace(/^0+/, ''));
+      if (!visto.includes(String(monto)) || !visto.includes(cuenta)) throw new ErrorBanco('En el paso 2 el banco no muestra la misma cuenta y el mismo monto. El robot se detuvo sin enviar nada.', 'detenido');
+
+      await avisos.antesDeEnviar(i);
+      log('Enviando a aprobación');
+      await f.$eval(EN_FORMULARIO + '#enviar-paso-2', a => (a as HTMLElement).click());
+      const fin = await resultado(f, () => alerta, '#comprobante', 60);
+      const malo = fin.error || (/no se ha podido|no se pudo|rechazad|error/i.test(fin.texto ?? '') ? fin.texto!.slice(0, 200) : '');
+      if (malo || !fin.texto) throw new ErrorBanco(`Se apretó «Enviar a aprobación» y el banco no confirmó${malo ? `: ${malo}` : ''}. Mira en Security si se cargó antes de repetirla.`, 'detenido');
+      await avisos.enviada(i, /(?:transacci[oó]n|operaci[oó]n|comprobante)\D{0,25}(\d{5,})/i.exec(fin.texto)?.[1] ?? null);
+    }
+  });
+}
+
+/** El marco del formulario recién abierto, en el paso 1 y sin datos. */
+async function formularioVacio(page: Page): Promise<Frame> {
+  for (let i = 0; i < 30; i++) {
+    await esperar(1000);
+    for (const f of page.frames()) {
+      const listo = await f.evaluate(en => {
+        const m = document.querySelector(en + '#Monto') as HTMLInputElement | null, c = document.querySelector(en + '#destinatario-cuenta') as HTMLInputElement | null;
+        return !!m?.offsetParent && !m.value && !!c && !c.value && !(document.querySelector(en + '#destinatario-banco') as HTMLSelectElement).disabled && (window as any).jQuery?.active === 0;
+      }, EN_FORMULARIO).catch(() => false);
+      if (listo) return f;
+    }
+  }
+  throw new ErrorBanco('No se abrió el formulario de transferencias del banco. No se envió nada.', 'pagina_cambio');
+}
+
+/** Espera a que el banco termine sus consultas. */
+async function quieto(f: Frame) {
+  await esperar(700);
+  await f.waitForFunction(() => (window as any).jQuery.active === 0, { timeout: 30_000 }).catch(() => { throw new ErrorBanco('El banco no terminó de responder. No se envió nada.', 'detenido'); });
+}
+
+/** Lo primero que aparezca: el elemento esperado con texto, o un aviso de error del banco. */
+async function resultado(f: Frame, alerta: () => string, espera: string, segundos: number): Promise<{ texto?: string; error?: string }> {
+  for (let i = 0; i < segundos * 2; i++) {
+    await esperar(500);
+    if (alerta()) return { error: alerta().slice(0, 250) };
+    const r = await f.evaluate((en, sel) => {
+      const ver = (e: Element | null) => e && (e as HTMLElement).offsetParent !== null ? (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim() : '';
+      const modal = [...document.querySelectorAll('.modal')].filter(m => getComputedStyle(m).display !== 'none').map(m => (m as HTMLElement).innerText.replace(/\s+/g, ' ').trim()).find(Boolean);
+      return { texto: ver(document.querySelector(en + sel)), error: modal || (document.querySelector(en + '.form-group.has-error') ? 'marcó un dato en rojo.' : '') };
+    }, EN_FORMULARIO, espera).catch(() => ({ texto: '', error: '' }));
+    if (r.error) return { error: r.error.slice(0, 250) };
+    if (r.texto) return { texto: r.texto };
+  }
+  return {};
 }
