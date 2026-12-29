@@ -40,6 +40,10 @@ const GRAVEDAD: Record<ColorRiesgo, number> = { verde: 0, gris: 0, amarillo: 1, 
 /** La revisión sirve mientras el proveedor no empeore: si después entra en quiebra, hay que revisarlo de nuevo. */
 export const revisionVigente = (hecha: RevisionHecha | null, hoy: Riesgo): boolean => !!hecha && GRAVEDAD[hoy.color] <= GRAVEDAD[hecha.color];
 
+/** Regla del dueño (29-dic-2026): a un proveedor que está en Obuma y al que ya le pagamos se le paga directo y revisarlo es opcional; a uno nuevo
+ *  hay que revisarlo antes. Con algo grave (quiebra, término de giro) se revisa siempre. */
+export const revisionObligatoria = (d: { enObuma: boolean; pagosHechos: number; color: ColorRiesgo }): boolean => d.color === 'rojo' || !d.enObuma || d.pagosHechos <= 0;
+
 /** Desde este número el RUT es de una empresa; antes, de una persona. */
 export const PRIMER_RUT_EMPRESA = 50_000_000;
 const EMPRESA_NUEVA_DIAS = 365, DEMANDA_VIGENTE_DIAS = 365;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { disponibleParaPedir, validarSolicitud, revisarProveedor, type FichaProveedor, type EstadoSolicitud, repartirPagos, estadoSegunPagos, tramosDe, asuntoDePago, bancoPago } from '../compras-solicitud-pago-core';
+import { disponibleParaPedir, validarSolicitud, revisarProveedor, type FichaProveedor, type EstadoSolicitud, repartirPagos, estadoSegunPagos, tramosDe, asuntoDePago, bancoPago, validarCuenta } from '../compras-solicitud-pago-core';
 
 const oc = { total: 1_000_000, facturas: [] as { total: number; anulada?: boolean }[] };
 const sol = (estado: EstadoSolicitud, monto: number) => ({ estado, monto });
@@ -116,6 +116,14 @@ test('tramos y asunto', () => {
   assert.deepEqual(tramosDe(7000000, 7000000), [7000000]);
   assert.equal(asuntoDePago('4169', '727202-72-LP26 PR-214'), 'OC 4169 PR 214');
   assert.equal(asuntoDePago('4080', '2446-240-LE26'), 'OC 4080');
+});
+
+test('cuenta escrita a mano: se limpia y se revisa antes de guardar', () => {
+  const buena = { banco: ' BANCO DE CHILE ', tipo: 'Cuenta Corriente', numero: '00-123.456 7', titular: 'Proveedor', rutTitular: '76.086.428-5', correo: '' };
+  assert.deepEqual(validarCuenta(buena).cuenta, { banco: 'BANCO DE CHILE', tipo: 'Cuenta Corriente', numero: '001234567', titular: 'Proveedor', rutTitular: '76.086.428-5', correo: '' });
+  for (const malo of [{ banco: '' }, { tipo: 'otra' }, { numero: '12' }, { numero: '12AB56' }, { numero: '0000' }, { titular: '' }, { rutTitular: '76.086.428-6' }, { correo: 'x@' }])
+    assert.ok(validarCuenta({ ...buena, ...malo }).error, JSON.stringify(malo));
+  assert.equal(validarCuenta({ ...buena, numero: 'gb29 nwbk', rutTitular: '' }, true).cuenta?.numero, 'GB29NWBK');
 });
 
 test('banco del pago: solo los que existen, cada uno con su tope', () => {

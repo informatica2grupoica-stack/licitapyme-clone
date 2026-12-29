@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claseConcursal, evaluarRiesgo, FUENTES, revisionVigente, type CausaConcursal, type ColorRiesgo, type DatosRiesgo } from '../proveedor-riesgo-core';
+import { claseConcursal, evaluarRiesgo, FUENTES, revisionObligatoria, revisionVigente, type CausaConcursal, type ColorRiesgo, type DatosRiesgo } from '../proveedor-riesgo-core';
 import { leerAutorizacion } from '../proveedor-sii-dte';
 import { fechaIso, filasCsv, resumirCausas } from '../proveedor-riesgo-carga';
 
@@ -46,6 +46,15 @@ test('la revisión de quien paga vale hasta que el proveedor empeore', () => {
   assert.equal(revisionVigente(hecha('verde'), malo), false);
   assert.equal(revisionVigente(hecha('rojo'), malo), true);
 });
+test('revisar es obligatorio al proveedor nuevo; al de Obuma con pagos, solo si tiene algo grave', () => {
+  const falta = (enObuma: boolean, pagosHechos: number, color: ColorRiesgo) => revisionObligatoria({ enObuma, pagosHechos, color });
+  assert.equal(falta(true, 2, 'verde'), false);
+  assert.equal(falta(true, 2, 'gris'), false);
+  assert.equal(falta(true, 0, 'verde'), true);
+  assert.equal(falta(false, 2, 'verde'), true);
+  assert.equal(falta(true, 2, 'rojo'), true);
+});
+
 test('factura electrónica: empresa que no puede, rojo; persona, amarillo; sin respuesta del SII, gris', () => {
   assert.match(ver({}).bien.map(p => p.texto).join(' '), /Puede emitir factura electrónica/);
   assert.equal(ver({ puedeFacturar: false }).color, 'rojo');

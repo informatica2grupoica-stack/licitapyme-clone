@@ -3,6 +3,7 @@
 // «MANDAR A PAGO» en cada OC (docs/plan-mandar-a-pago.md, paso 1): botón, casilla para mandar varias, estado de lo mandado y formulario con la
 // revisión del proveedor. Solo PIDE el pago; el pago hecho se registra con «Registrar pago». Qué OC se puede mandar y cuánto lo decide el servidor.
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { IconLoader2 as Loader2, IconPaperclip as Paperclip, IconSend as Send } from '@tabler/icons-react';
 import { Modal } from '@/app/components/ui/Modal';
@@ -88,6 +89,8 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
             <span>{fecha(s.createdAt)}{s.creadoPorNombre && ` · ${s.creadoPorNombre}`}</span>
             <span className="min-w-0 break-words text-slate-500 dark:text-slate-400">{s.motivo ? `Motivo: ${s.motivo}` : s.razon}</span>
             {s.adjuntos.map((a, i) => <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400"><Paperclip size={11} /> {a.nombre || 'adjunto'}</a>)}
+            {puedePagar && (s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO') &&
+              <Link href={s.estado === 'SUBIDO' ? '/compras/pagos?ver=subidos' : '/compras/pagos'} className="font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">{s.estado === 'SUBIDO' ? 'Ver en Pagos por hacer' : 'Revisar el pago'}</Link>}
             {s.estado === 'POR_REVISAR' && (usuario?.rol === 'admin' || usuario?.id === s.creadoPor) &&
               <button type="button" onClick={() => retirar(s)} className="ml-auto text-xs text-slate-500 hover:text-red-600">Retirar</button>}
           </li>

@@ -4,6 +4,8 @@ Estado (28-dic-2026): hecho y probado en local, **sin desplegar**; migration-235
 
 ## Cómo quedó
 **Lo revisa quien sube el pago al banco (John), no el asistente** (dueño, 28-dic-2026). «Mandar a pago» no cambió.
+**Regla del dueño (2026-12-29, local, sin desplegar):** proveedor que está en Obuma y ya tiene pagos registrados en LICITANK → se paga directo, revisarlo es opcional. Nuevo (sin pagos o fuera de Obuma) → revisión obligatoria antes de elegir banco y subir. Agregado nuestro: con algo grave (quiebra, término de giro) se revisa siempre. `revisionObligatoria` en `proveedor-riesgo-core.ts`; `faltaRevisar` lo decide el servidor. Haberle comprado antes en Obuma sin un pago registrado cuenta como nuevo.
+
 1. En «Pagos por hacer», cada pago muestra lo que dicen el SII y el Boletín Concursal del proveedor.
 2. Aprieta **«Revisé al proveedor»**; si hay algo grave, el botón dice «Lo revisé, pagar igual». Quedan su nombre, la fecha y el color que vio (`revision_json.revisado`).
 3. Recién ahí aparecen los datos para transferir y se puede marcar «Subido al banco». El servidor también lo exige.

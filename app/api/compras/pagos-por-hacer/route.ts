@@ -1,5 +1,5 @@
 // app/api/compras/pagos-por-hacer/route.ts
-// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones; POST (formulario) accion = banco | revisado | subir | devolver | pagado.
+// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones; POST (formulario) accion = banco | cuenta | revisado | subir | devolver | pagado.
 // Solo administradores y quien tenga `compras_pagar`. No transfiere plata: el jefe realiza el pago en su banco.
 import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
@@ -7,7 +7,7 @@ import { clienteDeHeader } from '@/app/lib/tenant';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
-import { devolver, elegirBanco, listarPorHacer, marcarPagado, marcarRevisado, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+import { devolver, elegirBanco, guardarCuenta, listarPorHacer, marcarPagado, marcarRevisado, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,7 +44,10 @@ export async function POST(request: NextRequest) {
     const subir = () => Promise.all(files.map(async f => ({ url: await subirDocumentoR2(`compras/pagos-por-hacer/${a.clienteId}`, f.name, Buffer.from(await f.arrayBuffer()), f.type), nombre: f.name })));
     const accion = form.get('accion');
     if (accion === 'banco') await elegirBanco(a.clienteId, ids, form.get('banco'));
-    else if (accion === 'revisado') await marcarRevisado(a.clienteId, ids[0] ?? 0, String(form.get('visto') ?? ''), a.actor);
+    else if (accion === 'cuenta') {
+      const c = (k: string) => String(form.get(k) ?? '');
+      await guardarCuenta(a.clienteId, ids[0] ?? 0, { banco: c('banco'), tipo: c('tipo'), numero: c('numero'), titular: c('titular'), rutTitular: c('rutTitular'), correo: c('correo') }, a.actor);
+    } else if (accion === 'revisado') await marcarRevisado(a.clienteId, ids[0] ?? 0, String(form.get('visto') ?? ''), a.actor);
     else if (accion === 'subir') await subirAlBanco(a.clienteId, ids, texto, subir, files.length > 0, a.actor);
     else if (accion === 'devolver') await devolver(a.clienteId, ids, texto, a.actor);
     else if (accion === 'pagado') await marcarPagado(a.clienteId, ids[0] ?? 0, { monto: parsearMontoCL(String(form.get('monto') ?? '')), fecha: String(form.get('fecha') ?? ''), texto }, subir, files.length > 0, a.actor);

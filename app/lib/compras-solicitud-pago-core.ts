@@ -106,6 +106,25 @@ export function revisarProveedor(
   return { nombre: oc.proveedorNombre || ficha?.nombre || null, rut, extranjero, enObuma: !!ficha?.enObuma, enCatalogo: !!ficha?.id, compras, banco: ficha?.banco ?? null, bloqueo, porConfirmar, avisos };
 }
 
+/** Sugerencias al escribir la cuenta de un proveedor (se puede escribir otro). Con los nombres que usa Obuma. */
+export const BANCOS_CHILE = ['BANCO DE CHILE', 'BANCO DEL ESTADO DE CHILE', 'BANCO SANTANDER-CHILE', 'BANCO DE CREDITO E INVERSIONES', 'SCOTIABANK CHILE', 'BANCO ITAÚ CHILE',
+  'BANCO SECURITY', 'BANCO BICE', 'BANCO FALABELLA', 'BANCO RIPLEY', 'BANCO CONSORCIO', 'BANCO INTERNACIONAL', 'COOPEUCH', 'MERCADO PAGO', 'TENPO', 'PREPAGO LOS HEROES'];
+export const TIPOS_CUENTA = ['Cuenta Corriente', 'Cuenta Vista', 'Cuenta RUT', 'Cuenta Ahorro'];
+
+export interface CuentaProveedor { banco: string; tipo: string; numero: string; titular: string; rutTitular: string; correo: string }
+/** Revisa la cuenta escrita a mano y la deja lista para guardar. */
+export function validarCuenta(c: CuentaProveedor, extranjero = false): { error: string; cuenta?: undefined } | { error?: undefined; cuenta: CuentaProveedor } {
+  const t = { banco: c.banco.trim(), tipo: c.tipo.trim(), titular: c.titular.trim(), rutTitular: c.rutTitular.trim(), correo: c.correo.trim(), numero: c.numero.replace(/[\s.-]/g, '').toUpperCase() };
+  if (t.banco.length < 3 || t.banco.length > 150) return { error: 'Escribe el banco de la cuenta.' };
+  if (!TIPOS_CUENTA.includes(t.tipo)) return { error: 'Elige el tipo de cuenta.' };
+  if (!(extranjero ? /^[0-9A-Z]{4,34}$/ : /^\d{4,20}$/).test(t.numero)) return { error: extranjero ? 'Revisa el N° de cuenta: solo números y letras.' : 'Revisa el N° de cuenta: solo números, entre 4 y 20.' };
+  if (/^0+$/.test(t.numero)) return { error: 'El N° de cuenta no puede ser cero.' };
+  if (t.titular.length < 3 || t.titular.length > 200) return { error: 'Escribe a nombre de quién está la cuenta.' };
+  if (!extranjero && !rutProveedorValido(t.rutTitular)) return { error: 'El RUT del titular no es válido: revisa el número y el dígito verificador.' };
+  if (t.correo && (t.correo.length > 200 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(t.correo))) return { error: 'El correo no parece válido.' };
+  return { cuenta: { ...t, rutTitular: extranjero ? '' : t.rutTitular } };
+}
+
 export interface SolicitudParaCierre { id: number; estado: EstadoSolicitud; monto: number; createdAt: string; subidoAt: string | null }
 export interface PagoParaCierre { id: number; monto: number; fecha: string; createdAt: string }
 
