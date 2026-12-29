@@ -52,7 +52,7 @@ export async function POST(request: NextRequest) {
       const c = (k: string) => String(form.get(k) ?? '');
       await guardarCuenta(a.clienteId, ids[0] ?? 0, { banco: c('banco'), tipo: c('tipo'), numero: c('numero'), titular: c('titular'), rutTitular: c('rutTitular'), correo: c('correo') }, a.actor);
     } else if (accion === 'revisado') await marcarRevisado(a.clienteId, ids[0] ?? 0, String(form.get('visto') ?? ''), a.actor);
-    else if (accion === 'robot') await subirConRobot(a.clienteId, ids[0] ?? 0, a.actor);   // sigue en segundo plano
+    else if (accion === 'robot') await subirConRobot(a.clienteId, ids[0] ?? 0, parsearMontoCL(String(form.get('monto') ?? '')), a.actor);   // sigue en segundo plano
     else if (accion === 'revisarBanco') await revisarSecurity(a.clienteId, a.actor);
     else if (accion === 'subir') await subirAlBanco(a.clienteId, ids, texto, subir, files.length > 0, a.actor);
     else if (accion === 'devolver') await devolver(a.clienteId, ids, texto, a.actor);

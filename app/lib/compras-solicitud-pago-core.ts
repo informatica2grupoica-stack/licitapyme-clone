@@ -163,6 +163,9 @@ export function estadoSegunPagos(s: SolicitudParaCierre, pagado: number): Estado
   return s.subidoAt ? 'SUBIDO' : 'POR_REVISAR';
 }
 
+/** Lo más que Security acepta en la primera transferencia a una cuenta nueva; el resto, cuando esa ya se pagó y pasó el plazo del banco. */
+export const PRIMERA_TRANSFERENCIA_SECURITY = 2_000_000;
+
 /** Parte un monto en transferencias de hasta `tope`: 15.624.700 → 7.000.000 + 7.000.000 + 1.624.700. */
 export function tramosDe(monto: number, tope: number): number[] {
   const out: number[] = [];

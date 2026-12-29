@@ -9,6 +9,7 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { ErrorBanco, subirTransferencias, verCargadas } from '@/app/lib/banco-security';
 import { revisarRobotSecurity, usarRobotSecurity } from '@/app/lib/banco-movimientos';
 import { bancoPago, tramosDe } from '@/app/lib/compras-solicitud-pago-core';
+import { avisarPago } from '@/app/lib/compras-solicitud-pago';
 import { elegidas, listarPorHacer, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import { conciliar, situacionRobot, type CargadaSecurity, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
 
@@ -39,8 +40,8 @@ async function comparar(clienteId: number, p: PagoPorHacer, cargadas: CargadaSec
 }
 const numeros = (e: EnBanco) => e.filas.map(f => f.numero).filter(Boolean).join(', ');
 
-/** Deja el robot andando y vuelve. `args` solo lo usan las pruebas. */
-export async function subirConRobot(clienteId: number, id: number, actor: Actor, args: string[] = []): Promise<{ termino: Promise<void> }> {
+/** Deja el robot andando y vuelve. `monto` = cuánto cargar ahora (cuenta nueva: el banco limita la primera); nunca más de lo que falta. `args` solo lo usan las pruebas. */
+export async function subirConRobot(clienteId: number, id: number, monto: number | null, actor: Actor, args: string[] = []): Promise<{ termino: Promise<void> }> {
   if (process.env.NODE_ENV !== 'production' && !args.length) throw new Error('El robot solo carga pagos desde el servidor publicado, no desde una copia de prueba.');
   await revisarRobotSecurity(clienteId);
   const con = await pool.getConnection(), candado = `robot-security:${clienteId}`;
@@ -53,6 +54,7 @@ export async function subirConRobot(clienteId: number, id: number, actor: Actor,
     if (p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema}`);
     if (p.faltaRevisar) throw new Error(`OC ${p.ocFolio}: primero revisa al proveedor.`);
     if (!p.proveedor?.banco?.numero || p.proveedor.extranjero) throw new Error(`OC ${p.ocFolio}: falta la cuenta bancaria del proveedor.`);
+    if (monto != null && !(Number.isInteger(monto) && monto > 0 && monto <= p.monto - p.pagado)) throw new Error(`Escribe un monto entre $1 y ${plata(p.monto - p.pagado)}.`);
     if (situacionRobot(p.robot, ahoraChileSQL()) === 'en_curso') throw new Error('El robot ya está cargando este pago.');
     r = { estado: 'EN_CURSO', at: '', por: actor.nombre, paso: 'Mirando lo que ya está en el banco', error: null, partes: p.robot?.partes ?? [] };
     await guardar(clienteId, id, r);
@@ -63,7 +65,7 @@ export async function subirConRobot(clienteId: number, id: number, actor: Actor,
 
   const b = p.proveedor!.banco!;
   const correr = async () => {
-    let faltan: RobotSecurity['partes'] = [], visto: EnBanco | null = null;
+    let faltan: RobotSecurity['partes'] = [], visto: EnBanco | null = null, quedaran = 0;
     try {
       await usarRobotSecurity(clienteId, actor.id, o => subirTransferencias(o,
         { nombre: b.titular || p.proveedorNombre || '', rut: b.rutTitular || p.proveedor!.rut || '', cuenta: b.numero ?? '', banco: b.banco ?? '', tipo: b.tipo ?? '', correo: b.correo ?? '', comentario: p.asunto },
@@ -79,7 +81,9 @@ export async function subirConRobot(clienteId: number, id: number, actor: Actor,
             r.partes = enviadas;   // lo que quedó a medio enviar ya se sabe: o está en el banco, o falta y se carga
             if (visto.sobra) throw new ErrorBanco(`En Security hay ${plata(visto.sobra)} de más para esta OC. No se cargó nada: revisen cuáles hay que eliminar antes de pagar.`, 'detenido');
             if (visto.duda) throw new ErrorBanco(`${visto.duda} No se cargó nada: revísalo en Security.`, 'detenido');
-            faltan = tramosDe(visto.falta, bancoPago('security')!.tope).map(monto => ({ monto, estado: 'PENDIENTE', operacion: null }));
+            const cargar = Math.min(monto ?? visto.falta, visto.falta);
+            quedaran = visto.falta - cargar;
+            faltan = tramosDe(cargar, bancoPago('security')!.tope).map(monto => ({ monto, estado: 'PENDIENTE', operacion: null }));
             r.partes = [...enviadas, ...faltan];
             await guardar(clienteId, id, r);
             return faltan.map(x => x.monto);
@@ -97,11 +101,16 @@ export async function subirConRobot(clienteId: number, id: number, actor: Actor,
             if (!cargadas) return;   // las cargó y el banco las confirmó; solo no se pudo volver a mirar
             visto = await comparar(clienteId, p, cargadas);
             await guardarEnBanco(clienteId, id, visto);
-            if (visto.falta || visto.sobra) throw new ErrorBanco(`El robot terminó, pero en Security ${visto.sobra ? `hay ${plata(visto.sobra)} de más` : `faltan ${plata(visto.falta)}`}. Revísalo antes de que alguien pague.`, 'detenido');
+            if (visto.falta !== quedaran || visto.sobra) throw new ErrorBanco(`El robot terminó, pero en Security ${visto.sobra ? `hay ${plata(visto.sobra)} de más` : `falta cargar ${plata(visto.falta)} y debería faltar ${plata(quedaran)}`}. Revísalo antes de que alguien pague.`, 'detenido');
           },
         }), args);
       r.estado = 'LISTO'; r.paso = '';
       await guardar(clienteId, id, r);
+      if (quedaran) {   // cargó solo una parte: sigue en «Por revisar», pero quien paga ya tiene algo esperando
+        await avisarPago(clienteId, { paso: 'subido', pagan: true, negocioId: p.negocioId, folios: [p.ocFolio], url: '/compras/pagos',
+          mensaje: `Hay ${plata(faltan.reduce((s, x) => s + x.monto, 0))} esperando en Security: OC ${p.ocFolio} de ${p.proveedorNombre ?? 'proveedor'} (${p.codigo}). Es una parte: falta cargar ${plata(quedaran)}.` }, actor);
+        return;
+      }
       const ops = numeros(visto!);
       await subirAlBanco(clienteId, [id], `${faltan.length ? `Enviado a aprobación por el robot en ${faltan.length} transferencia${faltan.length === 1 ? '' : 's'}` : 'Ya estaba cargado en Security'}${ops ? `. N° ${ops}` : ''}`.slice(0, 500), async () => [], false, actor);
     } catch (e) {
