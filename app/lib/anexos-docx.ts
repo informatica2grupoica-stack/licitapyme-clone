@@ -43,7 +43,7 @@ export interface Parrafo {
   tapadoPorCuadroOpaco: boolean;
 }
 
-function xmlEscape(s: string): string {
+export function xmlEscape(s: string): string {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
@@ -1394,8 +1394,9 @@ export function agregarTextoBajoLineaFirma(xml: string, paraId: string, lineas: 
   // del resto del documento (BUG REAL visto al verificar: la raya usa "Century Gothic" y el nombre
   // agregado salía en Times New Roman, un salto de estilo visible a simple vista).
   const runs = [...cuerpo.matchAll(/<w:r\b[\s\S]*?<\/w:r>/g)];
-  const rPrMatch = runs.length ? runs[runs.length - 1][0].match(/<w:rPr>[\s\S]*?<\/w:rPr>/) : null;
-  const rPr = rPrMatch ? rPrMatch[0] : '';
+  // Párrafo sin runs (el hueco de la firma viene vacío): la letra es la de la marca de párrafo (3797-59-LE26, Formato 1).
+  const rPr = (runs.length ? runs[runs.length - 1][0].match(/<w:rPr>[\s\S]*?<\/w:rPr>/)?.[0]
+    : cuerpo.match(/<w:pPr>[\s\S]*?(<w:rPr>[\s\S]*?<\/w:rPr>)[\s\S]*?<\/w:pPr>/)?.[1]) ?? '';
   const runsTexto = lineasConTexto.map(l => `<w:r>${rPr}<w:br/><w:t xml:space="preserve">${xmlEscape(l)}</w:t></w:r>`).join('');
   return xml.slice(0, m.index) + apertura + cuerpo + runsTexto + cierre + xml.slice((m.index ?? 0) + entero.length);
 }
@@ -1646,7 +1647,10 @@ export async function insertarImagenEnParrafo(
       // ella (pegado al final) — "me dejaste la firma arriba y el RUT y el nombre abajo": el
       // usuario pidió que si la leyenda pide nombre+RUT+firma, LOS TRES vayan juntos arriba, sea
       // cual sea la combinación que pida (solo firma, firma+nombre, o firma+nombre+RUT).
-      nuevoCuerpo = drawing + runNombre + '<w:r><w:br/></w:r>' + cuerpo;
+      // <w:pPr> tiene que seguir siendo lo primero del párrafo: con la imagen delante, Word ignora
+      // la alineación y el espaciado (la leyenda centrada quedaba a la izquierda).
+      const pPr = cuerpo.match(/^\s*(?:<w:pPr>[\s\S]*?<\/w:pPr>|<w:pPr\/>)/)?.[0] ?? '';
+      nuevoCuerpo = pPr + drawing + runNombre + '<w:r><w:br/></w:r>' + cuerpo.slice(pPr.length);
     } else {
       // Si el párrafo YA trae una imagen (la firma, recién estampada — con nombreDebajo, en SUS
       // PROPIAS líneas separadas por <w:br/>), pegar el timbre directo al final del último <w:t>
@@ -1715,7 +1719,7 @@ export async function insertarImagenEnParrafo(
 // Fija el <w:jc> del párrafo (izquierda/centro/derecha). Respeta el ORDEN que exige el esquema de
 // OOXML dentro de <w:pPr>: `jc` va después de `ind`/`spacing` y ANTES de `rPr`/`sectPr` — un
 // <w:jc> puesto al final, después del <w:rPr>, es XML que Word puede rechazar.
-function conAlineacion(cuerpo: string, alineacion: 'izquierda' | 'centro' | 'derecha'): string {
+export function conAlineacion(cuerpo: string, alineacion: 'izquierda' | 'centro' | 'derecha'): string {
   const val = alineacion === 'centro' ? 'center' : alineacion === 'derecha' ? 'right' : 'left';
   const jc = `<w:jc w:val="${val}"/>`;
   const pPr = cuerpo.match(/<w:pPr>([\s\S]*?)<\/w:pPr>/);

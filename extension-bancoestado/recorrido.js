@@ -1,6 +1,7 @@
 // Recorrido automático (docs/memoria/bancos.md, 2026-12-14): después de que la persona ENTRÓ al banco, va sola a
 // «Consultar transferencia», «Cartola en línea» y «Cartola histórica», junta transferencias y compras con débito y las
-// envía a Licitank. Solo aprieta esos accesos, «Consultar», «Buscar», «Volver» y los números de cartola: no transfiere,
+// envía a Licitank. Además muestra los pagos por subir con botones para copiar: la persona los pega y transfiere, la extensión no
+// escribe en el banco. Solo aprieta esos accesos, «Consultar», «Buscar», «Volver» y los números de cartola: no transfiere,
 // no autoriza, no descarga y no ve la clave. Se detiene con «Detener» o si la persona toca la página.
 (() => {
   if (window !== window.top) return;
@@ -105,14 +106,27 @@
     tocar(b);
   };
 
+  // La cartola trae «15/12» sin año: se deduce de su fecha de emisión (muy posterior a ella = es del año anterior).
+  const conAnio = (filas, emision) => {
+    const [de, me, ae] = emision.split('/').map(Number);
+    const limite = new Date(ae, me - 1, de + 60);
+    return filas.map(f => {
+      const [d, m] = f.fecha.split('/').map(Number);
+      return d && m ? { ...f, fecha: `${dos(d)}/${dos(m)}/${new Date(ae, m - 1, d) > limite ? ae - 1 : ae}` } : f;
+    });
+  };
+
   // ---------- El recorrido ----------
-  const recorrer = async () => {
+  // `anual`: carga de una sola vez desde enero, más pausada; un mes que el banco no entregue no bota lo demás.
+  const recorrer = async anual => {
     const m = memoria();
     const hoy = new Date();
     // Día a día: este mes y el anterior. Si nadie entró hace más tiempo, desde la última pasada completa (no quedan huecos).
     const anterior = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
-    const desde = m.ultima && m.ultima < anterior.getTime() ? new Date(m.ultima) : anterior;
+    const desde = anual ? new Date(hoy.getFullYear(), 0, 1) : m.ultima && m.ultima < anterior.getTime() ? new Date(m.ultima) : anterior;
     const transferencias = [], compras = [], leidas = [], avisos = [];
+    pendiente = { transferencias, compras, leidas, avisos };   // a la vista de «empezar»: si se corta, lo leído no se pierde
+    const descanso = anual ? 4000 : 800;
 
     decir('Transferencias enviadas…');
     await ir('transferencias');
@@ -121,12 +135,12 @@
       let r;
       for (let intento = 0; intento < 2 && !r?.filas; intento++) {   // a veces el banco no responde la primera vez
         if (intento || campos().length < 2) await ir('transferencias');
-        await rango(mes, 'Consultar');
-        r = await respuesta('transferencias');
+        try { await rango(mes, 'Consultar'); r = await respuesta('transferencias'); }
+        catch (e) { if (!anual || detenido) throw e; }
       }
       if (r?.filas) transferencias.push(...r.filas);
       else avisos.push(`El banco no entregó las transferencias de ${enBanco(mes[0])} a ${enBanco(mes[1])}.`);
-      await pausa(800);
+      await pausa(descanso);
     }
 
     decir('Compras con débito recientes…');
@@ -142,7 +156,8 @@
       const nombreMes = mes[0].toLocaleDateString('es-CL', { month: 'long' });
       decir(`Cartolas de ${nombreMes}… (${compras.length} compras hasta ahora)`);
       if (campos().length < 2) await ir('historica');
-      await rango(mes, 'Buscar');
+      try { await rango(mes, 'Buscar'); }
+      catch (e) { if (!anual || detenido) throw e; avisos.push(`El banco no aceptó buscar las cartolas de ${nombreMes}.`); continue; }
       await pausa(3500);
       // Filas «N° Cartola · Fecha de emisión» cuya emisión cae en el mes buscado (así no se toma la lista anterior).
       const sufijo = `/${dos(mes[0].getMonth() + 1)}/${mes[0].getFullYear()}`;
@@ -159,16 +174,15 @@
         recibidas.length = 0;
         tocar(c.querySelector('a,button,span,u') ?? c);
         const r = await respuesta('cartola');
-        if (r?.filas) { compras.push(...r.filas); leidas.push(clave); }
+        if (r?.filas) { compras.push(...conAnio(r.filas, emision)); leidas.push(clave); }
         else avisos.push(`No pude leer la cartola ${numero}.`);
-        await pausa(800);
+        await pausa(descanso);
         tocar(boton('Volver') ?? boton('Regresar'));
         await pausa(1200);
       }
     }
 
     await pulsar('Inicio');
-    return { transferencias, compras, leidas, avisos };
   };
 
   // ---------- Envío ----------
@@ -180,23 +194,27 @@
   });
 
   let pendiente = null, corriendo = false;
-  const enviar = async () => {
+  const enviar = async (anual = false) => {
     const { transferencias, compras, leidas, avisos } = pendiente;
     decir('Enviando a Licitank…');
     let nuevas = 0;
     for (let i = 0; i < Math.max(transferencias.length, compras.length); i += 2000) {
       const r = await pedir({ transferencias: transferencias.slice(i, i + 2000), compras: compras.slice(i, i + 2000) });
-      if (!r.ok) return fallo('No se envió', [r.error], 'Volver a enviar', enviar);
+      if (!r.ok) return fallo('No se envió', [r.error], 'Volver a enviar', () => enviar(anual));
       nuevas += r.nuevas;
     }
     // Con algún aviso no se da por hecho el historial: la próxima pasada vuelve desde el principio lo que faltó.
     const m = memoria();
-    recordar({ ...m, cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length ? m.ultima : Date.now() });
+    recordar({ ...m, cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length ? m.ultima : Date.now(), ...(anual && !avisos.length ? { anio: new Date().getFullYear() } : {}) });
     pendiente = null;
-    terminar(`Listo: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, avisos, 'Buscar pagos', empezar);
+    terminar(`${anual && avisos.length ? 'Incompleto' : 'Listo'}: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, avisos, 'Buscar pagos', empezar, botonAnio());
   };
 
-  const empezar = async () => {
+  // Se ofrece hasta que el año quede completo en este computador.
+  const botonAnio = () => memoria().anio === new Date().getFullYear() ? undefined : ['Traer todo el año', () => empezar(true)];
+
+  const empezar = async (anual = false) => {
+    const otraVez = () => empezar(anual);
     if (corriendo) return;
     corriendo = true;
     detenido = null;
@@ -213,14 +231,19 @@
         else if (sondeo.some(x => x.estado === 403)) causa = 'Tu usuario de Licitank no tiene permiso de Compras: pide a un administrador que te lo dé.';
         else if (sondeo.some(x => x.estado === 401)) causa = 'Licitank no te reconoce en este Chrome: abre https://licitank.cl en este mismo Chrome (ventana normal) e inicia sesión.';
         else causa = s.error;
-        return fallo('No empecé', [causa], 'Volver a intentar', empezar, lineas);
+        return fallo('No empecé', [causa], 'Volver a intentar', otraVez, lineas);
       }
-      pendiente = await recorrer();
+      pendiente = null;
+      await recorrer(anual);
       if (!pendiente.transferencias.length && !pendiente.compras.length)
-        return fallo('No encontré movimientos', pendiente.avisos, 'Volver a intentar', empezar);
-      await enviar();
+        return fallo('No encontré movimientos', pendiente.avisos, 'Volver a intentar', otraVez);
+      await enviar(anual);
     } catch (e) {
-      fallo('Me detuve', [e.message], 'Volver a intentar', empezar);
+      if (anual && pendiente && (pendiente.transferencias.length || pendiente.compras.length)) {
+        pendiente.avisos.unshift(`Me detuve antes de terminar: ${e.message} Guardé lo leído; puedes volver a intentarlo.`);
+        detenido = null;
+        await enviar(anual);
+      } else fallo('Me detuve', [e.message], 'Volver a intentar', otraVez);
     } finally {
       corriendo = false;
     }
@@ -276,6 +299,16 @@
     .caja.mini { width: auto; padding: 8px; border-radius: 999px; cursor: pointer }
     .caja.mini header > :not(.logo), .caja.mini p, .caja.mini button:not(.min) { display: none }
     .caja.mini header .min { display: block; margin: 0; padding: 0 2px; font-size: 14px }
+    .pagos { margin-top: 12px; border-top: 1px solid #1d3640 }
+    .caja.mini .pagos { display: none }
+    .pagos .otro { margin: 6px 6px 0 0; padding: 4px 0; text-align: left }
+    .lista { max-height: 45vh; overflow-y: auto; margin-top: 10px; padding-right: 8px; color-scheme: dark; scrollbar-width: thin }
+    .pago { border-top: 1px solid #1d3640; padding: 10px 0 }
+    .pago b { font-weight: 600 }
+    .dato { display: grid; grid-template-columns: 68px 1fr auto; gap: 8px; align-items: baseline; margin-top: 4px; font-size: 12px; overflow-wrap: anywhere }
+    .dato button { margin: 0; padding: 3px 8px; font-size: 12px; background: #1d3640 }
+    .aviso { color: #ffc857; font-size: 12px; margin-top: 4px }
+    a { color: #3AD5B4 }
     button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }`;
 
   let estado, nota, boton_, accion, otro, accionOtro, paso = 'antes de empezar', informe = [];
@@ -321,6 +354,62 @@
     accion = alPulsar;
   };
 
+  // ---------- Pagos por subir ----------
+  // Lo que «Pagos por hacer» mandó a este banco. Cada dato con su botón de copiar; nada se escribe en la página del banco.
+  let pagosCaja, abiertos = false;
+  /** Copia por la vía normal y, si la página del banco la tiene bloqueada, por la antigua. */
+  const alPortapapeles = async texto => {
+    try { await navigator.clipboard.writeText(texto); return true; } catch { /* se intenta la otra */ }
+    let puesto = false;
+    const alCopiar = e => { e.clipboardData.setData('text/plain', texto); e.preventDefault(); e.stopImmediatePropagation(); puesto = true; };
+    window.addEventListener('copy', alCopiar, true);
+    try { return document.execCommand('copy') && puesto; } catch { return false; } finally { window.removeEventListener('copy', alCopiar, true); }
+  };
+  const copiable = (rotulo, valor, copia) => {
+    const fila = el('div', 'dato');
+    fila.append(el('span', 'nota', rotulo), el('span', null, valor || '—'));
+    if (valor) {
+      const b = el('button', null, 'Copiar'); b.type = 'button'; b.setAttribute('aria-label', `Copiar ${rotulo} ${valor}`);
+      b.onclick = async e => {
+        if (!e.isTrusted) return;
+        const ok = await alPortapapeles(String(copia ?? valor));
+        b.textContent = ok ? 'Copiado' : 'No se pudo';
+        setTimeout(() => { b.textContent = 'Copiar'; }, 1500);
+      };
+      fila.append(b);
+    }
+    return fila;
+  };
+  const cargarPagos = async () => {
+    const r = await pedir({ porSubir: true });
+    pagosCaja.replaceChildren();
+    pagosCaja.hidden = !r.ok && (r.estado === 403 || r.estado === 404);
+    if (pagosCaja.hidden) return;
+    const refrescar = el('button', 'otro', 'Actualizar lista'); refrescar.type = 'button';
+    refrescar.onclick = e => { if (e.isTrusted) { refrescar.textContent = 'Actualizando…'; cargarPagos(); } };
+    if (!r.ok) return pagosCaja.append(el('p', 'nota', r.error), refrescar);
+    if (!r.pagos.length) return pagosCaja.append(el('p', 'nota', 'No hay pagos por subir a BancoEstado.'), refrescar);
+    const lista = el('div', 'lista'), ver = el('button', null); ver.type = 'button';
+    const pintar = () => { lista.hidden = !abiertos; ver.textContent = `${abiertos ? 'Ocultar' : 'Ver'} pagos por subir (${r.pagos.length})`; ver.setAttribute('aria-expanded', String(abiertos)); };
+    // Está trabajando con los pagos: no se le cambia de pantalla con el recorrido automático.
+    ver.onclick = e => { if (e.isTrusted) { tocado = true; abiertos = !abiertos; pintar(); } };
+    for (const p of r.pagos) {
+      const caja = el('div', 'pago');
+      caja.append(el('b', null, p.proveedor), el('div', 'nota', `OC ${p.ocFolio} · ${p.codigo}`));
+      if (p.cuenta) caja.append(copiable('Titular', p.titular), copiable('RUT', p.rut), el('div', 'dato'), copiable('Cuenta', p.cuenta));
+      else caja.append(copiable('RUT', p.rut), el('div', 'aviso', 'Falta la cuenta bancaria: pídela y guárdala en Licitank → Proveedores.'));
+      if (p.cuenta) caja.querySelector('.dato:empty').append(el('span', 'nota', 'Su banco'), el('span', null, p.banco || 'Sin banco: pídelo'));
+      p.montos.forEach((m, i) => caja.append(copiable(p.montos.length > 1 ? `Monto ${i + 1}/${p.montos.length}` : 'Monto', `$${m.toLocaleString('es-CL')}`, m)));
+      caja.append(copiable('Asunto', p.asunto), ...p.avisos.map(a => el('div', 'aviso', a)));
+      lista.append(caja);
+    }
+    const marcar = el('a', null, 'Marcar como subidos en Licitank');
+    marcar.href = `${r.direccion}/compras/pagos`; marcar.target = '_blank'; marcar.rel = 'noopener';
+    const pie = el('p', 'nota'); pie.append('Cuando los subas: ', marcar);
+    pintar();
+    pagosCaja.append(ver, lista, pie, refrescar);
+  };
+
   const armar = () => {
     const anfitrion = el('div');
     anfitrion.id = ID;
@@ -339,10 +428,12 @@
     boton_.onclick = e => { if (e.isTrusted) accion(); };
     otro = el('button', 'otro'); otro.type = 'button'; otro.hidden = true;
     otro.onclick = e => { if (e.isTrusted) accionOtro(); };
-    caja.append(cabeza, estado, nota, boton_, otro);
+    pagosCaja = el('div', 'pagos'); pagosCaja.hidden = true;
+    caja.append(cabeza, estado, nota, boton_, otro, pagosCaja);
     raiz.append(el('style', null, CSS), caja);
     if (sessionStorage.getItem(CLAVE + '-mini')) poner(true);
     document.body.append(anfitrion);
+    cargarPagos().catch(() => { pagosCaja.hidden = true; });   // aparte: si falla, el recorrido sigue igual
   };
 
   // La revisión del computador (ícono de la extensión) pregunta si la extensión está viva en esta pestaña.
@@ -358,7 +449,7 @@
     armar();
     const ultima = memoria().ultima;
     const reciente = ultima && Date.now() - ultima < HORAS_ENTRE_PASADAS * 3_600_000;
-    const esperarBoton = titulo => terminar(titulo, [], 'Buscar pagos', empezar);
+    const esperarBoton = titulo => terminar(titulo, [], 'Buscar pagos', empezar, botonAnio());
     esperarBoton(reciente ? `Actualizado el ${new Date(ultima).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Pagos sin actualizar');
     if (reciente) return;
     const enInicio = () => /\/home\/?$/.test(location.pathname) && porTexto('Inicio') && (porTexto(ACCESOS.transferencias) || porTexto('Transferencias'));

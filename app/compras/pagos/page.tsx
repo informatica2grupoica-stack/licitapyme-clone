@@ -1,0 +1,38 @@
+'use client';
+
+// /compras/pagos — «Pagos por hacer» (docs/plan-mandar-a-pago.md): el contador o un administrador revisa lo que mandaron los asistentes, lo sube al
+// banco y lo marca; el jefe lo realiza en su banco. LICITANK no transfiere plata. Montos con IVA.
+import { Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { AppLayout } from '@/app/components/AppLayout';
+import { Banner } from '@/app/components/ui/Banner';
+import { Encabezado, TarjetaCargando } from '@/app/components/ui/kit/Estructura';
+import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
+import { VistaPagos, type Vista } from './VistaPagos';
+
+function Pagina() {
+  const inicial: Vista = useSearchParams().get('ver') === 'subidos' ? 'SUBIDO' : 'POR_REVISAR';
+  const [pagos, setPagos] = useState<PagoPorHacer[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const leer = useCallback(() => fetch('/api/compras/pagos-por-hacer', { cache: 'no-store' })
+    .then(async r => ({ ok: r.ok, j: await r.json().catch(() => ({})) }))
+    .then(({ ok, j }) => { if (ok) { setPagos(j.pagos); setError(null); } else setError(j.error || 'No se pudieron cargar los pagos.'); })
+    .catch(() => setError('No se pudieron cargar los pagos. Revisa tu conexión.')), []);
+  useEffect(() => { leer(); }, [leer]);
+  return (
+    <div className="@container mx-auto w-full max-w-[1200px] px-4 py-4 @3xl:px-8 @3xl:py-6">
+      <Encabezado titulo="Pagos por hacer" descripcion="Revisa cada orden, sube el pago al banco y márcalo aquí. El jefe lo realiza en su cuenta. Montos con IVA." />
+      {error && <Banner variante="error" accion={{ label: 'Reintentar', onClick: leer }}>{error}</Banner>}
+      {!pagos && !error && <div className="space-y-3">{Array.from({ length: 3 }).map((_, i) => <TarjetaCargando key={i} />)}</div>}
+      {pagos && <VistaPagos pagos={pagos} inicial={inicial} onCambio={setPagos} />}
+    </div>
+  );
+}
+
+export default function PagosPorHacerPage() {
+  return (
+    <AppLayout breadcrumb={[{ label: 'Compras', href: '/compras' }, { label: 'Pagos por hacer' }]}>
+      <Suspense fallback={null}><Pagina /></Suspense>
+    </AppLayout>
+  );
+}

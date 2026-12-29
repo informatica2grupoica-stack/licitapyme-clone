@@ -6,6 +6,7 @@ import { useToast } from '@/app/components/ui/toast';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { comercioDe } from '@/app/lib/banco-match-core';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
+import { RepartirTransferencia } from './RepartirTransferencia';
 
 interface Mov { id: number; fecha: string; descripcion: string; cargo: number; documento?: string | null; banco?: string }
 interface Propuesta { ocFolio: string; proveedorNombre: string | null; monto: number; confianza: 'alta' | 'media'; tipos: string[]; motivo: string; movimientos: Mov[]; coincide?: { rut: boolean | null; nombre: boolean; oc: boolean; monto: boolean } }
@@ -89,6 +90,7 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
             {bancoEstado?.fin ? <> BancoEstado: actualizado el {fecha(bancoEstado.fin)} a las {bancoEstado.fin.slice(11, 16)}.</> : <> BancoEstado: todavía no se han enviado movimientos desde la extensión.</>}
           </p>
         </div>
+        <RepartirTransferencia negocioId={negocioId} disabled={!!ocupado} onListo={() => { void cargar(); window.dispatchEvent(new Event('compras-pagos-oc')); }} />
         {puedeForzar && <Boton tamano="sm" disabled={!!ocupado || minDesde! < 10} onClick={() => buscar(true)} title={minDesde! < 10 ? `Disponible en ${10 - minDesde!} min (se espera entre lecturas para cuidar la cuenta del banco)` : 'Entra al banco ahora para traer los pagos más nuevos'}>Leer de nuevo ahora</Boton>}
         <Boton variante="primario" tamano="sm" disabled={!!ocupado} onClick={() => buscar(false)} icono={ocupado === 'buscar' ? <Loader2 size={13} className="animate-spin" /> : undefined}>
           {ocupado === 'buscar' ? 'Leyendo el banco… (~30 s)' : 'Buscar pagos'}

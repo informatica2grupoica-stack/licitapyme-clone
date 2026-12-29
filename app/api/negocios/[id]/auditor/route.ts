@@ -16,6 +16,7 @@ import { aprobacionesAuditorActivas } from '@/app/lib/opciones-empresa';
 import { clienteDeNegocio } from '@/app/lib/auditor-compras-datos';
 import { invalidarEnVuelo } from '@/app/lib/en-vuelo';
 import { contextoAuditor } from '@/app/lib/auditor-acceso';
+import { reintentarFichasSueltas } from '@/app/lib/auditor-cola-fichas';
 import { auditorCongelado } from '@/app/lib/congelamiento';
 import { textoErrorIA } from '@/app/lib/ia-mensaje';
 import {
@@ -84,6 +85,7 @@ export async function POST(request: NextRequest, { params }: Params) {
         if (!(rows as any[]).length) return NextResponse.json({ error: 'Ese documento no es una cotización de esta licitación.' }, { status: 404 });
         const r = await leerDocumentoYCrearOpciones(negocio.id, url, (rows as any[])[0].documento_nombre, actor);
         if (!r.error) await enFilaDelNegocio(negocio.id, () => juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor));
+        if (!r.error) await reintentarFichasSueltas(negocio.id);
         return NextResponse.json({ ...r, error: r.error && textoErrorIA(r.error), success: !r.error });
       }
       case 'releer_documento': {
@@ -122,11 +124,13 @@ export async function POST(request: NextRequest, { params }: Params) {
       case 'asignar_producto': {
         const id = await asignarProductoALinea(negocio.id, Number(body.extraccionId), Number(body.productoIdx), String(body.filaId || ''), actor);
         await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
+        await reintentarFichasSueltas(negocio.id);
         return NextResponse.json({ success: true, opcionId: id });
       }
       case 'sugerir_lineas': {
-        const r = await sugerirLineasDelNegocio(negocio.id, actor);
+        const r = await enFilaDelNegocio(negocio.id, () => sugerirLineasDelNegocio(negocio.id, actor));
         await juntarPiezasDeItems(negocio.id, negocio.licitacion_codigo, actor);
+        await reintentarFichasSueltas(negocio.id);
         return NextResponse.json({ success: true, ...r, error: r.error && textoErrorIA(r.error) });
       }
       case 'ignorar_producto':

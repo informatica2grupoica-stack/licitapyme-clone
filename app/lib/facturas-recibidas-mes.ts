@@ -52,14 +52,14 @@ const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? n
 const horaValida = (v: unknown) => { const s = String(v ?? ''); return s && !s.startsWith('0000') ? s : null; };
 
 /** Asignaciones guardadas {dte_id → folio de OC}. Sin la tabla (migration-225 sin aplicar) no hay asignaciones y no se cae. */
-async function asignaciones(clienteId: number): Promise<Map<string, string>> {
+export async function asignaciones(clienteId: number): Promise<Map<string, string>> {
   const [rows] = await pool.query('SELECT dte_id, oc_folio FROM factura_recibida_oc WHERE cliente_id = ?', [clienteId])
     .catch(() => [[]]) as unknown as [{ dte_id: string; oc_folio: string }[]];
   return new Map(rows.map(r => [String(r.dte_id), String(r.oc_folio)]));
 }
 
 /** Facturas que Obuma ya enlazó a una OC (copia obuma_compras, la misma que usa Compras): {dte_id → folio de la OC}. */
-async function enlazadasPorObuma(desde: string): Promise<Map<string, string>> {
+export async function enlazadasPorObuma(desde: string): Promise<Map<string, string>> {
   const [rows] = await pool.query(
     `SELECT folio, facturas_json FROM obuma_compras WHERE facturas_json IS NOT NULL AND fecha_ingreso >= DATE_SUB(?, INTERVAL 120 DAY)`, [desde])
     .catch(() => [[]]) as unknown as [{ folio: string; facturas_json: string }[]];
@@ -74,7 +74,7 @@ type FilaDte = { obuma_id: string; tipo_dcto: string; folio: string; fecha: stri
 
 /** Cada OC de Obuma anota las facturas que la cubren en «compra_oc_facturada_tipo_dcto» («33#2000579», «T33 # 4086», varias separadas por coma). 
  *  Devuelve {proveedor|tipo|folio → folio de la OC} de TODAS las OC de la copia (no solo las de licitaciones). */
-async function enlazadasPorDocumento(clienteId: number): Promise<Map<string, string>> {
+export async function enlazadasPorDocumento(clienteId: number): Promise<Map<string, string>> {
   const [rows] = await pool.query(
     `SELECT folio, contraparte_id, JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.compra_oc_facturada_tipo_dcto')) AS docs FROM obuma_registro
       WHERE cliente_id = ? AND entidad = 'compra_oc' AND JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.compra_oc_facturada_tipo_dcto')) REGEXP '[0-9] *# *[0-9]' ORDER BY fecha ASC`, [clienteId])
@@ -167,12 +167,12 @@ export async function verificarFacturas(clienteId: number): Promise<{ obuma: num
   return { obuma, local, faltan: obuma == null ? null : Math.max(0, obuma - local) };
 }
 
-type FilaOc = { folio: string; fecha: string | null; neto: string | number | null; iva: string | number | null; total: string | number | null; estado: string | null; referencia: string | null };
-const COLUMNAS_OC = `folio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, neto, iva, total, estado, referencia`;
+export type FilaOc = { folio: string; fecha: string | null; neto: string | number | null; iva: string | number | null; total: string | number | null; estado: string | null; referencia: string | null };
+export const COLUMNAS_OC = `folio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, neto, iva, total, estado, referencia`;
 const aNumero = (v: string | number | null) => v == null ? null : Number(v);
 
 /** Completa cada OC con su licitación/proyecto (texto de referencia) y el negocio de Licitank si la emitió Licitank. */
-async function resumir(clienteId: number, filas: FilaOc[]): Promise<OcResumen[]> {
+export async function resumir(clienteId: number, filas: FilaOc[]): Promise<OcResumen[]> {
   if (filas.length === 0) return [];
   const [neg] = await pool.query(
     `SELECT o.obuma_folio AS folio, o.negocio_id FROM compras_orden_compra_obuma o JOIN negocios n ON n.id = o.negocio_id

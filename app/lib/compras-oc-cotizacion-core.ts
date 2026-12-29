@@ -6,7 +6,7 @@ export interface CotizacionDeItem {
   id: number; numero: number;
   /** Solo si la cotización no es en pesos. */
   moneda: string | null; tipoCambio: number | null;
-  /** Flete neto que va aparte en la OC (compra directa sin flete incluido). */
+  /** Flete neto que va aparte en la OC (el marcado en la compra elegida, o el de una compra directa sin flete incluido). */
   flete: number | null;
 }
 export interface ItemCotizado {
@@ -18,7 +18,7 @@ export interface ItemCotizado {
 export interface MargenProyecto { margenPct: number | null; fueraDelEscenario?: Array<{ descripcion: string; costo: number | null }> }
 
 interface Tarjeta<I> {
-  proveedorNombre: string; items: I[]; subtotal: number; fleteSugerido?: number | null;
+  proveedorNombre: string; items: I[]; subtotal: number; fleteSugerido?: number | null; fleteDirecta?: number | null;
   monedaCotizacion?: string | null; tipoCambioCotizacion?: number | null; yaCreada?: unknown; ocRealObuma?: unknown;
 }
 export type PorCotizacion<P> = P & { clave: string; cotizacion: CotizacionDeItem | null };
@@ -44,7 +44,7 @@ export function separarPorCotizacion<I extends ItemCotizado, P extends Tarjeta<I
       return {
         ...p, items, subtotal: items.reduce((s, it) => s + it.subtotal, 0),
         clave: `${p.proveedorNombre}#${id == null ? 'sin' : id}`, cotizacion: cot,
-        fleteSugerido: cot ? cot.flete : p.fleteSugerido ?? null,
+        fleteSugerido: cot ? cot.flete : (p.fleteDirecta !== undefined ? p.fleteDirecta : p.fleteSugerido) ?? null,
         monedaCotizacion: cot ? cot.moneda : p.monedaCotizacion ?? null,
         tipoCambioCotizacion: cot ? cot.tipoCambio : p.tipoCambioCotizacion ?? null,
       };

@@ -11,6 +11,8 @@
 //   · El texto del OCR (HTML/markdown) terminaba crudo en "Qué cotizó".
 // Regla de siempre: solo se concluye lo que el documento dice de forma explícita; ante la duda, null.
 
+import { sumarDias } from './compras-plan';
+
 export const IVA_CHILE = 0.19;
 
 /** true = el documento dice que los precios YA incluyen IVA; false = dice que son netos / "+ IVA"; null = no dice. */
@@ -61,7 +63,7 @@ function primeraFecha(texto: string, desde = 0): { fecha: Date; fin: number } | 
 /** Fecha (YYYY-MM-DD) hasta la que vale la oferta, si el documento la dice:
  *  · "Válida hasta 20-10-2026" → esa fecha;
  *  · "Validez de la oferta / de cotización / Duración de la cotización: 15 días" + la fecha de emisión (la primera fecha del
- *    documento, con "Fecha:" o escrita como "05 DE OCTUBRE DE 2026") → emisión + 15 días corridos.
+ *    documento, con "Fecha:" o escrita como "05 DE OCTUBRE DE 2026") → emisión + 15 días corridos, o hábiles si el documento lo dice.
  *  Sin fecha de emisión no se inventa una (null). */
 export function vigenciaDelTexto(texto: string): string | null {
   // El lector de PDF a veces parte la palabra («V alidez de la oferta», QA 13-nov Q09): se toleran esos espacios.
@@ -75,14 +77,12 @@ export function vigenciaDelTexto(texto: string): string | null {
     const f = /^\d{1,2}(?:[-/.]\d{1,2}[-/.]\d{2,4}|\s+(?:de\s+)?[a-z]{4,10}\s+(?:de\s+|del\s+)?\d{4})/i.test(resto) ? primeraFecha(resto) : null;
     if (f) return aISO(f.fecha);
   }
-  const dias = /(?:validez|vigencia|v[aá]lid[ao]\s+por|duraci[oó]n)[\s:|]+(?:de\s+(?:la\s+)?)?(?:oferta|cotizaci[oó]n|presupuesto)?[^.\d]{0,25}?(\d{1,3})\s*d[ií]as?/i.exec(t)
+  const dias = /(?:validez|vigencia|v[aá]lid[ao]\s+por|duraci[oó]n)[\s:|]+(?:de\s+(?:la\s+)?)?(?:oferta|cotizaci[oó]n|presupuesto)?[^.\d]{0,25}?(\d{1,3})\s*d[ií]as?(\s*h[aá]bil)?/i.exec(t)
     ?? /offer\s+valid\s+for\s+(\d{1,3})\s*days/i.exec(t);
   if (!dias) return null;
   const emision = primeraFecha(t);
   if (!emision) return null;
-  const base = new Date(emision.fecha.getTime());
-  base.setUTCDate(base.getUTCDate() + Number(dias[1]));
-  return aISO(base);
+  return sumarDias(aISO(emision.fecha), Number(dias[1]), dias[2] ? 'HABILES' : 'CORRIDOS').slice(0, 10);
 }
 
 /** true = el despacho/flete va incluido en el precio; false = dice que NO se incluye; null = no dice. */

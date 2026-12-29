@@ -1,0 +1,124 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { disponibleParaPedir, validarSolicitud, revisarProveedor, type FichaProveedor, type EstadoSolicitud, repartirPagos, estadoSegunPagos, tramosDe, asuntoDePago, bancoPago } from '../compras-solicitud-pago-core';
+
+const oc = { total: 1_000_000, facturas: [] as { total: number; anulada?: boolean }[] };
+const sol = (estado: EstadoSolicitud, monto: number) => ({ estado, monto });
+const razon = 'Pide pago antes de despachar';
+
+test('el saldo descuenta lo pagado y lo ya mandado a pago', () => {
+  const d = disponibleParaPedir(oc, [{ tipo: 'ANTICIPO', monto: 300_000 }], [sol('POR_REVISAR', 200_000), sol('SUBIDO', 100_000)]);
+  assert.equal(d.disponible, 400_000);
+  assert.equal(d.motivo, null);
+});
+
+test('lo devuelto y lo anulado liberan el saldo; lo pagado no se cuenta dos veces', () => {
+  const d = disponibleParaPedir(oc, [{ tipo: 'ANTICIPO', monto: 300_000 }], [sol('DEVUELTO', 500_000), sol('ANULADO', 500_000), sol('PAGADO', 300_000)]);
+  assert.equal(d.disponible, 700_000);
+});
+
+test('no se puede mandar dos veces la misma OC completa', () => {
+  const d = disponibleParaPedir(oc, [], [sol('POR_REVISAR', 1_000_000)]);
+  assert.equal(d.motivo, 'Ya está mandada a pago.');
+  assert.ok(validarSolicitud({ tipo: 'COMPLETO', razon }, d).error);
+});
+
+test('pagada, gasto extra o con factura anulada no se manda', () => {
+  assert.equal(disponibleParaPedir(oc, [{ tipo: 'PAGO_TOTAL', monto: 999_950 }], []).motivo, 'Ya está pagada.');
+  assert.match(disponibleParaPedir(oc, [], [], true).motivo!, /gasto extra/);
+  assert.match(disponibleParaPedir({ total: 1000, facturas: [{ total: 1000, anulada: true }] }, [], []).motivo!, /nota de crédito/);
+});
+
+test('pago completo: el monto es el saldo, aunque la pantalla mande otro', () => {
+  assert.equal(validarSolicitud({ tipo: 'COMPLETO', monto: 5, razon }, disponibleParaPedir(oc, [], [])).monto, 1_000_000);
+});
+
+test('abono: mayor que cero y menor que el saldo', () => {
+  const d = disponibleParaPedir(oc, [], []);
+  assert.equal(validarSolicitud({ tipo: 'ABONO', monto: 400_000, razon }, d).monto, 400_000);
+  for (const monto of [0, -5, NaN, null, 1_000_000, 1_000_001]) assert.ok(validarSolicitud({ tipo: 'ABONO', monto, razon }, d).error, String(monto));
+});
+
+test('la razón es obligatoria y el tipo tiene que ser conocido', () => {
+  const d = disponibleParaPedir(oc, [], []);
+  assert.match(validarSolicitud({ tipo: 'COMPLETO', razon: '  ' }, d).error!, /razón/);
+  assert.ok(validarSolicitud({ tipo: 'OTRO', razon }, d).error);
+});
+
+test('sin total en Obuma solo se puede pedir un abono', () => {
+  const d = disponibleParaPedir({ total: null, facturas: [] }, [], []);
+  assert.ok(validarSolicitud({ tipo: 'COMPLETO', razon }, d).error);
+  assert.equal(validarSolicitud({ tipo: 'ABONO', monto: 10, razon }, d).monto, 10);
+});
+
+const ficha: FichaProveedor = {
+  id: 1, nombre: 'Proveedor', rut: '76.086.428-5', enObuma: true, compras: { cantidad: 3, monto: 900, ultima: '2026-10-01' },
+  banco: { banco: 'Banco X', tipo: 'Corriente', numero: '123', titular: null, rutTitular: null },
+};
+const deOc = (proveedorRut: string | null) => ({ proveedorNombre: 'Proveedor', proveedorRut });
+
+test('proveedor conocido: sin bloqueo ni avisos', () => {
+  const r = revisarProveedor(deOc('76086428-5'), ficha);
+  assert.deepEqual([r.bloqueo, r.porConfirmar, r.avisos], [null, [], []]);
+});
+
+test('RUT malo, sin RUT o distinto al de la ficha: no deja enviar', () => {
+  assert.match(revisarProveedor(deOc('76.086.428-4'), ficha).bloqueo!, /no es válido/);
+  assert.match(revisarProveedor(deOc(null), null).bloqueo!, /no trae el RUT/);
+  assert.match(revisarProveedor(deOc('11.111.111-1'), ficha).bloqueo!, /la ficha del proveedor dice/);
+});
+
+test('proveedor desconocido pide confirmar y avisa primera compra y falta de cuenta', () => {
+  const r = revisarProveedor(deOc('76.086.428-5'), null);
+  assert.equal(r.bloqueo, null);
+  assert.equal(r.porConfirmar.length, 1);
+  assert.equal(r.avisos.length, 2);
+});
+
+test('cuenta de otro RUT pide confirmar', () => {
+  const r = revisarProveedor(deOc('76.086.428-5'), { ...ficha, banco: { ...ficha.banco!, rutTitular: '11.111.111-1' } });
+  assert.match(r.porConfirmar[0], /otro RUT/);
+});
+
+test('extranjero con RUT genérico: no se compara el RUT', () => {
+  const r = revisarProveedor(deOc('55.555.555-5'), { ...ficha, rut: null });
+  assert.equal(r.bloqueo, null);
+  assert.equal(r.extranjero, true);
+});
+
+const pedida = (id: number, monto: number, subidoAt: string | null = '2026-12-28 11:00:00', x: object = {}) => ({ id, monto, estado: subidoAt ? 'SUBIDO' as const : 'POR_REVISAR' as const, createdAt: '2026-12-28 10:00:00', subidoAt, ...x });
+const pag = (id: number, monto: number, x: object = {}) => ({ id, monto, fecha: '2026-12-29', createdAt: '2026-12-29 09:00:00', ...x });
+
+test('el jefe la realiza en tramos: queda abierta hasta el último', () => {
+  const s = pedida(1, 15624700), dos = repartirPagos([s], [pag(1, 7000000), pag(2, 7000000)]).get(1)!;
+  assert.equal(dos, 14000000); assert.equal(estadoSegunPagos(s, dos), 'SUBIDO');
+  assert.equal(estadoSegunPagos(s, repartirPagos([s], [pag(1, 7000000), pag(2, 7000000), pag(3, 1624700)]).get(1)!), 'PAGADO');
+});
+test('quitar el pago la vuelve a abrir donde estaba', () => {
+  assert.equal(estadoSegunPagos(pedida(1, 1000000, undefined, { estado: 'PAGADO' }), 0), 'SUBIDO');
+  assert.equal(estadoSegunPagos(pedida(1, 1000000, null, { estado: 'PAGADO' }), 0), 'POR_REVISAR');
+  assert.equal(estadoSegunPagos(pedida(1, 1000000, undefined, { estado: 'DEVUELTO' }), 1000000), 'DEVUELTO');
+});
+test('un pago anterior a la solicitud no la cierra, aunque se una después', () => {
+  assert.equal(repartirPagos([pedida(1, 1000000)], [pag(1, 1000000, { fecha: '2026-12-20' })]).get(1), 0);
+  assert.equal(repartirPagos([pedida(1, 1000000)], [pag(1, 1000000, { fecha: '2026-12-28', createdAt: '2026-12-28 09:00:00' })]).get(1), 0);
+});
+test('dos solicitudes de la misma OC: el pago va a la del mismo monto; si no calza, a la subida', () => {
+  assert.deepEqual([...repartirPagos([pedida(1, 3000000), pedida(2, 5000000)], [pag(1, 5000000)])].sort(), [[1, 0], [2, 5000000]]);
+  assert.deepEqual([...repartirPagos([pedida(1, 3000000, null), pedida(2, 5000000)], [pag(1, 4000000)])].sort(), [[1, 0], [2, 4000000]]);
+});
+test('lo ya pagado de una solicitud no se descuenta dos veces del saldo', () => {
+  const d = disponibleParaPedir({ total: 10000000 }, [{ tipo: 'ANTICIPO', monto: 2000000 }], [{ estado: 'SUBIDO', monto: 6000000, pagado: 2000000 }]);
+  assert.deepEqual([d.pagado, d.pedido, d.disponible], [2000000, 4000000, 4000000]);
+});
+test('tramos y asunto', () => {
+  assert.deepEqual(tramosDe(15624700, 7000000), [7000000, 7000000, 1624700]);
+  assert.deepEqual(tramosDe(7000000, 7000000), [7000000]);
+  assert.equal(asuntoDePago('4169', '727202-72-LP26 PR-214'), 'OC 4169 PR 214');
+  assert.equal(asuntoDePago('4080', '2446-240-LE26'), 'OC 4080');
+});
+
+test('banco del pago: solo los que existen, cada uno con su tope', () => {
+  assert.equal(bancoPago('security')?.tope, 7000000); assert.equal(bancoPago('bancoestado')?.tope, 5000000);
+  assert.equal(bancoPago('otro'), null); assert.equal(bancoPago(null), null);
+});

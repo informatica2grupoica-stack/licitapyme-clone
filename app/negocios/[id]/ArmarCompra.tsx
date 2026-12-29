@@ -6,6 +6,8 @@
 //   3. Compra elegida → costeo: la compra elegida se carga al costeo («Costo unit. REAL» de cada línea) con un clic y a la vista.
 import { Fragment, useEffect, useState } from 'react';
 import { useToast } from '@/app/components/ui/toast';
+import { tieneFleteConCasilla } from '@/app/lib/compras-flete-core';
+import { CasillaFlete } from './CasillaFlete';
 import { ModalCombinacion, type Comb, type ItemComb } from './CombinacionesCompra';
 import { IconCircleCheck as CheckCircle2, IconLoader2 as Loader2, IconAlertTriangle as AlertTriangle, IconTruck as Truck, IconClock as Clock, IconUsers as Users, IconArrowRight as Arrow, IconScale as Scale } from '@tabler/icons-react';
 
@@ -27,9 +29,9 @@ const mismaSeleccion = (a: Record<number, number>, b: Record<number, number>) =>
 /** Producto cuya cantidad a comprar se cambió en Compara precios (migration-179): se avisa aquí para que se vea antes de mandar a aprobar. */
 export interface CambioCantidad { productoId: number; descripcion: string; cantidad: number | null; costeo: number | null; motivo: string; por: string | null }
 
-export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompra, evaluacion, evaluando, puedeOperar, onElegida, cambiosCantidad = [] }: {
+export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompra, evaluacion, evaluando, puedeOperar, onElegida, onCambiarFlete, cambiosCantidad = [] }: {
   negocioId: number; recomendadas: Recomendada[]; elegida: Comb | null; compra: Record<number, number>; setCompra: (s: Record<number, number>) => void;
-  evaluacion: EvaluacionCompra | null; evaluando: boolean; puedeOperar: boolean; onElegida: () => Promise<void>; cambiosCantidad?: CambioCantidad[];
+  evaluacion: EvaluacionCompra | null; evaluando: boolean; puedeOperar: boolean; onElegida: () => Promise<void>; onCambiarFlete?: (cotizacionId: number, elegido: boolean) => Promise<void>; cambiosCantidad?: CambioCantidad[];
 }) {
   const cambioDe = new Map(cambiosCantidad.map(c => [c.productoId, c]));
   const toast = useToast();
@@ -148,18 +150,20 @@ export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompr
                 </div>
                 {(() => {
                   // Qué se le compra a cada proveedor y cuánto es el total de cada uno (mercadería + su flete + servicios de transporte).
-                  const grupos = new Map<string, { proveedor: string; items: ItemComb[]; fletes: Map<number, number> }>();
+                  const grupos = new Map<string, { proveedor: string; items: ItemComb[]; fletes: Map<number, number>; casillas: Map<number, { monto: number; elegido: boolean }> }>();
                   for (const i of comb.items) {
-                    const g = grupos.get(i.proveedor) ?? { proveedor: i.proveedor, items: [], fletes: new Map<number, number>() };
+                    const g = grupos.get(i.proveedor) ?? { proveedor: i.proveedor, items: [], fletes: new Map<number, number>(), casillas: new Map<number, { monto: number; elegido: boolean }>() };
                     g.items.push(i);
-                    if (!i.esServicio && i.fleteMonto != null && i.fleteMonto > 0 && i.incluyeFlete !== true) g.fletes.set(i.cotizacionId, i.fleteMonto);   // un flete por cotización
+                    if (!i.esServicio && i.fleteMonto != null && tieneFleteConCasilla(i)) g.casillas.set(i.cotizacionId, { monto: i.fleteMonto, elegido: !!i.fleteElegido });
+                    else if (!i.esServicio && i.fleteMonto != null && i.fleteMonto > 0 && i.incluyeFlete !== true) g.fletes.set(i.cotizacionId, i.fleteMonto);   // un flete por cotización
                     grupos.set(i.proveedor, g);
                   }
                   const lista = [...grupos.values()].map(g => {
                     const mercaderia = g.items.filter(i => !i.esServicio).reduce((a, i) => a + (i.subtotal ?? 0), 0);
                     const servicios = g.items.filter(i => i.esServicio).reduce((a, i) => a + (i.subtotal ?? 0), 0);
                     const flete = [...g.fletes.values()].reduce((a, v) => a + v, 0);
-                    return { ...g, mercaderia, servicios, flete, total: mercaderia + servicios + flete };
+                    const conCasilla = [...g.casillas.values()].reduce((a, v) => a + (v.elegido ? v.monto : 0), 0);
+                    return { ...g, mercaderia, servicios, flete, total: mercaderia + servicios + flete + conCasilla };
                   }).sort((a, b) => b.total - a.total);
                   const sumaGrupos = lista.reduce((a, g) => a + g.total, 0);
                   const resto = comb.costoTotal - sumaGrupos;
@@ -167,7 +171,8 @@ export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompr
                     <div className="space-y-2" data-testid="tu-compra-por-proveedor">
                       <p className="text-[11.5px] text-zinc-400 px-1">Toca un proveedor para ver el detalle de lo que se le compra.</p>
                       {lista.map(g => (
-                        <details key={g.proveedor} className="group rounded-lg border border-zinc-200 bg-white [&[open]>summary]:border-b" data-testid={`tu-compra-proveedor-${g.proveedor}`}>
+                        <div key={g.proveedor} className="space-y-1.5">
+                        <details className="group rounded-lg border border-zinc-200 bg-white [&[open]>summary]:border-b" data-testid={`tu-compra-proveedor-${g.proveedor}`}>
                           <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 px-3 py-2 bg-zinc-50 border-zinc-200 rounded-lg group-open:rounded-b-none hover:bg-zinc-100 [&::-webkit-details-marker]:hidden">
                             <p className="text-[13px] font-semibold text-zinc-900 truncate"><span className="mr-1.5 inline-block text-zinc-400 transition-transform group-open:rotate-90" aria-hidden>▸</span>{g.proveedor}
                               <span className="ml-2 text-[11.5px] font-normal text-zinc-500">{g.items.filter(i => !i.esServicio).length} producto{g.items.filter(i => !i.esServicio).length === 1 ? '' : 's'}</span></p>
@@ -208,6 +213,11 @@ export function ArmarCompra({ negocioId, recomendadas, elegida, compra, setCompr
                             )}
                           </ul>
                         </details>
+                        {/* El flete se ve y se elige sin abrir el detalle del proveedor. */}
+                        {[...g.casillas].map(([cotId, f]) => (
+                          <div key={cotId} className="px-3"><CasillaFlete cotizacionId={cotId} proveedor={g.proveedor} monto={f.monto} elegido={f.elegido} onCambiar={puedeOperar ? onCambiarFlete : undefined} /></div>
+                        ))}
+                        </div>
                       ))}
                       {Math.abs(resto) >= 1 && (
                         <p className="text-[11.5px] text-zinc-500 px-1">Otros costos de la compra (fletes por viaje u otros ajustes) que no son de un proveedor en particular: {clp(resto)}.</p>

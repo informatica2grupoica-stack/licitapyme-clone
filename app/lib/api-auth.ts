@@ -201,6 +201,8 @@ export async function puedeChatearLicitacion(req: NextRequest, codigo: string): 
 //                       acceso angosto al Proceso Administrativo §11 (hitos de OBUMA: OC emitida,
 //                       pago, anticipo, factura, carpeta de proyecto, provisión de fondos) para
 //                       alguien que NO es el encargado de compras/entrega del negocio.
+//   compras_pagar     → (28-dic-2026, pedido del dueño) revisar las OC mandadas a pago, subirlas al banco, devolverlas y registrar pagos a mano
+//                       («Pagos por hacer»). Todo admin puede; a un no-admin (el contador) se le marca en Editar permisos.
 //   compras_bodega    → perfil "bodega" de §2.2, mismo momento. ADITIVO: abre solo la verificación
 //                       física de la entrega (§16.4, "hoy la ejecuta el propio encargado de
 //                       compras; cuando exista bodeguero, él dará el visto bueno").
@@ -242,14 +244,14 @@ export async function puedeChatearLicitacion(req: NextRequest, codigo: string): 
 //   chat_global        → (20-oct-2026) chat IA sobre TODAS las licitaciones (rankings, competencia, búsqueda por contenido).
 //   anexos             → (05-oct-2026, pedido explícito) generar, separar y rellenar anexos (el creador de
 //                       anexos era admin-only "mientras se decidía quiénes más lo usaban").
-export type Permiso = 'ver_otros_negocios' | 'acceso_radar' | 'comentar_viabilidad' | 'exportar' | 'alertas_anexos' | 'aprobar_comercial' | 'entrega_proyectos' | 'viabilidad_automatica' | 'repartir_puente' | 'compras' | 'compras_administracion' | 'compras_bodega' | 'compras_todo' | 'solo_compras' | 'compras_ver' | 'compras_auditor' | 'costeo_editor' | 'costeo_ver' | 'auditor_tecnico' | 'auditor_compra' | 'auditor_aprobar' | 'anexos' | 'reglas_ia' | 'costeo_exportar' | 'costeo_agregar_fila' | 'costeo_agregar_gasto' | 'costeo_agregar_adicional' | 'costeo_editar_postulado' | 'chat_licitacion' | 'chat_global'
+export type Permiso = 'ver_otros_negocios' | 'acceso_radar' | 'comentar_viabilidad' | 'exportar' | 'alertas_anexos' | 'aprobar_comercial' | 'entrega_proyectos' | 'viabilidad_automatica' | 'repartir_puente' | 'compras' | 'compras_administracion' | 'compras_pagar' | 'compras_bodega' | 'compras_todo' | 'solo_compras' | 'compras_ver' | 'compras_auditor' | 'costeo_editor' | 'costeo_ver' | 'auditor_tecnico' | 'auditor_compra' | 'auditor_aprobar' | 'anexos' | 'reglas_ia' | 'costeo_exportar' | 'costeo_agregar_fila' | 'costeo_agregar_gasto' | 'costeo_agregar_adicional' | 'costeo_editar_postulado' | 'chat_licitacion' | 'chat_global'
   // Administración (23-nov-2026, pedido del dueño): lo que antes hacía solo el rol admin, ahora con casilla propia. Admin = todos; un perfil «usuario» los recibe uno a uno.
   | 'admin_usuarios' | 'admin_etiquetas' | 'admin_palabras_clave' | 'ver_descartadas' | 'analisis_licitacion' | 'dashboard_admin' | 'memoria_experiencia' | 'buscador_precios' | 'enriquecer_radar' | 'reasignar_negocios' | 'aprobar_linea_tecnica' | 'anexos_feedback' | 'config_empresa' | 'soporte_tecnico' | 'avisos_admin' | 'leer_portal_mp' | 'editar_otros_negocios' | 'retroceder_pipeline' | 'buscador_licitaciones' | 'ver_analizadas' | 'ver_historial';
 export type Permisos = Partial<Record<Permiso, boolean>>;
 const PERMISOS_ADMIN: Record<Permiso, boolean> = {
   ver_otros_negocios: true, acceso_radar: true, comentar_viabilidad: true, exportar: true, alertas_anexos: true,
   aprobar_comercial: true, entrega_proyectos: true, viabilidad_automatica: true, repartir_puente: true, compras: true,
-  compras_administracion: true, compras_bodega: true,
+  compras_administracion: true, compras_pagar: true, compras_bodega: true,
   compras_ver: true,
   compras_auditor: false, // perfil acotado (Auditor de Compras): no se hereda por ser admin; el admin ya tiene compras_todo.
   costeo_editor: true, costeo_ver: true, auditor_tecnico: true, auditor_compra: true, auditor_aprobar: true, anexos: true, costeo_exportar: true,

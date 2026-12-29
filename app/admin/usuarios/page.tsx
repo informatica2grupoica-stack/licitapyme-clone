@@ -33,6 +33,7 @@ interface Permisos {
   recibe_licitaciones?: boolean;
   compras?: boolean;
   compras_administracion?: boolean;
+  compras_pagar?: boolean;
   compras_bodega?: boolean;
   compras_todo?: boolean;
   solo_compras?: boolean;
@@ -138,6 +139,7 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
   // ── Compras ──
   { key: 'compras',             label: 'Encargado de Compras',           desc: 'Entra al pool de asignación de negocios ganados y opera todo el negocio.', categoria: 'compras' },
   { key: 'compras_administracion', label: 'Administración (pagos/facturación)', desc: 'Solo el Proceso Administrativo: OC emitida, pago, anticipo, factura, carpeta y fondos.', categoria: 'compras' },
+  { key: 'compras_pagar',       label: 'Subir pagos al banco',           desc: '«Pagos por hacer»: revisa las órdenes mandadas a pago, las sube al banco o las devuelve, y registra pagos a mano. Todo admin ya puede.', categoria: 'compras' },
   { key: 'compras_bodega',      label: 'Bodega',                         desc: 'Solo la verificación física de la entrega.', categoria: 'compras' },
   // ÚNICO permiso que se muestra también a un admin (ver el comentario largo en app/lib/api-auth.ts).
   { key: 'compras_todo',        label: 'Todo el módulo de Compras',      desc: 'Ve y opera Compras completo (si no, solo los negocios donde es encargado). Todo admin ya lo tiene.', categoria: 'compras' },

@@ -35,7 +35,7 @@ async function autorizar(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const a = await autorizar(request);
   if (a.error) return a.error;
-  return NextResponse.json({ mensajes: await obtenerHistorial(CODIGO_GLOBAL, `g-${a.usuario!.id}`) });
+  return NextResponse.json({ mensajes: await obtenerHistorial(CODIGO_GLOBAL, `g-${a.usuario!.id}`, a.usuario!.id) });
 }
 
 export async function DELETE(request: NextRequest) {
@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
 
   const sesionId = `g-${usuario.id}`;
   try {
-    const historial = await obtenerHistorial(CODIGO_GLOBAL, sesionId);
+    const historial = await obtenerHistorial(CODIGO_GLOBAL, sesionId, usuario.id);
     const { respuesta, sql, filas } = await responderGlobal(pregunta, historial, { seccion: 'dashboard', clienteId: a.clienteId!, restringidoUserId: a.restringido, esAdmin: usuario.rol === 'admin' });
     await guardarTurno(CODIGO_GLOBAL, sesionId, pregunta, respuesta, ETIQUETA_MOTOR_SQL, usuario.id ?? null);
     registrarActividadDiaria({

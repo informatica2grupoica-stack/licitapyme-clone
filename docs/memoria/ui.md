@@ -7,6 +7,11 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 
 ## Decisiones vigentes del dueño
 
+- **Casilla del flete en Compras (`CasillaFlete.tsx`, 2026-12-28).** «Flete de X $268.980 neto, aparte»; desmarcada: monto tachado y «no se suma». En «Tu compra» y «Por proveedor»,
+  y «+ flete $X» bajo el precio de cada oferta. **Vista en navegador con la base local** (`dev-bd-local`, puerto 3010): 1366 y 800 claro, 375 oscuro. Falta que el dueño la apruebe.
+- **Pantalla «Pagos por hacer» (`/compras/pagos`, 2026-12-28).** Tres pestañas, una tarjeta por pago con datos para copiar al banco y ventana para subir, devolver o marcar pagado. Vista en navegador local a 1366 y 1280 (claro) y 375 (oscuro). El dueño no la ha aprobado todavía.
+- **Pantalla «Conciliación» (`/compras/conciliacion`, 2026-12-28).** Portada teal con lo que salió sin respaldo, seis estados que filtran al tocarlos y dos vistas
+  («Por licitación» con orden → pago → factura → resultado; «Pago por pago»). Vista con datos de ejemplo a 1366, 800 (oscuro) y 375; **falta verla con sesión real y que el dueño la apruebe**. Detalle en `bancos.md`.
 - **Reclamos del organismo bajo el título (2026-11-23, pedido del dueño).** Pieza nueva `app/components/ui/ReclamosOrganismo.tsx`
   (punto + texto con `Estado`): verde «Sin reclamos en 12 meses», ámbar 1–4, rojo 5 o más (umbrales PROPUESTOS por mí, el dueño
   no los fijó), gris «Reclamos: sin dato» (sin dato ≠ sin reclamos). Dato = `reclamos_12m` (API `CantidadReclamos`, sin

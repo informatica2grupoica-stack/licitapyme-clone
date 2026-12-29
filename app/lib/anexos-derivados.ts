@@ -193,6 +193,7 @@ export function camposDelCodigoLicitacion(codigo: string | null | undefined): {
 export function conCamposDerivados(empresa: EmpresaCampos, ahora = new Date()): EmpresaCampos {
   const comuna = comunaDeDireccion(empresa.direccion);
   const { calle, numero } = calleYNumeroDeDireccion(empresa.direccion);
+  const oficina = oficinaDeDireccion(empresa.direccion);
   const { nombres, apellidos } = nombresYApellidosDe(empresa.representante_nombre);
   const socio = socioUnicoDe(empresa.representante_nombre);
   return {
@@ -203,7 +204,8 @@ export function conCamposDerivados(empresa: EmpresaCampos, ahora = new Date()): 
     // etiquetas, igual de válido para cualquiera de las dos.
     comuna, ciudad: comuna,
     direccion_calle: calle, direccion_numero: numero,
-    direccion_oficina: oficinaDeDireccion(empresa.direccion),
+    direccion_oficina: oficina,
+    direccion_numero_oficina: numero && oficina ? `${numero}, Of. ${oficina}` : numero,
     ...camposDelCodigoLicitacion(empresa.licitacion_codigo),
     representante_nombres: nombres, representante_apellidos: apellidos,
     socio_nombre: socio.nombre, socio_participacion: socio.participacion,

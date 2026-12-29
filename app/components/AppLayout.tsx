@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
-import { IconLayoutDashboard as LayoutDashboard, IconSearch as Search, IconUsers as Users, IconLogout as LogOut, IconUser as User, IconMenu as MenuIcon, IconX as X, IconRadar as Radar, IconChevronRight as ChevronRight, IconBriefcase as Briefcase, IconBell as Bell, IconTag as Tag, IconStack2 as Layers, IconHistory as History, IconSettings as Settings, IconCommand as Command, IconBan as Ban, IconActivity as Activity, IconSend as Send, IconBuilding as Building2, IconTrophy as Trophy, IconLayoutSidebarLeftCollapse as PanelLeftClose, IconLayoutSidebarLeftExpand as PanelLeftOpen, IconClipboardCheck as ClipboardCheck, IconShoppingCart as ShoppingCart, IconLibrary as Library, IconStar as Star, IconFolderOpen as FolderOpen, IconReceipt as Receipt, IconFileInvoice as FileInvoice,IconArrowsShuffle as Shuffle, IconSun as Sun, IconMoon as Moon, IconTruck as Truck, IconFolders as Folders, IconBug as Bug, IconLifebuoy as Lifebuoy, IconCoin as Coin, IconBrain as Brain, IconLock as Lock, IconBrandWhatsapp as Whatsapp, IconChartDots3 as ChartDots, IconBuildingStore as BuildingStore, IconBuildingSkyscraper as BuildingSkyscraper, IconBuildingCommunity as BuildingCommunity } from '@tabler/icons-react';
+import { IconLayoutDashboard as LayoutDashboard, IconSearch as Search, IconUsers as Users, IconLogout as LogOut, IconUser as User, IconMenu as MenuIcon, IconX as X, IconRadar as Radar, IconChevronRight as ChevronRight, IconBriefcase as Briefcase, IconBell as Bell, IconTag as Tag, IconStack2 as Layers, IconHistory as History, IconSettings as Settings, IconCommand as Command, IconBan as Ban, IconActivity as Activity, IconSend as Send, IconBuilding as Building2, IconTrophy as Trophy, IconLayoutSidebarLeftCollapse as PanelLeftClose, IconLayoutSidebarLeftExpand as PanelLeftOpen, IconClipboardCheck as ClipboardCheck, IconShoppingCart as ShoppingCart, IconLibrary as Library, IconStar as Star, IconFolderOpen as FolderOpen, IconReceipt as Receipt, IconBuildingBank as Bank, IconCash as Cash, IconFileInvoice as FileInvoice,IconArrowsShuffle as Shuffle, IconSun as Sun, IconMoon as Moon, IconTruck as Truck, IconFolders as Folders, IconBug as Bug, IconLifebuoy as Lifebuoy, IconCoin as Coin, IconBrain as Brain, IconLock as Lock, IconBrandWhatsapp as Whatsapp, IconChartDots3 as ChartDots, IconBuildingStore as BuildingStore, IconBuildingSkyscraper as BuildingSkyscraper, IconBuildingCommunity as BuildingCommunity } from '@tabler/icons-react';
 import { LicitankIcon } from '@/app/components/LicitankLogo';
 import { Tooltip } from '@/app/components/ui/Tooltip';
 import { suscribirRealtime } from '@/app/lib/use-realtime';
@@ -74,6 +74,10 @@ const NAV_GROUPS: NavGroup[] = [
       { label: 'Órdenes de compra', href: '/ordenes-compra', icon: <Receipt size={17} />, adminOnly: true },
       // Facturas de proveedores que llegaron este mes (de Obuma), con su OC. Pedido del dueño 15-dic-2026: menú aparte, junto a las OC.
       { label: 'Facturas recibidas', href: '/compras/facturas-recibidas', icon: <FileInvoice size={17} />, adminOnly: true },
+      // Órdenes mandadas a pago: revisar, subir al banco y ver lo que falta que realice el jefe. Admin y quien tenga «Subir pagos al banco» (2026-12-28).
+      { label: 'Pagos por hacer', href: '/compras/pagos', icon: <Cash size={17} />, adminOnly: true },
+      // Todo lo que salió de los bancos, con su OC y factura. Lo ve el admin y quien tenga «Administración de Compras» (2026-12-28).
+      { label: 'Conciliación', href: '/compras/conciliacion', icon: <Bank size={17} />, adminOnly: true },
       // OC que Comercial MP emite desde Licitank (migration-180), de todas las licitaciones, con su factura. Pedido del dueño 05-nov-2026.
       { label: 'OC Comercial MP', href: '/compras/oc-comercial-mp', icon: <FileInvoice size={17} />, adminOnly: true },
       // «Entregas» salió del menú (2026-11-24, pedido del dueño): el acuse de proyecto ganado ya llega solo con
@@ -169,7 +173,7 @@ const PERMISO_DE_NAV: Record<string, 'ver_descartadas' | 'analisis_licitacion' |
   '/': 'buscador_licitaciones', '/admin/etiquetas': 'admin_etiquetas', '/admin/usuarios': 'admin_usuarios',
   '/admin/errores': 'soporte_tecnico', '/admin/soporte': 'soporte_tecnico', '/admin/avisos-extension': 'soporte_tecnico', '/admin/whatsapp': 'soporte_tecnico', '/empresas': 'config_empresa',
 };
-const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/compras/facturas-recibidas', '/logistica/fleteros', '/logistica/notas-venta', '/logistica/guias-sin-licitacion', '/ordenes-compra', '/entregas', '/mis-reportes', '/soporte'];
+const HREFS_SOLO_COMPRAS = ['/compras', '/compras/cerradas', '/compras/proyectos', '/compras/proveedores', '/compras/oc-comercial-mp', '/compras/facturas-recibidas', '/compras/conciliacion', '/compras/pagos', '/logistica/fleteros', '/logistica/notas-venta', '/logistica/guias-sin-licitacion', '/ordenes-compra', '/entregas', '/mis-reportes', '/soporte'];
 const PAGINAS_SOLO_COMPRAS = ['/compras', '/logistica', '/ordenes-compra', '/entregas', '/perfil', '/mis-reportes', '/soporte', '/negocios/', '/licitacion/'];
 
 const AVATAR_BG: Record<string, string> = {
@@ -449,6 +453,8 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (i.href === '/equipo') return usuario?.rol === 'admin' && usuario.clienteId != null && usuario.clienteId !== 1;
       if (i.href === '/mi-empresa') return usuario?.rol === 'admin' && usuario.clienteId != null && usuario.clienteId !== 1;
       if (i.href === '/reglas-ia') return !!usuario?.permisos?.reglas_ia && !soloCompras && !esExterno;   // solo CA, aunque sea admin
+      if (soloCompras && i.href === '/compras/pagos') return !!usuario?.permisos?.compras_pagar;
+      if (soloCompras && i.href === '/compras/conciliacion') return !!usuario?.permisos?.compras_administracion;
       if (soloCompras) return HREFS_SOLO_COMPRAS.includes(i.href);
       if (esExterno) return i.href === '/negocios' || i.href === '/mis-reportes' || i.href === '/soporte'; // externo: "Mis licitaciones" + sus reportes y su soporte
       if (!i.adminOnly || usuario?.rol === 'admin') return true;
@@ -467,6 +473,8 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (i.href === '/compras/proyectos' && puedeVerCompras) return true;
       if (i.href === '/compras/oc-comercial-mp' && puedeVerCompras) return true;
       if (i.href === '/compras/facturas-recibidas' && puedeVerCompras) return true;
+      if (i.href === '/compras/pagos' && usuario?.permisos?.compras_pagar) return true;
+      if (i.href === '/compras/conciliacion' && usuario?.permisos?.compras_administracion) return true;
       return false;
     }),
   })).map(group => ({

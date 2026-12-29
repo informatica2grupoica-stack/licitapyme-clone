@@ -5,12 +5,12 @@ const DIRECCIONES = ['https://licitank.cl', 'https://www.licitank.cl'];
 let buena = null;
 const nombre = base => base.replace('https://', '');
 
-const llamar = async (cuerpo) => {
+const llamar = async (cuerpo, ruta = RUTA) => {
   const orden = buena ? [buena, ...DIRECCIONES.filter(d => d !== buena)] : DIRECCIONES;
   const intentos = [];
   for (const base of orden) {
     try {
-      const r = await fetch(base + RUTA, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-licitank-extension': '1' }, body: JSON.stringify(cuerpo) });
+      const r = await fetch(base + ruta, { method: cuerpo ? 'POST' : 'GET', cache: 'no-store', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-licitank-extension': '1' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
       // Sin sesión en esa dirección: 401 o un redirect a la página de bienvenida/login.
       if (r.status === 401 || r.redirected) { intentos.push(`${nombre(base)}: sin sesión`); continue; }
       buena = base;
@@ -55,6 +55,11 @@ chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
   if (mensaje?.diagnosticar) { diagnosticar().then(responder); return true; }
   if (mensaje?.sondear) { sondear().then(responder); return true; }
   if (!remitente.tab) return false;
+  // Pagos por subir (solo lectura). 403/404 = ese usuario no sube pagos o Licitank todavía no los ofrece: el cuadro no los muestra.
+  if (mensaje?.porSubir) {
+    llamar(null, RUTA + '/por-subir').then(r => responder(r.ok && r.d.success ? { ok: true, pagos: r.d.pagos, direccion: buena } : { ok: false, estado: r.status, error: r.status === 401 ? 'Inicia sesión en Licitank en este Chrome para ver los pagos por subir.' : r.status === 0 ? 'No pude conectar con Licitank.' : r.d.error || `Licitank respondió con error ${r.status}.` }));
+    return true;
+  }
   const cuerpo = mensaje?.probar ? {} : { transferencias: mensaje?.transferencias ?? [], compras: mensaje?.compras ?? [] };
   llamar(cuerpo)
     .then(r => {

@@ -19,6 +19,7 @@ import {
   IconRefresh as Refresh, IconEye as Eye, IconPaperclip as Clip, IconUpload as Upload, IconCopy as Copy, IconDownload as Download, IconTrash as Trash, IconCheck as Visto,
 } from '@tabler/icons-react';
 import { pedirJson, ultimoJson } from '@/app/lib/pedir-json';
+import { AUDITOR_CAMBIO } from '@/app/components/CotizacionesAsistente';
 import type { PanelAuditorDTO, LineaAuditorDTO, OpcionDTO, DocumentoCotizacionDTO } from '@/app/lib/auditor-opciones';
 import { etiquetasDeItem, tramosDeItems } from '@/app/lib/auditor-etiquetas';
 import { elegidaDeLinea } from '@/app/lib/auditor-eleccion';
@@ -68,7 +69,9 @@ const ImprimirCtx = createContext(false);
 
 type VistaAuditor = 'items' | 'cotizaciones' | 'fichas' | 'costos';
 
-export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar, panelInicial, onIrAPrePostulacion, puedeERP = true, uxV2 = false }: {
+export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar, panelInicial, onIrAPrePostulacion, puedeERP = true, uxV2 = false, archivosPorSubir, onArchivosTomados }: {
+  /** Archivos adjuntados en el asistente: se suben apenas carga el Auditor. */
+  archivosPorSubir?: { archivos: File[]; fichas: boolean; unir?: boolean } | null; onArchivosTomados?: () => void;
   negocioId: number; licitacionCodigo: string; puedeAprobar: boolean;
   /** Exportación de datos al ERP (Obuma): solo Grupo ICA; las empresas-cliente no la tienen (plan Pro). */
   puedeERP?: boolean;
@@ -139,6 +142,12 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     }
   }, [negocioId, toast]);
   useEffect(() => { if (!panelInicial) cargar(); }, [cargar, panelInicial]);
+  // Se eligió una cotización o se llevó su precio al costeo desde el asistente.
+  useEffect(() => {
+    const alCambiar = () => { void cargar(true); };
+    window.addEventListener(AUDITOR_CAMBIO, alCambiar);
+    return () => window.removeEventListener(AUDITOR_CAMBIO, alCambiar);
+  }, [cargar]);
 
   // Devuelve cómo quedó según el servidor (no según la pantalla, que se actualiza un instante después). `error` null = leída.
   const leerDocumento = async (d: DocumentoCotizacionDTO, auto = true): Promise<{ error: string | null; doc?: DocumentoCotizacionDTO }> => {
@@ -445,6 +454,17 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     try { await encolarEnServidor([{ url: p.url, nombre: p.nombre }]); toast.success('Revisando de nuevo', p.nombre); }
     catch (e: any) { toast.error('No se pudo reintentar', e.message); }
   };
+  const tomados = useRef<typeof archivosPorSubir>(null);
+  useEffect(() => {
+    if (!panel || !archivosPorSubir || tomados.current === archivosPorSubir) return;
+    tomados.current = archivosPorSubir;
+    onArchivosTomados?.();
+    const { archivos, fichas, unir } = archivosPorSubir;
+    if (unir) { void sugerirLineasIA(); return; }
+    if (!fichas) { void subirCotizaciones(archivos); return; }
+    const cotizaciones = archivos.filter(f => /cotiz|presupuesto|proforma|factura/i.test(f.name));
+    void subirFichasEnCola(archivos.filter(f => !cotizaciones.includes(f))).then(() => { if (cotizaciones.length) return subirCotizaciones(cotizaciones); });
+  });
   // Al abrir la pantalla se retoma lo que ya estaba en curso (se subió y se cerró la página); mientras haya algo en camino se consulta cada 4 s.
   useEffect(() => { if (!panelInicial) void leerCola(); }, [leerCola, panelInicial]);
   const colaPendiente = (cola?.pendientes ?? 0) > 0;
@@ -808,7 +828,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
 
   const asignar = async (d: DocumentoCotizacionDTO, productoIdx: number, filaId: string) => {
     if (!filaId || d.extraccionId == null) return;
-    try { await post(negocioId, { accion: 'asignar_producto', extraccionId: d.extraccionId, productoIdx, filaId }); toast.success('Producto asignado al ítem'); }
+    try { await post(negocioId, { accion: 'asignar_producto', extraccionId: d.extraccionId, productoIdx, filaId }); toast.success('Producto asignado al ítem'); void leerCola(); }
     catch (e: any) { toast.error('No se pudo asignar', e.message); }
     finally { await cargar(true); }
   };
@@ -827,7 +847,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       if (r.error) toast.error('La IA no pudo revisar los productos', r.error);
       else toast.success('Productos revisados', `${r.asignados} con su ítem · ${r.sugeridos} con sugerencia · ${r.ninguna} que no van en ningún ítem`);
     } catch (e: any) { toast.error('No se pudo sugerir', e.message); }
-    finally { setSugiriendo(false); await cargar(true); }
+    finally { setSugiriendo(false); await cargar(true); void leerCola(); }
   };
   const ignorarProducto = async (d: DocumentoCotizacionDTO, productoIdx: number, ignorado: boolean) => {
     if (d.extraccionId == null) return;
@@ -999,7 +1019,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     const elegida = conPrecio.find(x => x.o.id === (l.opcionDefinitivaId ?? l.opcionElegidaId)), sugerida = conPrecio.find(x => x.o.id === mejor?.opcionId);
     const x = elegida ?? sugerida ?? conPrecio[0];
     if (!x) return null;
-    return { ...x, cual: elegida ? 'la elegida' : conPrecio.length === 1 ? 'la única' : sugerida && !resumenDeLinea.get(l.filaId)?.faltaDato ? 'la más barata que cumple' : 'la más barata' };
+    return { ...x, cual: elegida ? 'la elegida' : conPrecio.length === 1 ? 'la única' : sugerida && !resumenDeLinea.get(l.filaId)?.faltaDato ? 'la más barata que cumple' : x === conPrecio[0] ? 'la más barata' : 'la más barata sin incumplimientos' };
   };
   // Lo que va dentro de una línea: acciones de la línea y su cuadro (la vista elegida, o todo junto al imprimir).
   const contenidoLinea = (l: LineaAuditorDTO, vista: 'cotizado' | 'ficha' | 'avanzado' | 'todo') => (
@@ -1009,6 +1029,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         {(() => {
           const comparables = l.opciones.filter(o => o.via === 'completa' && o.tecnico.requisitosTotal > 0 && ['tanteo', 'formalizada', 'verificada', 'definitiva'].includes(o.estado) && o.respaldos.some(r => r.extraccionId != null));
           if (!comparables.length || l.noOfertada) return null;
+          if (uxV2 && vista === 'ficha' && comparables.every(o => o.tecnico.resultado)) return null;   // «Volver a comparar» ya está en Cotizaciones
           const ocupada = comparables.some(o => verificando.has(o.id));
           return (
             <button data-no-pdf onClick={() => verificarTecnico(comparables[0].id)} disabled={ocupada}
@@ -1407,7 +1428,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
         ) : (
           <div className="@container border-t border-zinc-100 px-5 pb-2">
             {/* Sin asignar primero: es lo que hay que resolver */}
-            {fichasSinAsignar.length > 0 && <p className="pt-3 text-[13px] font-semibold text-amber-800">Falta decir de qué ítem {fichasSinAsignar.length === 1 ? 'es esta ficha' : `son estas ${fichasSinAsignar.length} fichas`}</p>}
+            {fichasSinAsignar.length > 0 && <p className="pt-3 text-[13px] font-semibold text-amber-800">{fichasSinAsignar.length === 1 ? 'Esta ficha todavía no se une' : `Estas ${fichasSinAsignar.length} fichas todavía no se unen`} con su cotización</p>}
             <ul className="divide-y divide-zinc-100 dark:divide-slate-800">
               {fichasSinAsignar.map(fsa => {
                 const moviendo = [...subiendoFicha].some(k => k.startsWith('o') || k.startsWith('l'));
@@ -1673,7 +1694,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                 <div className="px-5 pt-3 pb-5">
                   {uxV2 && vivas.length > 0 && (
                     <div data-no-pdf className="mb-4"><TabsV2 aria="Partes del ítem" valor={vistaItem} onCambio={setPestanaLinea} items={[
-                      ...(sel.noOfertada ? [] : [{ key: 'precios' as const, label: 'Precios', count: vivas.length }]),
+                      ...(sel.noOfertada ? [] : [{ key: 'precios' as const, label: 'Cotizaciones', count: vivas.length }]),
                       { key: 'ficha' as const, label: 'Ficha y requisitos', count: requisitosAbiertos || null },
                       { key: 'cotizado' as const, label: 'Detalle y correcciones' },
                     ]} /></div>
@@ -1693,7 +1714,15 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                     return (<>
                       <div data-no-pdf className="mb-3">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="mr-auto text-[13px] text-slate-600">{filas.length > 1 ? 'Marca la cotización con la que vas en este ítem y su ficha técnica.' : filas.length ? 'Revisa la cotización y su ficha técnica.' : ''}</p>
+                          {(() => {
+                            const sinFicha = filas.filter(o => !o.respaldos.some(x => x.vigente && ['ficha_tecnica', 'link_web'].includes(x.tipo)));
+                            return <div className="mr-auto min-w-0 text-[13px]">
+                              {filas.length > 0 && <p className={sinFicha.length ? 'font-medium text-amber-800 dark:text-amber-200' : 'text-slate-600 dark:text-slate-300'}>{sinFicha.length
+                                ? `${filas.length - sinFicha.length} de ${filas.length} con ficha técnica. Falta la de ${sinFicha.slice(0, 3).map(o => o.proveedorRazonSocial || 'un proveedor sin nombre').join(', ')}${sinFicha.length > 3 ? ` y ${sinFicha.length - 3} más` : ''}.`
+                                : filas.length === 1 ? 'La cotización tiene su ficha técnica.' : `Las ${filas.length} cotizaciones tienen su ficha técnica.`}</p>}
+                              {filas.length > 1 && <p className="text-slate-600 dark:text-slate-300">Marca con cuál vas.</p>}
+                            </div>;
+                          })()}
                           <label className={`${btnSubir} ${subiendo || leyendo.size > 0 ? 'pointer-events-none opacity-60' : ''}`}>
                             <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.csv" className="hidden"
                               onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirCotizaciones(fs, sel.filaId); }} />
@@ -1719,7 +1748,10 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                         )}
                       </div>
                       {filas.length > 0 && (
-                        <div data-no-pdf>
+                        <div data-no-pdf className="@container">
+                          <div aria-hidden className="hidden gap-x-4 pb-1.5 pl-11 pr-3 text-[11px] text-tinta-2 dark:text-slate-400 @xl:grid @xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8.5rem_8.5rem]">
+                            <span>Cotización</span><span>Ficha técnica</span><span className="text-right">Precio</span><span>Contra las bases</span>
+                          </div>
                           <ul className="divide-y divide-slate-100 dark:divide-slate-800 overflow-hidden rounded-xl border border-linea">
                             {filas.map(o => {
                               const { neto: pr, documento } = precioDeOpcion(o);
@@ -1729,13 +1761,13 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                               const esElegida = elegida?.opcion.id === o.id, bloqueada = ['en_aprobacion', 'aprobada'].includes(o.estado);
                               const falta = bloqueada ? null : faltaParaEnviar(o);
                               const faltan = r ? r.total - r.cumple : 0;
-                              const estado = r ? (faltan === 0 ? { c: 'bg-emerald-600', t: 'Cumple todo' } : { c: 'bg-amber-500', t: `Faltan ${faltan} por confirmar` }) : { c: 'bg-slate-300', t: 'Sin comparar' };
+                              const estado = o.plazoExcedido && !r?.noCumple ? { c: 'bg-red-600', t: 'Pasa el plazo máximo' } : r ? (faltan === 0 ? { c: 'bg-emerald-600', t: 'Cumple todo' } : r.noCumple ? { c: 'bg-red-600', t: `${r.noCumple} no cumple${r.noCumple === 1 ? '' : 'n'}${faltan > r.noCumple ? ` · faltan ${faltan - r.noCumple} por confirmar` : ''}` } : { c: 'bg-amber-500', t: `Faltan ${faltan} por confirmar` }) : { c: 'bg-slate-300', t: 'Sin comparar' };
                               const enCurso = ocupado === o.id, cargandoFicha = subiendoFicha.has(`o${o.id}`);
                               const subirFichaAqui = (
                                 <label className={`${btnSubir} ${cargandoFicha || enCurso ? 'pointer-events-none opacity-60' : ''}`} title="La cotización queda elegida al cargarle su ficha">
                                   <input type="file" multiple accept={ACCEPT_FICHA} className="hidden"
                                     onChange={e => { const fs = Array.from(e.target.files || []); e.target.value = ''; if (fs.length) subirFichas(fs, { opcionId: o.id }); }} />
-                                  {cargandoFicha ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} className="text-slate-400" />}{cargandoFicha ? 'Leyendo la ficha…' : 'Cargar su ficha'}
+                                  {cargandoFicha ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} className="text-slate-400" />}{cargandoFicha ? 'Leyendo la ficha…' : fichas.length ? 'Agregar un complemento' : 'Cargar su ficha'}
                                 </label>
                               );
                               return (
@@ -1746,15 +1778,20 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                                     onClick={() => accion(o.id, 'elegir_opcion', { elegir: !esElegida }, esElegida ? 'Elección quitada' : 'Cotización elegida')}
                                     className="grid h-9 w-9 shrink-0 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"><Casilla marcada={esElegida} /></button>
                                   <div className="min-w-0 flex-1 py-1.5">
-                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                                      <div className="min-w-0 flex-1 basis-[14rem]">
+                                    <div className="grid gap-x-4 gap-y-2 @xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8.5rem_8.5rem]">
+                                      <div className="min-w-0">
                                         <p className="text-[13.5px] font-semibold text-slate-900">{o.proveedorRazonSocial || 'Sin proveedor'}{[o.marca, o.modelo].filter(Boolean).length > 0 && <span className="font-normal text-slate-600"> · {[o.marca, o.modelo].filter(Boolean).join(' ')}</span>}{esElegida && <span className="ml-2 text-xs font-semibold text-teal-700">Elegida</span>}</p>
                                         <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-slate-600">
-                                          {cots.length ? cots.map(x => <span key={x.id} className="inline-flex items-center gap-1"><span className="text-slate-500">Cotización</span>{doc(x)}</span>) : <span>Sin cotización</span>}
-                                          {!esElegida && (fichas.length ? fichas.map(x => <span key={x.id} className="inline-flex items-center gap-1"><span className="text-slate-500">Ficha</span>{doc(x)}</span>) : <span className="text-amber-700">Sin ficha</span>)}
+                                          {cots.length ? cots.map(x => <span key={x.id} className="min-w-0">{doc(x)}</span>) : <span>Sin cotización</span>}
                                         </p>
                                       </div>
-                                      <div className="w-40 text-right tabular-nums"><p className="text-[15px] font-semibold text-slate-900 dark:text-slate-50" title={o.producto?.ivaTexto || undefined}>{o.producto?.otraMoneda ? enMoneda(o.producto.otraMoneda.moneda, o.producto.otraMoneda.precio) : fmtCLP(pr ?? documento)}{pr != null && <span className="text-xs font-medium text-slate-600 dark:text-slate-400"> neto</span>}</p>
+                                      <div className="min-w-0 text-xs">
+                                        <span className="text-slate-500 @xl:hidden">Ficha técnica</span>
+                                        {fichas.length ? fichas.map(x => <p key={x.id} className="min-w-0">{doc(x)}</p>)
+                                          : o.respaldos.some(x => x.vigente && x.tipo === 'link_web') ? <p className="text-slate-600 dark:text-slate-300">La página del link</p>
+                                          : <p className="font-medium text-amber-700 dark:text-amber-300">Falta su ficha</p>}
+                                      </div>
+                                      <div className="tabular-nums @xl:text-right"><p className="text-[15px] font-semibold text-slate-900 dark:text-slate-50" title={o.producto?.ivaTexto || undefined}>{o.producto?.otraMoneda ? enMoneda(o.producto.otraMoneda.moneda, o.producto.otraMoneda.precio) : fmtCLP(pr ?? documento)}{pr != null && <span className="text-xs font-medium text-slate-600 dark:text-slate-400"> neto</span>}</p>
                                         <p className="text-xs text-slate-600 dark:text-slate-400"><ConIva neto={pr} documento={documento} /></p>
                                         {pr != null && sel.costeadoNeto ? <p className={`text-xs ${pr > sel.costeadoNeto ? 'font-semibold text-red-700' : pr < sel.costeadoNeto ? 'font-semibold text-emerald-700' : 'text-slate-600'}`}>{pr === sel.costeadoNeto ? 'igual al costeo' : textoDif(pr, sel.costeadoNeto)}</p>
                                           : documento == null && (() => {
@@ -1764,11 +1801,15 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                                             return <p className="text-xs text-amber-800 dark:text-amber-200">{d.moneda!.estado === 'dejada' ? <button type="button" disabled={bloqueada || leyendo.has(d.url)} onClick={() => responderMoneda(d, true)} className={enlace}>Pasar a pesos</button>
                                               : <>¿La paso a pesos? <button type="button" disabled={bloqueada || leyendo.has(d.url)} onClick={() => responderMoneda(d, true)} className={enlace}>Sí</button> · <button type="button" disabled={bloqueada || leyendo.has(d.url)} onClick={() => responderMoneda(d, false)} className={enlace}>No</button></>}</p>;
                                           })()}</div>
-                                      <p className="flex w-44 items-center gap-1.5 text-[13px] text-slate-800"><span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${estado.c}`} />{estado.t}</p>
+                                      <div className="text-[13px] text-slate-800 dark:text-slate-100">
+                                        <p className="flex items-baseline gap-1.5"><span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${estado.c}`} />{estado.t}</p>
+                                        {o.plazoExcedido && <p className="ml-3.5 text-xs text-slate-600 dark:text-slate-300">{o.plazoExcedido}</p>}
+                                        {faltan > 0 && <button type="button" onClick={() => { setOpcionVista(o.id); setPestanaLinea('ficha'); }} className="ml-3.5 text-left text-[13px] font-medium text-teal-700 hover:underline dark:text-teal-300">Ver qué falta</button>}
+                                      </div>
                                     </div>
-                                    {esElegida && (
-                                      <div className="mt-2.5 border-t border-linea pt-2.5 dark:border-slate-800">
-                                        <p className="text-[13px] font-medium text-tinta dark:text-slate-100">Ficha técnica de esta cotización</p>
+                                    {esElegida && (fichas.length === 0 || !bloqueada) && (
+                                      <details key={fichas.length ? 'con' : 'sin'} open={!fichas.length} className="mt-2.5 border-t border-linea pt-2.5 dark:border-slate-800">
+                                        <summary className="w-fit cursor-pointer text-[13px] font-medium text-tinta dark:text-slate-100">{fichas.length ? 'Cambiar su ficha técnica' : 'Ficha técnica de esta cotización'}</summary>
                                         {fichas.length === 0 && <p className="mt-0.5 text-xs text-amber-700">Sin ficha técnica.{!bloqueada && ' Si es un producto genérico, puedes enviarlo sin ficha completando los datos.'}</p>}
                                         <ul>{fichasDelItem.map(x => {
                                           const enUso = fichas.find(y => y.documentoUrl === x.documentoUrl);
@@ -1791,7 +1832,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                                             {fichasSueltas.map(x => <option key={x.documentoId} value={x.url}>{x.nombre}</option>)}
                                           </select>}
                                         </div>}
-                                      </div>
+                                      </details>
                                     )}
                                     {esElegida && !bloqueada && sinIdentificar(o) && (
                                       <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-linea pt-2.5 dark:border-slate-800">
@@ -1813,7 +1854,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                                               await (o.estado === 'definitiva' ? accion(o.id, 'solicitar_aprobacion', {}, 'En aprobación') : accion(o.id, 'firmar_y_enviar', {}, puedeAprobar ? 'Opción aprobada' : 'Opción enviada a aprobar'));
                                             }}
                                             className="h-8 rounded-lg bg-teal-700 px-3 text-[13px] font-semibold text-white hover:bg-teal-800 disabled:opacity-40">{puedeAprobar && o.estado !== 'definitiva' ? 'Aprobar este ítem' : 'Enviar este ítem a aprobar'}</button>
-                                        : !enviada && subirFichaAqui}
+                                        : !enviada && !fichas.length && subirFichaAqui}
                                       <button onClick={() => { setOpcionVista(o.id); setPestanaLinea('cotizado'); }} className="text-[13px] font-medium text-teal-700 hover:underline">Ver detalle o corregir</button>
                                     </div>
                                     {esElegida && falta && <p className="mt-1.5 text-xs text-amber-800">Para enviarla: {falta.charAt(0).toLowerCase()}{falta.slice(1)}. {(o.tecnico.resultado?.bloqueos.length ?? 0) > 0 && <button onClick={() => setPestanaLinea('ficha')} className="font-semibold text-teal-700 hover:underline">Ver requisitos</button>}</p>}
@@ -1826,7 +1867,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                       )}
                     </>);
                   })()}
-                  {(!uxV2 || vistaItem === 'ficha') && <RankingOpcionesAuditor opciones={vivas.map(o => ({
+                  {!uxV2 && <RankingOpcionesAuditor opciones={vivas.map(o => ({
                     id: o.id, nombre: [o.marca, o.modelo].filter(Boolean).join(' ') || 'Opción sin nombre', proveedor: o.proveedorRazonSocial,
                     fichas: o.respaldos.filter(x => x.tipo === 'ficha_tecnica' && x.vigente).map(x => x.documentoNombre || 'ficha'),
                     estado: o.tecnico.estado, cumple: o.tecnico.resultado?.resumen.cumple ?? null, total: o.tecnico.resultado?.resumen.total ?? null, noCumple: o.tecnico.resultado?.resumen.noCumple ?? null,
@@ -2462,7 +2503,7 @@ function recorridoAuditor(panel: PanelAuditorDTO, puedeAprobar: boolean, enLote:
       accion = { tipo: 'lote' };
     } else if (panel.fichasSinAsignar?.length) {
       const k = panel.fichasSinAsignar.length;
-      texto = `${k === 1 ? 'Hay 1 ficha ya subida que espera' : `Hay ${k} fichas ya subidas que esperan`} que digas de qué cotización ${k === 1 ? 'es' : 'son'}: con un clic se ${k === 1 ? 'compara' : 'comparan'} contra las bases.`;
+      texto = `${k === 1 ? 'Hay 1 ficha que todavía no se une' : `Hay ${k} fichas que todavía no se unen`} con su cotización. Se ${k === 1 ? 'une sola' : 'unen solas'} cuando su cotización está subida y tiene ítem.`;
       accion = { tipo: 'asignar_fichas' };
     } else if (sinDato > 1) {
       texto = `En ${sinDato} ítems la cotización no dice todo lo que piden las bases (medidas, material…). Sube las fichas técnicas juntas: cada una busca su ítem y se compara sola.`;
@@ -2494,7 +2535,7 @@ function lineasParaResumen(panel: PanelAuditorDTO): LineaParaResumen[] {
       opcionId: o.id, etiqueta: `${[o.marca, o.modelo].filter(Boolean).join(' ') || 'Producto sin identificar'} · ${o.proveedorRazonSocial || 'proveedor sin identificar'}`,
       costoUnitNeto: o.verificacion?.costoNetoUnitario ?? null,
       // Vía liviana: no pasa por el comparador técnico (compite por precio). Vía completa sin comparar: todavía no compite.
-      estado: o.via === 'liviana' || sinRequisitos(o) ? 'CUMPLE' as const : o.tecnico.resultado ? (o.tecnico.resultado.estado === 'CUMPLE' ? 'CUMPLE' as const : o.tecnico.resultado.estado === 'NO_CUMPLE' ? 'NO_CUMPLE' as const : 'FALTA_DATO' as const) : 'SIN_VERIFICAR' as const,
+      estado: o.plazoExcedido ? 'NO_CUMPLE' as const : o.via === 'liviana' || sinRequisitos(o) ? 'CUMPLE' as const : o.tecnico.resultado ? (o.tecnico.resultado.estado === 'CUMPLE' ? 'CUMPLE' as const : o.tecnico.resultado.estado === 'NO_CUMPLE' ? 'NO_CUMPLE' as const : 'FALTA_DATO' as const) : 'SIN_VERIFICAR' as const,
     })).filter(o => o.estado !== 'SIN_VERIFICAR'),
   }));
 }
@@ -3458,8 +3499,13 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
   const [soloDifieren, setSoloDifieren] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [detalle, setDetalle] = useState<number | null>(null);   // n del requisito abierto en el panel
+  const [verTodas, setVerTodas] = useState(false);
   const imprimirCuadro = useContext(ImprimirCtx);
-  const columnas = linea.opciones.filter(o => o.estado !== 'descartada');
+  const vivas = linea.opciones.filter(o => o.estado !== 'descartada');
+  // «Ficha y requisitos» muestra UNA cotización a la vez, con su ficha (dueño, 28-dic-2026: con todas juntas no se sabía qué ficha era de cuál).
+  const deAUna = v2 && vista === 'ficha' && vivas.length > 1 && !imprimirCuadro;
+  const actual = vivas.find(o => o.id === opSel) ?? vivas.find(o => o.id === (linea.opcionDefinitivaId ?? linea.opcionElegidaId)) ?? vivas[0];
+  const columnas = deAUna && !verTodas ? [actual] : vivas;
   const descartadas = linea.opciones.filter(o => o.estado === 'descartada');
   if (columnas.length === 0) return descartadas.length ? <p className="text-[13px] text-slate-600">Todas las opciones de este ítem están descartadas ({descartadas.length}). Restaura una o agrega otro producto.</p> : null;
   const conResultado = columnas.filter(o => o.tecnico.resultado);
@@ -3663,6 +3709,17 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
         })}
       </div>}
 
+      {deAUna && (
+        <div data-no-pdf className="space-y-2">
+          {!verTodas && <TabsV2 aria="Cotizaciones de este ítem" valor={String(actual.id)} onCambio={k => { setDetalle(null); setOpSel(Number(k)); }}
+            items={vivas.map((o, n) => {
+              const k = cuenta(o), repetido = vivas.filter(x => (x.proveedorRazonSocial || '') === (o.proveedorRazonSocial || '')).length > 1;
+              const [sub, punto] = !o.tecnico.resultado ? ['Sin comparar', 'bg-slate-300'] : k.no ? [`${k.no} no cumple${k.no === 1 ? '' : 'n'}`, 'bg-red-600'] : k.falta + k.complementadas ? [`Faltan ${k.falta + k.complementadas}`, 'bg-amber-500'] : o.plazoExcedido ? ['Pasa el plazo máximo', 'bg-red-600'] : ['Cumple todo', 'bg-emerald-600'];
+              return { key: String(o.id), label: (o.proveedorRazonSocial || 'Proveedor sin identificar') + (repetido ? ` · ${n + 1}` : ''), sub, punto };
+            })} />}
+          <button type="button" onClick={() => { setDetalle(null); setVerTodas(x => !x); }} className="text-[13px] font-medium text-teal-700 hover:underline dark:text-teal-300">{verTodas ? 'Ver una por una' : `Ver las ${vivas.length} lado a lado`}</button>
+        </div>
+      )}
       {vista === 'ficha' && <FichasDeLaLinea negocioId={negocioId} columnas={columnas} ocupado={ocupado} verificando={verificando} onVerificar={id => onVerificarSolo?.(id)} subiendoFicha={subiendoFicha} onSubirFicha={onSubirFicha} onAccion={onAccion} onModal={onModal} />}
 
       {/* ── Requisitos: primero lo que falta resolver. Solo lectura: clic en una fila abre su panel ── */}
@@ -3711,15 +3768,20 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
               </tr>
             </thead>
             <tbody className="align-top">
-              {filas.map(f0 => (
-                <tr key={f0.n} onClick={() => setDetalle(f0.n)} aria-selected={detalle === f0.n}
+              {filas.map((f0, i) => (<Fragment key={f0.n}>
+                {v2 && columnas.length === 1 && (i === 0 || gravedad(filas[i - 1].n) !== gravedad(f0.n)) && (
+                  <tr><th colSpan={2} scope="rowgroup" className="border-t border-zinc-200 bg-white px-4 pb-1 pt-3 text-left text-[13px] font-semibold text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-50">
+                    {gravedad(f0.n) === 0 ? 'No cumple' : gravedad(f0.n) === 1 ? 'Falta que el proveedor lo confirme' : gravedad(f0.n) === 1.5 ? 'Complementado, espera al EM' : 'Cumple'}
+                    <span className="ml-1.5 text-xs tabular-nums text-slate-600 dark:text-slate-400">{filas.filter(x => gravedad(x.n) === gravedad(f0.n)).length}</span></th></tr>
+                )}
+                <tr onClick={() => setDetalle(f0.n)} aria-selected={detalle === f0.n}
                   className={`border-t border-zinc-100 cursor-pointer ${detalle === f0.n ? 'bg-teal-50/60' : 'hover:bg-zinc-50'}`}>
                   <td className="px-4 py-2 text-slate-700 leading-snug">
                     <span className="line-clamp-2" title={f0.requeridoTexto}><span className="tabular-nums text-slate-500 mr-1">{f0.n}.</span>{f0.requeridoTexto}</span>
                   </td>
                   {columnas.map(o => <td key={o.id} className="px-3 py-2 border-l border-zinc-100"><CeldaCompacta f={fila(o, f0.n)} respaldos={o.tecnico.respaldosCelda?.[f0.n] ?? []} /></td>)}
                 </tr>
-              ))}
+              </Fragment>))}
               {filas.length === 0 && <tr><td colSpan={columnas.length + 1} className="px-4 py-4 text-center text-[13px] text-slate-600">{q ? `Ningún requisito contiene «${busqueda}».` : 'No hay requisitos en los que las opciones difieran.'}</td></tr>}
             </tbody>
           </table>
@@ -3891,6 +3953,11 @@ function FichasDeLaLinea({ negocioId, columnas, ocupado, verificando, onVerifica
               <p className="text-[13px] text-slate-600">{o.proveedorRazonSocial || 'Proveedor sin identificar'}</p>
               <MarcaElegida o={o} />
             </div>
+            {o.respaldos.some(r => r.vigente && r.documentoUrl && r.tipo !== 'ficha_tecnica') && <div className="min-w-0 flex-1 basis-[180px]">
+              <p className="text-[11px] text-slate-500">Cotización</p>
+              {o.respaldos.filter(r => r.vigente && r.documentoUrl && r.tipo !== 'ficha_tecnica').map(r => <a key={r.id} href={r.documentoUrl!} target="_blank" rel="noopener noreferrer" className="flex min-w-0 items-center gap-1 text-[13px] text-teal-700 hover:underline dark:text-teal-300"><ExternalLink size={11} className="shrink-0" /><span className="truncate">{r.documentoNombre || 'Cotización'}</span></a>)}
+              {precioDeOpcion(o).neto != null && <p className="text-[13px] font-semibold tabular-nums text-slate-900 dark:text-slate-50">{fmtCLP(precioDeOpcion(o).neto)} neto</p>}
+            </div>}
             <div className="min-w-[200px] flex-1">
               <p className="text-[11px] text-slate-500">Ficha técnica</p>
               {fichas.length === 0 && links.length === 0 && <p className="text-[13px] text-amber-700">Sin ficha: súbela para comparar con las bases</p>}

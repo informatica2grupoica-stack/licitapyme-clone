@@ -240,6 +240,7 @@ export function CompararOcModal({ negocioId, ocFolio, onCerrar, onSincronizado }
                                   <span className="tabular-nums">{fecha(p.fecha)}</span>
                                   {p.adjuntos.map((a, k) => a.url.startsWith('banco:')
                                     ? <DetallePagoBanco key={k} negocioId={negocioId} url={a.url} />
+                                    : a.url.startsWith('texto:') ? <span key={k} className="truncate">{a.nombre}</span>
                                     : <a key={k} href={a.url} target="_blank" rel="noopener noreferrer" className={ENLACE} title={a.nombre ?? undefined}><Ext size={14} stroke={1.75} /> Comprobante</a>)}
                                 </p>
                               </li>

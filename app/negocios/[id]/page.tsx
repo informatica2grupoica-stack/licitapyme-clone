@@ -39,6 +39,8 @@ import { Oportunidad } from '@/app/types/search.types';
 import { ResumenNegocio } from './ResumenNegocio';
 import { HeaderNegocioV2, UxV2Ctx, useUxV2 } from './uxV2';
 import { GuiaNegocio } from './GuiaNegocio';
+import { IR_AL_PASO, SUBIR_AL_AUDITOR } from '@/app/components/ChatFlotante';
+import type { DestinoPaso } from '@/app/lib/negocio-siguiente-paso';
 import { FechasNegocio } from './FechasNegocio';
 import { GestionAside } from './GestionAside';
 import { MenuNegocioLateral, construirNavSeccionesNegocio, useFlujoNegocio, SeccionTabs } from '@/app/components/MenuNegocioLateral';
@@ -892,6 +894,30 @@ function DetalleContent() {
   // sección pedida sea 'comercial' (deep-links de /aprobaciones).
   // El ítem «Auditor» del menú abre la sección de compra si existe; si no, cae en la que el usuario pueda ver.
   const primeraTabAuditor: 'auditor_compra' | 'comercial' = hayAuditorCompra ? 'auditor_compra' : 'comercial';
+  const [archivosAuditor, setArchivosAuditor] = useState<{ archivos: File[]; fichas: boolean; unir?: boolean } | null>(null);   // adjuntados en el asistente, por subir
+  // A dónde lleva el botón del siguiente paso: lo usan la franja y el asistente.
+  const puedeIrAlPaso = (d: DestinoPaso) => d === 'costeo' ? hayCosteo : d === 'unir' ? hayAuditorCompra : d === 'auditor' ? hayAuditorCompra || hayAuditorTecnico : d === 'anexos' ? hayPrePostulacion : d === 'postulacion' ? isAdmin && hayPrePostulacion : true;
+  const irAlPaso = (d: DestinoPaso) => {
+    if (d === 'costeo') { if (negocio) flot.abrir(negocio.id, negocio.licitacion_codigo); }
+    else if (d === 'gestion' || d === 'postular') setSeccion('resumen');   // se decide con los botones de la franja
+    else if (d === 'unir') { setArchivosAuditor({ archivos: [], fichas: false, unir: true }); setSeccion('auditor_compra'); }
+    else setSeccion(d === 'auditor' ? primeraTabAuditor : d === 'anexos' ? 'prepostulacion' : d);
+  };
+  useEffect(() => {
+    const alIr = (e: Event) => {
+      const d = (e as CustomEvent<DestinoPaso>).detail;
+      if (puedeIrAlPaso(d)) irAlPaso(d);
+      else toast.error('No tienes ese permiso', 'Este paso lo hace otra persona de tu equipo.');
+    };
+    const alSubir = (e: Event) => {
+      if (!hayAuditorCompra) { e.preventDefault(); toast.error('No tienes ese permiso', 'Las cotizaciones las sube otra persona de tu equipo.'); return; }
+      setArchivosAuditor((e as CustomEvent<{ archivos: File[]; fichas: boolean }>).detail);
+      setSeccion('auditor_compra');
+    };
+    window.addEventListener(IR_AL_PASO, alIr);
+    window.addEventListener(SUBIR_AL_AUDITOR, alSubir);
+    return () => { window.removeEventListener(IR_AL_PASO, alIr); window.removeEventListener(SUBIR_AL_AUDITOR, alSubir); };
+  });
   const grupoActivo: Seccion = (seccion === 'fechas' || seccion === 'criterios' || seccion === 'comentarios' || (uxV2 && (seccion === 'items' || seccion === 'preguntas'))) ? 'resumen'
     : seccion === 'competencia' || seccion === 'documentos_competencia' ? 'resultado'
     : seccion === 'postulacion' || seccion === 'resumen_auditor' ? 'postulacion'
@@ -1034,12 +1060,7 @@ function DetalleContent() {
                   setViabIA((v: any) => v && ({ ...v, score, ...(adj ? { adjudicacion: adj } : {}) }));
                   window.dispatchEvent(new CustomEvent('lk:viabilidad', { detail: { score, adjudicacion: adj } }));
                 }}
-                puedeIr={d => d === 'costeo' ? hayCosteo : d === 'auditor' ? hayAuditorCompra || hayAuditorTecnico : d === 'anexos' ? hayPrePostulacion : d === 'postulacion' ? isAdmin && hayPrePostulacion : true}
-                onIr={d => {
-                  if (d === 'costeo') flot.abrir(negocio.id, negocio.licitacion_codigo);
-                  else if (d === 'gestion' || d === 'postular') return;   // se decide con los botones de la misma guía
-                  else setSeccion(d === 'auditor' ? primeraTabAuditor : d === 'anexos' ? 'prepostulacion' : d);
-                }} />
+                puedeIr={puedeIrAlPaso} onIr={irAlPaso} />
             )}
             {/* Encabezado (skill licitank-ui): código y estados como texto con punto, título grande. */}
             {!uxV2 && <header className="@container mb-4">
@@ -1311,7 +1332,7 @@ function DetalleContent() {
                     onSelect={k => setSeccion(k as Seccion)}
                   />
                   {tab === 'auditor_compra' && hayAuditorCompra && (
-                    <AuditorOpcionesPanel negocioId={negocio.id} licitacionCodigo={negocio.licitacion_codigo} puedeAprobar={isAdmin || !!usuario?.permisos?.aprobar_comercial || !!usuario?.permisos?.auditor_aprobar}
+                    <AuditorOpcionesPanel archivosPorSubir={archivosAuditor} onArchivosTomados={() => setArchivosAuditor(null)} negocioId={negocio.id} licitacionCodigo={negocio.licitacion_codigo} puedeAprobar={isAdmin || !!usuario?.permisos?.aprobar_comercial || !!usuario?.permisos?.auditor_aprobar}
                       onIrAPrePostulacion={hayPrePostulacion ? () => setSeccion('prepostulacion') : undefined}
                       puedeERP={tieneModulo(usuario, 'compras')} uxV2={uxV2} />
                   )}

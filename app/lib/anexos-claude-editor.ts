@@ -1,5 +1,6 @@
 // app/lib/anexos-claude-editor.ts
 // Editar un borrador de Claude a mano (PDF, Word o Excel). Guardar crea un borrador nuevo: nunca pisa nada.
+// El Word se edita sobre el original (anexos-word-editor.ts): la pantalla recibe una copia con marcas.
 import ExcelJS from 'exceljs';
 import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
@@ -7,15 +8,17 @@ import { AvisoMcp } from '@/app/lib/mcp-protocolo';
 import { exigirCandado, subirBorrador, type NegocioAnexo } from '@/app/lib/anexos-claude';
 import { escribirSobrePdf, hojasDePdf, leerMeta, pdfDe, sinMargenes, type SelloPdf, type TextoPdf } from '@/app/lib/anexos-claude-pdf';
 import { abrirDocx, guardarDocx, normalizarParaIds, verificarXmlBienFormado } from '@/app/lib/anexos-docx';
-import { corregirParrafos, type Correccion } from '@/app/lib/anexos-claude-corregir';
-import { RE_PARRAFO, textoDeParrafoXml } from '@/app/lib/anexos-claude-extras';
-import { cargarEmpresaEnriquecida } from '@/app/lib/anexos-datos';
+import { aplicarEdicionWord, vistaEditable, type EdicionWord, type SelloPuesto } from '@/app/lib/anexos-word-editor';
+import { hojaEditable, type HojaExcel } from '@/app/lib/anexos-excel-editor';
+import { imagenesParaFirmar } from '@/app/lib/empresa-firmas';
 
-export type Casilla = Correccion;
+/** Una firma o el timbre de la empresa. `clave`: «firma:12», «timbre» o «firma» (ficha con una sola). */
+export interface ImagenEmpresa { clave: string; tipo: 'firma' | 'timbre'; etiqueta: string; src: string }
 export type BorradorEditable =
-  | { tipo: 'pdf'; paginas: { pagina: number; alto: number; jpg: string }[]; textos: TextoPdf[]; sellos: SelloPdf[]; firma: string | null; timbre: string | null }
-  | { tipo: 'word' | 'excel'; casillas: Casilla[] };
-export interface Cambios { textos?: TextoPdf[]; sellos?: SelloPdf[]; cambios?: Casilla[] }
+  | { tipo: 'pdf'; paginas: { pagina: number; alto: number; jpg: string }[]; textos: TextoPdf[]; sellos: SelloPdf[]; imagenes: ImagenEmpresa[] }
+  | { tipo: 'word'; docx: string; sellos: SelloPuesto[]; imagenes: ImagenEmpresa[] }
+  | { tipo: 'excel'; hojas: HojaExcel[] };
+export interface Cambios { textos?: TextoPdf[]; sellos?: SelloPdf[]; word?: EdicionWord; celdas?: { id: string; texto: string }[] }
 
 const MAX_PAGINAS = 30;
 
@@ -38,11 +41,20 @@ async function basePdf(n: NegocioAnexo, b: Awaited<ReturnType<typeof borrador>>)
   return original ? { base: meta.base, buffer: original.buffer, textos: meta.textos, sellos: meta.sellos } : { base: b.id, buffer: b.buffer, textos: [], sellos: [] };
 }
 
-const imagenesDe = async (n: NegocioAnexo) => {
-  const e = await cargarEmpresaEnriquecida(n.codigo, String(n.empresaId));
-  const [firma, timbre] = await Promise.all([sinMargenes(e.firma_url), sinMargenes(e.timbre_url)]);
-  return { firma, timbre };
-};
+async function imagenesDe(n: NegocioAnexo) {
+  const { firmas, timbre } = await imagenesParaFirmar(n.empresaId);
+  const todas = [
+    ...firmas.map(f => ({ clave: f.id ? `firma:${f.id}` : 'firma', tipo: 'firma' as const, etiqueta: f.etiqueta, url: f.url })),
+    ...(timbre ? [{ clave: 'timbre', tipo: 'timbre' as const, etiqueta: 'Timbre', url: timbre }] : []),
+  ];
+  const listas = await Promise.all(todas.map(async i => ({ ...i, png: await sinMargenes(i.url) })));
+  return listas.flatMap(i => (i.png ? [{ ...i, png: i.png }] : []));
+}
+type Imagenes = Awaited<ReturnType<typeof imagenesDe>>;
+const paraPantalla = (l: Imagenes): ImagenEmpresa[] => l.map(({ clave, tipo, etiqueta, png }) => ({ clave, tipo, etiqueta, src: `data:image/png;base64,${png.toString('base64')}` }));
+/** Por clave; «firma» a secas es la principal (la primera), que es lo que traen los borradores antiguos. */
+const porClave = (l: Imagenes): Record<string, Buffer | undefined> =>
+  ({ firma: l.find(i => i.tipo === 'firma')?.png, ...Object.fromEntries(l.map(i => [i.clave, i.png])) });
 
 const conId = async (buffer: Buffer) => {
   const { zip, xml } = await abrirDocx(buffer);
@@ -59,58 +71,69 @@ export async function leerBorrador(n: NegocioAnexo, url: string): Promise<Borrad
   const b = await borrador(n, url);
   if (/\.pdf$/i.test(b.nombre)) {
     const base = await basePdf(n, b);
-    const [{ hojas }, { firma, timbre }] = await Promise.all([
+    const [{ hojas }, imagenes] = await Promise.all([
       hojasDePdf(base.buffer, Array.from({ length: MAX_PAGINAS }, (_, i) => i + 1)), imagenesDe(n),
     ]);
-    const data = (x: Buffer | null) => x && `data:image/png;base64,${x.toString('base64')}`;
-    return { tipo: 'pdf', paginas: hojas, textos: base.textos, sellos: base.sellos, firma: data(firma), timbre: data(timbre) };
+    return { tipo: 'pdf', paginas: hojas, textos: base.textos, sellos: base.sellos, imagenes: paraPantalla(imagenes) };
   }
   if (/\.docx$/i.test(b.nombre)) {
-    const { xml } = await conId(b.buffer);
-    return { tipo: 'word', casillas: [...xml.matchAll(RE_PARRAFO)].map(m => ({ id: m[1], texto: textoDeParrafoXml(m[0]).trim() })) };
+    const [{ zip, xml }, imagenes] = await Promise.all([conId(b.buffer), imagenesDe(n)]);
+    const vista = vistaEditable(xml);
+    return { tipo: 'word', docx: (await guardarDocx(zip, vista.xml)).toString('base64'), sellos: vista.sellos, imagenes: paraPantalla(imagenes) };
   }
   if (/\.xlsx$/i.test(b.nombre)) {
-    const casillas: Casilla[] = [];
-    (await libroExcel(b.buffer)).eachSheet(ws => {
-      // Las vacías se ofrecen solo en filas y columnas con algo escrito: el formato suele pintar miles de más.
-      let ancho = 0;
-      ws.eachRow(row => row.eachCell(c => { ancho = Math.max(ancho, Number(c.col)); }));
-      ws.eachRow(row => {
-        for (let col = 1; col <= ancho; col++) {
-          const c = row.getCell(col);
-          // Las fórmulas no se tocan: se recalculan solas. De un rango combinado va solo la primera celda.
-          if (c.formula || (c.isMerged && c.master.address !== c.address)) continue;
-          if (c.value === null || typeof c.value !== 'object' || 'richText' in c.value) casillas.push({ id: `${ws.name}!${c.address}`, texto: c.text ?? '' });
-        }
-      });
-    });
-    return { tipo: 'excel', casillas };
+    return { tipo: 'excel', hojas: (await libroExcel(b.buffer)).worksheets.filter(ws => ws.state === 'visible').map(hojaEditable) };
   }
   throw new AvisoMcp('Ese formato no se puede editar aquí: descárgalo.');
+}
+
+/** Lo que manda el navegador, revisado antes de tocar el XML: ids de Word y medidas razonables. null = sin cambios. */
+function edicionValida(w: Partial<EdicionWord> | undefined): EdicionWord | null {
+  const id = (x: unknown) => typeof x === 'string' && /^[0-9A-F]{1,8}$/i.test(x);
+  const run = (x: unknown): x is string => typeof x === 'string' && /^[0-9A-F]{1,8}:\d{1,5}$/i.test(x);
+  const lista = <T,>(x: T[] | undefined) => (Array.isArray(x) ? x.filter(Boolean) : []);
+  const parrafos = lista(w?.parrafos).filter(p => id(p.id) && Array.isArray(p.partes)).map(p => ({
+    id: p.id,
+    partes: p.partes.map(x => ({
+      alinear: (['izquierda', 'centro', 'derecha'] as const).find(a => a === x.alinear),
+      tramos: lista(x.tramos).filter(t => typeof t.t === 'string').map(t => ({ ...t, r: run(t.r) ? t.r : null, pt: Number.isFinite(t.pt) ? t.pt : undefined })),
+    })),
+  }));
+  const quitar = lista(w?.quitar).filter(run);
+  const poner = lista(w?.poner).filter(s => id(s.id) && (run(s.r) || typeof s.imagen === 'string')
+    && [s.x, s.y, s.ancho, s.alto].every(v => Number.isFinite(v) && Math.abs(v) < 3000) && s.ancho > 4 && s.alto > 4);
+  return parrafos.length || quitar.length || poner.length ? { parrafos, quitar, poner } : null;
 }
 
 export async function guardarEdicion(n: NegocioAnexo, url: string, datos: Cambios, usuarioId: number) {
   await exigirCandado(n);
   const b = await borrador(n, url);
   const nombre = b.nombre.replace(/^BORRADOR_CLAUDE_\d+_/, '');
-  const cambios = (datos.cambios ?? []).filter(c => !!c && typeof c.id === 'string' && typeof c.texto === 'string');
 
   if (/\.pdf$/i.test(b.nombre)) {
     const num = Number.isFinite;
     const textos = (datos.textos ?? []).filter(t => !!t && num(t.x) && num(t.y) && typeof t.texto === 'string' && t.texto.trim() !== '');
     const sellos = (datos.sellos ?? []).filter(s => !!s && (s.tipo === 'firma' || s.tipo === 'timbre') && num(s.x) && num(s.y) && s.ancho > 0 && s.alto > 0);
     const base = await basePdf(n, b);
-    const final = await escribirSobrePdf(base.buffer, textos, sellos, sellos.length ? await imagenesDe(n) : {}, { base: base.base, textos, sellos });
+    const final = await escribirSobrePdf(base.buffer, textos, sellos, sellos.length ? porClave(await imagenesDe(n)) : {}, { base: base.base, textos, sellos });
     return subirBorrador(n, nombre, final, usuarioId);
   }
-  if (!cambios.length) throw new AvisoMcp('No hay cambios que guardar.');
   if (/\.docx$/i.test(b.nombre)) {
+    const edicion = edicionValida(datos.word);
+    if (!edicion) throw new AvisoMcp('No hay cambios que guardar.');
     const { zip, xml } = await conId(b.buffer);
-    const corregido = corregirParrafos(xml, cambios, null);
-    if (corregido.rechazadas.length) throw new AvisoMcp(corregido.rechazadas[0].motivo);
-    if (!verificarXmlBienFormado(corregido.xml).valido) throw new AvisoMcp('El documento quedó mal formado. No se guardó.');
-    return subirBorrador(n, nombre, await guardarDocx(zip, corregido.xml), usuarioId);
+    const imagenes = edicion.poner.some(s => s.imagen) ? porClave(await imagenesDe(n)) : {};
+    const nuevo = await aplicarEdicionWord(zip, xml, edicion, clave => {
+      if (!imagenes[clave]) throw new AvisoMcp('Esa firma o timbre ya no está en la ficha de la empresa.');
+      return imagenes[clave];
+    });
+    if (nuevo === null) throw new AvisoMcp('El borrador cambió mientras lo editabas. Ciérralo y ábrelo de nuevo.');
+    if (!verificarXmlBienFormado(nuevo).valido) throw new AvisoMcp('El documento quedó mal formado. No se guardó.');
+    // Los párrafos nuevos quedan con su id: así este borrador también se puede volver a editar.
+    return subirBorrador(n, nombre, await guardarDocx(zip, normalizarParaIds(nuevo).xml), usuarioId);
   }
+  const cambios = (datos.celdas ?? []).filter(c => !!c && typeof c.id === 'string' && typeof c.texto === 'string');
+  if (!cambios.length) throw new AvisoMcp('No hay cambios que guardar.');
   const wb = await libroExcel(b.buffer);
   for (const c of cambios) {
     const corte = c.id.lastIndexOf('!');

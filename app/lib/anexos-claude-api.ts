@@ -5,6 +5,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { ResultSetHeader, RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
+import { retirarBorrador, type Sellos } from '@/app/lib/anexos-claude';
 import { herramientasPdf } from '@/app/lib/anexos-claude-pdf';
 import { herramientasDe, negocioListo, type UsuarioConector } from '@/app/lib/anexos-claude-mcp';
 import { INSTRUCCIONES } from '@/app/lib/anexos-claude-core';
@@ -26,10 +27,11 @@ const PRECIO = PRECIOS[MODELO] ?? PRECIOS['claude-opus-5-5'];
 
 const SIN_CONVERSACION = `
 
-ESTA VEZ TRABAJAS SOLO, sin conversación: nadie puede contestarte. No preguntes. Guarda todos los anexos que correspondan; lo que falte queda en blanco y lo listas al final. Fuente «persona» solo para lo que diga la nota de quien pide o una regla aprendida. "aprendido" va vacío.
+ESTA VEZ TRABAJAS SOLO, sin conversación: nadie puede contestarte. No preguntes. Guarda todos los anexos que correspondan; lo que falte queda en blanco y lo listas al final. Fuente «persona» solo para lo que diga la nota de quien pide, la pauta o una regla aprendida. "aprendido" va vacío.
+PAUTA: si viene, la revisó una persona y manda sobre lo que encuentres en otra parte. El plazo y la garantía se copian de ahí tal cual, con fuente «persona» y su renglón en "cita"; la marca y el modelo, igual, solo donde la casilla quedó vacía. Si un anexo ya trae otro plazo o garantía, corrígelo con "correcciones". Un producto que no se oferta no lleva datos. Lo que figura «SIN DEFINIR» o «sin resolver» queda en blanco y lo nombras en el informe.
 ANEXOS EN PDF: listar_anexos solo muestra Word y Excel. Revisa SIEMPRE además listar_pdf: si los formatos vienen en PDF, llénalos con ver_pdf y guardar_pdf.
 - Primero guardar=false, mira cómo quedó y corrige las posiciones; recién después guardar=true, una vez por documento.
-- El texto va dentro de la casilla o sobre su raya, sin tapar lo impreso. Lo que no esté en la ficha, el costeo, las bases, la nota o una regla queda en blanco.
+- El texto va dentro de la casilla o sobre su raya, sin tapar lo impreso. Lo que no esté en la ficha, el costeo, las bases, la nota, la pauta o una regla queda en blanco.
 - Los precios salen solo del costeo y respetan lo que pida el formulario (neto o con IVA incluido). Si el total supera el presupuesto de las bases, dilo en el informe.
 - Fecha: la «fecha_hoy» de la ficha. Firma solo donde hay lugar para firmar; timbre SOLO si el formulario lo pide por escrito («timbre»): una casilla de «firma» a secas no lo pide.
 - Formas de pago: la cuenta de la empresa viene en «cuenta». Marca el banco y el tipo, y donde va el número escribe {{banco_numero}} (LICITANK pone el número; nunca escribas uno tú).
@@ -85,12 +87,16 @@ const PASOS: Record<string, string> = {
   ver_pdf: 'Mirando las hojas de un PDF', guardar_borrador: 'Llenando y guardando un anexo',
 };
 
-export interface Pedido { id: number; codigo: string; firmar: boolean; nota: string }
+export interface Pedido { id: number; codigo: string; sellos: Sellos; nota: string; /** La pauta que revisó quien los pide (anexos-pauta-core.ts). */ pauta?: string }
+
+const comoFirmar = ({ firma, timbre }: Sellos) => (firma ? (timbre ? 'CON firma y timbre' : 'CON firma y SIN timbre') : timbre ? 'SIN firma y CON timbre' : 'SIN firma ni timbre');
 
 /** El bucle: Claude pide herramientas, LICITANK las ejecuta, hasta que entrega el informe. No lanza: el error queda en la fila. */
 export async function generarAnexos(usuario: UsuarioConector, p: Pedido, client: Anthropic = new Anthropic()): Promise<void> {
   let costo = 0;
   let guardados = 0;
+  const firmar = !!p.sellos.firma || p.sellos.timbre;
+  const borradorDe = new Map<string, string>(); // anexo → su último borrador de esta corrida
   const pasos = ['Empezando'];
   /** Mientras corre, `resumen` lleva los pasos; al cerrar lo reemplaza el informe. */
   const anotar = async (nombre: string, args: Record<string, unknown>) => {
@@ -105,13 +111,13 @@ export async function generarAnexos(usuario: UsuarioConector, p: Pedido, client:
     [estado, resumen.replace(/\*\*/g, '').slice(0, 8000), costo, p.id, usuario.clienteId],
   );
   try {
-    const herramientas = herramientasDe(usuario).filter(h => HERRAMIENTAS.has(h.name));
-    const pdf = herramientasPdf(usuario, () => negocioListo(usuario, p.codigo), p.firmar);
+    const herramientas = herramientasDe(usuario, p.sellos).filter(h => HERRAMIENTAS.has(h.name));
+    const pdf = herramientasPdf(usuario, async () => ({ ...await negocioListo(usuario, p.codigo), sellos: p.sellos }), firmar);
     const todas = [...herramientas, ...pdf];
     const tools = todas.map(h => ({ name: h.name, description: h.description, input_schema: h.inputSchema as Anthropic.Beta.BetaTool.InputSchema }));
     const messages: Anthropic.Beta.BetaMessageParam[] = [{
       role: 'user',
-      content: `Crea los anexos de la licitación ${p.codigo}, ${p.firmar ? 'CON' : 'SIN'} firma y timbre.${p.nota ? `\nNota de quien los pide: ${p.nota}` : ''}`,
+      content: `Crea los anexos de la licitación ${p.codigo}, ${comoFirmar(p.sellos)}.${p.nota ? `\nNota de quien los pide: ${p.nota}` : ''}${p.pauta ? `\n\n${p.pauta}` : ''}`,
     }];
 
     for (let vuelta = 0; vuelta < MAX_VUELTAS; vuelta++) {
@@ -148,12 +154,20 @@ export async function generarAnexos(usuario: UsuarioConector, p: Pedido, client:
         const h = todas.find(x => x.name === b.name);
         // El negocio y la firma los fija quien apretó el botón, no el modelo.
         const args: Record<string, unknown> = { ...(b.input as Record<string, unknown>), codigo: p.codigo };
-        if (b.name === 'guardar_borrador') Object.assign(args, { firmar: p.firmar, aprendido: [] });
+        if (b.name === 'guardar_borrador') Object.assign(args, { firmar, aprendido: [] });
         try {
           if (!h) throw new AvisoMcp('Herramienta desconocida');
           await anotar(b.name, args);
-          resultados.push({ type: 'tool_result', tool_use_id: b.id, content: await h.ejecutar(args) });
-          if (b.name === 'guardar_borrador' || (b.name === 'guardar_pdf' && args.guardar === true)) guardados++;
+          const content = await h.ejecutar(args);
+          resultados.push({ type: 'tool_result', tool_use_id: b.id, content });
+          if (b.name === 'guardar_pdf' && args.guardar === true) guardados++;
+          if (b.name === 'guardar_borrador') {
+            // Si Claude corrige y vuelve a guardar el mismo anexo, queda solo la última versión.
+            const anexo = String(args.documento_id), anterior = borradorDe.get(anexo);
+            borradorDe.set(anexo, JSON.parse(content as string).borrador.url);
+            if (anterior) await retirarBorrador(p.codigo, anterior).catch(e => console.warn('[anexos-api] borrador repetido:', String(e)));
+            else guardados++;
+          }
         } catch (e) {
           if (!(e instanceof AvisoMcp)) console.error('[anexos-api]', b.name, String(e));
           resultados.push({ type: 'tool_result', tool_use_id: b.id, is_error: true, content: e instanceof AvisoMcp ? e.message : 'No se pudo completar la acción en LICITANK.' });

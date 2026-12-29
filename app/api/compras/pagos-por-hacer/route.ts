@@ -1,0 +1,57 @@
+// app/api/compras/pagos-por-hacer/route.ts
+// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones; POST (formulario) accion = banco | revisado | subir | devolver | pagado.
+// Solo administradores y quien tenga `compras_pagar`. No transfiere plata: el jefe realiza el pago en su banco.
+import { NextRequest, NextResponse } from 'next/server';
+import { mensajeSeguro } from '@/app/lib/errores-api';
+import { clienteDeHeader } from '@/app/lib/tenant';
+import { subirDocumentoR2 } from '@/app/lib/r2';
+import { errorDeArchivoSubido } from '@/app/lib/subidas';
+import { parsearMontoCL } from '@/app/lib/numeros';
+import { devolver, elegirBanco, listarPorHacer, marcarPagado, marcarRevisado, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+async function acceso(request: NextRequest) {
+  const userId = parseInt(request.headers.get('x-user-id') ?? '', 10), clienteId = clienteDeHeader(request);
+  if (!userId || !clienteId) return { error: NextResponse.json({ error: 'No autenticado' }, { status: 401 }) };
+  if (!(await puedePagar(userId, request.headers.get('x-user-rol'))))
+    return { error: NextResponse.json({ error: 'No tienes permiso para ver los pagos por hacer. Pídeselo a un administrador.' }, { status: 403 }) };
+  return { clienteId, actor: { id: userId, nombre: request.headers.get('x-user-nombre') } };
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const a = await acceso(request);
+    if ('error' in a) return a.error;
+    return NextResponse.json({ success: true, pagos: await listarPorHacer(a.clienteId) });
+  } catch (error) {
+    console.error('[compras/pagos-por-hacer][GET]', String(error).slice(0, 300));
+    return NextResponse.json({ error: 'No se pudieron cargar los pagos por hacer.' }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const a = await acceso(request);
+    if ('error' in a) return a.error;
+    const form = await request.formData();
+    const ids = [...new Set(String(form.get('ids') ?? '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 100);
+    const texto = String(form.get('texto') ?? '');
+    const files = (form.getAll('archivo') as File[]).filter(f => f && typeof f !== 'string' && f.size > 0);
+    if (files.length > 10) return NextResponse.json({ error: 'Máximo 10 archivos.' }, { status: 400 });
+    for (const f of files) { const e = errorDeArchivoSubido(f); if (e) return NextResponse.json({ error: e }, { status: 400 }); }
+    const subir = () => Promise.all(files.map(async f => ({ url: await subirDocumentoR2(`compras/pagos-por-hacer/${a.clienteId}`, f.name, Buffer.from(await f.arrayBuffer()), f.type), nombre: f.name })));
+    const accion = form.get('accion');
+    if (accion === 'banco') await elegirBanco(a.clienteId, ids, form.get('banco'));
+    else if (accion === 'revisado') await marcarRevisado(a.clienteId, ids[0] ?? 0, String(form.get('visto') ?? ''), a.actor);
+    else if (accion === 'subir') await subirAlBanco(a.clienteId, ids, texto, subir, files.length > 0, a.actor);
+    else if (accion === 'devolver') await devolver(a.clienteId, ids, texto, a.actor);
+    else if (accion === 'pagado') await marcarPagado(a.clienteId, ids[0] ?? 0, { monto: parsearMontoCL(String(form.get('monto') ?? '')), fecha: String(form.get('fecha') ?? ''), texto }, subir, files.length > 0, a.actor);
+    else return NextResponse.json({ error: 'Acción desconocida.' }, { status: 400 });
+    return NextResponse.json({ success: true, pagos: await listarPorHacer(a.clienteId) });
+  } catch (error: any) {
+    console.error('[compras/pagos-por-hacer][POST]', String(error).slice(0, 300));
+    return NextResponse.json({ error: mensajeSeguro(error, 'No se pudo guardar.') }, { status: 400 });
+  }
+}

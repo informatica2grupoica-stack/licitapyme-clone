@@ -4,7 +4,8 @@
 // y el control contra el texto no lo ve, porque compara contra el mismo texto mal leído.
 import { crearChatIA } from '@/app/lib/gemini';
 import { conModuloIA } from '@/app/lib/ia-uso';
-import { claudeORespaldo, hojaSirveParaClaude, leerConClaude as leerConClaudeBase } from '@/app/lib/lector-claude';
+import { claudeORespaldo, hojaSirveParaClaude, leerConClaude as leerConClaudeBase, lectorClaudeActivo, originalSirveParaClaude } from '@/app/lib/lector-claude';
+import { AVISO_LECTURA_INCOMPLETA } from '@/app/lib/carga-masiva-core';
 
 export const MAX_PAGINAS_VISION = 8;
 
@@ -26,6 +27,22 @@ async function hojas(buffer: Buffer, esPdf: boolean, mime: string): Promise<{ ur
     urls.push(`data:image/png;base64,${Buffer.from(png).toString('base64')}`);
   }
   return { urls, total };
+}
+
+/** El archivo ORIGINAL entero a Claude cuando los demás lectores no sacaron nada (dueño, 28-dic-2026): antes la lectura se cortaba ahí.
+ *  Se pide la transcripción, no los datos: los precios se comprueban después contra ella. null = no se pudo; nunca lanza. */
+export async function transcribirOriginalConClaude(buffer: Buffer, modulo: 'compras' | 'auditor'): Promise<{ texto: string; avisos?: string[] } | null> {
+  try {
+    if (!lectorClaudeActivo() || !(await originalSirveParaClaude(buffer))) return null;
+    const pedido = `${PEDIDO}\nSi el documento no tiene ningún texto legible, responde solo SIN_TEXTO.`;
+    const c = (await conModuloIA(modulo, leerConClaudeBase, 'vision')([{ role: 'user', content: pedido }], { archivo: buffer })).choices[0];
+    const texto = c.message.content.trim();
+    if (texto.length < 20 || /^\W*SIN_TEXTO\b/.test(texto)) return null;
+    return c.finish_reason === 'length' ? { texto, avisos: [`${AVISO_LECTURA_INCOMPLETA} el documento es muy largo y no se alcanzó a transcribir completo: divídelo en archivos más cortos.`] } : { texto };
+  } catch (e) {
+    console.warn('[lectura-vision] Claude no pudo leer el original:', String(e).slice(0, 200));
+    return null;
+  }
 }
 
 /** '' si el modelo no pudo (sin cuenta, caído, formato rechazado): quien llama sigue con lo que ya tenía. Nunca lanza. */

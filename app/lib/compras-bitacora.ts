@@ -62,6 +62,7 @@ export function describirAccionCompras(metodo: string, ruta: string, cuerpo: Cue
     case 'factura': return 'Registró una factura';
     case 'factura-venta': return m === 'DELETE' ? 'Quitó la factura de venta' : m === 'PATCH' ? 'Actualizó la factura de venta' : 'Subió la factura de venta al cliente';
     case 'entrega': return ENTREGA[c.accion] || `Actualizó la entrega${c.accion ? ` (${String(c.accion).replace(/_/g, ' ')})` : ''}`;
+    case 'solicitudes-pago': return m === 'DELETE' ? 'Retiró una solicitud de pago' : 'Mandó a pago órdenes de compra';
     case 'reparto': return 'Actualizó el reparto administrativo';
     case 'tarea': return 'Creó una tarea';
     case 'incidencias': return m === 'PATCH' ? 'Actualizó una incidencia' : partes[1] === 'oportunidad-mejora' ? 'Registró una oportunidad de mejora' : 'Registró una incidencia';

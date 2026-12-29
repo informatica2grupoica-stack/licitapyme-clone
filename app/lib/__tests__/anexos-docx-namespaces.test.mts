@@ -446,3 +446,14 @@ test('firma sobre la raya: flotante, sin borrar la raya ni cambiar párrafos', a
   assert.match(parrafo, /<wp:wrapNone\/>/, 'sin ajuste de texto: no mueve líneas');
   assert.equal(textos(parrafo), textoAntes, 'la raya y la leyenda quedan tal cual');
 });
+
+test('insertarImagenEnParrafo con saltoAntesDeImagen deja <w:pPr> primero: Word respeta el centrado de la leyenda', async () => {
+  const pPr = '<w:pPr><w:jc w:val="center"/></w:pPr>';
+  const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:body><w:p w14:paraId="0000000A">${pPr}<w:r><w:t>FIRMA</w:t></w:r></w:p></w:body></w:document>`;
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<Types></Types>');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const s = await insertarImagenEnParrafo(zip, xml, '0000000A', png, 'png', { conservar: true, saltoAntesDeImagen: true });
+  assert.ok(s.includes(`<w:p w14:paraId="0000000A">${pPr}`), s);
+  assert.equal(s.split(pPr).length, 2);
+});

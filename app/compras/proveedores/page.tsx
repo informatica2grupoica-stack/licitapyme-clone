@@ -9,6 +9,7 @@ import { AppLayout } from '@/app/components/AppLayout';
 import { useSession } from '@/app/lib/session-context';
 import { useToast } from '@/app/components/ui/toast';
 import { CrearProveedorObumaModal } from '@/app/negocios/[id]/CrearProveedorObumaModal';
+import { RevisarRutModal } from './RevisarRutModal';
 import { IconLoader2 as Loader2, IconPlus as Plus, IconX as X, IconSearch as Search, IconBuilding as Building2, IconMail as Mail, IconPhone as Phone, IconBuildingBank as Landmark, IconChevronDown as ChevronDown, IconChevronUp as ChevronUp, IconRefresh as RefreshCw, IconCreditCard as CreditCard, IconShoppingCart as ShoppingCart, IconPackage as PackageSearch, IconUsers as Users, IconWallet as Wallet, IconTrendingUp as TrendingUp } from '@tabler/icons-react';
 import { Encabezado, Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
 import { Boton } from '@/app/components/ui/kit/Boton';
@@ -54,6 +55,7 @@ export default function ProveedoresPage() {
   const [q, setQ] = useState('');
   const [formAbierto, setFormAbierto] = useState(false);
   const [crearObumaAbierto, setCrearObumaAbierto] = useState(false);
+  const [revisarRut, setRevisarRut] = useState<string | null>(null);
   const [form, setForm] = useState(FORM_VACIO);
   const [guardando, setGuardando] = useState(false);
   const [expandido, setExpandido] = useState<number | null>(null);
@@ -372,17 +374,18 @@ export default function ProveedoresPage() {
           titulo="Proveedores"
           descripcion={`${proveedores.length} proveedor${proveedores.length === 1 ? '' : 'es'} en el catálogo`}
           acciones={
-            <>
+            <div className="flex flex-wrap items-center gap-2">
               <div className="relative">
                 <Search size={16} stroke={1.75} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input value={q} onChange={e => setQ(e.target.value)} placeholder="Buscar nombre, RUT o ítem…" aria-label="Buscar proveedores"
                   className="h-9 w-56 rounded-lg border border-linea bg-white pl-9 pr-3 text-[13px] text-tinta placeholder:text-tinta-3 outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" />
               </div>
+              <Boton onClick={() => setRevisarRut('')} data-testid="revisar-rut">Revisar un RUT</Boton>
               {!soloLectura && <Boton onClick={sincronizarObuma} disabled={sincronizando || sincronizandoItems}
                 icono={sincronizando ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} stroke={1.75} />}>Sincronizar con Obuma</Boton>}
               {!soloLectura && <Boton onClick={() => setCrearObumaAbierto(true)} icono={<Plus size={16} stroke={1.75} />}>Crear en Obuma</Boton>}
               {!soloLectura && <Boton variante="primario" onClick={() => setFormAbierto(v => !v)} icono={<Plus size={16} stroke={1.75} />}>Agregar</Boton>}
-            </>
+            </div>
           }
         />
         {(() => {
@@ -416,6 +419,7 @@ export default function ProveedoresPage() {
             </div>
           );
         })()}
+        {revisarRut != null && <RevisarRutModal inicial={revisarRut} onCerrar={() => setRevisarRut(null)} />}
         {crearObumaAbierto && (
           <CrearProveedorObumaModal onCerrar={() => setCrearObumaAbierto(false)}
             onCreado={() => { setCrearObumaAbierto(false); cargar(); }} />
@@ -634,6 +638,7 @@ export default function ProveedoresPage() {
                           <div className="flex flex-wrap items-center gap-2">
                             {p.obumaProveedorId && <Boton onClick={() => guardarEnObuma(p)} disabled={enviandoObuma === p.id}
                               icono={enviandoObuma === p.id ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} stroke={1.75} />}>Reenviar contacto a Obuma</Boton>}
+                            {p.rut && <Boton onClick={() => setRevisarRut(p.rut)}>Revisar en SII y quiebras</Boton>}
                             <Boton variante="primario" onClick={() => iniciarEdicion(p)}>Editar datos</Boton>
                           </div>
                         )}

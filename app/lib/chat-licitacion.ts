@@ -85,6 +85,30 @@ export interface MensajeHistorial {
   mensaje: string;
 }
 
+/** Los documentos de la licitación que esta empresa puede ver, con su texto completo y en orden de precedencia (bases primero). */
+export async function documentosConTexto(codigo: string, clienteId: number): Promise<{ nombre: string; texto: string; advertencia?: string }[]> {
+  const docs0 = filtroDocsVisibles(clienteId, codigo);
+  // metodo_extraccion viaja también: sirve para marcar en el propio corpus los documentos de
+  // menor confianza (OCR de respaldo, extracción incompleta) — ver advertenciaExtraccion().
+  const [docRows] = await pool.query(
+    `SELECT documento_nombre AS nombre, categoria, texto_extraido AS texto, metodo_extraccion AS metodo
+       FROM documentos_cache
+      WHERE ${docs0.sql} AND texto_extraido IS NOT NULL AND texto_extraido <> ''
+        ${FILTRO_NO_PROPIOS}
+      ORDER BY id ASC`,
+    docs0.params,
+  );
+  // Orden por PRECEDENCIA (aclaraciones/bases primero) para que un eventual truncado
+  // sacrifique lo de menor jerarquía (anexos/planos) y nunca las bases con el presupuesto.
+  const docs = (docRows as Array<{ nombre: string; categoria: string | null; texto: string; metodo: string | null }>)
+    .sort((a, b) => prioridadChat(a.nombre, a.categoria) - prioridadChat(b.nombre, b.categoria));
+  return docs.map(d => {
+    const texto = repararLetras(d.texto || '').trim();
+    const nombre = esPropio(d.categoria) ? `${d.nombre} (DOCUMENTO PROPIO: lo subimos nosotros, no es de la licitación)` : d.nombre;
+    return { nombre, texto, advertencia: advertenciaExtraccion(d.metodo, texto) };
+  });
+}
+
 // ─── Contexto: corpus completo de la licitación (cacheado) ──────────────────────
 export async function construirContextoChat(
   codigo: string,
@@ -125,27 +149,8 @@ export async function construirContextoChat(
   }
 
   // Reconstruir el corpus desde el texto ya extraído (excluyendo documentos propios).
-  // metodo_extraccion viaja también: sirve para marcar en el propio corpus los documentos de
-  // menor confianza (OCR de respaldo, extracción incompleta) — ver advertenciaExtraccion().
-  const [docRows] = await pool.query(
-    `SELECT documento_nombre AS nombre, categoria, texto_extraido AS texto, metodo_extraccion AS metodo
-       FROM documentos_cache
-      WHERE ${docs0.sql} AND texto_extraido IS NOT NULL AND texto_extraido <> ''
-        ${FILTRO_NO_PROPIOS}
-      ORDER BY id ASC`,
-    docs0.params,
-  );
-  // Orden por PRECEDENCIA (aclaraciones/bases primero) para que un eventual truncado
-  // sacrifique lo de menor jerarquía (anexos/planos) y nunca las bases con el presupuesto.
-  const docs = (docRows as Array<{ nombre: string; categoria: string | null; texto: string; metodo: string | null }>)
-    .sort((a, b) => prioridadChat(a.nombre, a.categoria) - prioridadChat(b.nombre, b.categoria));
-  let texto = docs
-    .map(d => {
-      const t = repararLetras(d.texto || '').trim();
-      const nombre = esPropio(d.categoria) ? `${d.nombre} (DOCUMENTO PROPIO: lo subimos nosotros, no es de la licitación)` : d.nombre;
-      return `${marcador(nombre, advertenciaExtraccion(d.metodo, t))}\n${t}`;
-    })
-    .join('\n\n');
+  const docs = await documentosConTexto(codigo, clienteId);
+  let texto = docs.map(d => `${marcador(d.nombre, d.advertencia)}\n${d.texto}`).join('\n\n');
   if (texto.length > MAX_CHARS_CONTEXTO) {
     texto = texto.slice(0, MAX_CHARS_CONTEXTO) +
       '\n\n[[CONTEXTO TRUNCADO: por límite de tamaño se omitió el resto — quedaron afuera documentos ' +
@@ -187,10 +192,9 @@ export function jsonHoraChile(v: unknown): string {
   });
 }
 
-const recortar = (s: string) =>
-  s.length > MAX_CHARS_BLOQUE ? `${s.slice(0, MAX_CHARS_BLOQUE)}\n[[BLOQUE RECORTADO por tamaño]]` : s;
-
-export async function construirContextoProyecto(codigo: string, clienteId: number = CLIENTE_ICA): Promise<string> {
+/** `tope`: largo máximo de cada bloque. El asistente lo pide sin tope porque lee por partes (693 de 717 viabilidades pasan de 40.000). */
+export async function construirContextoProyecto(codigo: string, clienteId: number = CLIENTE_ICA, tope: number = MAX_CHARS_BLOQUE): Promise<string> {
+  const recortar = (s: string) => (s.length > tope ? `${s.slice(0, tope)}\n[[BLOQUE RECORTADO por tamaño]]` : s);
   const bloques: string[] = [];
   // Multiempresa: el negocio, el costeo y el historial son los de ESTA empresa; la viabilidad v4 y las reglas son solo de Grupo ICA.
   const MI = `COALESCE(cliente_id, 1) = ${Number(clienteId)}`;
@@ -378,21 +382,23 @@ export async function construirContextoDocumento(
 // en el mismo turno — vimos exactamente este caso en 3310-35-LE26 (respondía "página 26 no
 // disponible" 18 minutos DESPUÉS de que el re-OCR ya la había completado). El historial completo
 // (para mostrarlo en la UI) sigue viniendo de una llamada sin este filtro.
+// Cada persona ve SOLO lo suyo (dueño, 28-dic-2026): una respuesta con costos no la puede leer quien no tiene ese permiso.
 export async function obtenerHistorial(
   codigo: string,
   sesionId: string,
+  usuarioId: number,
   soloDesde: Date | null = null,
 ): Promise<MensajeHistorial[]> {
   const [rows] = await pool.query(
     `SELECT rol, mensaje FROM chat_licitacion
-      WHERE licitacion_codigo = ? AND sesion_id = ? ${soloDesde ? 'AND creado_en > ?' : ''}
+      WHERE licitacion_codigo = ? AND sesion_id = ? AND usuario_id = ? ${soloDesde ? 'AND creado_en > ?' : ''}
       ORDER BY creado_en ASC, id ASC`,
-    soloDesde ? [codigo, sesionId, soloDesde] : [codigo, sesionId],
+    soloDesde ? [codigo, sesionId, usuarioId, soloDesde] : [codigo, sesionId, usuarioId],
   );
   return (rows as any[]).map(r => ({ rol: r.rol as 'usuario' | 'asistente', mensaje: r.mensaje }));
 }
 
-/** Borra los turnos DE ESE USUARIO en esa conversación (la de la licitación es compartida: no se borra lo que escribieron otros). */
+/** Borra la conversación de ese usuario; la de los demás no se toca. */
 export async function borrarHistorial(codigo: string, sesionId: string, usuarioId: number): Promise<number> {
   const [r] = await pool.query(
     `DELETE FROM chat_licitacion WHERE licitacion_codigo = ? AND sesion_id = ? AND usuario_id = ?`, [codigo, sesionId, usuarioId]);

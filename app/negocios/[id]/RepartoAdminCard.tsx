@@ -11,7 +11,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { parsearMontoCL } from '@/app/lib/numeros';
-import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
+import { estadoPagoOc, ocsSinTarjeta, TOLERANCIA_PAGO } from '@/app/lib/compras-pagos-oc-core';
 import { useCompras } from '@/app/compras/[negocioId]/ComprasContext';
 import { irAFase } from '@/app/compras/[negocioId]/comprasNavegacion';
 import { fetchJsonReintento } from '@/app/lib/fetch-reintento';
@@ -21,6 +21,7 @@ import { Boton } from '@/app/components/ui/kit/Boton';
 import { FacturaVisor } from './FacturaVisor';
 import { BuscarPagosBanco } from './BuscarPagosBanco';
 import { DetallePagoBanco } from './DetallePagoBanco';
+import { useMandarAPago } from './MandarAPago';
 import { OrdenCompraVisor } from './OrdenCompraVisor';
 import { ModificarOcObumaModal } from './ModificarOcObumaModal';
 import { EliminarOcPendienteModal } from './EliminarOcPendienteModal';
@@ -73,7 +74,7 @@ interface RespaldoHito {
 // Pagos por OC (migration-157) y OC reales de Obuma con sus facturas — ver app/lib/compras-pagos-oc.ts.
 type TipoPago = 'ANTICIPO' | 'PAGO_TOTAL' | 'SALDO';
 interface PagoOc { id: number; ocFolio: string; proveedorNombre: string | null; tipo: TipoPago; monto: number; fecha: string; archivoUrl: string; archivoNombre: string | null; nota: string | null; adjuntos?: Array<{ url: string; nombre: string | null }> }
-interface OcObuma { folio: string; estado: string | null; total: number | null; facturas: Array<{ dteId: string; folio: string; fecha: string | null; total: number | null; s3Link: string | null; anulada?: boolean }> }
+interface OcObuma { folio: string; estado: string | null; total: number | null; proveedorNombre?: string | null; fecha?: string | null; facturas: Array<{ dteId: string; folio: string; fecha: string | null; total: number | null; s3Link: string | null; anulada?: boolean }> }
 interface ProyectoOpcion { folio: number; nombre: string | null; referencia: string | null; cliente: string | null; estado: string | null; sugerido: boolean }
 const TIPOS_PAGO: Array<{ key: TipoPago; label: string; ayuda: string }> = [
   { key: 'PAGO_TOTAL', label: 'Pago total', ayuda: 'Se pagó la orden completa de una vez.' },
@@ -156,6 +157,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // Pagos por OC con comprobante (pedido del dueño, 21-oct-2026) y las OC de Obuma con su factura.
   const [pagosOc, setPagosOc] = useState<PagoOc[]>([]);
   const [ocsObuma, setOcsObuma] = useState<OcObuma[]>([]);
+  const aPago = useMandarAPago(negocioId, puedeOperar && parte !== 'hitos'); // «Mandar a pago» (MandarAPago.tsx)
+  const [comoGasto, setComoGasto] = useState<string[]>([]);
   const [pagoAbierto, setPagoAbierto] = useState<string | null>(null); // folio de la OC
   const [ocDocAbierta, setOcDocAbierta] = useState<string | null>(null); // folio de la OC de Obuma que se ve como documento
   const [facturaAbierta, setFacturaAbierta] = useState<string | null>(null); // dteId de la factura que se ve como documento
@@ -275,7 +278,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   const cargarPagos = useCallback(async () => {
     try {
       const d: any = await fetchJsonReintento(`/api/compras/${negocioId}/pagos-oc`);
-      if (d.success) { setPagosOc(d.pagos || []); setOcsObuma(d.ocs || []); }
+      if (d.success) { setPagosOc(d.pagos || []); setOcsObuma(d.ocs || []); setComoGasto(d.comoGasto || []); }
     } catch { /* sin pagos a la vista: no bloquea el resto de la sección */ }
   }, [negocioId]);
   useEffect(() => {
@@ -702,14 +705,122 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       )}
     </div>
   );
-  if (!visible) return parte === 'oc'
+  // Órdenes con su factura y su «Registrar pago», para las que no tienen tarjeta de proveedor: las OC propias y las hechas directo en Obuma.
+  const listaPagos = (ocs: OcObuma[], testid: string, deObuma: boolean, nombreDe: (oc: OcObuma) => string) => (
+    <div className="rounded-lg border border-slate-200 divide-y divide-slate-100" data-testid={testid}>
+      {ocs.map(oc => {
+        const folio = oc.folio;
+        const nombre = nombreDe(oc);
+        // Todas sus facturas tienen nota de crédito en Obuma: no hay nada que pagar hasta que llegue una vigente.
+        const anulada = oc.facturas.length > 0 && oc.facturas.every(x => x.anulada);
+        const gasto = comoGasto.includes(folio) && !pagosOc.some(x => x.ocFolio === folio);
+        const sinPago = gasto || (anulada && !pagosOc.some(x => x.ocFolio === folio));
+        const pagos = pagosOc.filter(x => x.ocFolio === folio);
+        const pago = estadoPagoOc(pagos, oc);
+        const pagado = pago.pagado;
+        const pagada = pago.estado === 'PAGADA';
+        return (
+          <div key={folio} className="px-3 py-2.5">
+            <dl className="grid grid-cols-2 sm:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)_9rem] gap-x-4 gap-y-2">
+              <div>
+                <dt className="text-[11px] text-slate-500">{deObuma ? 'Orden' : 'Orden propia'}</dt>
+                <dd className="mt-0.5 text-xs font-semibold tabular-nums text-slate-900">{aPago.casilla(folio)}OC {folio}</dd>
+                <dd className="text-[11px] text-slate-500 break-words">{nombre}</dd>
+                {deObuma && <dd className="text-[11px] text-slate-500">Hecha en Obuma{oc.fecha && ` el ${fechaCorta(oc.fecha)}`}</dd>}
+                {deObuma && <dd><button type="button" onClick={() => setOcDocAbierta(folio)} data-testid={`oc-ver-${folio}`} className="text-[11.5px] font-medium text-teal-700 hover:text-teal-900">Ver OC</button></dd>}
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Factura del proveedor</dt>
+                <dd className="mt-0.5 text-xs text-slate-700">
+                  {oc.facturas.length ? oc.facturas.map(fa => (
+                    <div key={fa.dteId} className="flex items-center gap-1.5 flex-wrap">
+                      {fa.anulada ? conPunto('#dc2626', `N° ${fa.folio} · Anulada con nota de crédito`) : conPunto('#059669', `N° ${fa.folio}`)}
+                      {fa.fecha && <span className="text-slate-500">{fechaCorta(fa.fecha)}</span>}
+                      {fa.total != null && <span className="tabular-nums text-slate-500">{fmtCLP(fa.total)}</span>}
+                      {fa.s3Link && (deObuma
+                        ? <button type="button" onClick={() => setFacturaAbierta(fa.dteId)} data-testid={`factura-ver-${fa.folio}`} className="font-medium text-teal-700 hover:text-teal-900">Ver factura</button>
+                        : <a href={fa.s3Link} target="_blank" rel="noopener noreferrer" className="font-medium text-teal-700 hover:text-teal-900">Ver factura</a>)}
+                    </div>
+                  )) : /factur/i.test(oc.estado || '') ? conPunto('#059669', 'Facturada en Obuma') : conPunto('#94a3b8', 'Todavía no factura')}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-slate-500">Pago</dt>
+                <dd className="mt-0.5 flex items-center gap-2 flex-wrap">
+                  {sinPago ? conPunto('#94a3b8', gasto ? 'Anotada como gasto extra' : 'No se paga') : pagada ? conPunto('#059669', 'Pagada') : pago.estado === 'PARTE' ? conPunto('#d97706', `Pagada en parte: faltan ${fmtCLP(pago.falta)}`) : pagos.length ? conPunto('#d97706', pago.falta > TOLERANCIA_PAGO ? `Con abonos: faltan ${fmtCLP(pago.falta)}` : 'Con abonos') : conPunto('#94a3b8', 'Sin pagar')}
+                  <span className="text-xs text-slate-500"><b className="tabular-nums text-slate-800">{fmtCLP(pagado)}</b>{oc.total != null && <> de {fmtCLP(oc.total)} con IVA</>}</span>
+                </dd>
+              </div>
+              <div className="self-center flex flex-wrap gap-2 sm:flex-col sm:items-end">
+                {pagoAbierto !== folio && aPago.boton(folio)}
+                {aPago.puedePagar && !pagada && !anulada && !gasto && pagoAbierto !== folio && (
+                  <button type="button" onClick={() => abrirPago(folio)} data-testid={`oc-registrar-pago-${folio}`}
+                    className="text-[12px] font-semibold text-teal-700 border border-teal-200 hover:bg-teal-50 px-3 py-1.5 rounded-lg whitespace-nowrap">
+                    Registrar pago
+                  </button>
+                )}
+              </div>
+            </dl>
+            {pagos.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {pagos.map(x => (
+                  <li key={x.id} className={`flex items-center gap-2 flex-wrap text-xs text-slate-600${x.archivoUrl?.startsWith('banco:') ? ' rounded-lg border border-linea bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900' : ''}`}>
+                    <span className="font-medium text-slate-800">{TIPOS_PAGO.find(t => t.key === x.tipo)?.label}</span>
+                    <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
+                    <span>{fechaCorta(x.fecha)}</span>
+                    {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
+                      adj.url.startsWith("banco:") ? <DetallePagoBanco key={i} negocioId={negocioId} url={adj.url} /> : adj.url.startsWith('texto:') ? null : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
+                        <Paperclip size={11} /> {adj.nombre || 'comprobante'}
+                      </a>
+                    ))}
+                    {x.nota && <span className="text-slate-500">· {x.nota}</span>}
+                    {aPago.puedePagar && <button type="button" onClick={() => quitarPago(x)} className="ml-auto text-[11px] text-slate-400 hover:text-red-600">Quitar</button>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {aPago.estado(folio)}
+            {pagoAbierto === folio && formularioPago(folio, nombre)}
+          </div>
+        );
+      })}
+    </div>
+  );
+  // OC de Obuma que ninguna tarjeta muestra (compra hecha sin pasar por la aprobación de Licitank): igual se ven y se registra su pago (dueño, 28-dic-2026).
+  const esPropia = (o: OcObuma) => /^MP-[0-9]{4}-[0-9]+$/.test(o.folio);
+  const sinTarjeta = ocsSinTarjeta(ocsObuma.filter(o => !esPropia(o)), visible ? proveedoresOC.flatMap(foliosDe) : []);
+  const bloqueSinTarjeta = parte !== 'hitos' && sinTarjeta.length > 0 && (
+    <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden" data-testid="oc-obuma-sin-tarjeta">
+      <div className="px-4 py-3 bg-zinc-50 border-b border-zinc-100">
+        <p className="text-[14px] font-medium text-slate-800 flex items-center gap-1.5">
+          <FileText size={15} /> Órdenes hechas directo en Obuma
+          <span className="ml-1 text-xs font-semibold tabular-nums text-slate-500">{sinTarjeta.length}</span>
+        </p>
+        <p className="text-[12.5px] text-slate-500 mt-0.5">No están en la compra aprobada en Licitank. Aquí las mandas a pago.</p>
+      </div>
+      <div className="p-3">{listaPagos(sinTarjeta, 'oc-pagos-obuma', true, oc => oc.proveedorNombre || 'Proveedor sin nombre')}</div>
+    </div>
+  );
+  const visores = <>
+    {aPago.modal}
+    {ocEliminando && <EliminarOcPendienteModal negocioId={Number(negocioId)} {...ocEliminando} onCerrar={() => setOcEliminando(null)}
+      onListo={() => { setOcEliminando(null); void cargar(); recargarCompartido(); }} />}
+    {ocDocAbierta && <OrdenCompraVisor negocioId={negocioId} folio={ocDocAbierta} onCerrar={() => setOcDocAbierta(null)} />}
+    {facturaAbierta && <FacturaVisor negocioId={negocioId} dteId={facturaAbierta} onCerrar={() => setFacturaAbierta(null)} />}
+  </>;
+  // El avance (pagos y facturas) también se cuenta sin aprobación si ya hay OC hechas en Obuma.
+  if (!visible && (parte === 'oc' || sinTarjeta.length === 0)) return parte === 'oc'
     ? <div className="space-y-3">
+      {visores}
       {botonTraer}
       {!proyectoOk && tarjetaProyecto}
       <div className="text-[13px] text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3 flex items-center gap-3 flex-wrap">
         <span className="flex-1 min-w-[220px]"><b className="text-zinc-800">Aún no se pueden emitir órdenes de compra.</b> Primero el jefe de ventas debe aprobar la compra y el margen.</span>
         <button type="button" onClick={() => irAFase('aprobacion')} className="text-[12.5px] font-semibold text-teal-700 hover:text-teal-900">Ir a Aprobación y SKU →</button>
       </div>
+      {puedeOperar && sinTarjeta.length > 0 && <BuscarPagosBanco negocioId={Number(negocioId)} />}
+      {bloqueSinTarjeta}
+      {aPago.barra}
       </div>
     : <div className="text-[13px] text-zinc-600 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">
         <b className="text-zinc-800">Aún no hay nada que marcar.</b> El pago, la factura y la carpeta del proyecto aparecen cuando la compra está aprobada (después de «Aprobación y SKU»).
@@ -717,12 +828,9 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
 
   return (
     <div className="space-y-3">
-      {ocDocAbierta && <OrdenCompraVisor negocioId={negocioId} folio={ocDocAbierta} onCerrar={() => setOcDocAbierta(null)} />}
-      {facturaAbierta && <FacturaVisor negocioId={negocioId} dteId={facturaAbierta} onCerrar={() => setFacturaAbierta(null)} />}
+      {visores}
       {parte !== 'hitos' && botonTraer}
       {parte !== 'hitos' && !proyectoOk && tarjetaProyecto}
-      {ocEliminando && <EliminarOcPendienteModal negocioId={Number(negocioId)} {...ocEliminando} onCerrar={() => setOcEliminando(null)}
-        onListo={() => { setOcEliminando(null); void cargar(); recargarCompartido(); }} />}
       {revisandoOc && <CompraAsistida negocioId={Number(negocioId)} puedeOperar={puedeOperar} inicial={revisandoOc} onCerrar={() => setRevisandoOc(null)} onCambio={() => { void cargar(); recargarCompartido(); }}
         oculta={x => esProveedorOcultado(x, ocultarProveedor) || (ocultarProductos.length > 0 && x.items.length > 0 && x.items.every(i => ocultarProductos.includes(i.productoId)))} />}
       {parte === 'oc' && proveedoresOC.length === 0 && (
@@ -961,7 +1069,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                             <dl className="grid grid-cols-2 sm:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)_9rem] gap-x-4 gap-y-2">
                               <div>
                                 <dt className="text-[11px] text-slate-500">Orden</dt>
-                                <dd className="mt-0.5 text-xs font-semibold tabular-nums text-slate-900">OC {folio}</dd>
+                                <dd className="mt-0.5 text-xs font-semibold tabular-nums text-slate-900">{aPago.casilla(folio)}OC {folio}</dd>
                                 <dd className="text-[11px] text-slate-500">{p.yaCreada && folio === (p.yaCreada.folio ?? p.yaCreada.obumaCompraOcId) ? 'Emitida desde Licitank' : 'Hecha en Obuma'}{p.yaCreada?.creadoPor && folio === (p.yaCreada.folio ?? p.yaCreada.obumaCompraOcId) ? <> por <b className="font-semibold text-slate-700">{p.yaCreada.creadoPor}</b></> : null}</dd>
                                 {oc && <dd><button type="button" onClick={() => setOcDocAbierta(folio)} data-testid={`oc-ver-${folio}`} className="text-[11.5px] font-medium text-teal-700 hover:text-teal-900">Ver OC</button></dd>}
                               </div>
@@ -986,14 +1094,15 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                 <dt className="text-[11px] text-slate-500">Pago</dt>
                                 <dd className="mt-0.5 flex items-center gap-2 flex-wrap">
                                   {anulada && !pagos.length ? conPunto('#94a3b8', 'No se paga')
-                                    : pagada ? conPunto('#059669', 'Pagada') : pago.estado === 'PARTE' ? conPunto('#d97706', `Pagada en parte: faltan ${fmtCLP(pago.falta)}`) : pagos.length ? conPunto('#d97706', 'Con anticipo') : conPunto('#94a3b8', 'Sin pagar')}
+                                    : pagada ? conPunto('#059669', 'Pagada') : pago.estado === 'PARTE' ? conPunto('#d97706', `Pagada en parte: faltan ${fmtCLP(pago.falta)}`) : pagos.length ? conPunto('#d97706', pago.falta > TOLERANCIA_PAGO ? `Con abonos: faltan ${fmtCLP(pago.falta)}` : 'Con abonos') : conPunto('#94a3b8', 'Sin pagar')}
                                   {anulada && !pagos.length
                                     ? <span className="text-xs text-slate-500">La factura tiene nota de crédito en Obuma; se paga cuando llegue una vigente.</span>
                                     : <span className="text-xs text-slate-500"><b className="tabular-nums text-slate-800">{fmtCLP(pagado)}</b>{oc?.total != null && <> de {fmtCLP(oc.total)} con IVA</>}</span>}
                                 </dd>
                               </div>
-                              <div className="self-center sm:text-right">
-                                {puedeOperar && !pagada && !anulada && pagoAbierto !== folio && (
+                              <div className="self-center flex flex-wrap gap-2 sm:flex-col sm:items-end">
+                                {pagoAbierto !== folio && aPago.boton(folio)}
+                                {aPago.puedePagar && !pagada && !anulada && pagoAbierto !== folio && (
                                   <button type="button" onClick={() => abrirPago(folio)} data-testid={`oc-registrar-pago-${folio}`}
                                     className="text-[12px] font-semibold text-teal-700 border border-teal-200 hover:bg-teal-50 px-3 py-1.5 rounded-lg whitespace-nowrap">
                                     Registrar pago
@@ -1009,16 +1118,17 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                     <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
                                     <span>{fechaCorta(x.fecha)}</span>
                                     {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
-                                      adj.url.startsWith("banco:") ? <DetallePagoBanco key={i} negocioId={negocioId} url={adj.url} /> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
+                                      adj.url.startsWith("banco:") ? <DetallePagoBanco key={i} negocioId={negocioId} url={adj.url} /> : adj.url.startsWith('texto:') ? null : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
                                         <Paperclip size={11} /> {adj.nombre || 'comprobante'}
                                       </a>
                                     ))}
                                     {x.nota && <span className="text-slate-500">· {x.nota}</span>}
-                                    {puedeOperar && <button type="button" onClick={() => quitarPago(x)} className="ml-auto text-[11px] text-slate-400 hover:text-red-600">Quitar</button>}
+                                    {aPago.puedePagar && <button type="button" onClick={() => quitarPago(x)} className="ml-auto text-[11px] text-slate-400 hover:text-red-600">Quitar</button>}
                                   </li>
                                 ))}
                               </ul>
                             )}
+                            {aPago.estado(folio)}
                             {pagoAbierto === folio && formularioPago(folio, p.proveedorNombre)}
                           </div>
                         );
@@ -1245,91 +1355,27 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
         </div>
       )}
 
+      {bloqueSinTarjeta}
+
       {/* Pago de las OC propias de Comercial MP (MP-año-n): no están en la lista de proveedores de Obuma, así que su «Registrar pago» vive aquí
           (4152-22-LE26, 30-nov-2026: la OC MP-2026-0002 quedaba como pendiente sin dónde registrar su pago). */}
       {parte !== 'hitos' && (() => {
-        const propias = ocsObuma.filter(o => /^MP-[0-9]{4}-[0-9]+$/.test(o.folio) && !/anulad/i.test(o.estado || ''));
-        if (propias.length === 0) return null;
-        const nombre = ocultarProveedor?.nombre ?? 'proveedor del grupo';
-        return (
-          <div className="rounded-lg border border-slate-200 divide-y divide-slate-100" data-testid="oc-pagos-propias">
-            {propias.map(oc => {
-              const folio = oc.folio;
-              const pagos = pagosOc.filter(x => x.ocFolio === folio);
-              const pago = estadoPagoOc(pagos, oc);
-              const pagado = pago.pagado;
-              const pagada = pago.estado === 'PAGADA';
-              return (
-                <div key={folio} className="px-3 py-2.5">
-                  <dl className="grid grid-cols-2 sm:grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)_9rem] gap-x-4 gap-y-2">
-                    <div>
-                      <dt className="text-[11px] text-slate-500">Orden propia</dt>
-                      <dd className="mt-0.5 text-xs font-semibold tabular-nums text-slate-900">OC {folio}</dd>
-                      <dd className="text-[11px] text-slate-500">{nombre}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] text-slate-500">Factura del proveedor</dt>
-                      <dd className="mt-0.5 text-xs text-slate-700">
-                        {oc.facturas.length ? oc.facturas.map(fa => (
-                          <div key={fa.dteId} className="flex items-center gap-1.5 flex-wrap">
-                            {conPunto('#059669', `N° ${fa.folio}`)}
-                            {fa.fecha && <span className="text-slate-500">{fechaCorta(fa.fecha)}</span>}
-                            {fa.total != null && <span className="tabular-nums text-slate-500">{fmtCLP(fa.total)}</span>}
-                            {fa.s3Link && <a href={fa.s3Link} target="_blank" rel="noopener noreferrer" className="font-medium text-teal-700 hover:text-teal-900">Ver factura</a>}
-                          </div>
-                        )) : conPunto('#94a3b8', 'Todavía no factura')}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-[11px] text-slate-500">Pago</dt>
-                      <dd className="mt-0.5 flex items-center gap-2 flex-wrap">
-                        {pagada ? conPunto('#059669', 'Pagada') : pago.estado === 'PARTE' ? conPunto('#d97706', `Pagada en parte: faltan ${fmtCLP(pago.falta)}`) : pagos.length ? conPunto('#d97706', 'Con anticipo') : conPunto('#94a3b8', 'Sin pagar')}
-                        <span className="text-xs text-slate-500"><b className="tabular-nums text-slate-800">{fmtCLP(pagado)}</b>{oc.total != null && <> de {fmtCLP(oc.total)} con IVA</>}</span>
-                      </dd>
-                    </div>
-                    <div className="self-center sm:text-right">
-                      {puedeOperar && !pagada && pagoAbierto !== folio && (
-                        <button type="button" onClick={() => abrirPago(folio)} data-testid={`oc-registrar-pago-${folio}`}
-                          className="text-[12px] font-semibold text-teal-700 border border-teal-200 hover:bg-teal-50 px-3 py-1.5 rounded-lg whitespace-nowrap">
-                          Registrar pago
-                        </button>
-                      )}
-                    </div>
-                  </dl>
-                  {pagos.length > 0 && (
-                    <ul className="mt-2 space-y-1">
-                      {pagos.map(x => (
-                        <li key={x.id} className={`flex items-center gap-2 flex-wrap text-xs text-slate-600${x.archivoUrl?.startsWith('banco:') ? ' rounded-lg border border-linea bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900' : ''}`}>
-                          <span className="font-medium text-slate-800">{TIPOS_PAGO.find(t => t.key === x.tipo)?.label}</span>
-                          <b className="tabular-nums text-slate-900">{fmtCLP(x.monto)}</b>
-                          <span>{fechaCorta(x.fecha)}</span>
-                          {(x.adjuntos ?? [{ url: x.archivoUrl, nombre: x.archivoNombre }]).map((adj, i) => (
-                            adj.url.startsWith("banco:") ? <DetallePagoBanco key={i} negocioId={negocioId} url={adj.url} /> : <a key={i} href={adj.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900">
-                              <Paperclip size={11} /> {adj.nombre || 'comprobante'}
-                            </a>
-                          ))}
-                          {x.nota && <span className="text-slate-500">· {x.nota}</span>}
-                          {puedeOperar && <button type="button" onClick={() => quitarPago(x)} className="ml-auto text-[11px] text-slate-400 hover:text-red-600">Quitar</button>}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {pagoAbierto === folio && formularioPago(folio, nombre)}
-                </div>
-              );
-            })}
-          </div>
-        );
+        const propias = ocsObuma.filter(o => esPropia(o) && !/anulad/i.test(o.estado || ''));
+        return propias.length > 0 && listaPagos(propias, 'oc-pagos-propias', false, () => ocultarProveedor?.nombre ?? 'proveedor del grupo');
       })()}
+
+      {aPago.barra}
 
       {parte !== 'oc' && (() => {
         // Avance administrativo (rehecho 21-oct-2026): ya no son 6 casillas a marcar a mano. Las OC,
         // los pagos y las facturas se cuentan solos desde cada orden; solo el proyecto de Obuma se vincula aquí.
         // Las OC propias de Comercial MP (MP-año-n) no son un proveedor del plan: vienen en la lista de OC con sus facturas y también cuentan aquí.
         const foliosPropios = ocsObuma.filter(o => /^MP-[0-9]{4}-[0-9]+$/.test(o.folio) && !/anulad/i.test(o.estado || '')).map(o => o.folio);
-        const todosFolios = [...proveedoresOC.flatMap(foliosDe), ...foliosPropios];
-        const totalOrdenes = proveedoresOC.length + foliosPropios.length;
-        const conOc = proveedoresOC.filter(p => p.yaCreada || p.ocRealObuma).length + foliosPropios.length;
+        const enTarjeta = proveedoresOC.flatMap(foliosDe);
+        const sueltas = ocsSinTarjeta(sinTarjeta, enTarjeta).map(o => o.folio);
+        const todosFolios = [...enTarjeta, ...foliosPropios, ...sueltas].filter(x => !comoGasto.includes(x));
+        const totalOrdenes = proveedoresOC.length + foliosPropios.length + sueltas.length;
+        const conOc = proveedoresOC.filter(p => p.yaCreada || p.ocRealObuma).length + foliosPropios.length + sueltas.length;
         const pagadas = todosFolios.filter(f => estadoPagoOc(pagosOc.filter(x => x.ocFolio === f), ocsObuma.find(o => o.folio === f)).estado === 'PAGADA').length;
         const facturadas = todosFolios.filter(f => { const o = ocsObuma.find(x => x.folio === f); return !!o && (o.facturas.some(x => !x.anulada) || (!o.facturas.length && /factur/i.test(o.estado || ''))); }).length;
         const totalPagado = pagosOc.reduce((s, x) => s + x.monto, 0);
@@ -1362,7 +1408,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                 conOc > 0 ? <button type="button" onClick={verOc} className="text-[12px] font-medium text-teal-700 hover:text-teal-900">Ver órdenes</button> : undefined)}
               {fila('Pagos a proveedores',
                 <div>{conPunto(color(pagadas === todosFolios.length && pagadas > 0, pagosOc.length > 0), `${pagadas} de ${todosFolios.length} pagadas`)}<p className="mt-0.5 text-xs text-slate-500"><b className="tabular-nums text-slate-800">{fmtCLP(totalPagado)}</b> pagado</p></div>,
-                <>Cada pago se registra en su orden, arriba, con el botón <b className="font-medium text-slate-700">«Registrar pago»</b>: eliges si es anticipo, pago total o saldo, y adjuntas el comprobante.</>)}
+                aPago.puedePagar ? <>Cada pago se registra en su orden, arriba, con el botón <b className="font-medium text-slate-700">«Registrar pago»</b>: eliges si es anticipo, pago total o saldo, y adjuntas el comprobante.</>
+                  : 'Se mandan a pago en su orden, arriba. El contador los sube al banco y aquí ves cuándo quedan pagados.')}
               {fila('Facturas de los proveedores',
                 conPunto(color(facturadas === todosFolios.length && facturadas > 0, facturadas > 0), `${facturadas} de ${todosFolios.length} facturadas`),
                 'No se registran a mano: cuando el proveedor factura y la factura entra a Obuma, aparece sola en su orden (con el XML).')}

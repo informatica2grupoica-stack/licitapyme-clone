@@ -81,6 +81,13 @@ test('1552047 (imagen): "Empresa: INVERSIONES CLARO" es el CLIENTE; el proveedor
   assert.equal((p?.rut || '').replace(/\./g, ''), '89912300-K');
 });
 
+test('622 (Hoffens): el número de la cotización no es el proveedor; vale «Empresa:» con su RUT', () => {
+  const enc = (empresa: string, rut: string) => `COTIZACIÓN\nN°: COT-HOFFENS-1112\nFecha: 11 de diciembre de 2026\nEmpresa: ${empresa} RUT: ${rut}\nCliente: ____`;
+  assert.deepEqual(proveedorDesdeTexto(enc('Hoffens', '96.548.020-K'), PROPIAS), { nombre: 'Hoffens', rut: '96.548.020-K' });
+  assert.equal(proveedorDesdeTexto(enc('INVERSIONES CLARO ARZ SPA', '76.902.659-2'), PROPIAS), null);   // ahí va el cliente
+  assert.equal(proveedorDesdeTexto('COTIZACIÓN\nEmpresa: Hoffens\nCliente: ____', PROPIAS), null);      // sin RUT no se adivina
+});
+
 test('nunca devuelve una empresa propia como proveedor', () => {
   assert.equal(proveedorDesdeTexto('COTIZACIÓN\nINVERSIONES CLARO ARZ SPA\nR.U.T: 76.902.659-2\n', PROPIAS), null);
 });

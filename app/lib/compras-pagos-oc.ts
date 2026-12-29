@@ -6,11 +6,13 @@
 // no se registra a mano: llega sola desde Obuma (obuma_compras.facturas_json).
 import pool from '@/app/lib/db';
 import { estadoPagoOc, TOLERANCIA_PAGO } from '@/app/lib/compras-pagos-oc-core';
+import { ajustarSolicitudes } from '@/app/lib/compras-solicitud-cierre';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { comprasObumaDeLicitacion, esOcDeGarantia } from '@/app/lib/obuma-compras';
 import { efectoDeOcs } from '@/app/lib/compras-oc-sin-efecto';
 import { pagoSospechoso, NOTA_MINIMA } from '@/app/lib/compras-duplicados-core';
+import { juntarPartes } from '@/app/lib/banco-partes';
 
 export type TipoPagoOc = 'ANTICIPO' | 'PAGO_TOTAL' | 'SALDO';
 export const TIPOS_PAGO_OC: TipoPagoOc[] = ['ANTICIPO', 'PAGO_TOTAL', 'SALDO'];
@@ -29,6 +31,8 @@ export interface OcConFacturas {
   folio: string; estado: string | null; total: number | null; proveedorRut: string | null;
   /** Para cruzar con los pagos del banco (banco-match-core.ts). */
   proveedorNombre?: string | null; fecha?: string | null;
+  /** Para «Mandar a pago»: id del proveedor en Obuma, OC en moneda extranjera y total de Obuma cuando una parte no es de esta licitación. */
+  proveedorObumaId?: string | null; internacional?: boolean; totalOriginal?: number | null;
   facturas: Array<{ dteId: string; folio: string; fecha: string | null; total: number | null; s3Link: string | null; anulada?: boolean }>;
 }
 
@@ -84,6 +88,7 @@ export async function ocsConFacturas(negocioId: number): Promise<OcConFacturas[]
       const unicas = c.facturas.filter(f => { const k = String(f.dteId || `${f.tipoDcto}#${f.folioDte}`); if (vistos.has(k)) return false; vistos.add(k); return true; });
       return {
         folio: c.folio || c.compraOcId, estado: c.estado, total: c.total, proveedorRut: c.proveedorRut, proveedorNombre: c.proveedorRazonSocial,
+        proveedorObumaId: c.proveedorObumaId, internacional: c.internacional, totalOriginal: c.totalOriginal,
         fecha: (c.fechaIngreso as unknown) instanceof Date
           ? `${(c.fechaIngreso as unknown as Date).getFullYear()}-${String((c.fechaIngreso as unknown as Date).getMonth() + 1).padStart(2, '0')}-${String((c.fechaIngreso as unknown as Date).getDate()).padStart(2, '0')}`
           : c.fechaIngreso ? String(c.fechaIngreso).slice(0, 10) : null,
@@ -92,7 +97,13 @@ export async function ocsConFacturas(negocioId: number): Promise<OcConFacturas[]
     }), ...propias];
 }
 
-/** Una OC está pagada cuando tiene un pago total o el saldo registrado Y la plata alcanza (compras-pagos-oc-core.ts). */
+/** Folios de OC que ya se anotaron como «gasto extra» (combustible, flete…): no se pagan por aquí (misma regla que los pendientes de compras.ts). */
+export async function foliosComoGasto(negocioId: number): Promise<string[]> {
+  const [rows] = await pool.query(`SELECT DISTINCT oc_obuma_folio AS folio FROM compras_gasto WHERE negocio_id = ? AND oc_obuma_folio IS NOT NULL AND oc_obuma_folio <> ''`, [negocioId]) as any;
+  return (rows as any[]).map(r => String(r.folio));
+}
+
+/** Una OC está pagada cuando la plata alcanza, también si se pagó entera con anticipos (compras-pagos-oc-core.ts). */
 export function ocPagada(pagos: PagoOc[], oc: OcConFacturas): boolean {
   return estadoPagoOc(pagos.filter(p => p.ocFolio === oc.folio), oc).estado === 'PAGADA';
 }
@@ -134,6 +145,7 @@ export async function registrarPagoOc(
     mensaje: `${ETIQUETA[datos.tipo]} de $${Math.round(datos.monto).toLocaleString('es-CL')} a ${datos.proveedorNombre ?? 'proveedor'} (OC ${datos.ocFolio}), pagado el ${datos.fecha}.`,
     metadata: { negocio_id: negocioId, oc_folio: datos.ocFolio, tipo: datos.tipo, monto: datos.monto },
   });
+  await ajustarSolicitudes(negocioId, datos.ocFolio.trim(), { id: actorId, nombre: actorNombre });
   return Number(ins.insertId);
 }
 
@@ -143,10 +155,14 @@ export async function quitarPagoOc(negocioId: number, pagoId: number, actorId: n
   if (!pago) throw new Error('Ese pago no existe en este negocio.');
   await pool.query(`DELETE FROM compras_oc_pago WHERE id = ? AND negocio_id = ?`, [pagoId, negocioId]);
   // Si el pago venía del banco (comprobante «banco:<id>»), su movimiento queda libre para asignarlo de nuevo.
+  const [suyos] = await pool.query(`SELECT id, cliente_id FROM banco_movimiento WHERE pago_id = ?`, [pagoId]).catch(() => [[]]) as any;
   await pool.query(`UPDATE banco_movimiento SET negocio_id = NULL, oc_folio = NULL, pago_id = NULL, asignado_por = NULL, asignado_at = NULL WHERE pago_id = ?`, [pagoId]).catch(() => {});
+  // Si era parte de una transferencia repartida y ya no queda ninguna parte asignada, vuelve a ser una sola.
+  for (const m of suyos as any[]) await juntarPartes(Number(m.cliente_id), Number(m.id)).catch(e => console.error('[banco][juntar]', String(e)));
   await registrarEvento({
     tipo: 'COMPRAS_PAGO_OC', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
     mensaje: `Se quitó el ${ETIQUETA[pago.tipo].toLowerCase()} de $${pago.monto.toLocaleString('es-CL')} a ${pago.proveedorNombre ?? 'proveedor'} (OC ${pago.ocFolio}, del ${pago.fecha}).`,
     metadata: { negocio_id: negocioId, pago },
   });
+  await ajustarSolicitudes(negocioId, pago.ocFolio, { id: actorId, nombre: actorNombre });
 }

@@ -651,3 +651,19 @@ export function corregirDesdeViabilidad(
   }));
   return { estado: { ...actual, grupos }, corregidos };
 }
+
+/** El costeo con el precio de una cotización puesto en su fila (neto → la columna «Valor c/IVA»). El respaldo queda en el primer espacio de link libre.
+ *  null = la fila ya no está en el costeo. No guarda nada. */
+export function conPrecioDeCotizacion(estado: EstadoCosteoEditor, filaId: string, neto: number, respaldo: string): EstadoCosteoEditor | null {
+  let esta = false;
+  const grupos = estado.grupos.map(g => ({
+    ...g, filas: g.filas.map(f => {
+      if (f.id !== filaId) return f;
+      esta = true;
+      const links = ['link1', 'link2', 'link3'] as const;
+      const donde = links.find(k => f[k]?.startsWith('Cotización de ')) ?? links.find(k => !f[k]?.trim()) ?? 'link3';
+      return { ...f, valorConIva: Math.round(neto * 1.19), [donde]: respaldo };
+    }),
+  }));
+  return esta ? { ...estado, grupos } : null;
+}

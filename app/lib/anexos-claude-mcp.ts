@@ -6,7 +6,7 @@ import { permisosCrudosDeUsuario, usuarioPuedeVerLicitacion } from '@/app/lib/ap
 import { yaCongelado } from '@/app/lib/congelamiento';
 import { registrarActividad } from '@/app/lib/actividad';
 import { AvisoMcp, type Herramienta } from '@/app/lib/mcp-protocolo';
-import { anexosDeLicitacion, verAnexo, guardarBorrador, textoBasesCompleto, type NegocioAnexo } from '@/app/lib/anexos-claude';
+import { anexosDeLicitacion, verAnexo, guardarBorrador, textoBasesCompleto, type NegocioAnexo, type Sellos } from '@/app/lib/anexos-claude';
 import type { Propuesta } from '@/app/lib/anexos-claude-core';
 import type { Correccion } from '@/app/lib/anexos-claude-corregir';
 import { reglasPara, guardarReglas } from '@/app/lib/claude-notas';
@@ -52,7 +52,7 @@ async function accesoCosteo(u: UsuarioConector): Promise<'completo' | 'lectura' 
   return p.compras_ver || p.compras_todo || p.compras || p.compras_auditor || p.costeo_ver ? 'lectura' : null;
 }
 /** Mismos permisos que las rutas del Auditor: administrador, «Auditor Técnico» o «Auditor de Compra». */
-async function accesoAuditor(u: UsuarioConector): Promise<boolean> {
+export async function accesoAuditor(u: UsuarioConector): Promise<boolean> {
   if (u.rol === 'admin') return true;
   const p = await permisosCrudosDeUsuario(u.id);
   return !!(p.auditor_compra || p.auditor_tecnico);
@@ -69,7 +69,8 @@ const REGLA = {
   },
 };
 
-export function herramientasDe(u: UsuarioConector): Herramienta[] {
+/** `sellos`: la firma y el timbre que eligió la persona en «Generar con Claude»; por el conector no viene. */
+export function herramientasDe(u: UsuarioConector, sellos?: Sellos): Herramienta[] {
   return [
     {
       name: 'estado_negocio', title: 'Estado del negocio',
@@ -184,7 +185,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
       description: 'Pasa un anexo por el motor de LICITANK y entrega las casillas que quedaron en blanco (también las para marcar, con sus opciones), dónde se firma, el documento ya llenado como «id|texto» (para corregir cualquier parte) y las fuentes (ficha, costeo, Auditor).',
       inputSchema: { type: 'object', properties: { codigo: CODIGO, documento_id: DOCUMENTO }, required: ['codigo', 'documento_id'] },
       annotations: { readOnlyHint: true },
-      ejecutar: async ({ codigo, documento_id }) => JSON.stringify(await verAnexo(await negocioListo(u, codigo), String(documento_id))),
+      ejecutar: async ({ codigo, documento_id }) => JSON.stringify(await verAnexo({ ...await negocioListo(u, codigo), sellos }, String(documento_id))),
     },
     {
       name: 'leer_bases', title: 'Leer las bases',
@@ -231,7 +232,7 @@ export function herramientasDe(u: UsuarioConector): Herramienta[] {
       },
       annotations: { readOnlyHint: false, destructiveHint: false },
       ejecutar: async ({ codigo, documento_id, respuestas, correcciones, firmar, aprendido }) => {
-        const n = await negocioListo(u, codigo);
+        const n = { ...await negocioListo(u, codigo), sellos };
         if (await yaCongelado(n.id, u.rol)) throw new AvisoMcp('Este negocio ya se postuló: no se pueden crear más anexos.');
         const lista = (Array.isArray(respuestas) ? respuestas : []).filter(
           (r): r is Propuesta => !!r && typeof r.id === 'string' && typeof r.valor === 'string',

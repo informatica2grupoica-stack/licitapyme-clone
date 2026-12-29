@@ -12,9 +12,11 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { resolverChromium } from '@/app/lib/mp-descarga-browser';
 import { leerTransferencias, ErrorBanco, type TransferenciaSecurity } from '@/app/lib/banco-security';
-import { proponerPagos, descripcionTransferencia, descripcionCompra, comercioDe, PREFIJO_DEBITO, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
+import { proponerPagos, soloRut, descripcionTransferencia, descripcionCompra, comercioDe, PREFIJO_DEBITO, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
-import { listarPagosOc, ocsConFacturas, registrarPagoOc } from '@/app/lib/compras-pagos-oc';
+import { listarPagosOc, ocsConFacturas, registrarPagoOc, quitarPagoOc } from '@/app/lib/compras-pagos-oc';
+import { partirMovimiento, juntarPartes, totalSiEsParte } from '@/app/lib/banco-partes';
+import { errorDeReparto, tipoDeParte, sugerirReparto, type OcParaRepartir, type ParteReparto } from '@/app/lib/banco-reparto-core';
 import type { TransferenciaRecibida, CompraRecibida } from '@/app/lib/banco-estado-recibir-core';
 
 const BANCO = 'security';
@@ -193,10 +195,13 @@ export async function completarPagosAntiguos(negocioId: number): Promise<void> {
 
 /** La transferencia de un pago ya confirmado: solo si es de este negocio. */
 export async function movimientoDeNegocio(negocioId: number, id: number) {
+  const clienteId = await clienteDeNegocio(negocioId);
   const [rows] = await pool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, descripcion, cargo, documento, banco FROM banco_movimiento WHERE id = ? AND negocio_id = ? AND cliente_id = ?`,
-    [id, negocioId, await clienteDeNegocio(negocioId)]) as any;
+    [id, negocioId, clienteId]) as any;
   const r = (rows as any[])[0];
-  return r ? { fecha: String(r.fecha), descripcion: String(r.descripcion), cargo: Number(r.cargo), documento: r.documento as string | null, banco: String(r.banco) } : null;
+  return r ? { fecha: String(r.fecha), descripcion: String(r.descripcion), cargo: Number(r.cargo), documento: r.documento as string | null, banco: String(r.banco),
+    /** Si la transferencia está repartida entre varias órdenes: su monto completo. */
+    totalTransferencia: await totalSiEsParte(clienteId, String(r.banco), r.documento) } : null;
 }
 
 export async function confirmarPropuesta(negocioId: number, ocFolio: string, movimientoIds: number[], actorId: number, actorNombre: string | null): Promise<number> {
@@ -227,4 +232,71 @@ export async function confirmarPropuesta(negocioId: number, ocFolio: string, mov
     }
   }
   return creados;
+}
+
+export interface TransferenciaRepartible extends MovimientoBanco { ocs: OcParaRepartir[]; sugerido: ParteReparto[] | null }
+
+/**
+ * Transferencias libres a los proveedores de esta licitación, con las órdenes pendientes del MISMO RUT en cualquier licitación de Compras
+ * (una transferencia puede pagar órdenes de dos licitaciones). `puede` = ¿la persona opera esa compra? Las demás no se ofrecen.
+ */
+export async function transferenciasParaRepartir(negocioId: number, puede: (negocioId: number) => Promise<boolean>): Promise<TransferenciaRepartible[]> {
+  const clienteId = await clienteDeNegocio(negocioId);
+  const pendientes = async (id: number, licitacion: string) => {
+    const [ocs, pagos] = await Promise.all([ocsConFacturas(id), listarPagosOc(id)]);
+    return ocs.flatMap(oc => {
+      const est = estadoPagoOc(pagos.filter(p => p.ocFolio === oc.folio), oc);
+      const vigente = !oc.facturas.length || oc.facturas.some(f => !f.anulada);
+      return vigente && est.estado !== 'PAGADA' && est.debido != null && est.falta > 0
+        ? [{ rut: soloRut(oc.proveedorRut), negocioId: id, licitacion, folio: oc.folio, proveedorNombre: oc.proveedorNombre ?? null, total: oc.total, pagado: est.pagado, falta: Math.round(est.falta) }] : [];
+    });
+  };
+  const [[aqui]] = await pool.query(`SELECT licitacion_codigo FROM negocios WHERE id = ?`, [negocioId]) as any;
+  const propias = await pendientes(negocioId, String(aqui?.licitacion_codigo ?? ''));
+  const ruts = [...new Set(propias.map(o => o.rut).filter(r => /\d{6}/.test(r)))];
+  const rutDe = (m: MovimientoBanco) => /· RUT (\w+)/.exec(m.descripcion)?.[1] ?? '';
+  const movs = (await movimientosLibres(clienteId)).filter(m => m.documento && ruts.includes(rutDe(m)));
+  if (!movs.length) return [];
+  const [otros] = await pool.query(
+    `SELECT DISTINCT n.id, n.licitacion_codigo FROM obuma_compras o JOIN negocios n ON n.licitacion_codigo = o.licitacion_codigo JOIN compras_asignacion ca ON ca.negocio_id = n.id
+      WHERE COALESCE(n.cliente_id, 1) = ? AND n.id <> ? AND TRIM(LEADING '0' FROM REPLACE(REPLACE(UPPER(o.proveedor_rut), '.', ''), '-', '')) IN (?)`, [clienteId, negocioId, [...new Set(movs.map(rutDe))]]) as any;
+  const todas = [...propias];
+  for (const n of otros as any[]) if (await puede(Number(n.id))) todas.push(...await pendientes(Number(n.id), String(n.licitacion_codigo)));
+  return movs.reverse().flatMap(m => {
+    const ocs: OcParaRepartir[] = todas.filter(o => o.rut === rutDe(m)).map(({ rut: _r, ...o }) => o);
+    return ocs.length >= 2 ? [{ ...m, ocs, sugerido: sugerirReparto(m.cargo, ocs) }] : [];
+  });
+}
+
+/** Reparte una transferencia entre varias órdenes: la divide y registra un pago por parte. Si algo falla, todo vuelve a como estaba. */
+export async function repartirTransferencia(negocioId: number, movimientoId: number, partes: ParteReparto[], puede: (negocioId: number) => Promise<boolean>, actorId: number, actorNombre: string | null): Promise<number> {
+  const clienteId = await clienteDeNegocio(negocioId);
+  const m = (await transferenciasParaRepartir(negocioId, puede)).find(x => x.id === movimientoId);   // se recalcula: no se confía en el navegador
+  if (!m) throw new Error('Esa transferencia ya no está disponible para repartir. Vuelve a abrir la lista.');
+  const error = !partes.some(p => p.negocioId === negocioId) ? 'Una de las órdenes tiene que ser de esta licitación.' : errorDeReparto(m.cargo, partes, m.ocs);
+  if (error) throw new Error(error);
+  const ids = await partirMovimiento(clienteId, m.id, partes.map(p => p.monto));
+  const hechos: Array<{ negocioId: number; pagoId: number }> = [];
+  try {
+    for (let i = 0; i < partes.length; i++) {
+      const p = partes[i], oc = m.ocs.find(o => o.negocioId === p.negocioId && o.folio === p.ocFolio)!;
+      const [res] = await pool.query(
+        `UPDATE banco_movimiento SET negocio_id = ?, oc_folio = ?, asignado_por = ?, asignado_at = ? WHERE id = ? AND cliente_id = ? AND pago_id IS NULL AND negocio_id IS NULL`,
+        [p.negocioId, p.ocFolio, actorId, ahoraChileSQL(), ids[i], clienteId]) as any;
+      if (!Number(res.affectedRows)) throw new Error('Otro usuario ya asignó esa transferencia. Vuelve a abrir la lista.');
+      const pagoId = await registrarPagoOc(p.negocioId, {
+        ocFolio: p.ocFolio, proveedorNombre: oc.proveedorNombre, tipo: tipoDeParte(oc, p.monto), monto: p.monto, fecha: m.fecha,
+        adjuntos: [{ url: `banco:${ids[i]}`, nombre: `${NOMBRE_BANCO[m.banco ?? BANCO]} · ${m.fecha}` }],
+        nota: `Parte de una transferencia de $${m.cargo.toLocaleString('es-CL')} · ${notaDePago(m)}`.slice(0, 250),
+      }, actorId, actorNombre);
+      hechos.push({ negocioId: p.negocioId, pagoId });
+      await pool.query(`UPDATE banco_movimiento SET pago_id = ? WHERE id = ?`, [pagoId, ids[i]]);
+    }
+  } catch (e) {
+    for (const h of hechos) await quitarPagoOc(h.negocioId, h.pagoId, actorId, actorNombre).catch(() => {});
+    await pool.query(`UPDATE banco_movimiento SET negocio_id = NULL, oc_folio = NULL, asignado_por = NULL, asignado_at = NULL WHERE id IN (?) AND pago_id IS NULL`, [ids]).catch(() => {});
+    await juntarPartes(clienteId, m.id).catch(() => {});
+    throw e;
+  }
+  return hechos.length;
 }

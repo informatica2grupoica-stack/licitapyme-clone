@@ -140,6 +140,9 @@ function juntarMontosPartidos(texto: string): string {
   });
 }
 
+/** Comentario de la IA sobre quién emite («no se identifica como emisor con certeza», 622): sobra si el proveedor ya quedó puesto. */
+const DUDA_DEL_EMISOR = /\b(?:emisor|proveedor)\b.*\bno (?:se|queda)\b.*(?:certeza|identific)|\bno se (?:identifica|asigna) como (?:emisor|proveedor)\b/i;
+
 /** Respaldo determinístico (regex, no IA) para el flete — mismo criterio que el descuento: solo
  *  dispara si el documento trae una etiqueta explícita de flete/despacho seguida de un monto.
  *  Nunca asume que hay flete solo porque el retiro es en bodega del proveedor — eso sería inventar
@@ -182,7 +185,7 @@ function monedaDelTexto(texto: string): 'USD' | 'EUR' | 'CLP' | null {
 const SYS_EXTRACCION = `Eres un asistente que lee cotizaciones de proveedores (PDF o imagen, ya transcritas a texto) para una empresa chilena que compra productos adjudicados en licitaciones públicas.
 
 Del texto que te paso, extrae SOLO lo que esté explícito y sea inequívoco:
-- proveedorNombre: nombre o razón social del proveedor que EMITE la cotización (no el destinatario). El emisor es quien tiene el membrete/logo, quien factura ("Razón social" en DATOS DE FACTURACIÓN, datos bancarios para el pago). Las filas rotuladas "Empresa", "Cliente", "Señor(es)", "Sr(es)" o "Para" son el COMPRADOR, nunca el proveedor. NUESTRAS empresas (los compradores) son: {{PROPIAS}} — jamás las devuelvas como proveedor.
+- proveedorNombre: nombre o razón social del proveedor que EMITE la cotización (no el destinatario). El emisor es quien tiene el membrete/logo, quien factura ("Razón social" en DATOS DE FACTURACIÓN, datos bancarios para el pago). Las filas rotuladas "Cliente", "Señor(es)", "Sr(es)" o "Para" son el COMPRADOR, nunca el proveedor. Una fila "Empresa" también es el comprador, salvo que traiga su RUT, no sea una de NUESTRAS empresas y el documento no muestre otro emisor: ahí es el proveedor. NUESTRAS empresas (los compradores) son: {{PROPIAS}} — jamás las devuelvas como proveedor.
 - proveedorRut: RUT del proveedor, formato XX.XXX.XXX-X si aparece.
 - precioUnitario: precio unitario del producto principal, en número (sin símbolo de moneda ni puntos de miles). Si el documento muestra una tabla con "Unitario"/"Unitario Neto" por un lado y un descuento aplicado DESPUÉS sobre el subtotal, usa el precio unitario de la TABLA (antes del descuento) — el descuento se extrae aparte, en descuentoPct.
 - precioTotal: precio total de la cotización, en número (el que corresponda ANTES del descuento — el mismo subtotal que multiplicarías por precioUnitario × cantidad).
@@ -386,10 +389,10 @@ export async function extraerDatosCotizacionDeDocumento(
     return {
       proveedorNombre, proveedorRut,
       precioUnitario: unitFinal,
-      precioTotal: totalFinal, descuentoPct: descuentoFinal, fleteMonto: fleteMontoConfiable(fleteMonto, precioTotal, precioUnitario),
+      precioTotal: totalFinal, descuentoPct: descuentoFinal, fleteMonto: fleteMontoConfiable(fleteMonto, totalFinal, unitFinal),   // contra el total en pesos: en una cotización mezclada el de la IA puede venir en US$ (622)
       moneda, plazoEntregaTexto: parsed.plazoEntregaTexto || null,
       direccionBodega: parsed.direccionBodega || null,
-      notasAdicionales: Array.isArray(parsed.notasAdicionales) ? parsed.notasAdicionales.filter((n: unknown) => typeof n === 'string' && n.trim()) : [],
+      notasAdicionales: Array.isArray(parsed.notasAdicionales) ? parsed.notasAdicionales.filter((n: unknown) => typeof n === 'string' && n.trim() && !(proveedorNombre && DUDA_DEL_EMISOR.test(n))) : [],
       textoCompleto: guardar.texto,
       ivaIncluido: ivaIncl, vigenciaAt: vigenciaDelTexto(texto),
       incluyeFlete: incluyeFleteDelTexto(texto), minimoVenta: minimoDeVentaDelTexto(texto),

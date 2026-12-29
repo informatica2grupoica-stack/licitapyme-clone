@@ -11,7 +11,7 @@ import { IconCircleCheck as CheckCircle2, IconLoader2 as Loader2, IconAlertTrian
 export interface ItemComb {
   productoId: number; descripcion: string; cotizacionId: number; proveedor: string; cumple: string; detalleDesviacion: string | null;
   moneda: string; tipoCambioUsado: number | null; precioUnitario: number | null; cantidad: number | null; subtotal: number | null;
-  plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null;
+  plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null; fleteElegido?: boolean | null;
   esServicio?: boolean;
 }
 export interface Comb {
@@ -174,9 +174,9 @@ export function ModalCombinacion({ c, elegida, puedeOperar, eligiendo, onClose, 
                 <span>Precio unitario: <b className="text-zinc-700">{clp(x.precioUnitario)}</b>{x.moneda !== 'CLP' && <span className="text-zinc-400"> ({x.moneda}{x.tipoCambioUsado ? ` a $${x.tipoCambioUsado}` : ''})</span>}</span>
                 <span>Cantidad: <b className="text-zinc-700">{x.cantidad ?? '—'}</b></span>
                 <span>Mercadería: <b className="text-zinc-700">{clp(x.subtotal)}</b></span>
-                <span>Flete: <b className="text-zinc-700">{x.fleteMonto != null ? clp(x.fleteMonto) : x.incluyeFlete ? 'incluido' : '$0 sin confirmar'}</b></span>
+                <span>Flete{x.fleteElegido != null && x.fleteMonto ? ' de la cotización' : ''}: <b className="text-zinc-700">{x.fleteElegido === false && x.fleteMonto ? `${clp(x.fleteMonto)} (no se suma)` : x.fleteMonto != null ? clp(x.fleteMonto) : x.incluyeFlete ? 'incluido' : '$0 sin confirmar'}</b></span>
                 <span>Plazo: <b className="text-zinc-700">{x.plazoEntregaDias != null ? `${x.plazoEntregaDias} día(s)` : 'sin declarar'}</b></span>
-                <span>Total ítem: <b className="text-zinc-800">{clp((x.subtotal ?? 0) + (x.fleteMonto ?? 0))}</b></span>
+                <span>Total ítem: <b className="text-zinc-800">{clp((x.subtotal ?? 0) + (x.fleteElegido != null ? 0 : x.fleteMonto ?? 0))}</b></span>
               </div>
               {x.detalleDesviacion && (
                 <details className="mt-1.5 text-zinc-500"><summary className="cursor-pointer text-[11px] font-semibold text-zinc-600">Dictamen del auditor de cotizaciones</summary><p className="mt-1">{x.detalleDesviacion}</p></details>

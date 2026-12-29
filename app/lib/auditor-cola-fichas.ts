@@ -13,7 +13,7 @@ import { conCliente } from '@/app/lib/medidor-cliente';
 import { conUsuarioIA } from '@/app/lib/ia-uso';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { clienteDeNegocio } from '@/app/lib/auditor-compras-datos';
-import { leerFicha, repartirFicha, verificarTecnicoDeOpcion, esFichaDeTexto } from '@/app/lib/auditor-opciones';
+import { leerFicha, repartirFicha, verificarTecnicoDeOpcion, esFichaDeTexto, fichasQueYaCalzan } from '@/app/lib/auditor-opciones';
 import {
   ESPERA_DE, TOMADA_VENCE_MIN, MAX_INTENTOS, TOPES, esperaReintentoMin, clasificarError, clasificarErrorComparar, sinResultado,
   resumirCola, crearSemaforo, type EstadoFicha, type ResultadoComparacion, type AvanceCola,
@@ -72,6 +72,17 @@ export async function encolarFichas(negocio: { id: number; licitacion_codigo: st
   return out;
 }
 
+/** Llegó o se asignó una cotización: las fichas sueltas que ahora sí calzan vuelven a la cola (ya están leídas). Nunca lanza. */
+export async function reintentarFichasSueltas(negocioId: number): Promise<void> {
+  try {
+    const [rows] = await pool.query(`SELECT documento_url AS url, fila_id AS filaId FROM auditor_cola_ficha WHERE negocio_id = ? AND estado = 'SIN_ASIGNAR'`, [negocioId]) as any;
+    const urls = await fichasQueYaCalzan(negocioId, rows);
+    if (!urls.length) return;
+    await pool.query(`UPDATE auditor_cola_ficha SET estado = 'LEIDA', intentos = 0, motivo = NULL, reintentar_at = NULL WHERE negocio_id = ? AND estado = 'SIN_ASIGNAR' AND documento_url IN (?)`, [negocioId, urls]);
+    arrancarColaFichas();
+  } catch (e) { console.error('[cola-fichas] sueltas', msg(e)); }
+}
+
 // ── Estado para la pantalla ──────────────────────────────────────────────────────────────────────
 export interface EstadoCola extends AvanceCola {
   /** Lo que no terminó bien, con el porqué (para decirle a la persona qué hacer). */
@@ -79,10 +90,11 @@ export interface EstadoCola extends AvanceCola {
 }
 
 export async function estadoCola(negocioId: number): Promise<EstadoCola> {
-  // Las terminadas de hace más de un día no cuentan en la barra (ya se ven en las tarjetas de las fichas).
+  // Las terminadas de hace más de un día no cuentan en la barra (ya se ven en las tarjetas de las fichas), ni las que se borraron.
   const [rows] = await pool.query(
-    `SELECT documento_url, documento_nombre, estado, motivo, fila_id, resultado FROM auditor_cola_ficha
-      WHERE negocio_id = ? AND (estado NOT IN ('LISTA','SIN_ASIGNAR','ERROR') OR updated_at >= NOW() - INTERVAL 1 DAY) ORDER BY id`, [negocioId]) as any;
+    `SELECT documento_url, documento_nombre, estado, motivo, fila_id, resultado FROM auditor_cola_ficha c
+      WHERE negocio_id = ? AND (estado NOT IN ('LISTA','SIN_ASIGNAR','ERROR') OR updated_at >= NOW() - INTERVAL 1 DAY)
+        AND EXISTS (SELECT 1 FROM documentos_cache d WHERE d.documento_url_local = c.documento_url) ORDER BY id`, [negocioId]) as any;
   const filas = (rows as any[]).map(r => ({ ...r, resultado: typeof r.resultado === 'string' ? JSON.parse(r.resultado) : r.resultado }));
   const problemas = filas.filter(f => f.estado === 'SIN_ASIGNAR' || f.estado === 'ERROR')
     .map(f => ({ url: f.documento_url, nombre: f.documento_nombre, estado: f.estado, motivo: String(f.motivo || ''), filaId: f.fila_id ?? null }));

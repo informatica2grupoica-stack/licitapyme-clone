@@ -5,7 +5,7 @@ import { Modal } from '@/app/components/ui/Modal';
 import { fetchJsonReintento } from '@/app/lib/fetch-reintento';
 import { partes, LOGO_BANCO, comercioDe } from './BuscarPagosBanco';
 
-interface Mov { fecha: string; descripcion: string; cargo: number; documento: string | null; banco?: string }
+interface Mov { fecha: string; descripcion: string; cargo: number; documento: string | null; banco?: string; totalTransferencia?: number | null }
 
 export function DetallePagoBanco({ negocioId, url }: { negocioId: number; url: string }) {
   const [abierto, setAbierto] = useState(false);
@@ -41,6 +41,7 @@ export function DetallePagoBanco({ negocioId, url }: { negocioId: number; url: s
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={logo.src} alt={logo.alt} className="h-6 w-auto dark:rounded dark:bg-white dark:p-0.5" />
             <p className="mt-2 text-[22px] font-semibold tracking-tight tabular-nums text-tinta dark:text-slate-50">${Math.round(mov.cargo).toLocaleString('es-CL')}</p>
+            {mov.totalTransferencia != null && <p className="text-xs text-tinta-2 dark:text-slate-400">Parte de una transferencia de ${Math.round(mov.totalTransferencia).toLocaleString('es-CL')} repartida entre varias órdenes.</p>}
             <dl className="mt-2 divide-y divide-linea dark:divide-slate-800">
               {datos.map(([rotulo, valor]) => (
                 <div key={rotulo} className="flex justify-between gap-4 py-2 text-xs">

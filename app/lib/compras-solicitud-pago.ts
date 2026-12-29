@@ -1,0 +1,192 @@
+// app/lib/compras-solicitud-pago.ts
+// «MANDAR A PAGO» (docs/plan-mandar-a-pago.md, migration-233), paso 1: el asistente de compras pide el pago de una o varias OC,
+// completas o con un abono. Aquí NO se paga nada ni se registra un pago: revisar y subir al banco está en compras-pagos-por-hacer.ts, y el pago hecho vive en compras_oc_pago.
+// Todo por cliente_id. Reglas de montos y proveedor en compras-solicitud-pago-core.ts.
+import { randomUUID } from 'node:crypto';
+import pool from '@/app/lib/db';
+import { ahoraChileSQL } from '@/app/lib/tz';
+import { registrarEvento } from '@/app/lib/historial';
+import { listarPagosOc, ocsConFacturas, foliosComoGasto, type AdjuntoPago, type OcConFacturas } from '@/app/lib/compras-pagos-oc';
+import { validarProveedorObuma } from '@/app/lib/compras-proveedores';
+import { rutPlanoProveedor, rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
+import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
+import {
+  disponibleParaPedir, validarSolicitud, revisarProveedor, repartirPagos, MAX_OC_POR_ENVIO,
+  type Disponible, type EstadoSolicitud, type FichaProveedor, type RevisionProveedor, type TipoSolicitud, bancoPago, type BancoPago,
+} from '@/app/lib/compras-solicitud-pago-core';
+
+export interface SolicitudPago {
+  id: number; ocFolio: string; proveedorNombre: string | null; tipo: TipoSolicitud; monto: number; razon: string; adjuntos: AdjuntoPago[];
+  estado: EstadoSolicitud; creadoPor: number; creadoPorNombre: string | null; createdAt: string; motivo: string | null;
+  /** Desde qué banco se paga; null = todavía no se elige. */
+  banco: BancoPago | null;
+  subidoAt: string | null; subidoPorNombre: string | null; subidoTexto: string | null; subidoAdjuntos: AdjuntoPago[];
+  /** Lo que ya se pagó de esta solicitud (el jefe puede realizarla en varias transferencias). */
+  pagado: number;
+}
+type PagoLeido = { id: number; ocFolio: string; tipo: string; monto: number; fecha: string; createdAt: string };
+export interface PedidoPago { ocFolio: string; tipo: TipoSolicitud; monto: number | null; razon: string; proveedorConfirmado: boolean }
+type Consulta = Pick<typeof pool, 'query'>;
+
+export async function listarSolicitudes(clienteId: number, negocioId: number, con: Consulta = pool): Promise<SolicitudPago[]> {
+  const [rows] = await con.query(
+    `SELECT id, oc_folio, proveedor_nombre, tipo, monto, razon, adjuntos_json, estado, creado_por, creado_por_nombre, motivo,
+            DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at, DATE_FORMAT(subido_at, '%Y-%m-%d %H:%i:%s') AS subido_at,
+            banco, subido_por_nombre, subido_texto, subido_adjuntos_json
+       FROM compras_solicitud_pago WHERE cliente_id = ? AND negocio_id = ? ORDER BY id`, [clienteId, negocioId]) as any;
+  return (rows as any[]).map(r => ({
+    id: r.id, ocFolio: r.oc_folio, proveedorNombre: r.proveedor_nombre, tipo: r.tipo, monto: Number(r.monto), razon: r.razon,
+    adjuntos: r.adjuntos_json ? JSON.parse(r.adjuntos_json) : [], estado: r.estado, creadoPor: r.creado_por, creadoPorNombre: r.creado_por_nombre,
+    createdAt: r.created_at, motivo: r.motivo, banco: bancoPago(r.banco)?.id ?? null, subidoAt: r.subido_at, subidoPorNombre: r.subido_por_nombre, subidoTexto: r.subido_texto,
+    subidoAdjuntos: r.subido_adjuntos_json ? JSON.parse(r.subido_adjuntos_json) : [], pagado: 0,
+  }));
+}
+
+export interface Contexto { ocs: OcConFacturas[]; comoGasto: string[] }
+export const leerContexto = async (negocioId: number): Promise<Contexto> => {
+  const [ocs, comoGasto] = await Promise.all([ocsConFacturas(negocioId), foliosComoGasto(negocioId)]);
+  return { ocs, comoGasto };
+};
+/** Las solicitudes con lo que ya se pagó de cada una. */
+export function conPagado(solicitudes: SolicitudPago[], pagos: PagoLeido[]): SolicitudPago[] {
+  return [...new Set(solicitudes.map(s => s.ocFolio))].flatMap(folio => {
+    const suyas = solicitudes.filter(s => s.ocFolio === folio), cubierto = repartirPagos(suyas, pagos.filter(p => p.ocFolio === folio));
+    return suyas.map(s => ({ ...s, pagado: cubierto.get(s.id) ?? 0 }));
+  }).sort((a, b) => a.id - b.id);
+}
+export const saldoDe = (oc: OcConFacturas, ctx: Contexto, pagos: PagoLeido[], solicitudes: SolicitudPago[]): Disponible =>
+  disponibleParaPedir(oc, pagos.filter(p => p.ocFolio === oc.folio), conPagado(solicitudes.filter(s => s.ocFolio === oc.folio), pagos), ctx.comoGasto.includes(oc.folio));
+
+/** Las solicitudes del negocio y cuánto queda por pedir en cada OC. */
+export async function resumenSolicitudes(clienteId: number, negocioId: number) {
+  const [ctx, pagos, solicitudes] = await Promise.all([leerContexto(negocioId), listarPagosOc(negocioId), listarSolicitudes(clienteId, negocioId)]);
+  return { solicitudes: conPagado(solicitudes, pagos), ocs: ctx.ocs.map(oc => ({ folio: oc.folio, ...saldoDe(oc, ctx, pagos, solicitudes) })) };
+}
+
+/** Ficha del proveedor de la OC: por su id de Obuma, por RUT, o por nombre si es extranjero (RUT genérico). Solo consulta Obuma en vivo si el RUT
+ *  no está enlazado en el catálogo (cupo diario). */
+async function fichaDeOc(oc: OcConFacturas): Promise<FichaProveedor | null> {
+  const buscar = async (donde: string, valor: string) => ((await pool.query(
+    `SELECT id, nombre_empresa, rut, obuma_proveedor_id, banco, tipo_cuenta, numero_cuenta, titular_cuenta, rut_titular, obuma_banco, obuma_tipo_cuenta, obuma_numero_cuenta
+       FROM compras_proveedor WHERE ${donde} ORDER BY activo DESC, (obuma_proveedor_id IS NOT NULL) DESC, id LIMIT 1`, [valor]) as any)[0] as any[])[0];
+  const rut = oc.proveedorRut, comun = !!rut && !esRutGenericoExtranjero(rut);
+  let p = oc.proveedorObumaId ? await buscar('obuma_proveedor_id = ?', oc.proveedorObumaId) : null;
+  if (!p && comun) p = await buscar(`UPPER(REPLACE(REPLACE(rut, '.', ''), '-', '')) = ?`, rutPlanoProveedor(rut));
+  if (!p && !comun && oc.proveedorNombre) p = await buscar('nombre_empresa = ?', oc.proveedorNombre.trim());
+  let obumaId: string | null = oc.proveedorObumaId ?? (p?.obuma_proveedor_id ? String(p.obuma_proveedor_id) : null);
+  if (!obumaId && comun && rutProveedorValido(rut)) obumaId = (await validarProveedorObuma(rut!).catch(() => null))?.obumaProveedorId ?? null;
+  if (!p && !obumaId) return null;
+  const [[h]] = obumaId ? await pool.query(
+    `SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS monto, DATE_FORMAT(MAX(fecha), '%Y-%m-%d') AS ultima
+       FROM compras_historial_oc WHERE obuma_proveedor_id = ? AND COALESCE(estado, '') NOT LIKE 'ANULAD%' AND COALESCE(folio, '') <> ?`, [obumaId, oc.folio]) as any : [[null]];
+  const rutPropio = p?.rut && !esRutGenericoExtranjero(p.rut) ? String(p.rut) : null;
+  return {
+    id: p?.id ?? null, nombre: p?.nombre_empresa ?? null, rut: rutPropio, enObuma: !!obumaId,
+    compras: { cantidad: Number(h?.n ?? 0), monto: Number(h?.monto ?? 0), ultima: h?.ultima ?? null },
+    // Manda lo escrito en Licitank; si no hay, lo leído de Obuma.
+    banco: p?.numero_cuenta ? { banco: p.banco, tipo: p.tipo_cuenta, numero: String(p.numero_cuenta), titular: p.titular_cuenta, rutTitular: p.rut_titular }
+      : p?.obuma_numero_cuenta ? { banco: p.obuma_banco, tipo: p.obuma_tipo_cuenta, numero: String(p.obuma_numero_cuenta), titular: null, rutTitular: null } : null,
+  };
+}
+
+export interface OcParaMandar extends Disponible { folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor }
+
+export async function revisarOc(oc: OcConFacturas, disp: Disponible): Promise<OcParaMandar & { proveedorId: number | null }> {
+  const ficha = await fichaDeOc(oc);
+  const conFactura = oc.facturas.some(f => !f.anulada);
+  const avisosOc: string[] = [];
+  if (!conFactura) avisosOc.push('Todavía sin factura.');
+  if (oc.internacional) avisosOc.push('Orden internacional: el monto en pesos depende del tipo de cambio del día.');
+  if (oc.totalOriginal != null) avisosOc.push(`La OC completa es de $${Math.round(oc.totalOriginal).toLocaleString('es-CL')}: aquí va solo la parte de esta licitación.`);
+  return { folio: oc.folio, ...disp, conFactura, avisosOc, proveedor: revisarProveedor(oc, ficha), proveedorId: ficha?.id ?? null };
+}
+
+/** Lo que ve la persona antes de enviar: saldo y proveedor de cada OC elegida. */
+export async function revisarParaMandar(clienteId: number, negocioId: number, folios: string[]): Promise<OcParaMandar[]> {
+  const [ctx, pagos, solicitudes] = await Promise.all([leerContexto(negocioId), listarPagosOc(negocioId), listarSolicitudes(clienteId, negocioId)]);
+  const out: OcParaMandar[] = [];
+  for (const oc of ctx.ocs.filter(o => folios.includes(o.folio)).slice(0, MAX_OC_POR_ENVIO)) out.push(await revisarOc(oc, saldoDe(oc, ctx, pagos, solicitudes)));
+  return out;
+}
+
+/** Guarda todas o ninguna. El saldo se vuelve a calcular con el negocio bloqueado: dos personas no pueden pedir la misma plata a la vez.
+ *  `subir` guarda los adjuntos de una OC y corre solo cuando todo lo demás está bien. */
+export async function crearSolicitudes(
+  clienteId: number, negocioId: number, pedidos: PedidoPago[], subir: (folio: string) => Promise<AdjuntoPago[]>,
+  actor: { id: number; nombre: string | null },
+): Promise<void> {
+  if (!pedidos.length) throw new Error('Elige al menos una orden de compra.');
+  if (pedidos.length > MAX_OC_POR_ENVIO) throw new Error(`Máximo ${MAX_OC_POR_ENVIO} órdenes por envío.`);
+  if (new Set(pedidos.map(p => p.ocFolio)).size !== pedidos.length) throw new Error('Hay una orden repetida en el envío.');
+  const ctx = await leerContexto(negocioId);
+  const calcular = (pagos: PagoLeido[], solicitudes: SolicitudPago[]) => pedidos.map(p => {
+    const oc = ctx.ocs.find(o => o.folio === p.ocFolio);
+    if (!oc) throw new Error(`La OC ${p.ocFolio} no existe en esta licitación o está anulada.`);
+    const disp = saldoDe(oc, ctx, pagos, solicitudes);
+    const v = validarSolicitud(p, disp);
+    if (v.error !== undefined) throw new Error(`OC ${p.ocFolio}: ${v.error}`);
+    return { p, oc, disp, monto: v.monto };
+  });
+
+  const listas = [];
+  for (const x of calcular(await listarPagosOc(negocioId), await listarSolicitudes(clienteId, negocioId))) {
+    const { proveedor, proveedorId } = await revisarOc(x.oc, x.disp);
+    if (proveedor.bloqueo) throw new Error(`OC ${x.oc.folio}: ${proveedor.bloqueo}`);
+    if (proveedor.porConfirmar.length && !x.p.proveedorConfirmado) throw new Error(`OC ${x.oc.folio}: confirma que revisaste al proveedor. ${proveedor.porConfirmar.join(' ')}`);
+    listas.push({ folio: x.oc.folio, monto: x.monto, proveedor, proveedorId });
+  }
+  const adjuntos = new Map<string, AdjuntoPago[]>();
+  for (const l of listas) adjuntos.set(l.folio, await subir(l.folio));
+
+  const con = await pool.getConnection();
+  try {
+    await con.beginTransaction();
+    await con.query('SELECT id FROM negocios WHERE id = ? FOR UPDATE', [negocioId]);
+    const [pagos] = await con.query(`SELECT id, oc_folio AS ocFolio, tipo, monto, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS createdAt FROM compras_oc_pago WHERE negocio_id = ?`, [negocioId]) as any;
+    const ahora = calcular((pagos as any[]).map(x => ({ ...x, monto: Number(x.monto) })), await listarSolicitudes(clienteId, negocioId, con));
+    const lote = randomUUID(), fecha = ahoraChileSQL();
+    for (const { p, oc, monto } of ahora) {
+      const l = listas.find(x => x.folio === oc.folio)!, adj = adjuntos.get(oc.folio) ?? [];
+      if (monto !== l.monto) throw new Error(`OC ${oc.folio}: el saldo cambió mientras la enviabas. Revísala de nuevo.`);
+      await con.query(
+        `INSERT INTO compras_solicitud_pago (cliente_id, negocio_id, lote, oc_folio, proveedor_id, proveedor_nombre, proveedor_rut, tipo, monto, razon, adjuntos_json, revision_json, creado_por, creado_por_nombre, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [clienteId, negocioId, lote, oc.folio, l.proveedorId, l.proveedor.nombre, l.proveedor.rut, p.tipo, monto, p.razon.trim(),
+          adj.length ? JSON.stringify(adj) : null, JSON.stringify(l.proveedor), actor.id, actor.nombre, fecha]);
+    }
+    await con.commit();
+  } catch (e) {
+    await con.rollback().catch(() => {});
+    throw e;
+  } finally { con.release(); }
+  await avisarAQuienesPagan(clienteId, negocioId, listas, actor);
+}
+
+/** La retira quien la pidió (o un administrador), mientras nadie la haya subido al banco. */
+export async function anularSolicitud(clienteId: number, negocioId: number, id: number, actor: { id: number; nombre: string | null; admin: boolean }): Promise<void> {
+  const [r] = await pool.query(
+    `UPDATE compras_solicitud_pago SET estado = 'ANULADO', resuelto_por = ?, resuelto_por_nombre = ?, resuelto_at = ?
+      WHERE id = ? AND cliente_id = ? AND negocio_id = ? AND estado = 'POR_REVISAR'${actor.admin ? '' : ' AND creado_por = ?'}`,
+    [actor.id, actor.nombre, ahoraChileSQL(), id, clienteId, negocioId, ...(actor.admin ? [] : [actor.id])]) as any;
+  if (!r.affectedRows) throw new Error('No se puede retirar: ya la subieron al banco o la devolvieron, o la pidió otra persona.');
+}
+
+/** Campana a los administradores de la empresa y a quien tenga el permiso de pagar (`compras_pagar`). Un aviso por envío.
+ *  Mismo freno que compras-avisos.ts: en local, o con COMPRAS_AVISOS_SOLO_YO=1, llega solo a quien hizo la acción. Nunca frena el envío. */
+async function avisarAQuienesPagan(clienteId: number, negocioId: number, listas: { folio: string; monto: number; proveedor: RevisionProveedor }[], actor: { id: number; nombre: string | null }) {
+  try {
+    const soloYo = process.env.NODE_ENV !== 'production' || /^(1|true)$/i.test(process.env.COMPRAS_AVISOS_SOLO_YO || '');
+    const [dest] = await pool.query(soloYo ? 'SELECT id, nombre FROM usuarios WHERE id = ?'
+      : `SELECT id, nombre FROM usuarios WHERE activo = 1 AND cliente_id = ? AND id <> ? AND (rol = 'admin' OR JSON_EXTRACT(permisos, '$.compras_pagar') = TRUE)`,
+    soloYo ? [actor.id] : [clienteId, actor.id]) as any;
+    const [[neg]] = await pool.query('SELECT licitacion_codigo, licitacion_nombre FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
+    const total = `$${listas.reduce((s, l) => s + l.monto, 0).toLocaleString('es-CL')}`;
+    const que = listas.length === 1 ? `la OC ${listas[0].folio} de ${listas[0].proveedor.nombre ?? 'proveedor'}` : `${listas.length} órdenes de compra`;
+    const mensaje = `${soloYo ? '[PRUEBA · solo para ti] ' : ''}${actor.nombre ?? 'Alguien'} mandó a pago ${que} por ${total} con IVA (${neg?.licitacion_codigo ?? 'sin código'}).`.slice(0, 490);
+    for (const u of dest as any[]) await registrarEvento({
+      tipo: 'COMPRAS_SOLICITUD_PAGO', licitacionCodigo: neg?.licitacion_codigo ?? null, licitacionNombre: neg?.licitacion_nombre ?? null,
+      usuarioId: u.id, usuarioNombre: u.nombre, actorId: actor.id, actorNombre: actor.nombre, mensaje,
+      metadata: { negocio_id: negocioId, folios: listas.map(l => l.folio), url: '/compras/pagos' },
+    });
+  } catch (e) { console.error('[solicitudes-pago][aviso]', String(e).slice(0, 200)); }
+}

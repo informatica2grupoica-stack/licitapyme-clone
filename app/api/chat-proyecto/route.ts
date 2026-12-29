@@ -3,8 +3,10 @@
 // (documentos + ficha del negocio + viabilidad + costeo). La licitación se indica con `codigo`
 // o con `negocioId` (la burbuja solo conoce la URL, que puede ser /negocios/<id>).
 //   GET  ?codigo=|negocioId=&sesionId=  → historial.
+//   GET  ?negocioId=&soloPaso=1         → el siguiente paso del negocio, sin IA (con eso parte la conversación).
 //   POST { codigo|negocioId, sesionId, pregunta }
-// Comparte sesion_id "corpus" con el panel de la ficha: es la misma conversación.
+// Responde el asistente con Claude Haiku (asistente-licitacion.ts); apagado o si falla, el chat de siempre (Kimi).
+// Comparte sesion_id "corpus" con el panel de la ficha: es la misma conversación. Cada persona ve solo la suya.
 
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
@@ -19,6 +21,7 @@ import {
   sesionDeEmpresa,
 } from '@/app/lib/chat-licitacion';
 import { registrarActividadDiaria } from '@/app/lib/actividad';
+import { asistenteActivo, responderAsistente, situacionDe } from '@/app/lib/asistente-licitacion';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -44,8 +47,12 @@ export async function GET(request: NextRequest) {
   if (!codigo) return NextResponse.json({ mensajes: [] });
   if (!(await puedeChatearLicitacion(request, codigo)))
     return NextResponse.json({ error: 'Esta licitación está asignada a otro perfil: solo puedes usar el chat en tus licitaciones.' }, { status: 403 });
+  if (sp.get('soloPaso')) {
+    const s = asistenteActivo() ? await situacionDe({ id: u.id, rol: u.rol, clienteId: u.clienteId }, codigo) : null;
+    return NextResponse.json({ paso: s?.paso ?? null, items: s?.items ?? [], conteo: s?.conteo ?? '' });
+  }
   const sesionId = sesionDeEmpresa(u.clienteId, (sp.get('sesionId') || 'corpus').slice(0, 40));
-  return NextResponse.json({ codigo, mensajes: await obtenerHistorial(codigo, sesionId) });
+  return NextResponse.json({ codigo, mensajes: await obtenerHistorial(codigo, sesionId, u.id) });
 }
 
 export async function DELETE(request: NextRequest) {
@@ -75,6 +82,28 @@ export async function POST(request: NextRequest) {
   if (!(await puedeChatearLicitacion(request, codigo)))
     return NextResponse.json({ error: 'Esta licitación está asignada a otro perfil: solo puedes usar el chat en tus licitaciones.' }, { status: 403 });
 
+  const responder = async (respuesta: string, modelo: string, recuerdo?: string) => {
+    await guardarTurno(codigo, sesionId, pregunta, respuesta, modelo, usuario.id ?? null);
+    registrarActividadDiaria({
+      usuarioId: usuario.id, accion: 'chat_ia',
+      entidadTipo: 'licitacion', entidadId: codigo,
+      descripcion: `Consultó a la IA sobre la licitación ${codigo}`,
+      metadata: { licitacion_codigo: codigo },
+    }, 'corpus');
+    return NextResponse.json({ codigo, respuesta, modelo, recuerdo });
+  };
+
+  if (asistenteActivo()) {
+    try {
+      const r = await responderAsistente({
+        usuario: { id: usuario.id, rol: usuario.rol, clienteId }, codigo, historial: await obtenerHistorial(codigo, sesionId, usuario.id), pregunta,
+      });
+      return await responder(r.respuesta, r.modelo, r.recuerdo);
+    } catch (e) {
+      console.warn('[chat-proyecto] el asistente falló, sigue el chat de siempre:', e instanceof Error ? e.message : e);
+    }
+  }
+
   const { texto: docs, encontrado, actualizadoEn } = await construirContextoChat(codigo, clienteId);
   const analisis = await construirContextoProyecto(codigo, clienteId);
   if (!encontrado && !analisis) {
@@ -86,16 +115,9 @@ export async function POST(request: NextRequest) {
   const contexto = [docs, analisis].filter(Boolean).join('\n\n');
 
   try {
-    const historial = await obtenerHistorial(codigo, sesionId, actualizadoEn);
+    const historial = await obtenerHistorial(codigo, sesionId, usuario.id, actualizadoEn);
     const { respuesta, modelo } = await responderChat({ contexto, historial, pregunta });
-    await guardarTurno(codigo, sesionId, pregunta, respuesta, modelo, usuario.id ?? null);
-    registrarActividadDiaria({
-      usuarioId: usuario.id, accion: 'chat_ia',
-      entidadTipo: 'licitacion', entidadId: codigo,
-      descripcion: `Consultó a la IA sobre la licitación ${codigo}`,
-      metadata: { licitacion_codigo: codigo },
-    }, 'corpus');
-    return NextResponse.json({ codigo, respuesta, modelo });
+    return await responder(respuesta, modelo);
   } catch (e) {
     console.error('[chat-proyecto] error respondiendo:', e instanceof Error ? e.message : e);
     return NextResponse.json(

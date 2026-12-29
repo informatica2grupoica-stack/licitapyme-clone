@@ -195,6 +195,8 @@ async function jobOrdenesCompra() { await loop('órdenes de compra', '/api/cron/
 async function jobEspejoObuma() { await loop('espejo Obuma', '/api/cron/obuma-espejo', { maxPasadas: 1 }); }
 // Aviso «cayó una factura»: 1 llamada a Obuma por pasada (comprasDte.list); correo solo si hay alguna nueva.
 async function jobFacturasRecibidas() { await loop('facturas recibidas', '/api/cron/facturas-recibidas', { maxPasadas: 1 }); }
+// Quiebras (Boletín Concursal) y nómina del SII para revisar al proveedor antes de pagarle; el SII solo se baja si publicó una nueva.
+async function jobRiesgoProveedores() { await loop('riesgo de proveedores', '/api/cron/riesgo-proveedores', { maxPasadas: 1 }); }
 async function jobComprasObuma() { await loop('compras Obuma', '/api/cron/obuma-compras', { maxPasadas: 1, body: { paginas: 1 } }); }
 // OC hechas directo en Obuma: cada 5 min en horario de trabajo (1 listado; líneas solo de las nuevas o cambiadas).
 async function jobObumaRapido() { await loop('OC Obuma (rápido)', '/api/cron/obuma-compras', { maxPasadas: 1, body: { rapido: true } }); }
@@ -259,6 +261,7 @@ cron.schedule('20 8-20 * * 1-6', () => sinSolapar('guias-obuma', jobGuiasObuma),
 // CADA 20 MINUTOS: fallback de asignación de Compras (§3.3). Barato (sin llamadas externas, solo BD).
 cron.schedule('*/20 * * * *',   () => sinSolapar('compras-asignacion', jobComprasAsignacion), opts);
 cron.schedule('20 3 * * *',     () => sinSolapar('purga', jobPurga), opts);  // 03:20 todos los días
+cron.schedule('40 4 * * *',     () => sinSolapar('riesgo-proveedores', jobRiesgoProveedores), opts); // 04:40 todos los días
 cron.schedule('*/5 * * * *',    () => sinSolapar('evaluar-empresas', jobEvaluarEmpresas), opts); // cada 5 min: cola de evaluación por RUT
 cron.schedule('*/5 * * * *',    () => sinSolapar('whatsapp-cola', jobWhatsappCola), opts); // cada 5 min: reintenta avisos de WhatsApp pendientes
 cron.schedule('*/2 * * * *',    () => sinSolapar('auditor-cola-fichas', jobAuditorColaFichas), opts); // cada 2 min: cola de fichas del Auditor

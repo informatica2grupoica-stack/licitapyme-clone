@@ -38,7 +38,7 @@ export async function GET(request: NextRequest, { params }: Params) {
   if (!sesionBruta) return NextResponse.json({ mensajes: [] });
   const sesionId = sesionDeEmpresa(u.clienteId, sesionBruta);
 
-  const mensajes = await obtenerHistorial(codigoDecoded, sesionId);
+  const mensajes = await obtenerHistorial(codigoDecoded, sesionId, u.id);
   return NextResponse.json({ mensajes });
 }
 
@@ -79,7 +79,7 @@ export async function POST(request: NextRequest, { params }: Params) {
     // contener respuestas ya obsoletas ("no puedo leer la página X") que el modelo repetiría por
     // anclaje conversacional en vez de releer el contexto fresco. El historial que ve el USUARIO
     // en la UI (endpoint GET) no se filtra: sigue completo.
-    const historial = await obtenerHistorial(codigoDecoded, sesionId, actualizadoEn);
+    const historial = await obtenerHistorial(codigoDecoded, sesionId, usuario.id, actualizadoEn);
     const { respuesta, modelo } = await responderChat({ contexto, historial, pregunta });
     await guardarTurno(codigoDecoded, sesionId, pregunta, respuesta, modelo, usuario.id ?? null);
     // Bitácora: UNA vez al día por usuario/licitación/ámbito (evita una línea por pregunta).

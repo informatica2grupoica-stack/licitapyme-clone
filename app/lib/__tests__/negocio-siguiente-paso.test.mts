@@ -88,3 +88,27 @@ test('color: rojo hoy, mañana o cerrada; ámbar a 2 o 3 días; tranquilo si est
   assert.deepEqual([-1, 0, 1, 2, 3, 4, null].map(d => tonoBarra(d, false)), ['rojo', 'rojo', 'rojo', 'ambar', 'ambar', 'normal', 'normal']);
   assert.equal(tonoBarra(1, true), 'normal');
 });
+
+test('con cotización pero sin ficha: pide la ficha antes de mandar a aprobar', () => {
+  const p = (x: Partial<AvanceNegocio>) => paso('EN_PROCESO', true, { ...listo, sinAprobar: 1, ...x })!;
+  assert.equal(p({ sinFicha: 1 }).boton, 'Subir fichas');
+  assert.equal(p({ sinFicha: 1, fichasSueltas: 2 }).boton, 'Ver fichas');
+  assert.equal(p({ sinFicha: 0, fichasSueltas: 1 }).boton, 'Ver fichas');
+  assert.equal(p({ sinFicha: 1, sinCotizacion: 1 }).boton, 'Subir cotizaciones');
+  assert.equal(p({ porUnir: 1, sinCotizacion: 1, fichasSueltas: 1 }).destino, 'unir');
+  assert.equal(p({ porConfirmar: 2, fichasSueltas: 1 }).boton, 'Ver propuestas');
+  assert.equal(p({ sinElegir: 1 }).pregunta, '¿Cuál cotización conviene?');
+});
+
+test('mientras lee y compara solo espera: no pide elegir ni aprobar', () => {
+  const p = (x: Partial<AvanceNegocio>) => paso('EN_PROCESO', true, { ...listo, sinAprobar: 1, ...x })!;
+  assert.equal(p({ trabajando: 2, sinElegir: 1, fichasSueltas: 3 }).espera, true);
+  assert.equal(p({ trabajando: 0, sinElegir: 1 }).espera, undefined);
+});
+
+test('dice cuántas cotizaciones tienen ficha y de quién falta', () => {
+  const pendientes = { sinCosto: [], sinCotizacion: [], sinAprobar: [], sinFicha: ['Uno'] };
+  const p = paso('EN_PROCESO', true, { ...listo, sinAprobar: 1, sinElegir: 1, sinFicha: 1, cotizaciones: 3, pendientes })!;
+  assert.match(p.titulo, /2 de 3/);
+  assert.match(p.detalle, /Sin ficha: Uno/);
+});

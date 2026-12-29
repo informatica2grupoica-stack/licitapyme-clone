@@ -1,14 +1,17 @@
 'use client';
 
 // Editar un borrador de Claude: en PDF se mueven y corrigen los textos, la firma y el timbre sobre la hoja;
-// en Word y Excel se corrige párrafo por párrafo o celda por celda. Guardar crea un borrador nuevo.
+// el Word se escribe sobre la hoja (EditorWord) y el Excel, en la planilla. Guardar crea un borrador nuevo.
 import { useEffect, useRef, useState } from 'react';
 import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { useToast } from '@/app/components/ui/toast';
 import { useConfirm } from '@/app/components/ui/confirm';
-import type { BorradorEditable, Casilla } from '@/app/lib/anexos-claude-editor';
+import type { BorradorEditable, ImagenEmpresa } from '@/app/lib/anexos-claude-editor';
+import type { HojaExcel } from '@/app/lib/anexos-excel-editor';
 import type { SelloPdf, TextoPdf } from '@/app/lib/anexos-claude-pdf';
+import { EditorWord, type ManejoWord } from './EditorWord';
+import { PonerSello } from './PonerSello';
 
 /** Ancho de la hoja en las unidades en que se guardan las posiciones (igual que en el servidor). */
 const ANCHO = 1000;
@@ -27,6 +30,7 @@ export function EditorBorrador({ negocioId, borrador, onClose, onGuardado }: {
   const [cambios, setCambios] = useState<Record<string, string>>({});
   const [tocado, setTocado] = useState(false);
   const [guardando, setGuardando] = useState(false);
+  const word = useRef<ManejoWord>(null);
   const ruta = `/api/negocios/${negocioId}/anexos-claude/editor`;
 
   useEffect(() => {
@@ -52,7 +56,8 @@ export function EditorBorrador({ negocioId, borrador, onClose, onGuardado }: {
     try {
       const cuerpo = datos?.tipo === 'pdf'
         ? { textos: marcas.filter(m => m.clase === 'texto'), sellos: marcas.filter(m => m.clase === 'sello') }
-        : { cambios: Object.entries(cambios).map(([id, texto]) => ({ id, texto })) };
+        : datos?.tipo === 'word' ? { word: word.current?.obtener() }
+          : { celdas: Object.entries(cambios).map(([id, texto]) => ({ id, texto })) };
       const res = await fetch(ruta, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: borrador.url, ...cuerpo }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || 'Intenta de nuevo.');
@@ -69,14 +74,16 @@ export function EditorBorrador({ negocioId, borrador, onClose, onGuardado }: {
         <Boton variante="secundario" onClick={cerrar}>Cancelar</Boton>
         <Boton onClick={guardar} disabled={!tocado || guardando}>{guardando ? 'Guardando…' : 'Guardar como nuevo'}</Boton>
       </div>}>
-      <div className="px-5 py-4 overflow-y-auto">
+      <div>
         {!datos ? <p className="text-sm text-tinta-2 py-10 text-center">Abriendo el archivo…</p>
           : datos.tipo === 'pdf'
             ? <Hojas datos={datos} marcas={marcas} setMarcas={m => { setMarcas(m); setTocado(true); }} />
-            : <Casillas casillas={datos.casillas} cambios={cambios} excel={datos.tipo === 'excel'} alCambiar={(c, v) => {
-              setCambios(prev => { const n = { ...prev }; if (v === c.texto) delete n[c.id]; else n[c.id] = v; return n; });
-              setTocado(true);
-            }} />}
+            : datos.tipo === 'word'
+              ? <EditorWord ref={word} datos={datos} alCambiar={() => setTocado(true)} />
+              : <Planilla hojas={datos.hojas} cambios={cambios} alCambiar={(id, v, antes) => {
+                setCambios(prev => { const n = { ...prev }; if (v === antes) delete n[id]; else n[id] = v; return n; });
+                setTocado(true);
+              }} />}
       </div>
     </Modal>
   );
@@ -86,7 +93,7 @@ function Hojas({ datos, marcas, setMarcas }: { datos: Pdf; marcas: Marca[]; setM
   const [pagina, setPagina] = useState(1);
   const [elegida, setElegida] = useState<number | null>(null);
   const hoja = useRef<HTMLDivElement>(null);
-  const arrastre = useRef<{ i: number; dx: number; dy: number } | null>(null);
+  const arrastre = useRef<{ i: number; dx: number; dy: number; agranda?: boolean } | null>(null);
   const actual = datos.paginas.find(p => p.pagina === pagina) ?? datos.paginas[0];
   const marca = elegida === null ? null : marcas[elegida] ?? null;
 
@@ -97,6 +104,8 @@ function Hojas({ datos, marcas, setMarcas }: { datos: Pdf; marcas: Marca[]; setM
   const cambiar = (i: number, c: Partial<TextoPdf> | Partial<SelloPdf>) => setMarcas(marcas.map((m, j) => (j === i ? { ...m, ...c } as Marca : m)));
   const agregar = (m: Marca) => { setMarcas([...marcas, m]); setElegida(marcas.length); };
   const quitar = (i: number) => { setMarcas(marcas.filter((_, j) => j !== i)); setElegida(null); };
+  /** La imagen de una firma o timbre; sin clave es la principal (borradores antiguos). */
+  const imagenDe = (m: SelloPdf): ImagenEmpresa | undefined => datos.imagenes.find(i => (m.imagen ? i.clave === m.imagen : i.tipo === m.tipo));
   const centro = { pagina: actual.pagina, x: 400, y: Math.round(actual.alto / 2) };
 
   return (
@@ -108,8 +117,10 @@ function Hojas({ datos, marcas, setMarcas }: { datos: Pdf; marcas: Marca[]; setM
           <Boton variante="secundario" tamano="sm" disabled={pagina >= datos.paginas.length} onClick={() => { setPagina(pagina + 1); setElegida(null); }}>Siguiente</Boton>
         </>}
         <Boton variante="secundario" tamano="sm" onClick={() => agregar({ clase: 'texto', ...centro, texto: 'Texto', tam: 16 })}>Agregar texto</Boton>
-        {datos.firma && <Boton variante="secundario" tamano="sm" onClick={() => agregar({ clase: 'sello', tipo: 'firma', ...centro, ancho: 220, alto: 90 })}>Agregar firma</Boton>}
-        {datos.timbre && <Boton variante="secundario" tamano="sm" onClick={() => agregar({ clase: 'sello', tipo: 'timbre', ...centro, ancho: 160, alto: 120 })}>Agregar timbre</Boton>}
+        <PonerSello imagenes={datos.imagenes} alPoner={(i, proporcion) => {
+          const ancho = i.tipo === 'firma' ? 220 : 160;
+          agregar({ clase: 'sello', tipo: i.tipo, imagen: i.clave, ...centro, ancho, alto: Math.round(ancho * proporcion) });
+        }} />
         {marca && <>
           {marca.clase === 'texto' && <input aria-label="Texto" value={marca.texto} onChange={e => cambiar(elegida!, { texto: e.target.value })} className={`${CAMPO} flex-1 min-w-[200px]`} />}
           <Boton variante="fantasma" tamano="sm" aria-label="Más chico" onClick={() => cambiar(elegida!, marca.clase === 'texto' ? { tam: Math.max(8, (marca.tam ?? 16) - 1) } : { ancho: marca.ancho * 0.9, alto: marca.alto * 0.9 })}>A−</Boton>
@@ -117,7 +128,7 @@ function Hojas({ datos, marcas, setMarcas }: { datos: Pdf; marcas: Marca[]; setM
           <Boton variante="peligro" tamano="sm" onClick={() => quitar(elegida!)}>Quitar</Boton>
         </>}
       </div>
-      <p className="text-xs text-tinta-2">Arrastra para mover; toca un texto para cambiarlo.</p>
+      <p className="text-xs text-tinta-2">Arrastra para mover, tira de la esquina de la firma para cambiar el tamaño y toca un texto para cambiarlo.</p>
       <div ref={hoja} className="relative mx-auto w-full max-w-[900px] border border-linea select-none" style={{ containerType: 'inline-size' }}
         onPointerDown={() => setElegida(null)}>
         {/* eslint-disable-next-line @next/next/no-img-element -- imagen generada en memoria */}
@@ -146,13 +157,22 @@ function Hojas({ datos, marcas, setMarcas }: { datos: Pdf; marcas: Marca[]; setM
             onPointerMove={e => {
               if (arrastre.current?.i !== i) return;
               const p = aHoja(e);
+              if (arrastre.current.agranda && m.clase === 'sello') {
+                const ancho = Math.max(30, Math.round(p.x - m.x));
+                if (ancho !== m.ancho) cambiar(i, { ancho, alto: ancho * m.alto / m.ancho });
+                return;
+              }
               const [x, y] = [Math.round(p.x - arrastre.current.dx), Math.round(p.y - arrastre.current.dy)];
               if (x !== m.x || y !== m.y) cambiar(i, { x, y });
             }}
             onPointerUp={() => { arrastre.current = null; }}>
             {m.clase === 'texto' ? m.texto
-              // eslint-disable-next-line @next/next/no-img-element -- imagen en memoria
-              : <img src={(m.tipo === 'firma' ? datos.firma : datos.timbre) ?? ''} alt={m.tipo} className="w-full h-full object-contain pointer-events-none" />}
+              : <>
+                {/* eslint-disable-next-line @next/next/no-img-element -- imagen en memoria */}
+                <img src={imagenDe(m)?.src} alt={imagenDe(m)?.etiqueta ?? 'Esta imagen ya no está en la ficha'} className="w-full h-full object-contain pointer-events-none" />
+                {elegida === i && <span aria-hidden className="absolute -bottom-2 -right-2 h-4 w-4 cursor-nwse-resize touch-none rounded-full border-2 border-white bg-marca shadow"
+                  onPointerDown={e => { e.stopPropagation(); arrastre.current = { i, dx: 0, dy: 0, agranda: true }; e.currentTarget.setPointerCapture(e.pointerId); }} />}
+              </>}
           </div>
         ))}
       </div>
@@ -160,34 +180,42 @@ function Hojas({ datos, marcas, setMarcas }: { datos: Pdf; marcas: Marca[]; setM
   );
 }
 
-function Casillas({ casillas, cambios, excel, alCambiar }: {
-  casillas: Casilla[]; cambios: Record<string, string>; excel: boolean; alCambiar: (c: Casilla, valor: string) => void;
+/** El Excel como planilla: se escribe en la celda. Las fórmulas se ven, pero se calculan solas. */
+function Planilla({ hojas, cambios, alCambiar }: {
+  hojas: HojaExcel[]; cambios: Record<string, string>; alCambiar: (id: string, valor: string, antes: string) => void;
 }) {
-  const [buscar, setBuscar] = useState('');
-  const [vacias, setVacias] = useState(false);
-  const q = buscar.trim().toLowerCase();
-  const visibles = casillas.filter(c => (vacias || c.texto !== '' || c.id in cambios) && (!q || (cambios[c.id] ?? c.texto).toLowerCase().includes(q)));
-
+  const [cual, setCual] = useState(0);
+  const hoja = hojas[cual];
+  if (!hoja) return <p className="text-sm text-tinta-2 text-center py-6">El Excel no tiene hojas a la vista.</p>;
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-4 flex-wrap">
-        <input aria-label="Buscar en el documento" placeholder="Buscar en el documento" value={buscar} onChange={e => setBuscar(e.target.value)} className={`${CAMPO} flex-1 min-w-[200px]`} />
-        <label className="flex items-center gap-2 text-[13px] text-tinta dark:text-slate-200">
-          <input type="checkbox" checked={vacias} onChange={e => setVacias(e.target.checked)} className="accent-marca" />
-          Mostrar {excel ? 'celdas' : 'casillas'} vacías
-        </label>
-      </div>
-      <ul className="space-y-1.5">
-        {visibles.map(c => (
-          <li key={c.id} className="flex items-start gap-2">
-            {excel && <span className="w-32 shrink-0 pt-2 text-xs tabular-nums text-tinta-3 truncate" title={c.id}>{c.id}</span>}
-            <textarea aria-label={excel ? c.id : 'Párrafo'} rows={Math.min(5, Math.max(1, Math.ceil((cambios[c.id] ?? c.texto).length / 120)))}
-              value={cambios[c.id] ?? c.texto} onChange={e => alCambiar(c, e.target.value.replace(/[\r\n]+/g, ' '))}
-              className={`w-full rounded-lg border bg-white px-3 py-1.5 text-sm text-tinta focus:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:bg-slate-900 dark:text-slate-100 ${c.id in cambios ? 'border-marca' : 'border-linea dark:border-slate-700'}`} />
-          </li>
+    <div className="space-y-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        {hojas.length > 1 && hojas.map((h, i) => (
+          <Boton key={h.nombre} variante={i === cual ? 'secundario' : 'fantasma'} tamano="sm" aria-pressed={i === cual} onClick={() => setCual(i)}>{h.nombre}</Boton>
         ))}
-      </ul>
-      {!visibles.length && <p className="text-sm text-tinta-2 text-center py-6">No hay nada que mostrar con ese filtro.</p>}
+        <p className="text-xs text-tinta-2 dark:text-slate-400">Haz clic en una celda y escribe. Las grises son fórmulas: se calculan solas.</p>
+      </div>
+      <div className="h-[calc(92vh-15rem)] min-h-[320px] overflow-auto rounded-lg border border-linea bg-white dark:border-slate-700">
+        <table key={hoja.nombre} className="table-fixed border-collapse text-black" style={{ width: hoja.anchos.reduce((a, b) => a + b, 0) }}>
+          <colgroup>{hoja.anchos.map((w, i) => <col key={i} style={{ width: w }} />)}</colgroup>
+          <tbody>
+            {hoja.filas.map((f, i) => (
+              <tr key={i} style={{ height: f.alto ?? 20 }}>
+                {f.celdas.map((c, j) => (
+                  <td key={c.id ?? `f${j}`} colSpan={c.cols} rowSpan={c.filas} title={c.id ? undefined : 'Fórmula: se calcula sola'}
+                    contentEditable={c.id ? 'plaintext-only' : undefined} suppressContentEditableWarning spellCheck={false}
+                    onInput={e => c.id && alCambiar(c.id, (e.currentTarget.textContent ?? '').replace(/[\r\n]+/g, ' '), c.texto)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
+                    className={`px-1 align-middle whitespace-pre-wrap break-words outline-marca focus:outline-2 ${c.borde ? 'border border-slate-500' : 'border border-slate-200'} ${c.id && c.id in cambios ? 'outline-1' : ''}`}
+                    style={{ fontWeight: c.negrita ? 700 : 400, fontSize: `${c.pt ?? 11}pt`, textAlign: (c.alinear as 'left') ?? 'left', background: c.id ? c.fondo : c.fondo ?? '#f1f5f9' }}>
+                    {c.texto}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

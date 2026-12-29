@@ -46,7 +46,7 @@ const sesionDe = (userId: number) => `s-${userId}`;
 export async function GET(request: NextRequest) {
   const a = await autorizar(request, request.nextUrl.searchParams.get('seccion'));
   if (a.error) return a.error;
-  return NextResponse.json({ mensajes: await obtenerHistorial(codigoDe(a.sec!.id), sesionDe(a.usuario!.id)) });
+  return NextResponse.json({ mensajes: await obtenerHistorial(codigoDe(a.sec!.id), sesionDe(a.usuario!.id), a.usuario!.id) });
 }
 
 export async function DELETE(request: NextRequest) {
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
   if (!pregunta) return NextResponse.json({ error: 'La pregunta está vacía.' }, { status: 400 });
 
   try {
-    const historial = await obtenerHistorial(codigoDe(sec.id), sesionDe(usuario.id));
+    const historial = await obtenerHistorial(codigoDe(sec.id), sesionDe(usuario.id), usuario.id);
     const { respuesta, sql, filas } = await responderGlobal(pregunta, historial, {
       seccion: sec.id, clienteId, restringidoUserId: await restringidoPara(usuario), esAdmin: usuario.rol === 'admin',
     });

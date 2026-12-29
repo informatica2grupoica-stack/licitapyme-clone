@@ -141,6 +141,18 @@ async function vision(buffer: Buffer, esPdf: boolean, opts: OpcionesLectura, mim
   return transcribirConVision(buffer, { esPdf, mime, modulo: opts.modulo });
 }
 
+/** Último recurso: el archivo original entero a Claude (Compras y Auditor). */
+async function originalAClaude(buffer: Buffer, opts: OpcionesLectura): Promise<TextoArchivo | null> {
+  if (!opts.modulo) return null;
+  const { transcribirOriginalConClaude } = await import('@/app/lib/lectura-vision');
+  const r = await transcribirOriginalConClaude(buffer, opts.modulo);
+  return r && { ...r, metodo: 'vision' };
+}
+
+/** Un OCR que no leyó nada igual devuelve rótulos («[[PÁGINA 1]] [PÁGINA SIN TEXTO: …]»): eso no cuenta como texto leído. */
+export const soloRotulosDePagina = (t: string): boolean =>
+  t.replace(/\[\[PÁGINA[^\]]*\]\]|\[(?:PÁGINA SIN TEXTO|OCR_NO_DISPONIBLE)[^\]]*\]/g, '').trim().length < 20;
+
 async function ocrImagen(buffer: Buffer, mime: string, opts: OpcionesLectura): Promise<TextoArchivo | null> {
   const { combinar } = opts;
   const { ocrImagenConGlmOcr } = await import('@/app/lib/zai-ocr');
@@ -149,7 +161,7 @@ async function ocrImagen(buffer: Buffer, mime: string, opts: OpcionesLectura): P
   const local = async () => (await ocrImagenLocalTesseract(buffer).catch(e => { console.warn('[lectura-archivo] Tesseract falló:', String(e).slice(0, 120)); return ''; })).trim();
   if (combinar) {
     const [g, t] = await Promise.all([glm(), local()]);
-    return (g + t).length >= 20 ? { texto: unirTranscripciones(g, t), metodo: 'glm-ocr+tesseract' } : null;
+    return (g + t).length >= 20 ? { texto: unirTranscripciones(g, t), metodo: 'glm-ocr+tesseract' } : originalAClaude(buffer, opts);
   }
   // Visión PRIMERO: GLM-OCR leyó «6.000,000» por «6.000.000» en una foto nítida (18-dic-2026), y como la cantidad × precio
   // seguía cuadrando ningún control lo veía. GLM y Tesseract quedan de respaldo.
@@ -197,15 +209,18 @@ async function pdfATexto(a: ArchivoEntrada, opts: OpcionesLectura): Promise<Text
 
   if (opts.combinar) {
     const [g, t] = await Promise.all([glm(), local()]);
-    if ((g + t).length >= 50) return { texto: unirTranscripciones(g, t), metodo: 'glm-ocr+tesseract' };
+    if ((g + t).length >= 50 && !(opts.modulo && soloRotulosDePagina(g + t))) return { texto: unirTranscripciones(g, t), metodo: 'glm-ocr+tesseract' };
   }
   // Visión primero mientras quepan todas las páginas; un documento más largo va por GLM-OCR para no leerlo a medias.
   const { MAX_PAGINAS_VISION } = await import('@/app/lib/lectura-vision');
   const v = paginas <= MAX_PAGINAS_VISION ? await vision(a.buffer, true, opts) : '';
   if (v.length >= 50) return { texto: v, metodo: 'vision' };
   const g = await glm();
-  if (g.length >= 50) return { texto: g, metodo: 'glm-ocr' };
+  if (g.length >= 50 && !(opts.modulo && soloRotulosDePagina(g))) return { texto: g, metodo: 'glm-ocr' };
+  const original = conClave ? null : await originalAClaude(a.buffer, opts);
+  if (original) return original;
   const t = await local();
+  if (g.length >= 50 && soloRotulosDePagina(t)) return { texto: g, metodo: 'glm-ocr' };
   if (t.length >= 50) return { texto: t, metodo: 'tesseract' };
   const resto = [g, t, digital].sort((x, y) => y.length - x.length)[0];
   if (resto.length >= 20) return { texto: resto, metodo: 'pdf-parcial' };

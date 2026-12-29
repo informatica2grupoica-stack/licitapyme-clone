@@ -25,5 +25,6 @@ export async function entrar(req: NextRequest, ctx: Ctx) {
   return {
     usuario, clienteId: CLIENTE_ICA, negocioId: Number((await ctx.params).id),
     codigo: negocio.licitacion_codigo as string, tieneEmpresa: !!negocio.empresa_id,
+    empresaId: (negocio.empresa_id ?? null) as number | null,
   };
 }

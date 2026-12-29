@@ -395,6 +395,7 @@ export const DICCIONARIO: Entrada[] = [
     // medido en el banco de 300 anexos (1-sep-2026, 3 casillas / 2 licitaciones).
     /^(?:dpto|depto|departamento)\s*n[°º]?$/,
   ] },
+  { campo: 'direccion_numero_oficina' as Campo, patrones: [/^(?:n[°º]?|nro|numero)\s*(?:\/|y|,|-)\s*(?:dpto|depto|departamento|of|ofic|oficina)\s*\/\s*(?:of|ofic|oficina|dpto|depto|departamento)$/] },
   { campo: 'direccion_numero', patrones: [/^n[°º]$/, /^numero$/, /^nro$/, /^numero de (?:la )?(?:calle|direccion|domicilio)$/] },
   // "CIUDAD / COMUNA" (FORMULARIO N°1, 2905-36-LR26): una sola casilla combinada — la comuna es
   // el dato más específico y el que casi siempre coincide con lo que la gente escribe como
@@ -1419,6 +1420,15 @@ export function campoDeFechaEnFormula(antes: string, despues: string): Campo | n
 
 const RE_SIGUE_SI_NO = /^\s*\(\s*s[ií]\s*\/\s*no\s*\)/i;
 
+/** «<Nombre y firma>» y, en el párrafo de abajo, «<Representante Legal o persona natural…>» (3797-59-LE26, Anexo 5): dice en qué calidad firma. */
+function esCalidadDelFirmante(b: CandidatoInline, parrafos: Parrafo[]): boolean {
+  if (!b.textoMarcador || !/^\W*representante\s+legal\b/i.test(b.textoMarcador)) return false;
+  if ((b.parrafoCompleto ?? '').slice(0, b.posEnParrafo ?? 0).replace(/[\s<]/g, '')) return false;
+  const i = parrafos.findIndex(p => p.indice === b.indiceParrafo);
+  const arriba = parrafos.slice(Math.max(0, i - 2), Math.max(0, i)).reverse().find(p => p.texto.trim());
+  return !!arriba && /^\s*<\s*nombre[^<>]*firma[^<>]*>\s*$/i.test(arriba.texto);
+}
+
 export function campoDeBlancoInline(b: CandidatoInline): Campo | null {
   if (b.textoMarcador) {
     // BUG REAL (28-ago-2026, ANEXO N°2B, 2928-17-LE26): "indique dirección, comuna y región",
@@ -1979,6 +1989,12 @@ export function resolverDeterminista(entrada: EntradaDeterminista): ResultadoDet
         || RE_HERMANA_DOMICILIO.test(bloque?.contexto ?? '');
       if (!enBloqueDeDireccion) campo = null;
     }
+    // «Nº» y «DPTO./OF:» en dos párrafos de la misma celda de rótulo (3797-59-LE26, Formato 1): la casilla pide los dos.
+    if (campo === ('direccion_oficina' as Campo)) {
+      const rotulo = parrafos.findIndex(p => p.indice === c.indice - 1);
+      if (rotulo > 0 && normalizarEtiqueta(parrafos[rotulo].texto) === normalizarEtiqueta(propia)
+          && /^(?:n[°º]|nro|numero)$/.test(normalizarEtiqueta(parrafos[rotulo - 1].texto).replace(/\s*\/$/, ''))) campo = 'direccion_numero_oficina' as Campo;
+    }
 
     // 2. Etiqueta pelada, desambiguada por el bloque.
     if (!campo && !esTercero && bloque) {
@@ -2075,7 +2091,8 @@ export function resolverDeterminista(entrada: EntradaDeterminista): ResultadoDet
     // "NOMBRE____" / "R.U.T. ____" pegado al bloque de "FIRMA REPRESENTANTE LEGAL" es de esa
     // persona y punto. Manda sobre el diccionario, igual que en las celdas; solo una correccion
     // aprendida del experto puede ganarle.
-    const campo = aprendido ?? (b.campoFijo as Campo | undefined) ?? campoDeBlancoInline(b);
+    const campo = aprendido ?? (b.campoFijo as Campo | undefined)
+      ?? (esCalidadDelFirmante(b, parrafos) ? 'representante_cargo' as Campo : campoDeBlancoInline(b));
     // En el camino INLINE las tres piezas sueltas de la fecha solo las puede devolver
     // campoDeFechaEnFormula: ninguna otra regla de acá (marcador, previa, diccionario) las
     // propone — todas devuelven `fecha_hoy` entera. Por eso el flag se deduce del propio campo en

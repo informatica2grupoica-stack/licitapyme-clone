@@ -21,6 +21,14 @@ import { mencionaCodigo, licitacionesOfertadas } from '@/app/lib/ordenes-compra'
 import { ajustesDeLicitacion, claveLineaOc, type AjusteLineaOc } from '@/app/lib/compras-oc-lineas-negocio';
 import { paresFacturaDeOc, dinesDeOc, TIPO_DOC_DIN } from '@/app/lib/obuma-facturas-enlace';
 
+/** ¿El texto nombra esta licitación, con su código o con el de su readjudicación? Al readjudicar, Mercado Público abre otra ficha del mismo año
+ *  (1271359-92-LE26 → 1271359-92-R126) y en Obuma se escribe ese código: sus 6 OC no aparecían en Compras. */
+export function mencionaLicitacion(texto: string, codigo: string): boolean {
+  if (mencionaCodigo(texto, codigo)) return true;
+  const m = String(codigo || '').match(/^(\d+-\d+)-[A-Z]+\d*(\d{2})$/i);
+  return !!m && mencionaCodigo(texto, `${m[1]}-R1${m[2]}`);
+}
+
 function num(v: unknown): number | null {
   const n = Number(v);
   return Number.isFinite(n) && v !== '' ? n : null;
@@ -118,7 +126,7 @@ export function ocYaLeida(c: ObumaCompraOc, prev: any): boolean {
 export function ocPerdioLaLicitacion(
   c: Pick<ObumaCompraOc, 'compra_oc_referencia' | 'compra_oc_observacion'>, codigo: string, codigoDelCentro: string | null,
 ): boolean {
-  return !String(c.compra_oc_referencia || '').trim() && !mencionaCodigo(c.compra_oc_observacion || '', codigo) && codigoDelCentro !== codigo;
+  return !String(c.compra_oc_referencia || '').trim() && !mencionaLicitacion(c.compra_oc_observacion || '', codigo) && codigoDelCentro !== codigo;
 }
 
 /** ¿Le cambiaron el proyecto en Obuma? (OC 4020: de PR-183 a PR-171 con la referencia ya escrita). La referencia ni la observación nombran la
@@ -127,7 +135,7 @@ export function ocCambioDeProyecto(
   c: Pick<ObumaCompraOc, 'compra_oc_referencia' | 'compra_oc_observacion' | 'compra_oc_centro_costo'>, codigo: string, codigoDelCentro: string | null,
   centroGuardado: string | null, centrosConProyecto: Set<string>,
 ): boolean {
-  if (mencionaCodigo(c.compra_oc_referencia || '', codigo) || mencionaCodigo(c.compra_oc_observacion || '', codigo) || codigoDelCentro === codigo) return false;
+  if (mencionaLicitacion(c.compra_oc_referencia || '', codigo) || mencionaLicitacion(c.compra_oc_observacion || '', codigo) || codigoDelCentro === codigo) return false;
   const centro = String(c.compra_oc_centro_costo ?? '').trim();
   return !!centro && !!centroGuardado && centro !== centroGuardado && centrosConProyecto.has(centro);
 }
@@ -154,8 +162,9 @@ async function desenlazarOcSinCodigo(
     if (!c) continue;
     const codigoDelCentro = centroACodigo.get(String(c.compra_oc_centro_costo)) ?? null;
     let centroGuardado: string | null = null;
-    try { centroGuardado = String(JSON.parse(String(r.raw_json)).compra_oc_centro_costo ?? '').trim() || null; } catch { /* sin foto vieja: no se compara */ }
-    if (!ocPerdioLaLicitacion(c, r.licitacion_codigo, codigoDelCentro) && !ocCambioDeProyecto(c, r.licitacion_codigo, codigoDelCentro, centroGuardado, centrosConProyecto)) continue;
+    let enlaceManual = false;   // enlazada por el equipo aunque Obuma no diga la licitación (28-dic-2026): que le falte la referencia no la suelta
+    try { const foto = JSON.parse(String(r.raw_json)); centroGuardado = String(foto.compra_oc_centro_costo ?? '').trim() || null; enlaceManual = foto.enlace_manual === 1; } catch { /* sin foto vieja: no se compara */ }
+    if ((enlaceManual || !ocPerdioLaLicitacion(c, r.licitacion_codigo, codigoDelCentro)) && !ocCambioDeProyecto(c, r.licitacion_codigo, codigoDelCentro, centroGuardado, centrosConProyecto)) continue;
     await pool.query(
       `UPDATE obuma_compras SET licitacion_codigo = NULL, empresa_id = NULL, referencia = NULL, raw_json = ? WHERE compra_oc_id = ?`,
       [JSON.stringify(c), r.compra_oc_id]);
@@ -240,6 +249,9 @@ export async function sincronizarComprasObuma(
   }
   if (nuestras.size === 0) return resumen;
   const codigos = [...nuestras.keys()];
+  // Primero el código exacto: la readjudicación puede tener su propio negocio.
+  const codigoEn = (texto: string | null | undefined): string | undefined =>
+    codigos.find(cod => mencionaCodigo(texto || '', cod)) || codigos.find(cod => mencionaLicitacion(texto || '', cod));
   // Facturas anuladas con nota de crédito: se revisan siempre (la NC llega después de la factura, aunque la OC ya no esté entre las últimas páginas).
   // Sin soloCodigo solo las de las licitaciones que siguen abiertas (así se evita bajar todo compras.list por nada).
   const revisarNotasDeCredito = async () => {
@@ -262,7 +274,7 @@ export async function sincronizarComprasObuma(
   try {
     const [{ datos: proyectos }, centros] = await Promise.all([proyectosExtCompleto(), centrosDeCostoCompleto()]);
     for (const p of proyectos) {
-      const cod = codigos.find(c => mencionaCodigo(p.proyecto_referencia || '', c) || mencionaCodigo(p.proyecto_nombre || '', c));
+      const cod = codigoEn(p.proyecto_referencia) || codigoEn(p.proyecto_nombre);
       if (!cod) continue;
       for (const ce of centros) if (ce.relProyectoId === p.proyecto_id) centroACodigo.set(ce.id, cod);
     }
@@ -272,9 +284,9 @@ export async function sincronizarComprasObuma(
     console.warn('[obuma-compras] cruce por centro de costo no disponible:', String(err).slice(0, 150));
   }
   const codigoDe = (c: ObumaCompraOc): string | null =>
-    codigos.find(cod => mencionaCodigo(c.compra_oc_referencia || '', cod))
+    codigoEn(c.compra_oc_referencia)
     // Al enlazar la factura, Obuma a veces reemplaza la referencia por la del proyecto («PR-199CONSTITUCI», OC 4045): el código queda en la observación.
-    || codigos.find(cod => mencionaCodigo(c.compra_oc_observacion || '', cod))
+    || codigoEn(c.compra_oc_observacion)
     || centroACodigo.get(String(c.compra_oc_centro_costo)) || null;
 
   const candidatas: ObumaCompraOc[] = [];

@@ -52,6 +52,8 @@ export async function fusionarDirectasDelNegocio(negocioId: number): Promise<Map
     // Cada compra directa trae su propio flete (neto): la columna del proveedor suma el de todas, para que producto + flete cuadren con lo que se paga.
     const fleteTotal = g.reduce((s, x) => s + (x.flete ?? 0), 0);
     if (g.some(x => x.flete != null)) await pool.query(`UPDATE compras_cotizacion SET flete_monto = ?, incluye_flete = 0 WHERE id = ?`, [fleteTotal, quedan]);
+    // El total cambió: si el flete anterior estaba desmarcado, el nuevo no puede quedar fuera en silencio.
+    await pool.query(`UPDATE compras_cotizacion SET flete_elegido = 1 WHERE id = ? AND flete_elegido = 0`, [quedan]).catch(() => {});
   }
   return mapa;
 }

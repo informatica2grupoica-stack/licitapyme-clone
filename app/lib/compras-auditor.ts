@@ -27,7 +27,7 @@ import { conCupo } from '@/app/lib/cupo-ia';
 import { claudeORespaldo, leerConClaude as leerConClaudeBase } from '@/app/lib/lector-claude';
 import { esRutPropio } from '@/app/lib/auditor-compras-datos';
 import { filasDeCotizacion, programarAuditoria } from '@/app/lib/auditor-compras';
-import { adicionalesDeCotizaciones, recalcularPreciosDeCotizacion, cargarFleteAProductos, type AdicionalFila } from '@/app/lib/compras-adicionales';
+import { adicionalesDeCotizaciones, recalcularPreciosDeCotizacion, cargarFleteAProductos, separarFlete, separarFleteAlReleer, type AdicionalFila } from '@/app/lib/compras-adicionales';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { crearChatIA as crearChatIABase, KIMI_CON_RESPALDO_GLM } from '@/app/lib/gemini';
@@ -51,6 +51,7 @@ import { adicionalesDesdeIA, cotizacionEsPorUnidad, baseDeCotizacionPorUnidad, f
 import { recomendarCombinaciones, type EtiquetaRecomendada } from '@/app/lib/compras-recomendaciones';
 import { esSubestadoFuera } from '@/app/lib/compras-no-adjudicadas';
 import { aplicarDespacho, esCondicion, esDespacho } from '@/app/lib/compras-despacho';
+import { fletesDeCompra, cambiarFleteEnDetalle } from '@/app/lib/compras-flete-core';
 
 async function licitacionDeNegocio(negocioId: number): Promise<string | null> {
   const [rows] = await pool.query(`SELECT licitacion_codigo FROM negocios WHERE id = ? LIMIT 1`, [negocioId]) as any;
@@ -231,6 +232,7 @@ export async function registrarCotizacion(
   ) as any;
   const id = r.insertId as number;
   await guardarDespacho(id, datos);
+  await separarFlete(id);   // cotización nueva: su flete va aparte, con la casilla marcada (dueño, 28-dic-2026)
 
   // Proveedor nuevo o antiguo (§8.5) — best-effort: si OBUMA no responde, queda NULL (no bloquea).
   if (proveedorRut) {
@@ -695,6 +697,8 @@ export interface CotizacionFila {
   /** Día y fuente del tipo de cambio usado. null = el valor no es el de ningún día guardado (puesto a mano). */
   tipoCambioFecha?: string | null; tipoCambioFuente?: string | null;
   plazoEntregaTexto: string | null; plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null;
+  /** Casilla del flete aparte (migration-232). null = cotización de antes: su flete va en el precio de los productos. */
+  fleteElegido?: boolean | null;
   /** migration-141. null = cotización anterior a la separación «quién despacha» / «cuánto cuesta el flete». */
   despachoModalidad?: string | null; fleteCondicion?: string | null;
   /** Quién subió/registró la cotización y cuándo (compras_cotizacion.registrado_por_nombre / created_at). */
@@ -721,6 +725,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
   const despachoP = pool.query(`SELECT id, despacho_modalidad, flete_condicion FROM compras_cotizacion WHERE negocio_id = ?`, [negocioId]).catch(() => [[]] as any);
   // migration-195: descuento global aplicado sobre el total de cada producto (sin la migración: ninguna cotización lo usa).
   const sobreTotalP = pool.query(`SELECT id FROM compras_cotizacion WHERE negocio_id = ? AND descuento_sobre_total = 1`, [negocioId]).catch(() => [[]] as any);
+  const elegidoP = pool.query(`SELECT id, flete_elegido FROM compras_cotizacion WHERE negocio_id = ? AND flete_elegido IS NOT NULL`, [negocioId]).catch(() => [[]] as any);
   const [rows] = await pool.query(
     `SELECT id, proveedor_id, proveedor_nombre, proveedor_rut, proveedor_nuevo, origen, descripcion_libre, precio_unitario, precio_total,
             precio_unitario_bruto, descuento_pct,
@@ -739,7 +744,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
   const cotizaciones = rows as any[];
   if (cotizaciones.length === 0) return [];
   const ids = cotizaciones.map(c => c.id);
-  const [[itemRows], adicionales, [despRows], [sobreRows], sets, vinculos] = await Promise.all([
+  const [[itemRows], adicionales, [despRows], [sobreRows], sets, vinculos, [elegidoRows]] = await Promise.all([
     pool.query(
       `SELECT cotizacion_id, producto_id, precio_unitario, precio_base, cumple, detalle_desviacion
          FROM compras_cotizacion_item WHERE cotizacion_id IN (${ids.map(() => '?').join(',')})`,
@@ -750,7 +755,9 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
     sobreTotalP as any,
     setsDeCotizaciones(ids),
     vinculosDeCotizaciones(ids),
+    elegidoP as any,
   ]);
+  const fleteElegidoDe = new Map<number, boolean>((elegidoRows as any[]).map(r => [r.id, !!Number(r.flete_elegido)]));
   const itemsPorCotiz = new Map<number, any[]>();
   for (const it of itemRows as any[]) {
     const arr = itemsPorCotiz.get(it.cotizacion_id) || []; arr.push(it); itemsPorCotiz.set(it.cotizacion_id, arr);
@@ -784,7 +791,7 @@ export async function listarCotizaciones(negocioId: number): Promise<CotizacionF
     precioTotalClp: c.precio_total_clp == null ? null : Number(c.precio_total_clp),
     plazoEntregaTexto: c.plazo_entrega_texto, plazoEntregaDias: c.plazo_entrega_dias,
     incluyeFlete: c.incluye_flete == null ? null : !!c.incluye_flete,
-    fleteMonto: c.flete_monto == null ? null : Number(c.flete_monto),
+    fleteMonto: c.flete_monto == null ? null : Number(c.flete_monto), fleteElegido: fleteElegidoDe.get(c.id) ?? null,
     ficaTecnicaUrl: c.ficha_tecnica_url, archivoUrl: c.archivo_url,
     homologadaAt: c.homologada_at, tomadaAt: c.tomada_at,
     items: (itemsPorCotiz.get(c.id) || []).map(it => ({
@@ -943,6 +950,7 @@ async function completarCotizacionReleida(cotizacionId: number, cotiz: any, x: D
     [sinNombre ? x.proveedorNombre!.slice(0, 300) : cotiz.proveedor_nombre, rut || null, unitario, totalFinal, pct != null ? bruto : null, pct, moneda,
       tc?.valor ?? null, enPesos(unitario), enPesos(totalFinal), enPesos(x.fleteMonto), x.incluyeFlete != null && x.fleteMonto == null ? (x.incluyeFlete ? 1 : 0) : null,
       x.plazoEntregaTexto?.slice(0, 200) ?? null, parsearDiasDeTexto(x.plazoEntregaTexto), x.vigenciaAt ?? null, notas, cotizacionId]);
+  await separarFlete(cotizacionId);   // recién leída por primera vez: el flete va aparte
   Object.assign(cotiz, { proveedor_nombre: sinNombre ? x.proveedorNombre : cotiz.proveedor_nombre, precio_unitario: unitario, precio_total: totalFinal, precio_unitario_bruto: pct != null ? bruto : null,
     descuento_pct: pct, moneda, tipo_cambio_usado: cotiz.tipo_cambio_usado ?? tc?.valor ?? null, precio_unitario_clp: enPesos(unitario), flete_monto: cotiz.flete_monto ?? enPesos(x.fleteMonto), notas });
 }
@@ -1119,9 +1127,10 @@ export async function homologarCotizacionIA(cotizacionId: number, opts: { releer
     [cotizacionId],
   ).catch(() => {});
   await recalcularPreciosDeCotizacion(cotizacionId);   // los adicionales ya cargados se vuelven a sumar al precio base
-  // El flete/despacho que la cotización cobra aparte se carga a sus productos (adicional «Despacho del proveedor»), 12-nov-2026.
+  // El flete/despacho que la cotización cobra queda aparte con su casilla (28-dic-2026); en las de antes, repartido en sus productos (12-nov-2026).
   // Si el flete se asignó a un PRODUCTO de la licitación («Flete Talagante - Maniguales»), no se reparte además entre los productos: se contaría dos veces.
   const fleteEsProducto = R.finales.some(f => /\b(flete|transporte|trasporte|traslado|despacho)\b/i.test(String(f.producto.descripcion)));
+  if (escritos > 0 && opts.releerSinTabla) await separarFleteAlReleer(cotiz.negocio_id, cotizacionId).catch(() => {});
   const fleteCargado = escritos > 0 && !fleteEsProducto ? (await cargarFleteAProductos(cotizacionId).catch(() => ({ repartido: 0, productos: 0 }))).repartido > 0 : false;
   // Ninguna línea con precio debe perderse en silencio: se avisa cuáles del documento no quedaron en ningún producto ni adicional.
   try {
@@ -1239,7 +1248,9 @@ export async function cuadroComparativo(negocioId: number): Promise<CuadroCompar
 export type TipoEscenario = 'MAS_RAPIDO' | 'MINIMO_PRECIO' | 'MINIMOS_VIAJES' | 'EQUILIBRADO';
 
 export interface DetalleEscenario {
-  porProducto: Array<{ productoId: number; descripcion: string; proveedor: string | null; precioUnitario: number | null; cantidad: number | null; subtotal: number | null; plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null }>;
+  porProducto: Array<{ productoId: number; descripcion: string; proveedor: string | null; precioUnitario: number | null; cantidad: number | null; subtotal: number | null; plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null;
+    /** De qué cotización sale y la casilla de su flete al elegir: de aquí toma el flete la orden de compra. */
+    cotizacionId?: number; fleteElegido?: boolean | null; despachoModalidad?: string | null; esServicio?: boolean }>;
   proveedoresInvolucrados: string[];
 }
 
@@ -1256,7 +1267,7 @@ export interface Escenario {
   avisos?: string[];
 }
 
-interface EleccionPorProducto { productoId: number; descripcion: string; cantidad: number | null; item: CotizacionFila['items'][number] & { despachoModalidad?: string | null; cotizacionId: number; moneda: string; tipoCambioUsado: number | null; proveedor: string; plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null } }
+interface EleccionPorProducto { productoId: number; descripcion: string; cantidad: number | null; item: CotizacionFila['items'][number] & { despachoModalidad?: string | null; cotizacionId: number; moneda: string; tipoCambioUsado: number | null; proveedor: string; plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null; fleteElegido?: boolean | null } }
 
 // BUG REAL (11-sep-2026, reportado por el usuario contra el negocio 717): los 4 escenarios
 // ordenaban candidatos SOLO por precio/plazo/agrupación, sin mirar `cumple` — así que una cotización
@@ -1289,7 +1300,7 @@ function elegirCandidatos(productos: ProductoCompra[], cotizaciones: CotizacionF
       const incluido = vaIncluidoEnOtro(it);
       if (it.cumple === 'NO_ES_EL_PRODUCTO' || it.precioUnitario == null || (!(it.precioUnitario > 0) && !(permitirIncluidos && incluido))) continue;
       const arr = porProducto.get(it.productoId) || [];
-      arr.push({ ...it, cotizacionId: c.id, moneda: c.moneda, tipoCambioUsado: c.tipoCambioUsado, proveedor: c.proveedorNombre, plazoEntregaDias: c.plazoEntregaDias, incluyeFlete: c.incluyeFlete, fleteMonto: c.fleteMonto, despachoModalidad: c.despachoModalidad ?? null });
+      arr.push({ ...it, cotizacionId: c.id, moneda: c.moneda, tipoCambioUsado: c.tipoCambioUsado, proveedor: c.proveedorNombre, plazoEntregaDias: c.plazoEntregaDias, incluyeFlete: c.incluyeFlete, fleteMonto: c.fleteMonto, fleteElegido: c.fleteElegido ?? null, despachoModalidad: c.despachoModalidad ?? null });
       porProducto.set(it.productoId, arr);
     }
   }
@@ -1326,8 +1337,7 @@ export async function calcularEscenarios(negocioId: number): Promise<Escenario[]
     // fijo. Si dos productos del mismo proveedor traen `fleteMonto` distintos (raro, pero posible:
     // dos cotizaciones separadas), gana el primero que se encuentre — un proveedor paga UN flete por
     // viaje, no uno por cada línea de producto.
-    const proveedoresNecesitanViaje = new Map<string, number | null>(); // proveedor -> fleteMonto real (null = usar el interno fijo)
-    const modalidadViaje = new Map<string, string | null>(); // proveedor -> quién despacha (si despacha el proveedor, el flete cuesta pero no hay viaje nuestro)
+    // 28-dic-2026: con la casilla del flete, cada cotización elegida suma el suyo (compras-flete-core.ts, fletesDeCompra).
     let costoMercaderia = 0;
     let costoFleteContratado = 0;
     let hayFleteContratado = false;
@@ -1340,18 +1350,13 @@ export async function calcularEscenarios(negocioId: number): Promise<Escenario[]
       const subtotal = (elegido.precioUnitario || 0) * (p.cantidad || 1);
       if (p.esServicio) { costoFleteContratado += subtotal; hayFleteContratado = true; } else costoMercaderia += subtotal;
       proveedoresSet.add(elegido.proveedor);
-      if (elegido.incluyeFlete !== true && !p.esServicio) {
-        const actual = proveedoresNecesitanViaje.get(elegido.proveedor);
-        if (actual === undefined || (actual == null && elegido.fleteMonto != null)) {
-          proveedoresNecesitanViaje.set(elegido.proveedor, elegido.fleteMonto);
-          modalidadViaje.set(elegido.proveedor, elegido.despachoModalidad ?? null);
-        }
-      }
       if (elegido.plazoEntregaDias != null) diasMax = Math.max(diasMax, elegido.plazoEntregaDias);
-      porProductoDetalle.push({ productoId: p.id, descripcion: p.descripcion, proveedor: elegido.proveedor, precioUnitario: elegido.precioUnitario, cantidad: p.cantidad, subtotal, plazoEntregaDias: elegido.plazoEntregaDias, incluyeFlete: elegido.incluyeFlete, fleteMonto: elegido.fleteMonto });
+      porProductoDetalle.push({ productoId: p.id, descripcion: p.descripcion, proveedor: elegido.proveedor, precioUnitario: elegido.precioUnitario, cantidad: p.cantidad, subtotal, plazoEntregaDias: elegido.plazoEntregaDias, incluyeFlete: elegido.incluyeFlete, fleteMonto: elegido.fleteMonto,
+        cotizacionId: elegido.cotizacionId, fleteElegido: elegido.fleteElegido ?? null, despachoModalidad: elegido.despachoModalidad ?? null, esServicio: !!p.esServicio });
     }
     if (!cubreTodo && porProductoDetalle.every(d => d.proveedor == null)) return null; // sin ninguna cotización todavía
-    const viajes = [...proveedoresNecesitanViaje.keys()].filter(pv => modalidadViaje.get(pv) !== 'PROVEEDOR').length; // proxy de "un viaje por proveedor que lo necesita" hasta que exista tanda 4 (fleteros reales)
+    const fletes = fletesDeCompra(porProductoDetalle);
+    const viajes = fletes.viajes; // proxy de "un viaje por proveedor que lo necesita" hasta que exista tanda 4 (fleteros reales)
     // BUG REAL (15-sep-2026, reportado en vivo por el usuario: "no me puedes poner 40 por defecto,
     // eso lo tenemos que poner nosotros ya que es dinero"): hasta acá, un proveedor que "necesita
     // viaje" pero sin `fleteMonto` tipeado sumaba VIAJE_INTERNO_CLP ($40.000) en silencio al costo
@@ -1359,8 +1364,8 @@ export async function calcularEscenarios(negocioId: number): Promise<Escenario[]
     // hubiera escrito ni confirmado. Ahora un monto no informado cuenta como $0 (no se inventa un
     // número), y `fleteSinConfirmar` avisa en la UI que ese $0 no es un dato real, es solo que
     // todavía nadie lo cargó — mismo criterio "avisa, no adivina" que el resto del módulo.
-    const fleteSinConfirmar = !hayFleteContratado && [...proveedoresNecesitanViaje.values()].some(monto => monto == null);
-    const costoLogistico = [...proveedoresNecesitanViaje.values()].reduce((s: number, monto) => s + (monto ?? 0), 0) + costoFleteContratado;
+    const fleteSinConfirmar = !hayFleteContratado && fletes.sinConfirmar;
+    const costoLogistico = fletes.costo + costoFleteContratado;
     const elegidos = porProductoDetalle.filter(d => d.proveedor != null);
     const sinPlazo = [...new Set(elegidos.filter(d => d.plazoEntregaDias == null).map(d => d.proveedor as string))];
     const rutMalo = [...new Set(elegidos.map(d => d.proveedor as string))].filter(pv => { const rut = rutPorProveedor.get(pv); return !!rut && !rutValido(rut); });
@@ -1414,6 +1419,8 @@ export interface ItemCombinacion {
   productoId: number; descripcion: string; cotizacionId: number; proveedor: string; cumple: CumpleItem; detalleDesviacion: string | null;
   moneda: string; tipoCambioUsado: number | null; precioUnitario: number | null; cantidad: number | null; subtotal: number | null;
   plazoEntregaDias: number | null; incluyeFlete: boolean | null; fleteMonto: number | null; despachoModalidad?: string | null;
+  /** Casilla del flete aparte (migration-232); null = cotización de antes. */
+  fleteElegido?: boolean | null;
   /** Flete/servicio contratado aparte (con su cotización, SKU y OC): cuenta como flete cierto, no como mercadería. */
   esServicio?: boolean;
 }
@@ -1588,7 +1595,7 @@ function armarCombinacion(productos: ProductoCompra[], elegidos: EleccionPorProd
     return {
       productoId: p.id, descripcion: p.descripcion, cotizacionId: e.cotizacionId, proveedor: e.proveedor, cumple: e.cumple, detalleDesviacion: e.detalleDesviacion ?? null,
       moneda: e.moneda, tipoCambioUsado: e.tipoCambioUsado, precioUnitario: e.precioUnitario, cantidad: p.cantidad, subtotal: (e.precioUnitario || 0) * (p.cantidad || 1),
-      plazoEntregaDias: e.plazoEntregaDias, incluyeFlete: e.incluyeFlete, fleteMonto: e.fleteMonto, despachoModalidad: e.despachoModalidad ?? null,
+      plazoEntregaDias: e.plazoEntregaDias, incluyeFlete: e.incluyeFlete, fleteMonto: e.fleteMonto, fleteElegido: e.fleteElegido ?? null, despachoModalidad: e.despachoModalidad ?? null,
       esServicio: !!p.esServicio,
     };
   });
@@ -1596,12 +1603,10 @@ function armarCombinacion(productos: ProductoCompra[], elegidos: EleccionPorProd
   const costoFleteContratado = items.filter(x => x.esServicio).reduce((s, x) => s + (x.subtotal || 0), 0);
   const hayFleteContratado = items.some(x => x.esServicio);
   const costoMercaderia = items.filter(x => !x.esServicio).reduce((s, x) => s + (x.subtotal || 0), 0);
-  // Mismo criterio que armar(): un viaje por proveedor cuyo flete no viene incluido; si trae monto, ese es el cargo real.
-  const viaje = new Map<string, number | null>();
-  const modalViaje = new Map<string, string | null>();
-  for (const x of items) if (x.incluyeFlete !== true && !x.esServicio) { const a = viaje.get(x.proveedor); if (a === undefined || (a == null && x.fleteMonto != null)) { viaje.set(x.proveedor, x.fleteMonto); modalViaje.set(x.proveedor, x.despachoModalidad ?? null); } }
-  const fleteSinConfirmar = !hayFleteContratado && [...viaje.values()].some(m => m == null);
-  const costoLogistico = [...viaje.values()].reduce((s: number, m) => s + (m ?? 0), 0) + costoFleteContratado;
+  // Mismo criterio que armar(): el flete de cada cotización elegida (con su casilla) o, en las de antes, uno por proveedor.
+  const fletes = fletesDeCompra(items);
+  const fleteSinConfirmar = !hayFleteContratado && fletes.sinConfirmar;
+  const costoLogistico = fletes.costo + costoFleteContratado;
   const proveedores = [...new Set(items.map(x => x.proveedor))];
   const dias = items.reduce((m, x) => Math.max(m, x.plazoEntregaDias ?? 0), 0);
   const sinPlazo = proveedores.filter(pv => items.filter(x => x.proveedor === pv).every(x => x.plazoEntregaDias == null));
@@ -1619,12 +1624,13 @@ function armarCombinacion(productos: ProductoCompra[], elegidos: EleccionPorProd
 
   const clave = items.map(x => `${x.productoId}:${x.cotizacionId}`).join('|');
   return {
-    clave, costoFleteContratado, costoMercaderia, costoLogistico, costoTotal: costoMercaderia + costoLogistico, diasEstimados: sinPlazo.length ? null : (dias || null), viajes: [...viaje.keys()].filter(pv => modalViaje.get(pv) !== 'PROVEEDOR').length,
+    clave, costoFleteContratado, costoMercaderia, costoLogistico, costoTotal: costoMercaderia + costoLogistico, diasEstimados: sinPlazo.length ? null : (dias || null), viajes: fletes.viajes,
     nProveedores: proveedores.length, proveedores, peorCumple: peor, fleteSinConfirmar, proveedoresSinPlazo: sinPlazo, items, etiquetas: [],
     diferenciaVsMasBarata: 0, diferenciaPctVsMasBarata: null, avisos,
     detalle: {
       clave, proveedoresInvolucrados: proveedores,
-      porProducto: items.map(x => ({ productoId: x.productoId, descripcion: x.descripcion, proveedor: x.proveedor, precioUnitario: x.precioUnitario, cantidad: x.cantidad, subtotal: x.subtotal, plazoEntregaDias: x.plazoEntregaDias, incluyeFlete: x.incluyeFlete, fleteMonto: x.fleteMonto })),
+      porProducto: items.map(x => ({ productoId: x.productoId, descripcion: x.descripcion, proveedor: x.proveedor, precioUnitario: x.precioUnitario, cantidad: x.cantidad, subtotal: x.subtotal, plazoEntregaDias: x.plazoEntregaDias, incluyeFlete: x.incluyeFlete, fleteMonto: x.fleteMonto,
+        cotizacionId: x.cotizacionId, fleteElegido: x.fleteElegido ?? null, despachoModalidad: x.despachoModalidad ?? null, esServicio: !!x.esServicio })),
     },
   };
 }
@@ -1808,6 +1814,41 @@ export async function confirmarDolaresCotizacion(negocioId: number, cotizacionId
     metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId, modo, tipo_cambio: tc?.valor ?? null },
   });
   return { productos, tipoCambio: tc?.valor ?? null };
+}
+
+/** Marca o desmarca el flete aparte de una cotización. Si está en la compra elegida, esa compra se actualiza al tiro (su flete y su total) y
+ *  hay que volver a aprobarla. Con la compra ya aprobada pide confirmarlo antes: devuelve `requiereConfirmar` sin cambiar nada. */
+export async function elegirFleteDeCotizacion(
+  negocioId: number, cotizacionId: number, elegido: boolean, confirmado: boolean, actorId: number, actorNombre: string | null,
+): Promise<{ requiereConfirmar: boolean }> {
+  const [rows] = await pool.query(`SELECT proveedor_nombre, flete_monto, flete_elegido FROM compras_cotizacion WHERE id = ? AND negocio_id = ?`, [cotizacionId, negocioId]) as any;
+  const c = (rows as any[])[0];
+  if (!c) throw new Error('Cotización no encontrada.');
+  if (c.flete_elegido == null || !(Number(c.flete_monto) > 0)) throw new Error('Esta cotización no tiene un flete aparte para elegir.');
+  if (!!Number(c.flete_elegido) === elegido) return { requiereConfirmar: false };
+
+  const [escRows] = await pool.query(`SELECT id, detalle_json FROM compras_escenario WHERE negocio_id = ? AND elegido = 1 ORDER BY generado_at DESC LIMIT 1`, [negocioId]) as any;
+  const esc = (escRows as any[])[0];
+  const detalle: DetalleEscenario | null = esc ? (typeof esc.detalle_json === 'string' ? JSON.parse(esc.detalle_json) : esc.detalle_json) : null;
+  const enLaCompra = !!detalle?.porProducto?.some(x => x.cotizacionId === cotizacionId && x.fleteElegido != null);
+  if (enLaCompra && !confirmado) {
+    const [apr] = await pool.query(`SELECT 1 FROM compras_aprobacion WHERE negocio_id = ? AND estado LIKE 'APROBADA%' LIMIT 1`, [negocioId]) as any;
+    if ((apr as any[]).length) return { requiereConfirmar: true };
+  }
+
+  await pool.query(`UPDATE compras_cotizacion SET flete_elegido = ? WHERE id = ?`, [elegido ? 1 : 0, cotizacionId]);
+  if (enLaCompra) {
+    const r = cambiarFleteEnDetalle(detalle!.porProducto, cotizacionId, elegido);
+    await pool.query(`UPDATE compras_escenario SET detalle_json = ?, costo_total = costo_total + ?, viajes_estimados = ? WHERE id = ?`,
+      [JSON.stringify({ ...detalle, porProducto: r.porProducto }), r.diferencia, r.viajes, esc.id]);
+    await invalidarAprobacionesCompras(negocioId, `Se ${elegido ? 'agregó' : 'quitó'} el flete de "${c.proveedor_nombre}" en la compra.`);
+  }
+  await registrarEvento({
+    tipo: 'COMPRAS_COTIZACION_EDITADA', licitacionCodigo: await licitacionDeNegocio(negocioId), actorId, actorNombre,
+    mensaje: `${elegido ? 'Marcó' : 'Desmarcó'} el flete (${fmtMonto(Number(c.flete_monto))}) de la cotización de "${c.proveedor_nombre}".`,
+    metadata: { negocio_id: negocioId, cotizacion_id: cotizacionId, flete_elegido: elegido, flete_monto: Number(c.flete_monto) },
+  });
+  return { requiereConfirmar: false };
 }
 
 /** «Quitar el flete» de una cotización en un clic: borra el monto y la condición de flete (queda como si el documento no dijera nada).

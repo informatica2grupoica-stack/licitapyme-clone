@@ -600,7 +600,7 @@ export async function obtenerExperienciaOcParaAnexo(empresaId: number): Promise<
     const ocs = await ocsParaExperiencia(empresaId);
     if (!ocs.length) return '';
     return ocs
-      .map(oc => `N° OC ${oc.codigo} | Fecha: ${oc.fecha ? fechaLargaChile(new Date(oc.fecha)) : 'sin fecha'} | Cliente/mandante: ${oc.cliente || 'sin registrar'} | Objeto: ${oc.descripcion || 'sin descripción'} | Monto: ${formatearMontoOC(oc.monto, oc.moneda)}`)
+      .map(oc => `N° OC ${oc.codigo} | Estado: ${oc.recepcionConforme ? 'Recepción conforme' : 'Aceptada'} | Fecha: ${oc.fecha ? fechaLargaChile(new Date(oc.fecha)) : 'sin fecha'} | Cliente/mandante: ${oc.cliente || 'sin registrar'} | Objeto: ${oc.descripcion || 'sin descripción'} | Monto: ${formatearMontoOC(oc.monto, oc.moneda)}`)
       .join('\n');
   } catch (e) {
     console.error(`[anexos-datos] no se pudieron leer las OC de experiencia de la empresa ${empresaId}:`, String(e).slice(0, 200));
@@ -673,6 +673,15 @@ export function fichasDesdePanel(panel: import('@/app/lib/auditor-opciones').Pan
     });
 }
 
+/** Las líneas de las bases que el costeo marca «no ofertamos» (todos sus grupos). */
+async function lineasNoOfertadas(negocioId: number): Promise<number[]> {
+  const [rows] = await pool.query(`SELECT datos_json FROM negocio_costeo_editor WHERE negocio_id = ? LIMIT 1`, [negocioId]) as any;
+  const crudo = (rows as any[])[0]?.datos_json;
+  const grupos: any[] = (typeof crudo === 'string' ? JSON.parse(crudo) : crudo)?.grupos ?? [];
+  const ofertadas = new Set(grupos.filter(g => g.ofertamos !== false).map(g => Number(g.linea)));
+  return [...new Set(grupos.map(g => Number(g.linea)))].filter(n => n > 0 && !ofertadas.has(n));
+}
+
 export async function obtenerDatosAuditorParaAnexo(codigo: string): Promise<DatosAuditorAnexo> {
   const vacio: DatosAuditorAnexo = { lineasTecnicas: [], itemsComerciales: [] };
   try {
@@ -683,6 +692,7 @@ export async function obtenerDatosAuditorParaAnexo(codigo: string): Promise<Dato
     const negocioId = (negRows as any[])[0]?.id;
     if (!negocioId) return vacio;
     vacio.fichas = await fichasDelAuditorParaAnexo(negocioId, codigo);
+    vacio.lineasNoOfertadas = await lineasNoOfertadas(negocioId).catch(() => []);
 
     const [itemRows] = await pool.query(
       `SELECT id, bloque, tipo, titulo, linea_numero, descripcion, valor_texto, valor_numero
@@ -707,7 +717,7 @@ export async function obtenerDatosAuditorParaAnexo(codigo: string): Promise<Dato
         });
       }
     }
-    if (!lineasTecnicasPorId.size) return { lineasTecnicas: [], itemsComerciales, fichas: vacio.fichas };
+    if (!lineasTecnicasPorId.size) return { ...vacio, itemsComerciales };
 
     const [caractRows] = await pool.query(
       `SELECT item_id, descripcion, valor_ofertado_texto, valor_ofertado_numero, unidad_requerida,
@@ -729,7 +739,7 @@ export async function obtenerDatosAuditorParaAnexo(codigo: string): Promise<Dato
       });
     }
 
-    return { lineasTecnicas: Array.from(lineasTecnicasPorId.values()), itemsComerciales, fichas: vacio.fichas };
+    return { ...vacio, lineasTecnicas: Array.from(lineasTecnicasPorId.values()), itemsComerciales };
   } catch (e) {
     console.error(`[anexos-datos] no se pudieron leer los datos del Auditor de ${codigo}:`, String(e).slice(0, 200));
     return vacio;

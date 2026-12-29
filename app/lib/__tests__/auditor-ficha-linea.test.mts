@@ -1,5 +1,5 @@
 // Auditor: una ficha subida a una LÍNEA tiene que ser de lo que esa línea pide (probado con 5 fichas puestas a propósito en la línea equivocada, negocio 296).
-import { destinoDeFicha, mismoProductoDelProveedor } from '../auditor-opciones-core';
+import { cotizacionDeFicha, destinoDeFicha, mismoProductoDelProveedor } from '../auditor-opciones-core';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -62,4 +62,11 @@ test('mismo proveedor y marca, sin modelo y con códigos distintos: son dos prod
   assert.equal(mismoProductoDelProveedor({ marca: 'Hoffens', modelo: '', sku: '237175' }, vee), false);
   assert.equal(mismoProductoDelProveedor({ marca: 'Hoffens', modelo: '', sku: 'Cód. 237111' }, vee), true);
   assert.equal(mismoProductoDelProveedor({ marca: 'Hoffens', modelo: '', sku: '' }, vee), true);   // sin código que los separe, como antes
+});
+
+test('una ficha encuentra su cotización aunque la cotización todavía no tenga ítem', () => {
+  const uno = { marca: '', modelo: 'PRUEBA-UNO-1225', sku: '' }, otra = { marca: '', modelo: 'PRUEBA-DOS-12', sku: '' };
+  assert.equal(cotizacionDeFicha([{ marca: '', modelo: 'PRUEBA UNO 1225', sku: '' }], [otra, uno]), uno);
+  assert.equal(cotizacionDeFicha([{ marca: '', modelo: 'PRUEBA-TRES-40P', sku: '' }], [otra, uno]), null);
+  assert.equal(cotizacionDeFicha([{ marca: '', modelo: 'PRUEBA-UNO-1225', sku: '' }], [uno, { ...uno }]), null);   // dos iguales: no se adivina
 });

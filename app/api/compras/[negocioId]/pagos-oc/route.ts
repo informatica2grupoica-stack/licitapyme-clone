@@ -6,7 +6,8 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
-import { listarPagosOc, ocsConFacturas, registrarPagoOc, quitarPagoOc, type TipoPagoOc } from '@/app/lib/compras-pagos-oc';
+import { listarPagosOc, ocsConFacturas, foliosComoGasto, registrarPagoOc, quitarPagoOc, type TipoPagoOc } from '@/app/lib/compras-pagos-oc';
+import { puedePagar } from '@/app/lib/compras-pagos-por-hacer';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
@@ -38,8 +39,8 @@ export async function GET(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId);
     if ('error' in a) return a.error;
-    const [pagos, ocs] = await Promise.all([listarPagosOc(a.id), ocsConFacturas(a.id)]);
-    return NextResponse.json({ success: true, pagos, ocs });
+    const [pagos, ocs, comoGasto] = await Promise.all([listarPagosOc(a.id), ocsConFacturas(a.id), foliosComoGasto(a.id)]);
+    return NextResponse.json({ success: true, pagos, ocs, comoGasto });
   } catch (error) {
     console.error('[compras/pagos-oc][GET]', String(error));
     return NextResponse.json({ error: 'No se pudieron cargar los pagos.' }, { status: 500 });
@@ -50,6 +51,7 @@ async function __POST(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId);
     if ('error' in a) return a.error;
+    if (!(await puedePagar(a.userId, request.headers.get('x-user-rol')))) return NextResponse.json({ error: 'Los pagos los registra el contador o un administrador. Usa «Mandar a pago».' }, { status: 403 });
     const form = await request.formData();
     // Uno o varios comprobantes por pago (transferencia + factura, pago en partes, etc.).
     const files = (form.getAll('file') as File[]).filter(f => f && f.size > 0);
@@ -80,6 +82,7 @@ async function __DELETE(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId);
     if ('error' in a) return a.error;
+    if (!(await puedePagar(a.userId, request.headers.get('x-user-rol')))) return NextResponse.json({ error: 'Los pagos los quita el contador o un administrador.' }, { status: 403 });
     const pagoId = parseInt(request.nextUrl.searchParams.get('id') || '');
     if (!pagoId) return NextResponse.json({ error: 'Falta el pago.' }, { status: 400 });
     await quitarPagoOc(a.id, pagoId, a.userId, a.nombre);

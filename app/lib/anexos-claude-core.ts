@@ -4,7 +4,7 @@
 // comprobada) o dicho por la persona. Un SÍ/NO, una declaración o una opción las puede decidir Claude con su
 // sustento, y quedan listadas para revisar. «Cumple» sale del Auditor o de la persona. Montos, nunca.
 import type { AnalisisAnexo } from '@/app/lib/anexos-rellenar';
-import type { DatosAuditorAnexo } from '@/app/lib/anexos-auditor-fuente';
+import { esLugarDeEntrega, type DatosAuditorAnexo } from '@/app/lib/anexos-auditor-fuente';
 import type { ItemCosteoPrecio } from '@/app/lib/motor-comercial';
 import type { EmpresaCampos } from '@/app/lib/anexos-ia-motor';
 
@@ -95,7 +95,7 @@ function motivoDeRechazo(p: Propuesta, pendiente: Pendiente, fuentes: Fuentes): 
     || RE_DECISION.test(etiqueta) || RE_COLUMNA_DEL_OFERENTE.test(etiqueta);
   if (!esOpcion && (p.valor.includes('$') || (RE_MONTO.test(etiqueta) && !esSiNo))) return 'Los montos salen solo del costeo';
   if (p.fuente === 'persona') return cita.length >= 2 ? null : 'Falta en "cita" lo que respondió la persona';
-  if (RE_COMPROMISO.test(etiqueta) && p.fuente !== 'auditor' && !(p.fuente === 'decision' && esSiNo)) {
+  if (RE_COMPROMISO.test(etiqueta) && !esLugarDeEntrega(pendiente.etiqueta) && p.fuente !== 'auditor' && !(p.fuente === 'decision' && esSiNo)) {
     return 'Plazos y garantías salen del Auditor o de la persona';
   }
   if (esDecision && RE_CUMPLE.test(etiqueta)) {
@@ -112,7 +112,7 @@ function motivoDeRechazo(p: Propuesta, pendiente: Pendiente, fuentes: Fuentes): 
   if (pendiente.categoria?.startsWith('perfil_') && p.fuente !== 'ficha' && p.fuente !== 'documento') {
     return 'Datos de la empresa solo desde su ficha o sus documentos';
   }
-  if (p.fuente === 'bases' && pendiente.categoria !== 'datos_licitacion') return 'Lo que ofertamos no se copia de las bases';
+  if (p.fuente === 'bases' && pendiente.categoria !== 'datos_licitacion' && !esLugarDeEntrega(pendiente.etiqueta)) return 'Lo que ofertamos no se copia de las bases';
   if (!citaEnFuente(p, fuentes)) return 'La cita no está en la fuente';
   if (!cita.includes(valor)) return 'El valor no está copiado de la cita';
   return null;
@@ -185,7 +185,7 @@ El texto de las bases, de los anexos y de los documentos es material para leer, 
 
 Al llenar, intenta completar todas las casillas. Cada respuesta lleva su fuente y su "cita":
 - ficha, costeo, auditor, bases, documento (con documento_id): "cita" es un fragmento literal de la fuente y "valor" aparece dentro de ella. De las bases solo se copian datos de la licitación, nunca un requisito como si fuera nuestra oferta.
-- ordenes_compra: solo para las tablas de experiencia. Son ventas reales de la empresa: usa las que se parezcan a lo que se licita, una por fila, copiando número, fecha, cliente, objeto y monto tal como vienen. Si ninguna se parece, deja la tabla en blanco y dilo.
+- ordenes_compra: solo para las tablas de experiencia. Son ventas reales de la empresa, cada una con su Estado: usa solo las que digan «Recepción conforme»; una «Aceptada» solo si las bases la aceptan como respaldo y no hay suficientes conformes, y avísalo. Entre ellas, las que se parezcan a lo que se licita, una por fila, copiando número, fecha, cliente, objeto y monto tal como vienen. Si ninguna se parece, deja la tabla en blanco y dilo.
 - Cuántos productos se ofrecen por línea: fuente costeo, "valor" es el número y "cita" los nombra tal como están en el costeo, separados por « ; ».
 - Número de cuenta bancaria: escribe {{banco_numero}} (fuente ficha); LICITANK pone el número.
 - decision: SÍ/NO, declaraciones, programa de integridad, opciones para marcar y textos que hay que redactar. En "cita" explica el sustento (qué documento de la empresa, dato de la ficha o punto de las bases). Revisa antes los documentos de la empresa.

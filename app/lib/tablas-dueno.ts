@@ -27,6 +27,7 @@ export const CLASE_TABLA: Record<string, ClaseTabla> = Object.fromEntries([
     'preguntas_respuestas_cache',   // foro público de la licitación
     'mp_oc_publica',                // detalle oficial de órdenes de compra de MP (caché de la evaluación por RUT, migration-197)
     'mp_oc_proveedor_dia',          // listado oficial de OC de un proveedor en un día cerrado (misma caché)
+    'ref_empresa_sii', 'ref_concursal', 'ref_fuente', // nóminas del SII y Boletín Concursal (migration-235)
   ]),
   ...lista('PRIVADA_ICA', [
     // Viabilidad de ICA (motor v4, reglas aprendidas, su perfil). Las empresas-cliente usan cliente_viabilidad*.

@@ -80,3 +80,20 @@ test('plazo por línea en un solo texto: cada casilla recibe el suyo (3797-59-LE
   assert.equal(v('Herramientas — Plazo de entrega'), '7 días corridos');
   assert.equal(v('Plazo de entrega'), '1. Herramientas 7 días corridos\n2. Pinturas y barnices 15 días corridos');
 });
+
+test('tabla «línea | plazos | cantidad»: lugar de entrega, línea sin plazo y línea no ofertada (3797-59-LE26, Anexo 4)', () => {
+  const datos: DatosAuditorAnexo = {
+    lineasTecnicas: [], lineasNoOfertadas: [1],
+    itemsComerciales: [{ lineaNumero: null, titulo: 'PLAZO DE ENTREGA', tipo: 'dato', descripcion: null, valorNumero: null, valorTexto: '1. Herramientas 7 días corridos\n2. Pinturas 15 días corridos' }],
+  };
+  const v = (e: string) => resolverCamposSueltosConAuditor([e], datos)[0]?.valor;
+  const col = 'PLAZOS DE ENTREGA (desde enviada la orden de compra)';
+  assert.equal(v(`Lugar de entrega — ${col}`), undefined, 'el lugar no es un plazo');
+  assert.equal(v(`LINEA 2: Pinturas y barniz — ${col}`), '15 días corridos');
+  assert.equal(v(`LINEA 6: Otra — ${col}`), undefined, 'línea que no está en la lista: pendiente');
+  assert.equal(v(`Observaciones — ${col}`), undefined);
+  assert.equal(v(`LINEA 1: Herramientas manuales — ${col}`), 'No se oferta');
+  assert.equal(v('LINEA 1: Herramientas manuales — CANTIDAD DE PRODUCTOS OFRECIDOS'), 'No se oferta');
+  assert.equal(v('LINEA 2: Pinturas y barniz — CANTIDAD DE PRODUCTOS OFRECIDOS'), undefined);
+  assert.equal(v('Lugar y plazo de entrega')?.startsWith('1. Herramientas'), true);
+});

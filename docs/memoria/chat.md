@@ -1,5 +1,94 @@
 # Chat IA (ankIA): burbuja, un chat por menú y chat general
 
+## 2026-12-28 — El asistente con licitaciones de muchos productos (local, sin desplegar)
+- **Problema:** `comparar_cotizaciones` se cortaba en 60.000 letras sin avisar. 2422-194-LE26 (237 productos) eran unas 220.000: veía cerca de un cuarto. El panel mostraba solo 6 productos sin decirlo.
+- **Ahora:** con más de 20 productos o 40 cotizaciones recibe un renglón de TODOS, agrupados por lo que les falta (`resumenPorGrupos`), y pide el detalle por ítem, hasta 5 por vez. Si algo no cabe, lo dice. También trae qué proveedores no dicen el plazo y en qué ítems.
+- **Panel:** muestra 6, primero los listos, con el conteo del total. Sin ver en navegador.
+- **Probado** con 4 licitaciones reales de 30 a 237 productos, solo lectura: 10 a 23 s y menos de US$ 0,013 por pregunta.
+- «Formalizada» es cotización formal SIN aprobar; lo aprobado es solo `aprobada`.
+- La pauta con lo aprobado para «Generar con Claude» ya está construida: ver [anexos.md](anexos.md).
+- **Multiempresa:** general, filtrado por la empresa de la sesión.
+
+## 2026-12-28 — Plazos bien leídos y prueba a ciegas en 10 postuladas (local, sin desplegar)
+- **Plazo:** `plazoDeCotizacion` entiende días, horas, semanas, meses e «inmediata»; `plazoExcedido` compara también máximos en esas unidades. Si el máximo cambia por línea usa el más largo (solo avisa cuando es seguro). «10 o más» es un tramo de puntaje, no un tope.
+- **Sin plazo ya no «cumple todo»:** la mayoría de las cotizaciones no lo dice. No la descarta: pantalla y asistente piden confirmarlo (`sinPlazo`).
+- **Sin ficha no queda fuera por sí sola** si la propia cotización ya muestra que cumple (clavos, perfiles, modelo exacto). Antes el asistente y la pantalla se contradecían.
+- También: ve las fichas subidas sin asignar, a igual modelo e iguales faltas prefiere la más barata, el antecedente trae de qué era la licitación, y no ofrece dejar notas ni enviar correos.
+- **Prueba a ciegas** (sin mostrarle lo elegido ni el costeo): eligió la misma que el equipo en 7 de 10. En UPS (2446-330) y carro (1271359-92) señaló la que figura en nuestra ficha u oferta técnica. En 2723-79 rechazó a Altin por 25 días hábiles con máximo 20: nuestra oferta dice 15. Tras los ajustes se repitieron 5 de los 10.
+- **Límite:** es una muestra chica y con un producto por licitación. En 3978-14 halló que el catálogo da 6 meses de garantía y las bases exigen 12: el Auditor lo había dado por cumplido.
+- **Multiempresa:** sirve igual para cualquier cliente. Los textos nuevos de la pantalla no se han visto en navegador.
+
+## 2026-12-28 — El asistente aprende de las correcciones, etapa 3 (local, sin desplegar; tabla creada en producción)
+- Si la persona lo corrige o le cuenta algo útil para otras licitaciones, el asistente propone una frase (`proponer_recuerdo`). **Nunca la guarda solo:** la persona la puede corregir y pulsa «Recordar» o «No guardar».
+- Lo recordado vale para toda la empresa y entra en cada pregunta (los 60 más nuevos), con quién lo dijo, cuándo y en qué licitación. Mandan las bases. «Recuerdos», al pie del panel, los lista; borra quien lo enseñó o un administrador (queda el rastro).
+- No acepta montos ni datos bancarios (`reglaValida`), porque lo lee también quien no ve costos. Un externo no ve ni enseña.
+- Archivos: `asistente-recuerdos.ts`, ruta `chat-proyecto/recuerdos`, `RecuerdosAsistente.tsx`. No se mezcla con `claude_notas`, que son reglas para llenar anexos.
+- **Tabla:** `asistente_recuerdo` creada vacía en producción el 28-dic (migración **234**), con el sí del dueño.
+- **Error al crearla:** otra sesión usó también el número 233 y reemplazó `aplicar-migration-233.mjs`; al ejecutarlo sin releerlo se creó en producción `compras_solicitud_pago` («Mandar a pago»), vacía. Resuelto el mismo día: el dueño aprobó dejarla y se puso al día. Antes de ejecutar una migración, releer el archivo en el mismo momento y revisar que el número esté libre.
+- **Probado:** 9 de 9 preguntas con Haiku (propone cuando corresponde, calla ante preguntas, precios y decisiones de hoy, no repite lo que ya sabe); pantalla en Chrome a 1568 px, claro y oscuro, con respuestas simuladas. Vista también a 1366 px (oscuro) y 375 px (claro). **Probado en la base real el 28-dic:** guardar (no duplica, rechaza montos), usarlo desde otra licitación citando quién lo dijo, y borrarlo; queda la fila 1 marcada como borrada. A veces dice «lo anoté» antes de que la persona confirme.
+- **Multiempresa:** `cliente_id` sale de la sesión y va en cada consulta.
+
+## 2026-12-28 — Cada persona ve solo su conversación (local, sin desplegar)
+- **Decisión del dueño (28-dic):** la conversación de una licitación deja de ser compartida, también para los administradores. Motivo: una respuesta con costos la podía leer alguien sin permiso del Auditor.
+- `obtenerHistorial` exige el `usuarioId` y filtra por `chat_licitacion.usuario_id` (burbuja, ficha, chat por documento y los demás chats). Sin migración: cada persona conserva sus mensajes antiguos.
+- El asistente tampoco usa lo que preguntó otra persona. Lo que aprende sale de las postuladas, no de las conversaciones.
+- **Probado (solo lectura):** en las conversaciones que estaban mezcladas, cada persona recibe solo lo suyo y no se pierde ningún mensaje.
+- El dueño pidió no tocar las actas por ahora.
+
+## 2026-12-28 — El asistente recuerda cómo terminó cada postulación, etapa 2 (local, sin desplegar)
+- **Qué agrega:** quién ganó, a cuánto, en qué lugar quedamos por precio, la oferta más baja, si la ganadora era la más barata y si nos rechazaron en la apertura. Más un balance: de 65 perdidas comparables, en 16 ganó la más barata y en 20 la nuestra era más barata que la ganadora.
+- **Sin tabla nueva:** se arma al leer desde `oferta_competencia` y `adjudicacion_cache` (`comoQuedamos`, `balancePerdidas`). Así siempre es el último resultado que trajo Mercado Público.
+- Entran también las postuladas antiguas sin costeo, con el precio adjudicado por línea: de 123 a 334 licitaciones. Se descarta el precio repetido en 3 líneas o más (2585-28-LE26 puso $12.972 a todo).
+- El lugar por precio solo se da si se adjudicó como una línea y el monto calza con una oferta completa.
+- **Error visto y corregido:** dijo que la 759-30-LE26 la «ganó otra» y la ganamos nosotros. Ahora el dato dice `quien_gano: NOSOTROS`; 7 de 7 respuestas bien.
+- **Perfiles:** aprende de las postuladas de TODOS los encargados. Las ve un admin o quien tenga «Auditor Técnico» o «Auditor de Compra» (11 de 14 activos); sin ese permiso responde que no puede (probado), y un externo nunca (no probado: no hay uno activo). Incluye licitaciones de otros encargados, aunque la persona no pueda abrirlas. La conversación ahora es de cada persona (ver arriba).
+- **Pendiente:** el motivo escrito en el acta. Solo 12 de 248 perdidas tienen el acta leída; hay que bajarlas de Mercado Público y leerlas, y las escaneadas gastan saldo de IA. Esperar el sí del dueño.
+- **Multiempresa:** «nuestra oferta» se reconoce por el RUT de las empresas del cliente, no por un nombre fijo; el cliente 2 recibe 0.
+
+## 2026-12-28 — El asistente aprende de lo que se postuló, etapa 1 (local, sin desplegar)
+- **Regla del dueño:** aprende solo de las licitaciones que se POSTULARON y solo de lo del Auditor (es el asistente del negocio, no el de Compras). Quedan fuera las descartadas, las que siguen en preparación, y lo que se agregó después del cierre u `origen = 'compras'`.
+- **Cómo quedó:** `antecedentes.ts` (BD, solo lee, sin IA, caché de 10 min por cliente) + `antecedentes-core.ts` (parecidos e historial, con pruebas). Entra POSTULADA, POSIBLE_ADJ, ADJUDICADA y PERDIDA; DESIERTA y REVOCADA solo con monto ofertado. Hoy: 123 licitaciones, 1.615 productos, 514 cotizaciones.
+- Se actualiza solo: al pasar un negocio a postulado, o al saberse si se ganó, entra o cambia sin que nadie haga nada.
+- Los antecedentes van dentro de `comparar_cotizaciones`. Como herramienta aparte Haiku no la pedía (0 de 2). La herramienta `antecedentes` quedó para preguntar por otro producto.
+- **Reglas:** es una pista, mandan las bases; cita la licitación y cómo terminó; no dice que se ganó o perdió POR el precio (la causa no se guarda); un caso no es tendencia. Un externo no los ve, y se exige el permiso del Auditor.
+- **Errores vistos y corregidos:** «Abrazadera para tubo» traía una tijera corta tubo (ahora el producto principal debe ser el mismo); comparaba totales de licitaciones adjudicadas por varias líneas (ya no se entregan).
+- **Límites:** encuentra parecido en una parte de los ítems (2 de 5, 78 de 237, 12 de 58 y 14 de 30 en 4 licitaciones abiertas) y todavía puede traer alguno flojo («Madera 3x3» con «Marquesa madera»). No trae el detalle de qué requisito falló en cada ficha. Falta el botón «No usar más» para estos antecedentes. Haiku a veces dice que una cotización «cumple todo» aunque le falte el plazo.
+- **Pendiente (esperan el sí del dueño):** etapa 3 (hecha, ver arriba).
+- **Multiempresa:** todo se filtra por `cliente_id`; el cliente 2 recibe 0 antecedentes (probado).
+
+## 2026-12-28 — El asistente espera, avisa, deja elegir y lleva el precio al costeo (local, sin desplegar)
+- **Regla del dueño:** el asistente recomienda qué mandar a aprobar según las bases; la persona elige y confirma. No recomienda a secas una cotización que todavía no cumple: dice «Ninguna cotización cumple todo todavía» y qué falta.
+- Mientras el Auditor lee o compara, el paso es «Estoy leyendo y comparando», sin botones. Al terminar escribe solo el resumen (sin IA), o avisa si el panel está cerrado. El trabajo pendiente lo da `negocio-avance.ts` (`trabajando`).
+- «Tus cotizaciones» (`CotizacionesAsistente.tsx`): ficha, veredicto, precio neto y margen (rojo bajo 20 %), con «Usar esta» para elegir.
+- Si la elegida tiene otro precio que el costeo: «Llevar este precio al costeo». Muestra costo, venta y margen antes de confirmar y guarda una versión nueva por la ruta de siempre (`conPrecioDeCotizacion` + PUT de costeo-editor: permisos, choque de versiones e historial iguales).
+- **Probado con las escrituras bloqueadas:** la espera, el aviso y lo que se enviaría al costeo ($6.900.000 neto = $8.211.000 con IVA). **Probado de verdad (28-dic, 3 fichas):** esperó, avisó solo y recomendó Uno, dejando fuera a Dos por plazo. También se eligió Uno y se llevó su precio al costeo (de $4.529.412 a $6.900.000 neto, venta $8.763.000, margen 21,3 %); el resto del costeo no cambió. Con todo listo el paso dice «Manda a aprobar la de…». No se envió a aprobar.
+- La franja «Siguiente paso» del Resumen no trae este detalle por cotización; remite al asistente.
+- Multiempresa: sirve igual para cualquier cliente; el recargo y el presupuesto salen del costeo del negocio.
+
+## 2026-12-28 — El asistente compara las cotizaciones y recomienda una (local, sin desplegar)
+- Herramienta `comparar_cotizaciones` (`asistente-licitacion.ts`): por producto, proveedor, neto, plazo, ficha, qué no cumple y qué falta. Pide el permiso del Auditor. La persona marca la elegida; el asistente no.
+- **Error visto en la prueba:** recomendó un contenedor con tablero de 12 puestos cuando piden 24, aunque tenía la lista de exigencias que el Auditor no comparó. Se corrigió entregando el texto de las fichas junto a esa lista. Con el cambio acertó 2 de 2 preguntas; es Haiku y puede volver a fallar, así que la decisión sigue siendo de la persona.
+- Costo: unos US$0,005 por pregunta.
+
+## 2026-12-28 — Asistente que guía la licitación (etapa 1 construida en local, sin desplegar)
+- **Decisión del dueño (28-dic):** el asistente de la licitación va con **Claude Haiku 5.5**. Los demás chatbots siguen en Kimi. Etapa 1 = leer, decir qué sigue y responder; NO cambia nada del negocio.
+- **Cómo quedó:** `asistente-licitacion.ts` (bucle de Haiku) + `asistente-licitacion-core.ts` (fuentes, búsqueda, revisión de montos; con pruebas). Herramientas: `buscar` y `leer` por partes sobre documentos y análisis (la viabilidad va por sección, sin cortar), y `costeo_negocio`, `auditor_negocio`, `listar_empresas` de `anexos-claude-mcp.ts`, que respetan permisos. El paso y las cuentas los calcula el sistema: `negocio-avance.ts` (sacado de la ruta `avance`, la usan los dos).
+- **Pantalla (rehecha el 28-dic: el dueño la vio «con el front antiguo»):** dentro de un negocio ya no es la burbuja: botón «Asistente» en todas las pestañas y panel fijo a la derecha con los 5 pasos, «Lo que sigue» con su botón y la conversación. El clip (y el botón «Subir cotizaciones») adjunta cotizaciones y fichas juntas: evento `lk:subir-al-auditor` → página → `AuditorOpcionesPanel`, que las separa por el nombre con el código de siempre. La franja «Siguiente paso» conserva su campo para preguntar. En los demás menús la burbuja sigue igual. Ruta `chat-proyecto` (`?soloPaso=1` = solo el paso, sin IA). Si Haiku falla, responde Kimi como antes.
+- **Encendido:** solo en local. En producción sigue Kimi hasta poner `ASISTENTE_HAIKU=1` en el .env del VPS (el campo de la franja sí aparece al desplegar).
+- **Error medido y su arreglo:** Haiku le puso a la línea 4 el presupuesto de la línea 1. Ahora, si la respuesta trae montos, el sistema le muestra cada monto junto al texto de donde salió y la reescribe: con el error puesto a propósito lo corrigió 8 de 8 veces. No revisa plazos ni requisitos: eso sigue dependiendo de la cita.
+- **Costo real:** US$0,001 a 0,014 por pregunta (casi siempre 0,002 a 0,005), 4 a 28 segundos. Toda la prueba: unos US$0,12.
+- **Probado con la 2793-185-LE26 (28-dic, solo lectura):** 7 preguntas, US$0,024. Al preguntar si conviene no nombraba el plazo máximo de 5 días hábiles; se agregó una regla y al repetir la pregunta una vez ya lo nombra, aunque como pérdida de puntos. No conoce la regla del dueño de ir con Comercial MP cuando no piden experiencia (etapa 2).
+- **Pendiente:** etapas 2 a 4 (preguntar y guardar decisiones; proponer acciones con botón; aprender y «¿seguimos en lo de ayer?») esperan el sí del dueño.
+- **Multiempresa:** todo se lee filtrado por la empresa de la persona; la llave de Claude es una sola (.env), con el tope mensual por cliente. Sin probar con otra empresa.
+
+### Antecedentes del pedido
+- **Pedido:** un asistente que lea todo lo de la licitación (documentos, viabilidad, costeo y lo que se vaya guardando), sugiera qué hacer, haga preguntas para resolver dudas y permita ir siguiendo.
+- **Ya existe:** `construirContextoProyecto` (chat-licitacion.ts) lee la BD en cada pregunta; `siguientePasoNegocio` + `GuiaNegocio.tsx` calculan el paso; el bucle de Claude con herramientas está en `anexos-claude-api.ts` / `anexos-claude-mcp.ts`.
+- **Falla medida (solo lectura):** el bloque de viabilidad se corta a 40.000 letras y 693 de 717 informes desde octubre son más largos (mediana 83.000): el chat ve cerca de la mitad. Costeos cortados: 6 de 288.
+- **Propuesta:** el paso lo decide el código; Claude lo explica, pregunta y consulta por herramientas (sin cortar). Lo que escriba en la base va como propuesta con botón y lo confirma la persona.
+- **Modelo económico (aprobado para el asistente):** Claude Haiku 5.5 para conversar y guiar; Sonnet 5.6 solo para comparar ficha contra bases (Haiku dio CUMPLE a un latón donde pedían bronce). El chat con Kimi K2.6 costó US$0,0284 por pregunta (626 en 45 días, ~28.000 tokens de entrada); con esos tokens Haiku daría ~US$0,003. Ojo: sobre 100.000 tokens de entrada Haiku cobra 5 veces más, así que debe buscar por herramientas y no recibir todos los documentos.
+- **Licitación de prueba:** 2793-185-LE26 (negocio 2071, contenedor modular, Huechuraba), pasada a free demo el 28-dic por pedido del dueño, directo en la BD, sin correo ni campana. Reemplaza a la 2056 y la 2021, que el dueño dijo que no harían. Ese perfil no tiene viabilidad automática: hay que apretar «Analizar».
+
 ## 2026-11-17 — Un chatbot por menú, general solo en Dashboard, separado por empresa
 
 **Decisión del dueño:** el chat general (todas las licitaciones) vive SOLO en el Dashboard; cada otro menú

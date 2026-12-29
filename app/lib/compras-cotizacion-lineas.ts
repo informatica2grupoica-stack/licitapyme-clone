@@ -299,12 +299,13 @@ export function esEmpresaPropia(nombre: string | null | undefined, rut: string |
 }
 
 const RE_RUT = /\b\d{1,2}\.?\d{3}\.?\d{3}-?[\dkK]\b/;
-const RUIDO_ENCABEZADO = /cotizaci[oó]n|oferta|presupuesto|factura|folio|n[°ºo]\s*\d|fecha|se[ñn]or|cliente|empresa:|r\.?u\.?t|direcci[oó]n|tel[eé]fono|e-?mail|www\.|giro|comuna|ciudad/i;
+const RUIDO_ENCABEZADO = /^n\s?[°º]|cotizaci[oó]n|oferta|presupuesto|factura|folio|n[°ºo]\s*\d|fecha|se[ñn]or|cliente|empresa:|r\.?u\.?t|direcci[oó]n|tel[eé]fono|e-?mail|www\.|giro|comuna|ciudad/i;
 
 /**
  * Respaldo SIN IA para encontrar quién EMITE la cotización cuando la IA no lo dio o dio una empresa nuestra:
  *  1) "Razón social: X" con su RUT en datos de facturación (cotizaciones en imagen con membrete como logo);
- *  2) el nombre en mayúsculas de las primeras líneas, seguido (hasta 3 líneas después) de un RUT.
+ *  2) el nombre en mayúsculas de las primeras líneas, seguido (hasta 3 líneas después) de un RUT;
+ *  3) «Empresa: X» con su RUT al lado (Hoffens, 622), si no es una empresa nuestra: ahí a veces va el cliente.
  * Nunca devuelve una empresa propia.
  */
 export function proveedorDesdeTexto(texto: string, propias: EmpresasPropias): { nombre: string; rut: string | null } | null {
@@ -326,6 +327,12 @@ export function proveedorDesdeTexto(texto: string, propias: EmpresasPropias): { 
     const rut = (contexto.match(RE_RUT) || [])[0] || null;
     if (!rut) continue;
     if (!esEmpresaPropia(l, rut, propias)) return { nombre: l, rut };
+  }
+  // 3) «Empresa: X … RUT: Y».
+  for (let i = 0; i < Math.min(lineas.length, 14); i++) {
+    const nombre = (lineas[i].match(/^empresa\s*:\s*([^|‖]+?)\s*(?:[|‖]|\br\.?u\.?t\b|$)/i) || [])[1];
+    const rut = (lineas.slice(i, i + 3).join(' ').match(RE_RUT) || [])[0];
+    if (nombre && nombre.length >= 3 && rut && !esEmpresaPropia(nombre, rut, propias)) return { nombre, rut };
   }
   return null;
 }

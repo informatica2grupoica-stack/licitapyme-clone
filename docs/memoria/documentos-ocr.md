@@ -2,6 +2,15 @@
 
 Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se decidió.
 
+## 2026-12-28 — El original llega a Claude aunque la transcripción falle (sin commit ni desplegar)
+Pedido del dueño, al comparar con QuoteStack (manda el PDF entero a la API de Claude y una persona revisa: lo dice su política de privacidad; su código es cerrado).
+- Compras y Auditor: si ni el texto digital, ni la visión hoja por hoja, ni GLM-OCR sacan texto, el PDF original entero va a Claude antes de Tesseract (`transcribirOriginalConClaude`, hasta 30 hojas y 20 MB). También al volver a analizar una foto que los dos OCR no leyeron.
+- Los rótulos «[PÁGINA SIN TEXTO]» y «[OCR_NO_DISPONIBLE]» ya no cuentan como texto leído en esos dos módulos.
+- **Se mantienen las dos lecturas del escaneado** (transcribir y después sacar los datos): los precios se comprueban contra la transcripción. Con una sola no habría contra qué comparar.
+- Si la transcripción se corta, sale «Lectura incompleta».
+**Verificado:** pruebas con un Claude simulado (`lectura-original-claude.test.mts`). **NO probado:** una lectura real (gasta saldo; pedir el OK).
+**Multiempresa:** el gasto se anota por módulo como el resto; la llave de Claude sigue siendo una sola (.env).
+
 ## 2026-12-23 — Hojas leídas a medias: segunda lectura y aviso (el dueño dijo «sí, agrégala»; sin commit ni desplegar)
 Caso real: 2446-384-LE26. GLM-OCR devolvió solo la tabla chica de tallas y perdió las exigencias de pantalón y botas (págs. 5 y 6); el informe decía «lectura completa».
 - **Cómo se detecta** (`ocr-paginas-respaldo.ts`): se cuentan las manchas del tamaño de una letra en la hoja y se comparan con las letras leídas. Se relee si faltan 200 o más y se leyó menos del 75 %. Medido en 1.569 hojas de 80 documentos: 9 marcadas (0,6 %), 3 con texto perdido de verdad; el resto, timbres y firmas (solo cuestan una lectura extra).

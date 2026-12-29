@@ -475,6 +475,8 @@ aprendida. Las reglas aprendidas se inyectan en el prompt (`bloqueReglasAprendid
 - Si las bases exigen **firma de puño y letra**, se avisa: hay que imprimir, firmar a mano y
   escanear. La firma digital no sirve y el aviso aparece en el checklist del auditor.
 - `keepNext` mantiene la firma y su leyenda en la misma página.
+- En «Generar con Claude» se elige antes qué firma va y si lleva timbre; por defecto, ninguno.
+- `<w:pPr>` es siempre lo primero del párrafo: si la imagen queda delante, Word pierde el centrado.
 
 ---
 
@@ -517,8 +519,8 @@ Límite honesto, para no prometer de más:
 
 - **El aviso «solo UTP» vale por anexo**, no por archivo: en un Word con varios anexos pegados los demás se llenan igual.
 - **Totales por línea:** un «Total» que va después de la fila de IVA es neto + IVA. Con dos o más «TOTAL LÍNEA N°…» en la misma tabla no se escribe ninguno.
-- **Plazo de entrega por línea:** cada casilla recibe solo el de su línea o rubro.
-- **Claude** puede usar `ordenes_compra` solo para experiencia y `{{banco_numero}}` solo en la casilla de la cuenta.
+- **Plazo de entrega por línea:** cada casilla recibe solo el de su línea o rubro; si su fila no está en la lista, queda pendiente. «Lugar de entrega» nunca recibe un plazo. Línea no ofertada según el costeo: «No se oferta».
+- **Claude** puede usar `ordenes_compra` solo para experiencia (con recepción conforme; «Aceptada» solo si las bases la aceptan) y `{{banco_numero}}` solo en la casilla de la cuenta.
 
 ---
 

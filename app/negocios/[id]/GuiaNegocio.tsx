@@ -7,6 +7,8 @@ import { IconArrowRight, IconCheck, IconCircle, IconLoader2, IconMinus } from '@
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { diasCalendarioChile } from '@/app/lib/tz';
 import { DATOS_NUEVOS } from '@/app/lib/pedir-json';
+import { useSession } from '@/app/lib/session-context';
+import { PREGUNTAR_AL_ASISTENTE } from '@/app/components/ChatFlotante';
 import { PASOS_NEGOCIO, barrasNegocio, cierreEnDias, tonoBarra, type BarraPaso, siguientePasoNegocio, revisionesPendientes, type AvanceNegocio, type DatoDudoso, type DestinoPaso } from '@/app/lib/negocio-siguiente-paso';
 
 export function GuiaNegocio({ negocioId, etapa, viabilidadVista, refresco, puedeIr, onIr, codigo, dudosos, puedeElegirLineas, lineasVersion, onElegirLineas, onVerBases, onRevisarAnalisis, onConfirmado, porVer, onSeguirViabilidad, onDecidir, cierre }: {
@@ -69,6 +71,14 @@ export function GuiaNegocio({ negocioId, etapa, viabilidadVista, refresco, puede
     finally { setConfirmando(false); }
   };
 
+  const puedePreguntar = !!useSession().usuario?.permisos?.chat_licitacion;
+  const [pregunta, setPregunta] = useState('');
+  const preguntar = () => {
+    if (!pregunta.trim()) return;
+    window.dispatchEvent(new CustomEvent(PREGUNTAR_AL_ASISTENTE, { detail: pregunta.trim() }));
+    setPregunta('');
+  };
+
   const [ahora] = useState(() => Date.now());
   const [abierto, setAbierto] = useState<number | null>(null);   // paso cuyo detalle se está mirando
   const cierreMs = cierre ? new Date(cierre).getTime() : NaN;
@@ -121,6 +131,14 @@ export function GuiaNegocio({ negocioId, etapa, viabilidadVista, refresco, puede
           ? <Boton variante="primario" onClick={() => (porVer?.length ? onSeguirViabilidad() : onIr(paso.destino))}>{paso.boton}<IconArrowRight size={16} stroke={1.75} /></Boton>
           : <p className="text-[13px] text-tinta-2 dark:text-slate-400">Lo hace otra persona de tu equipo: tu usuario no tiene ese permiso.</p>}
       </div>
+      {puedePreguntar && (
+        <form onSubmit={e => { e.preventDefault(); preguntar(); }} className="mt-3 flex items-center gap-2 border-t border-linea pt-3 dark:border-slate-800">
+          <input value={pregunta} onChange={e => setPregunta(e.target.value)} aria-label="Pregúntale al asistente"
+            placeholder="Pregúntale al asistente: ¿qué me falta?, ¿qué piden de experiencia?"
+            className="h-9 min-w-0 flex-1 rounded-lg border border-linea bg-white px-3 text-sm text-tinta outline-none placeholder:text-tinta-3 focus:ring-2 focus:ring-marca/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" />
+          <Boton variante="secundario" type="submit" disabled={!pregunta.trim()}>Preguntar</Boton>
+        </form>
+      )}
       <ol className="mt-3 hidden gap-2 border-t border-linea pt-3 @xl:flex dark:border-slate-800">
         {PASOS_NEGOCIO.map((nombre, i) => (
           <PasoBarra key={nombre} n={i + 1} nombre={nombre} barra={barras[i]} estado={i + 1 < paso.n ? 'hecho' : i + 1 === paso.n ? 'actual' : 'pendiente'}

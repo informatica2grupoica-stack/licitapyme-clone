@@ -12,13 +12,17 @@ import { useConfirm } from '@/app/components/ui/confirm';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
 import { LogoClaude } from './LogoClaude';
 import { EditorBorrador } from './EditorBorrador';
+import { PautaAnexos } from './PautaAnexos';
+import { DocumentViewerModal, type VisorDoc } from '@/app/components/DocumentViewerModal';
 import { useToast } from '@/app/components/ui/toast';
-import { IconAlertTriangle, IconFileText, IconRefresh, IconDownload, IconTrash, IconPencil } from '@tabler/icons-react';
+import { IconAlertTriangle, IconFileText, IconRefresh, IconDownload, IconTrash, IconPencil, IconEye } from '@tabler/icons-react';
 
 interface Generacion { estado: 'EN_CURSO' | 'HECHO' | 'ERROR'; resumen: string | null; costoUsd?: number; pidio: string | null }
 interface Info {
   codigo: string; tieneEmpresa: boolean; esAdmin: boolean; hayApi: boolean;
   generacion: Generacion | null; borradores: { nombre: string; url: string }[];
+  /** Imágenes de la empresa que postula, para elegir con cuál se firma. */
+  firmas: { id: number; etiqueta: string; url: string }[]; timbre: string | null;
 }
 
 function AvisoSinEmpresa() {
@@ -36,23 +40,55 @@ const ESTADO_GENERACION = {
   ERROR: { color: '#dc2626', texto: 'No se completó' },
 } as const;
 
+/** Una fila de opciones con la imagen a la vista; `null` es «sin». */
+function ElegirImagen({ titulo, sin, opciones, elegida, alElegir, ayuda }: {
+  titulo: string; sin: string; opciones: { id: number; etiqueta: string; url: string }[];
+  elegida: number | null; alElegir: (id: number | null) => void; ayuda?: string;
+}) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="mb-1.5 text-[13px] font-medium text-tinta dark:text-slate-200">{titulo}</legend>
+      <div className="flex flex-wrap gap-2">
+        {[null, ...opciones].map(o => (
+          <label key={o?.id ?? 'sin'} title={o?.etiqueta}
+            className={`flex h-20 w-32 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border p-1.5 text-xs transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-marca/60 ${(o?.id ?? null) === elegida
+              ? 'border-marca bg-marca-suave font-medium text-tinta dark:bg-teal-950 dark:text-slate-100' : 'border-linea bg-white text-tinta-2 hover:border-slate-300 dark:bg-slate-900 dark:border-slate-700 dark:text-slate-300'}`}>
+            <input type="radio" name={titulo} checked={(o?.id ?? null) === elegida} onChange={() => alElegir(o?.id ?? null)} className="sr-only" />
+            {o
+              ? <>
+                {/* Fondo blanco también en modo oscuro: la tinta de la firma es oscura. */}
+                {/* eslint-disable-next-line @next/next/no-img-element -- imagen de la ficha de la empresa */}
+                <img src={o.url} alt="" className="h-11 w-full rounded bg-white object-contain" />
+                <span className="w-full truncate text-center">{o.etiqueta}</span>
+              </>
+              : sin}
+          </label>
+        ))}
+      </div>
+      {ayuda && <p className="mt-1 text-xs text-tinta-2 dark:text-slate-400">{ayuda}</p>}
+    </fieldset>
+  );
+}
+
 function GenerarAnexos({ negocioId, info, onGeneracion }: { negocioId: number; info: Info; onGeneracion: (g: Generacion) => void }) {
   const toast = useToast();
-  const [firmar, setFirmar] = useState(false);
+  const [firmaId, setFirmaId] = useState<number | null>(null);
+  const [timbre, setTimbre] = useState(false);
   const [nota, setNota] = useState('');
-  const [ocupado, setOcupado] = useState(false);
+  const [revisando, setRevisando] = useState(false);
   const g = info.generacion;
   const andando = g?.estado === 'EN_CURSO';
 
-  const generar = async () => {
-    setOcupado(true);
+  /** true = quedó andando. */
+  const generar = async (pauta: { plazo: string; garantia: string }) => {
     try {
-      const res = await fetch(`/api/negocios/${negocioId}/anexos-claude`, { method: 'POST', body: JSON.stringify({ firmar, nota }) });
+      const res = await fetch(`/api/negocios/${negocioId}/anexos-claude`, { method: 'POST', body: JSON.stringify({ firmaId, timbre, nota, pauta }) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.generacion) throw new Error(data.error || 'Intenta de nuevo.');
       onGeneracion(data.generacion);
-    } catch (e) { toast.error('No se pudo generar', (e as Error).message); }
-    finally { setOcupado(false); }
+      setRevisando(false);
+      return true;
+    } catch (e) { toast.error('No se pudo generar', (e as Error).message); return false; }
   };
 
   return (
@@ -75,19 +111,27 @@ function GenerarAnexos({ negocioId, info, onGeneracion }: { negocioId: number; i
         )
         : g?.resumen && <p className="max-h-48 overflow-y-auto text-xs whitespace-pre-line text-tinta-2 dark:text-slate-400">{g.resumen}</p>}
       {g && !andando && g.costoUsd != null && <p className="text-xs tabular-nums text-tinta-3">Costo aproximado: US$ {g.costoUsd.toFixed(2).replace('.', ',')}</p>}
+      {!andando && info.tieneEmpresa && (
+        <div className="flex flex-wrap gap-x-6 gap-y-3 py-1">
+          <ElegirImagen titulo="Firma" sin="Sin firma" opciones={info.firmas} elegida={firmaId} alElegir={setFirmaId}
+            ayuda={info.firmas.length ? undefined : 'Esta empresa no tiene firmas cargadas en su ficha.'} />
+          <ElegirImagen titulo="Timbre" sin="Sin timbre" opciones={info.timbre ? [{ id: 1, etiqueta: 'Timbre', url: info.timbre }] : []}
+            elegida={timbre ? 1 : null} alElegir={id => setTimbre(id !== null)}
+            ayuda={info.timbre ? 'Va solo donde el anexo lo pide.' : 'Esta empresa no tiene timbre cargado en su ficha.'} />
+        </div>
+      )}
       <div className="flex items-center gap-3 flex-wrap">
-        <label className="flex items-center gap-2 text-[13px] text-tinta dark:text-slate-200">
-          <input type="checkbox" checked={firmar} onChange={e => setFirmar(e.target.checked)} className="accent-marca" />
-          Con firma y timbre
-        </label>
         <input value={nota} onChange={e => setNota(e.target.value)} maxLength={500} aria-label="Datos que Claude debe saber" placeholder="Datos que Claude deba saber (opcional)"
           className="min-w-0 flex-1 h-9 rounded-lg border border-linea bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-marca/60 dark:bg-slate-900 dark:border-slate-700" />
-        <Boton variante="secundario" tamano="sm" onClick={generar} disabled={ocupado || andando || !info.tieneEmpresa}>Generar con Claude</Boton>
+        <Boton variante="secundario" tamano="sm" onClick={() => setRevisando(true)} disabled={andando || !info.tieneEmpresa}>Generar con Claude</Boton>
       </div>
       {!info.tieneEmpresa && <AvisoSinEmpresa />}
+      {revisando && <PautaAnexos negocioId={negocioId} onClose={() => setRevisando(false)} onGenerar={generar} />}
     </div>
   );
 }
+
+const nombreCorto = (nombre: string) => nombre.replace(/^BORRADOR_CLAUDE_\d+_/, '').replace(/_+/g, ' ');
 
 /**
  * Qué hacer con cada borrador: verlo, bajarlo, ponerlo en su anexo (queda «Por aprobar» y pasa a Postulación)
@@ -101,6 +145,8 @@ function Borradores({ negocioId, codigo, borradores, alCambiar }: {
   const [puntos, setPuntos] = useState<ItemComercial[]>([]);
   const [ocupado, setOcupado] = useState('');
   const [editando, setEditando] = useState<Info['borradores'][number] | null>(null);
+  const [viendo, setViendo] = useState<VisorDoc | null>(null);
+  const paraVer = borradores.map(x => ({ nombre: x.nombre, url: x.url, titulo: nombreCorto(x.nombre) }));
 
   const leerPuntos = useCallback(() => fetch(`/api/negocios/${negocioId}/comercial`, { cache: 'no-store' })
     .then(r => (r.ok ? r.json() : null))
@@ -140,7 +186,7 @@ function Borradores({ negocioId, codigo, borradores, alCambiar }: {
         const usos = puntos.filter(p => p.documentos.some(d => d.url === x.url));
         const libres = puntos.filter(p => !usos.includes(p));
         const enUso = usos.length > 0;
-        const nombre = x.nombre.replace(/^BORRADOR_CLAUDE_\d+_/, '').replace(/_+/g, ' ');
+        const nombre = nombreCorto(x.nombre);
         return (
           <li key={x.url} className="flex items-center gap-2 flex-wrap py-2">
             <a href={x.url} target="_blank" rel="noreferrer" title={x.nombre} className="flex flex-1 items-center gap-2 min-w-[180px] text-[13px] text-marca dark:text-teal-400 hover:underline">
@@ -152,6 +198,9 @@ function Borradores({ negocioId, codigo, borradores, alCambiar }: {
             </span>}
             {libres.length > 0 && <Select value={null} onChange={v => usar(x, Number(v))} placeholder={enUso ? 'Usar en otro…' : 'Usar en anexo…'} minWidth={enUso ? 160 : 260} align="right" disabled={ocupado === x.url}
               options={libres.map(p => ({ value: String(p.id), label: p.titulo, description: p.documentos.length ? 'Ya tiene archivo' : undefined }))} />}
+            <button type="button" onClick={() => setViendo(paraVer.find(d => d.url === x.url) ?? null)} aria-label={`Ver ${nombre}`} title="Ver cómo quedó" className="grid place-items-center h-8 w-8 rounded-lg text-slate-400 hover:text-marca">
+              <IconEye size={16} stroke={1.75} />
+            </button>
             <button type="button" onClick={() => setEditando(x)} aria-label={`Editar ${nombre}`} title="Editar" className="grid place-items-center h-8 w-8 rounded-lg text-slate-400 hover:text-marca">
               <IconPencil size={16} stroke={1.75} />
             </button>
@@ -166,6 +215,7 @@ function Borradores({ negocioId, codigo, borradores, alCambiar }: {
           </li>
         );
       })}
+      {viendo && <DocumentViewerModal doc={viendo} onClose={() => setViendo(null)} lista={paraVer} onElegir={setViendo} />}
       {editando && <EditorBorrador negocioId={negocioId} borrador={editando} onClose={() => setEditando(null)} onGuardado={alCambiar} />}
     </ul>
   );

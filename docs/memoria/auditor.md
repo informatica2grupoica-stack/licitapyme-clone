@@ -6,6 +6,70 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-28 — Ojo: LEER el Auditor escribe en la base
+- `armarPanelAuditor` pasa opciones entre tanteo, formalizada y verificada, y `armarPrePostulacion` agrega o anula compromisos. Un script de medición sin bloqueo dejó 31 opciones de 2446-294-LP26 en «verificada» (21:11): el mismo recálculo que al abrir la pantalla, sin aprobar ni descartar nada. No se revirtió.
+- En scripts contra producción, bloquear todo lo que no sea SELECT/SHOW/WITH antes de importar el Auditor. El GET de `/comercial` también puede escribir.
+
+## 2026-12-28 — Plazos de entrega en horas, semanas y meses (local, sin desplegar)
+- `plazoExcedido` y `plazoDeCotizacion` (`auditor-opciones-core.ts`; el lector está en `plazos-texto.ts`). Detalle y prueba en [chat.md](chat.md).
+- Pendiente: el Auditor puede dar por cumplida una garantía que el catálogo contradice (3978-14-LE26: 6 meses contra 12).
+
+## 2026-12-28 — El IVA ya no se descuenta dos veces cuando la cotización trae los dos precios (local, sin desplegar)
+- **Caso:** Cencosud en 693-36-LE26 muestra $59.990 con IVA y $50.412 neto. Se elegía el neto, pero quedaba marcado «IVA incluido» y salía $42.363 (margen 37,6 % en vez de 25,8 %).
+- **Regla 3c** (`ivaPorParDePrecios`, `auditor-opciones-core.ts`): si dos precios vigentes del producto difieren justo en 19 % (±$1), el menor es neto y el mayor incluye IVA. No cuenta el tachado, el de tarjeta ni el «desde».
+- **Medido** en las 1.706 lecturas vigentes (3.385 productos): cambian 3, los tres revisados y correctos: 693-36-LE26, 1233623-58-LP26 (RS Group, ahora $349.209) y 4192-61-LE26 (Garmin, mismo costo, el IVA pasa a estar declarado). Se calcula al abrir: no hay que releer documentos ni gastar IA.
+- Pruebas: `auditor-iva-par-precios.test.mts`. **Multiempresa:** sin datos de empresa, vale para todos.
+
+## 2026-12-28 — Vista del ítem: cotización, ficha, precio y veredicto (2793-185-LE26, negocio 2071; sin commit ni desplegar)
+- **Pedido del dueño:** no se sabía qué ficha era de cuál cotización, «Cargar su ficha» salía aunque ya la tuviera y «Ficha y requisitos» confundía.
+- La pestaña «Precios» ahora se llama «Cotizaciones»: una fila por cotización con su archivo, su ficha, su precio neto y el resultado contra las bases. Arriba dice cuántas tienen ficha y de quién falta. Cargar la ficha solo es botón si falta; si ya está, queda plegado en «Cambiar su ficha técnica».
+- «Ficha y requisitos» muestra una cotización a la vez, agrupada en No cumple / Falta que el proveedor lo confirme / Cumple. «Ver las N lado a lado» mantiene el cuadro anterior. Ahí ya no salen el ranking ni «Volver a comparar» (este sigue en Cotizaciones). El PDF no cambia.
+- De los 7 puntos «por pulir» de la entrada de abajo quedan resueltos 1, 2, 3, 4, 6 y 7 (detalle en chat.md; el 7: `estadoCola` ya no cuenta fichas borradas). Sigue (5).
+- **Plazo máximo:** con las fichas completas, una cotización de 25 días hábiles salía «Cumple todo» con máximo de 5. Ahora `plazoExcedido` (`auditor-opciones-core.ts`) compara el plazo leído en la cotización con `plazos.plazo_entrega` de la viabilidad: sale «Pasa el plazo máximo» en rojo y no compite como «la más barata que cumple». No bloquea el envío a aprobar. Si las bases dan el plazo en horas o semanas, o distinto por línea, no lo revisa.
+- **Subida real en Chrome (28-dic):** 3 fichas completas por el asistente, unidas solas a su cotización y comparadas en menos de 1 minuto (33 de 33 cada una).
+- Visto en Chrome con datos reales: 1920, 1366 y 800 px en claro; en oscuro solo a 1920.
+- Multiempresa: solo pantalla y datos ya validados por negocio.
+
+## 2026-12-28 — Cotización, ficha e ítem se unen solos (2793-185-LE26, negocio 2071; sin commit ni desplegar)
+- **Regla del dueño:** una ficha va siempre con su cotización, y quien trabaja la licitación no las une a mano. Antes la ficha solo buscaba entre las opciones que ya tenían ítem.
+- `repartirFicha`: si ninguna opción calza por marca y modelo, busca en las cotizaciones sin ítem (`cotizadosSinItem`, `cotizacionDeFicha`). Con una sola que calce la pone en su ítem y le une la ficha. **Ya no crea una opción desde una ficha sin cotización**: queda esperando y dice qué cotización falta.
+- Al leer o asignar una cotización, `reintentarFichasSueltas` devuelve a la cola las fichas que ahora calzan (sin releerlas ni usar IA). Las fichas asignadas a mano siguen como antes.
+- «Revisar con IA» aplica primero las sugerencias guardadas que bastan. El asistente lo ofrece en un botón, «Unir ahora» (destino `unir`), para lo que ya estaba cargado.
+- Con varios ítems y propuesta de confianza media no se decide solo: paso «Confirma el ítem de…». Dos cotizaciones con el mismo modelo tampoco se adivinan.
+- Paso nuevo «Elige con qué cotización vas» cuando hay varias y ninguna marcada. La fila de Ítems dice «2 no cumplen · faltan 17» (antes sumaba todo como «por confirmar»).
+- Probado sin guardar (escrituras interceptadas) con los archivos reales: la ficha Uno encuentra su cotización y la pone en el ítem. Pruebas en `auditor-ficha-linea.test.mts`.
+- **Recorrido completo desde cero en Chrome (28-dic, subida real por el asistente):** 3 cotizaciones y 3 fichas quedaron unidas solas, sin asignar nada a mano. El asistente recomendó Uno y descartó Tres por el tablero de 12 puestos.
+- **Por pulir, visto en ese recorrido:** (1) mientras el Auditor compara, el paso dice «Elige con qué cotización vas» y recién después «Subir fichas»; con las fichas pasa algo parecido («Hay 3 fichas sin su cotización» mientras se leen); (2) el asistente no avisa cuando termina, hay que preguntarle; (3) recomienda antes de tener las fichas; (4) no avisa que la cotización deja el margen en negativo, y el Auditor sí; (5) el panel del asistente tapa los precios del ítem; (6) la elección se marca en el Auditor, no desde el asistente; (7) «Revisión lista · 6 fichas» cuenta fichas ya borradas (quedan filas en `auditor_cola_ficha`).
+- **Sigue pendiente:** los 16 requisitos de electricidad que el Auditor no compara (ver la entrada de abajo). Mientras tanto el asistente los cruza él.
+- Multiempresa: todo va por `negocio_id`, ya validado por la ruta.
+
+## 2026-12-28 — El asistente pide las fichas y, con un solo producto, la cotización se asigna sola (2793-185-LE26, negocio 2071; sin commit ni desplegar)
+- **Reclamo del dueño:** subió 3 cotizaciones y el asistente pasó a «Enviar a aprobar» sin pedirle las fichas. Causa: el avance no contaba fichas. Ahora `negocio-avance.ts` da `sinFicha` (ninguna opción cumple, a alguna le falta un dato y ninguna tiene ficha) y `fichasSueltas`; pasos «Subir fichas» y «Ver fichas» antes de «Enviar a aprobar». Lo subido con «Subir fichas» va como ficha aunque el nombre no lo diga.
+- **Asignación:** si la licitación tiene UN producto basta confianza «media» de la IA (`seAsignaSola`); con varios sigue siendo «alta». Vale para cotizaciones y fichas. No cambia lo ya subido.
+- **PENDIENTE, grave:** el Auditor comparó con 33 exigencias y faltan 16, toda la electricidad (tablero 24 puestos, 8 luminarias, aire tipo ventana). La viabilidad las leyó con el rótulo «ELECTRICIDAD OFICINA: …», que no está escrito tal cual, y `caracteristicaEnBases` (`viabilidad-v4/productos.ts` y su copia `cv/v4`) exige que el rótulo también exista: quedaron en `caracteristicas_no_encontradas` y no llegan al Auditor. Puede pasar en otras licitaciones; sin contar cuántas.
+- **Multiempresa:** sirve igual para cualquier cliente.
+
+## 2026-12-28 — Tercera prueba del Auditor guiado: 3797-59-LE26 (negocio 2040), con líneas (muestra local, sin commit)
+- **Pedido del dueño:** ver la muestra con esta licitación. Se ve en `/muestra-auditor/2040`; la de 727202-72 pasó a `/muestra-auditor/1356`. La ruta ahora es `app/muestra-auditor/[id]/page.tsx` y lee `scripts/scratch/muestra-auditor-<id>.json` (fuera del repo; en producción responde 404).
+- **Resultado:** una sola llamada a Sonnet con bases, 8 archivos y 15 páginas web: US$0,42 y 113 s. De 74 ítems con precio del equipo, 67 iguales. En 3 cambia la unidad (baldosas y geotextil: Claude pasó a m² el precio por pieza o rollo) y 4 los dejó fuera (bolardo, solera, esmalte 900 cc, broca 12 mm). Las preguntas agrupadas ya las redacta Claude (5 grupos).
+- **Aprendido:** las líneas se eligen en el paso Empresa y todo lo demás cuenta solo esas. Falta que el Auditor guiado compare la cotización con el costeo ya escrito: Claude no lo recibió y por eso no avisó el error de IVA de abajo.
+- **Sigue sin corregir en el costeo (visto 28-dic 13:35):** línea 2 con precios netos escritos en «Valor c/IVA»: usa $4.024.563 y la cotización 139245 suma $4.789.245 neto (≈$764.700 menos). Línea 4: basurero con «precio no confirmado» y bicicletero sin cotización.
+
+## 2026-12-28 — Rumbo nuevo: guía por licitación y Claude armando todo junto (pedido del dueño; prueba hecha, SIN construir)
+- **Pedido del dueño:** no emparejar a mano fichas ni cotizaciones; un clic por paso y sin botones de más; que el sistema sugiera la empresa (experiencia → Inversiones Claro; si no, Comercial MP), lleve el precio al costeo y al empezar el día pregunte si se sigue con lo de ayer o algo nuevo. Quiere que aprenda de lo que hace el equipo.
+- **Causa del trabajo a mano:** cada archivo se lee por separado y se empareja con un resumen (nombre, cantidad, precio).
+- **Prueba** (1426039-8-LE26, compra aprobada; Sonnet 5.6, una sola llamada con bases escaneadas + 56 archivos sin nombre; sin guardar nada): tipo 56 de 56; precios 175 de 176 iguales al equipo, más 26 correctos de una versión que el equipo no asignó; fichas 36 de 37 (la otra es una cotización usada como ficha); proveedor igual en 22 de 31. 138 s y US$ 0,70.
+- **Falla vista:** eligió por precio opciones sin ficha (colchones P26 y P27: había otra con ficha que cumple). Para construir: sin ficha que lo pruebe no gana por precio. También marcó «no cumple» por espesor MAYOR al pedido.
+- **Maqueta hecha (28-dic), falta que el dueño la apruebe:** `/muestra-auditor/1356` (`app/muestra-auditor/`), 4 pasos: Empresa → Dudas agrupadas → Costeo → Aprobación. Solo local: en producción da 404 y lee `scripts/scratch/muestra-auditor.json` (no va al repo; se rehace con `muestra-auditor-datos.mjs`). No guarda ni usa IA. Los 8 grupos de dudas se armaron a mano para la muestra. Borrarla cuando se construya la pantalla real. Vista a 1366 y 375 claro y 800 oscuro.
+- **Regla del dueño (28-dic):** si ofrecen una medida mayor a la pedida (piden 15 mm, ofrecen 18 mm), el sistema PREGUNTA: va a la lista de dudas y no se aprueba ni se descarta solo.
+- **Límite:** una sola licitación, fácil de emparejar (nombres claros) y una sola corrida. La de ferretería va abajo.
+- **Prueba 2, ferretería** (727202-72-LP26: 146 productos, 173 archivos; sin guardar nada): 331 s y US$ 1,87. Pasos: Haiku separa tipos → Sonnet 5.6 lee cotizaciones y fichas en paralelo → Sonnet elige. Tipo 171 de 173. De 396 precios que pusieron los dos, 356 equivalen (328 iguales; el resto por dólar, descuento o adicionales); en 29 el documento le da la razón a Claude (IVA sin quitar, neto ×1.000, kit incompleto) y 11 son discutibles. Fichas: 87 de 96 completas y 5 en parte. Proveedor igual en 103 de 146.
+- **Fallas vistas en la 2:** (1) un archivo que era cotización y ficha a la vez se clasificó solo como ficha y se perdieron 6 precios: todo archivo debe leerse para precios; (2) 89 de 146 elecciones quedaron en duda y 15 sin proveedor, casi siempre porque la marca o el modelo no es el pedido; el equipo sí acepta equivalentes; (3) la regla «sin ficha no gana» a veces elige más caro (sierra Makita 318.479 contra 115.966). Hay que preguntar por equivalentes en grupo y avisar cuando la ficha encarece.
+- **Precios mal guardados que se vieron (sin corregir en producción):** cotizaciones 402 y 613 con IVA incluido guardado como neto; 622 con cinco precios multiplicados por mil; 415 con descuento mal aplicado.
+- **OC por revisar de 727202-72:** folio 4188 (kit y esmeril Makita a precio sin baterías) y 4165 (la «máquina de termofusión» lleva el precio de la de electrofusión).
+- **Dato de experiencia:** `experiencia_requerida.exige_experiencia_publica` dice «no» en 5 vigentes que sí la puntúan; usar los criterios de evaluación.
+- **Gasto:** el 28-dic se fueron US$ 5,50 en Claude; 4,77 en comparar ficha por ficha (2,91 en 727202-72-LP26, ya ganada). Sin saldo desde las 12:09, siguió GLM.
+
 ## 2026-12-24 — Un ítem no puede llevar las especificaciones de otros productos (633-90-LP26, negocio 1927; sin commit ni desplegar)
 - **Regla del dueño:** las especificaciones de un ítem son solo las suyas; si se mezclan, el sistema tiene que notarlo y no dar el ítem por válido.
 - **Caso:** el cable (línea 4) quedó con 34 requisitos, 30 de otros 6 productos. La sección de las bases se cortaba solo en el título de otro ítem «específico» escrito igual (`caracteristicas-seccion.ts`); «Terminal para batería» no calzaba con «Terminal eléctrico para batería». Además se descartaban datos cortos que sí estaban («Sección: 25 mm2»): 12 propios del cable.

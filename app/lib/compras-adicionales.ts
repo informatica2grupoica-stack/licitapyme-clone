@@ -119,6 +119,7 @@ export async function guardarAdicionales(
 // Ahora el flete de la cotización se reparte entre SUS productos como un adicional visible, «Despacho del proveedor», en proporción al
 // subtotal de cada uno (en una cotización de un solo producto va entero a ese producto). La cotización queda «incluye flete» para que
 // el motor de escenarios no lo vuelva a sumar como viaje aparte. Es idempotente: se rehace cada vez desde flete_monto.
+// Desde el 28-dic-2026 esto vale SOLO para las cotizaciones de antes: en las nuevas el flete va aparte con su casilla (compras-flete-core.ts).
 export { CONCEPTO_DESPACHO };
 
 /** Una persona cambió o quitó el flete de un producto: desde ahí manda lo que dejó a mano. Se borra el monto de cabecera (si quedara,
@@ -131,11 +132,40 @@ async function fleteQuedaAMano(cotizacionId: number, actor: { id: number; nombre
     [actor.id, actor.nombre, cotizacionId, CONCEPTO_DESPACHO]);
 }
 
+/** Casilla del flete (migration-232): true/false = va aparte; null = cotización de antes, o la migración no está aplicada. */
+async function fleteElegidoDe(cotizacionId: number): Promise<boolean | null> {
+  const [rows] = await pool.query(`SELECT flete_elegido FROM compras_cotizacion WHERE id = ?`, [cotizacionId]).catch(() => [[]] as any) as any;
+  const v = (rows as any[])[0]?.flete_elegido;
+  return v == null ? null : !!Number(v);
+}
+
+/** Desde aquí el flete de esta cotización va APARTE y marcado. Sin la migración no hace nada (sigue repartiéndose). */
+export async function separarFlete(cotizacionId: number): Promise<void> {
+  await pool.query(`UPDATE compras_cotizacion SET flete_elegido = 1 WHERE id = ? AND flete_elegido IS NULL`, [cotizacionId]).catch(() => {});
+}
+
+/** Volver a leer una cotización de antes la pasa al flete aparte, salvo que el negocio ya tenga la compra aprobada o una orden emitida. */
+export async function separarFleteAlReleer(negocioId: number, cotizacionId: number): Promise<void> {
+  const [rows] = await pool.query(
+    `SELECT 1 FROM compras_aprobacion WHERE negocio_id = ? AND estado LIKE 'APROBADA%'
+      UNION ALL SELECT 1 FROM compras_orden_compra_obuma WHERE negocio_id = ?
+      UNION ALL SELECT 1 FROM compras_oc_propia WHERE negocio_id = ? AND estado <> 'ANULADA' LIMIT 1`, [negocioId, negocioId, negocioId]) as any;
+  if (!(rows as any[]).length) await separarFlete(cotizacionId);
+}
+
+/** Pone el flete de la cotización donde va. Con casilla: queda aparte (y se quita lo que el sistema hubiera repartido). Sin casilla
+ *  (cotización de antes): se reparte entre sus productos. `repartido` = el flete ya quedó considerado. */
 export async function cargarFleteAProductos(cotizacionId: number): Promise<{ repartido: number; productos: number }> {
   const [cRows] = await pool.query(`SELECT negocio_id, flete_monto FROM compras_cotizacion WHERE id = ?`, [cotizacionId]) as any;
   const cot = (cRows as any[])[0];
   const flete = cot?.flete_monto != null ? Number(cot.flete_monto) : 0;
   if (!cot || !(flete > 0)) return { repartido: 0, productos: 0 };
+  if (await fleteElegidoDe(cotizacionId) != null) {
+    await pool.query(`UPDATE compras_cotizacion SET incluye_flete = 0 WHERE id = ?`, [cotizacionId]);
+    const [quitados] = await pool.query(`DELETE FROM compras_cotizacion_adicional WHERE cotizacion_id = ? AND concepto = ? AND creado_por IS NULL`, [cotizacionId, CONCEPTO_DESPACHO]) as any;
+    if (quitados.affectedRows) await recalcularPreciosDeCotizacion(cotizacionId);
+    return { repartido: flete, productos: 0 };
+  }
   const [items] = await pool.query(
     `SELECT i.producto_id, COALESCE(i.precio_base, i.precio_unitario) AS base, p.cantidad, COALESCE(p.es_servicio, 0) AS es_servicio
        FROM compras_cotizacion_item i JOIN compras_producto p ON p.id = i.producto_id

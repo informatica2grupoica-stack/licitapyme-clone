@@ -106,3 +106,17 @@ test('Claude: número de cuenta por marcador, productos contados y experiencia d
   assert.equal(conNumeroDeCuenta(aceptadas, '0012')[0].valor, '0012');
   assert.deepEqual(conNumeroDeCuenta(aceptadas, null).map(a => a.id), ['b', 'c']);
 });
+
+test('Claude: el lugar de entrega sí se copia de las bases, aunque la columna diga plazos (3797-59-LE26)', () => {
+  const f: Fuentes = { ...fuentes, bases: 'Los productos se entregarán en la Comuna de Cochrane, dentro de 20 días.' };
+  const p: Pendiente[] = [
+    { id: 'celda:29', etiqueta: 'PLAZOS DE ENTREGA (desde enviada la orden de compra) · Lugar de entrega' },
+    { id: 'celda:16', etiqueta: 'PLAZO DE ENTREGA · LINEA 2: Pinturas' },
+  ];
+  const { aceptadas, rechazadas } = filtrarPropuestas([
+    { id: 'celda:29', valor: 'Comuna de Cochrane', fuente: 'bases', cita: 'se entregarán en la Comuna de Cochrane' },
+    { id: 'celda:16', valor: '20 días', fuente: 'bases', cita: 'dentro de 20 días' },
+  ], p, f);
+  assert.deepEqual(aceptadas.map(a => a.id), ['celda:29']);
+  assert.equal(rechazadas.length, 1);
+});

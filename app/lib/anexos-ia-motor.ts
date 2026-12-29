@@ -102,6 +102,7 @@ export interface EmpresaCampos {
   // la dirección no trae una marca de oficina/depto explícita — misma regla anti-invención que
   // calleYNumeroDeDireccion: sin marca clara, pendiente, nunca un corte adivinado.
   direccion_oficina?: string | null;
+  direccion_numero_oficina?: string | null; // «Nº / DPTO./OF:» en una sola casilla
   comuna?: string | null;
   ciudad?: string | null;
   // Nombres/Apellidos del representante legal, sueltos de `representante_nombre` (10-ago-2026,
@@ -208,7 +209,7 @@ const CATEGORIAS_PERFIL: CategoriaCampo[] = [
 // viniera. Lo bancario y los datos de licitación siguen aparte a propósito: ahí sí hay dos titulares
 // distintos posibles (la cuenta puede estar a nombre de otro) y dos fuentes de datos distintas.
 const CAMPOS_DE_LA_MISMA_PERSONA_Y_EMPRESA: (keyof EmpresaCampos)[] = [
-  'razon_social', 'rut', 'direccion', 'direccion_calle', 'direccion_numero', 'direccion_oficina', 'comuna', 'ciudad',
+  'razon_social', 'rut', 'direccion', 'direccion_calle', 'direccion_numero', 'direccion_oficina', 'direccion_numero_oficina', 'comuna', 'ciudad',
   'region', 'giro', 'tipo_persona_juridica',
   'fecha_sociedad', 'fecha_escritura', 'notaria', 'numero_repertorio', 'fojas_numero_anio',
   'representante_nombre', 'representante_rut', 'representante_cargo',
@@ -391,6 +392,7 @@ export const DESCRIPCION_CAMPO: Partial<Record<keyof EmpresaCampos, string>> = {
   direccion_calle: 'Solo el NOMBRE DE LA CALLE del domicilio comercial (sin número) — casilla "Calle".',
   direccion_numero: 'Solo el NÚMERO/N° del domicilio comercial (sin el nombre de la calle) — casilla "N°"/"Número".',
   direccion_oficina: 'Solo la OFICINA/DEPARTAMENTO del domicilio comercial (sin calle ni número) — casilla "Of.", "Oficina", "Dpto.", "Depto.".',
+  direccion_numero_oficina: 'NÚMERO y OFICINA juntos — SOLO si una misma casilla pide los dos ("N° / Dpto./Of.").',
   comuna: 'Comuna del domicilio comercial — casilla "Comuna".',
   ciudad: 'Ciudad del domicilio comercial — casilla "Ciudad".',
   region: 'Región CON la comuna al final, ej. "Región del Bío Bío, Concepción" — úsalo SOLO si la casilla junta "Región y comuna" o "Ciudad, Región" en una sola casilla. Si la casilla pide solo "Comuna" o solo "Ciudad", usa esos campos, no este.',

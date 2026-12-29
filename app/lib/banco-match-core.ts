@@ -67,7 +67,7 @@ export function destinatario(descripcion: string): string | null {
 export function foliosDelAsunto(descripcion: string): string[] {
   const asunto = /· Asunto:\s*(.*)$/.exec(descripcion)?.[1] ?? '';
   const propias = asunto.match(/\bMP-\d{4}-\d+\b/gi) ?? [];
-  const obuma = [...asunto.matchAll(/(?<![A-Za-z])OC\s*(?:N\s*[°º.]*\s*)?[:#]?\s*(\d{3,7})(?![-\d])/gi)].map(x => x[1]);
+  const obuma = [...asunto.matchAll(/(?<![A-Za-z])OC\s*(?:N\s*[°º.]*\s*)?[:#]?\s*(\d{3,7})(?!-?\d)/gi)].map(x => x[1]);
   return [...new Set([...propias.map(x => x.toUpperCase()), ...obuma])];
 }
 

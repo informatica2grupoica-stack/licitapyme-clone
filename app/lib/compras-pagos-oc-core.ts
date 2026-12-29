@@ -18,7 +18,9 @@ export function estadoPagoOc(pagos: PagoParaEstado[], oc: OcParaEstado | null | 
   const debido = total == null ? (facturado > 0 ? facturado : null) : facturado > 0 ? Math.min(total, facturado) : total;
   const falta = debido == null ? 0 : Math.max(0, debido - pagado);
   if (!pagos.length) return { estado: 'SIN_PAGO', pagado, debido, falta };
-  if (pagos.every(p => p.tipo === 'ANTICIPO')) return { estado: 'ANTICIPO', pagado, debido, falta };
+  // Solo anticipos: pagada si ya suman el TOTAL de la OC (OC pagada en dos abonos, 727202-72-LP26). No basta lo facturado: puede venir otra factura.
+  const entera = total ?? debido;
+  if (pagos.every(p => p.tipo === 'ANTICIPO') && (entera == null || entera - pagado > TOLERANCIA_PAGO)) return { estado: 'ANTICIPO', pagado, debido, falta };
   return { estado: falta > TOLERANCIA_PAGO ? 'PARTE' : 'PAGADA', pagado, debido, falta: falta > TOLERANCIA_PAGO ? falta : 0 };
 }
 
@@ -41,4 +43,11 @@ export function avisosDePago(
   const primerPago = pagos.map(p => p.fecha).sort()[0];
   if (primeraFactura && primerPago < primeraFactura) avisos.push('El primer pago salió antes de la fecha de la factura.');
   return avisos;
+}
+
+/** OC que ningún proveedor de la pantalla muestra: las hechas directo en Obuma en compras que nunca pasaron por la aprobación, o de un proveedor que
+ *  no está en la compra elegida. Se listan aparte para poder registrar su pago. Cada orden sale una sola vez. */
+export function ocsSinTarjeta<T extends { folio: string }>(ocs: T[], foliosEnTarjeta: string[]): T[] {
+  const vistos = new Set(foliosEnTarjeta.map(String));
+  return ocs.filter(o => !vistos.has(String(o.folio)) && !!vistos.add(String(o.folio)));
 }

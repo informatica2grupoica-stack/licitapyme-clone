@@ -25,21 +25,21 @@ import { esLinkDeProducto } from '@/app/lib/costeo-comparativo';
 import { createHash } from 'node:crypto';
 import { mensajesUnificadosPorProveedor, type MensajeProveedor } from '@/app/lib/auditor-proveedor';
 import {
-  contarRequisitosPorLinea, claveReqLinea, conLoQuePiden, ultimasVerificaciones, habilitacionesYDeclaraciones, estadoTecnicoDe,
+  contarRequisitosPorLinea, leerInforme, claveReqLinea, conLoQuePiden, ultimasVerificaciones, habilitacionesYDeclaraciones, estadoTecnicoDe,
 } from '@/app/lib/auditor-tecnico-v2';
 import { corridasVigentesV3, confirmacionesTecnicas, respaldosDeCeldas, agregarRespaldoCelda, type RespaldoCelda, estadoTecnicoV3, verificarLineaV3, confirmarCelda, ultimasSegundasPasadasV3, segundaPasadaRojosV3, type ResumenCorridaV3 } from '@/app/lib/auditor-comparador-v3';
 import type { ResultadoTecnico } from '@/app/lib/auditor-tecnico-v2-core';
 import { ultimosMercados, opcionesConJustificacion, verificarMercadoOpcion, justificarAhorro } from '@/app/lib/auditor-mercado';
 import { evaluarMercado, aplicarEvaluacion, type ReferenciaMercado, type ReferenciaDescartada, type CompetidorMP, type FuenteComparador } from '@/app/lib/auditor-mercado-core';
 import type { PrecioMercadoPublico } from '@/app/lib/auditor-compras-core';
-import { sugerirLineas, type SugerenciaLinea } from '@/app/lib/auditor-sugerir-linea';
+import { seAsignaSola, sugerirLineas, type SugerenciaLinea } from '@/app/lib/auditor-sugerir-linea';
 import { clasificarConjunto } from '@/app/lib/auditor-conjunto';
 import { registrarActividad } from '@/app/lib/actividad';
 import { ultimasCostoIA, verificarCostoIAOpcion } from '@/app/lib/auditor-costo-ia';
 import type { AyudaCosto } from '@/app/lib/auditor-costo-ia-core';
 import { estadosDeLineas, lineasQueExigenViaCompleta, listarCostosAsociados, totalCostosAsociados, type CostoAsociadoDTO } from '@/app/lib/auditor-lineas';
 import {
-  normalizarProductos, normalizarExtraccion, conPrecioLeido, precioDelDocumento, emparejarProductos, puntuar, esDeOtroItem, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
+  cotizacionDeFicha, plazoExcedido, normalizarProductos, normalizarExtraccion, conPrecioLeido, precioDelDocumento, emparejarProductos, puntuar, esDeOtroItem, coincidenciaIdentidad, mismoProductoDelProveedor, modelosParecidos, emparejarProductoReleido, verificarOpcion, margenProyectoConOpciones, evaluarAvance, type ResultadoAvance, esLinkDeArchivo, fichaCitaElModeloEnElNombre, destinoDeFicha,
   type ProductoNormalizado, type ResultadoVerificacion, type Emparejamiento,
 } from '@/app/lib/auditor-opciones-core';
 import { nombreMoneda } from '@/app/lib/moneda-texto';
@@ -61,6 +61,8 @@ export interface OpcionDTO {
   firmadaPorNombre: string | null; firmadaAt: string | null; aprobadaPorNombre: string | null; creadoAt: string;
   respaldos: RespaldoDTO[];
   producto: ProductoNormalizado | null;
+  /** El plazo que ofrece pasa el máximo de las bases (texto para mostrar): la ficha puede cumplir y la cotización quedar fuera igual. */
+  plazoExcedido?: string | null;
   verificacion: ResultadoVerificacion | null;
   /** Lo que el Lector extrajo del proveedor y del documento que sostiene el costo (para el mensaje y OBUMA). */
   proveedorDatos: SalidaLector['proveedor'] | null;
@@ -231,7 +233,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
   // Todas las lecturas son independientes: van EN PARALELO (la base es remota, ~155 ms por consulta: una a una el panel tardaba segundos).
   const estadoP = cargarEstadoCosteo(negocioId);
   const [estado, estadosLinea, verifTec, habTec, reqPorLinea, exigenCompleta, costosAsociados, mercados, justificadas, costosIA, opRes, reRes, caRes,
-    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos, aprobadores, elecciones] = await Promise.all([
+    correcciones, segundasPasadas, respaldosCeldas, verifLegado, hdLegado, docsRes, extsRes, decisiones, linksPendientes, complementos, propias, fotosFicha, origenesTexto, declaradas, descuentos, aprobadores, elecciones, informe] = await Promise.all([
     estadoP, estadosDeLineas(negocioId), corridasVigentesV3(negocioId), confirmacionesTecnicas(negocioId),
     estadoP.then(e => contarRequisitosPorLinea(negocioId, licitacionCodigo, lineasAuditables(e).map(l => ({ lineaReal: l.lineaReal, producto: nombreProductoDeLinea(l.detalle), repetida: l.repetida, cantidad: l.cantidad })))), lineasQueExigenViaCompleta(negocioId), listarCostosAsociados(negocioId),
     ultimosMercados(negocioId), opcionesConJustificacion(negocioId), ultimasCostoIA(negocioId),
@@ -256,6 +258,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       .then(([r]) => new Map((r as any[]).map(x => [x.opcion_id as number, /^Aprobada por ([^:]+)/.exec(String(x.detalle || ''))?.[1].trim() || null]))),
     (pool.query(`SELECT opcion_id, detalle FROM auditor_evento WHERE negocio_id = ? AND tipo = 'elegida' ORDER BY id`, [negocioId]) as Promise<any>)
       .then(([r]) => plegarElecciones((r as any[]).map(x => ({ opcionId: Number(x.opcion_id), detalle: x.detalle })))),
+    leerInforme(licitacionCodigo, negocioId),
   ]);
   const [opRows] = opRes, [reRows] = reRes, [caRows] = caRes;
   const lineas = lineasAuditables(estado);
@@ -416,7 +419,7 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       ...(esPropiaEmpresa({ rut: o.proveedor_rut, razon: o.proveedor_razon_social }, propias) ? { proveedorRazonSocial: null, proveedorRut: null } : { proveedorRazonSocial: s(o.proveedor_razon_social), proveedorRut: s(o.proveedor_rut) }),
       via: o.via, estado: estadoOp, motivoDescarte: s(o.motivo_descarte),
       firmadaPorNombre: s(o.firmada_por_nombre), firmadaAt: fechaS(o.firmada_at), aprobadaPorNombre: o.estado === 'aprobada' ? aprobadores.get(o.id) ?? null : null, creadoAt: fechaS(o.creado_at) || '',
-      respaldos, producto, verificacion,
+      respaldos, producto, verificacion, plazoExcedido: plazoExcedido(producto, informe?.plazos?.plazo_entrega),
       proveedorDatos: data?.salida.proveedor ?? null,
       documentoInfo: data ? { numero: data.salida.documento?.numero || null, fechaEmision: data.salida.documento?.fecha_emision || null, tipo: data.salida.documento?.tipo || null } : null,
       capturas, estadoLink: capSostiene?.estado ?? null, tecnico, mercado, costoIA, correccionCosto, fotoFicha: fotosFicha.get(o.id) ?? null,
@@ -712,7 +715,7 @@ export async function sugerirYAsignarSinLinea(negocioId: number, extraccionId: n
       lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.pide ? `${l.detalle} · las bases piden: ${l.pide.slice(0, 250)}` : l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })), negocioId);
     for (const x of sug) {
       let guardar: SugerenciaLinea = x;
-      if (x.filaId && x.confianza === 'alta') {
+      if (x.filaId && seAsignaSola(x, lineas.length)) {
         try {
           const opcionId = await asignarProductoALinea(negocioId, extraccionId, x.idx, x.filaId, actor);
           await evento(negocioId, opcionId, 'asignacion_ia', 'asistente', JSON.stringify({ item: x.item, motivo: x.motivo }));
@@ -728,10 +731,52 @@ export async function sugerirYAsignarSinLinea(negocioId: number, extraccionId: n
   return res;
 }
 
+/** Productos cotizados que todavía no están en ningún ítem (sin los que alguien marcó «no va»), con el ítem que la IA cree que es. */
+export interface CotizadoSinItem { extraccionId: number; idx: number; nombre: string; marca: string; modelo: string; sku: string; proveedor: string; filaId: string | null; confianza: SugerenciaLinea['confianza'] }
+export async function cotizadosSinItem(negocioId: number): Promise<CotizadoSinItem[]> {
+  const [[exts], [ya], dec, complementos] = await Promise.all([
+    pool.query(`SELECT MAX(id) AS id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url IS NOT NULL AND error IS NULL AND modo = 'comercial' GROUP BY documento_url`, [negocioId]) as Promise<any>,
+    pool.query(`SELECT r.extraccion_id, r.producto_idx, r.opcion_id FROM auditor_respaldo r JOIN auditor_opcion o ON o.id = r.opcion_id WHERE r.negocio_id = ? AND r.vigente = 1 AND o.estado <> 'descartada' AND r.extraccion_id IS NOT NULL`, [negocioId]) as Promise<any>,
+    decisionesSinLinea(negocioId),
+    complementosPorOpcion(negocioId),
+  ]);
+  const usados = new Set((ya as any[]).map(r => `${r.extraccion_id}:${r.producto_idx}`));
+  // Lo que se sumó como complemento de una opción (de su cotización o de otra) ya está en el costo.
+  for (const r of ya as any[]) for (const c of complementos.get(r.opcion_id) ?? []) usados.add(c.clave.startsWith('p:') ? `${r.extraccion_id}:${c.clave.slice(2)}` : c.clave.replace(/^x:/, ''));
+  return [...(await extraccionesPorIds((exts as any[]).map(e => e.id))).values()].flatMap(ex => !ex.data ? [] : normalizarExtraccion(ex.data).flatMap(p => {
+    const k = `${ex.id}:${p.idx}`, d = dec.get(k);
+    if (p.esCargo || !conPrecioLeido(p) || usados.has(k) || (d && d.tipo !== 'sugerida')) return [];
+    return [{ extraccionId: ex.id, idx: p.idx, nombre: p.nombre, marca: p.marca, modelo: p.modelo, sku: p.sku, proveedor: ex.data!.salida.proveedor?.razon_social?.valor || '', filaId: d?.filaId ?? null, confianza: (d?.confianza || 'baja') as SugerenciaLinea['confianza'] }];
+  }));
+}
+
+/** De las fichas que quedaron sueltas, las que ya tienen con qué unirse: una opción de su mismo producto o una cotización sin ítem. Sin IA. */
+export async function fichasQueYaCalzan(negocioId: number, fichas: Array<{ url: string; filaId: string | null }>, sinItem?: CotizadoSinItem[]): Promise<string[]> {
+  if (!fichas.length) return [];
+  const [[exts], [ops], sueltos] = await Promise.all([
+    pool.query(`SELECT MAX(id) AS id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url IN (?) AND error IS NULL AND modo = 'completo' GROUP BY documento_url`, [negocioId, fichas.map(f => f.url)]) as Promise<any>,
+    pool.query(`SELECT id, fila_id AS filaId, marca, modelo, sku_proveedor AS sku FROM auditor_opcion WHERE negocio_id = ? AND estado NOT IN ('descartada','en_aprobacion','aprobada')`, [negocioId]) as Promise<any>,
+    sinItem ?? cotizadosSinItem(negocioId),
+  ]);
+  const filaDe = new Map(fichas.map(f => [f.url, f.filaId]));
+  return [...(await extraccionesPorIds((exts as any[]).map(e => e.id))).values()].filter(ex => {
+    if (!ex.data) return false;
+    const productos = normalizarExtraccion(ex.data).filter(p => !p.esCargo);
+    return 'opcionIds' in destinoDeFicha(productos, ops as any[], filaDe.get(ex.documentoUrl!) ?? null) || !!cotizacionDeFicha(productos, sueltos)?.filaId;
+  }).map(ex => ex.documentoUrl!);
+}
+
 /** «Sugerir líneas» sobre todas las cotizaciones leídas del negocio (botón), incluidas las que ya tenían una decisión. */
 export async function sugerirLineasDelNegocio(negocioId: number, actor: Actor): Promise<{ asignados: number; sugeridos: number; ninguna: number; error: string | null }> {
   const [exts] = await pool.query(`SELECT MAX(id) AS id FROM auditor_extraccion WHERE negocio_id = ? AND documento_url IS NOT NULL AND error IS NULL AND modo = 'comercial' GROUP BY documento_url`, [negocioId]) as any;
   const tot = { asignados: 0, sugeridos: 0, ninguna: 0, error: null as string | null };
+  // Lo que la IA ya dijo y basta para asignar (un solo producto en la licitación) no se le vuelve a preguntar.
+  const lineas = lineasAuditables(await cargarEstadoCosteo(negocioId));
+  for (const c of await cotizadosSinItem(negocioId)) {
+    if (!seAsignaSola(c, lineas.length) || !lineas.some(l => l.id === c.filaId)) continue;
+    await asignarProductoALinea(negocioId, c.extraccionId, c.idx, c.filaId!, actor);
+    tot.asignados++;
+  }
   for (const e of exts as any[]) {
     const r = await sugerirYAsignarSinLinea(negocioId, e.id, actor, false);
     tot.asignados += r.asignados; tot.sugeridos += r.sugeridos; tot.ninguna += r.ninguna; tot.error = tot.error || r.error;
@@ -1281,16 +1326,28 @@ export async function repartirFicha(params: { negocioId: number; url: string; no
     .map(o => ({ id: o.id as number, filaId: o.fila_id as string, marca: o.marca, modelo: o.modelo, sku: o.sku_proveedor }));
 
   let destino = destinoDeFicha(leida.productos, opciones);
+  // Su cotización puede estar leída pero sin ítem: la ficha y la cotización del mismo modelo van juntas.
+  const suCotizacion = 'opcionIds' in destino ? null : cotizacionDeFicha(leida.productos, await cotizadosSinItem(negocioId));
+  const ponerCotizacion = async (c: CotizadoSinItem) => ({ opcionIds: [await enFilaDelNegocio(negocioId, () => asignarProductoALinea(negocioId, c.extraccionId, c.idx, c.filaId!, actor))] });
+  if (suCotizacion && seAsignaSola(suCotizacion, lineas.length)) destino = await ponerCotizacion(suCotizacion);
   if ('buscarLinea' in destino) {
     const p = leida.productos[0];
     const [s] = await sugerirLineas(
       [{ idx: p.idx, nombre: p.nombre, precioNeto: null, cantidad: null, proveedor: '' }],
       lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })), negocioId).catch(() => []);
-    destino = destinoDeFicha(leida.productos, opciones, s?.confianza === 'alta' ? s.filaId : null);
+    destino = destinoDeFicha(leida.productos, opciones, s && seAsignaSola(s, lineas.length) ? s.filaId : null);
+    // Cotización y ficha, leídas por separado, apuntan al mismo ítem: eso basta.
+    if (suCotizacion?.filaId && s?.filaId === suCotizacion.filaId) destino = await ponerCotizacion(suCotizacion);
+  }
+  if (!('opcionIds' in destino)) {
+    const filaId = 'filaId' in destino ? destino.filaId ?? null : null, modelo = leida.productos.length === 1 ? leida.productos[0].modelo : '';
+    if (suCotizacion) return { estado: 'sin_asignar', filaId, motivo: `Su cotización es la de ${suCotizacion.proveedor || suCotizacion.nombre}, que todavía no tiene ítem. Dile su ítem en Cotizaciones y la ficha se une sola.` };
+    // Regla del dueño (28-dic-2026): una ficha va siempre con su cotización; sin ella no nace una opción, queda esperando.
+    if (filaId) return { estado: 'sin_asignar', filaId, motivo: `${modelo ? `Ninguna cotización trae el modelo ${modelo}` : 'No se encontró su cotización'}. Sube la cotización de ese proveedor y se unen solas.` };
   }
   if ('motivo' in destino) return { estado: 'sin_asignar', motivo: destino.motivo, filaId: destino.filaId ?? null };
 
-  const destinos = 'opcionIds' in destino ? destino.opcionIds.map(opcionId => ({ opcionId })) : 'filaId' in destino ? [{ filaId: destino.filaId, forzar: true }] : [];
+  const destinos = 'opcionIds' in destino ? destino.opcionIds.map(opcionId => ({ opcionId })) : [];
   const opcionIds: number[] = []; let creada = false, motivo = '';
   for (const d of destinos) {
     const r = await agregarFichaAOpcion({ negocioId, url, nombre, actor, ...d });

@@ -28,6 +28,7 @@
     "cheerio": "^1.2.0",
     "dayjs": "^1.11.21",
     "docx": "9.11.0",
+    "docx-preview": "0.4.1",
     "exceljs": "^4.4.0",
     "framer-motion": "^12.42.2",
     "jose": "^6.2.3",

@@ -21,6 +21,7 @@ import { esAdicionalDeTramo } from '@/app/lib/compras-adicionales-ia';
 import { cantidadCubierta, cantidadSegunDocumento, numerosDeCotizacion, textoDescuento, type Vinculo } from '@/app/lib/compras-vinculos-core';
 import { EmparejarAMano, type AsignacionMano, type CotizacionDeLista } from './EmparejarAMano';
 import { EditorPrecioOferta } from './EditorPrecioOferta';
+import { CasillaFlete } from './CasillaFlete';
 import { lineasDesdeTabla, factoresPrecioDeCotizacion, type LineaCotizacion } from '@/app/lib/compras-cotizacion-lineas';
 
 const clp = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
@@ -101,7 +102,7 @@ function CantidadAComprar({ p, base, onGuardar }: { p: ProductoCmp; base: number
   );
 }
 
-export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, linksCosteo = {}, lecturaLink: lecLink, onCompraPorLink, seleccion, onSeleccionar, alertas, tecnico, onAgregar, compra, onElegirCelda, onComprarTodoAqui, acciones, onVerMatriz, costeoCompras = {}, onAgregarLinea, onCambiarCantidad, onEditarAdicionales, onEmparejar, onRepartirLineas }: MatrizProps & {
+export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, linksCosteo = {}, lecturaLink: lecLink, onCompraPorLink, seleccion, onSeleccionar, alertas, tecnico, onAgregar, compra, onElegirCelda, onComprarTodoAqui, acciones, onVerMatriz, costeoCompras = {}, onAgregarLinea, onCambiarFlete, onCambiarCantidad, onEditarAdicionales, onEmparejar, onRepartirLineas }: MatrizProps & {
   /** Guarda varias líneas de una cotización en un producto, cada una con su cantidad y precio (vacío = quita el reparto). */
   onRepartirLineas?: (cotizacionId: number, productoId: number, lineas: Vinculo[], adicionales: AdicionalCotizacion[]) => Promise<boolean | void>;
   /** Guarda «esta línea de esta cotización es el precio de este producto» (panel «Emparejar a mano»). Sin esta función no sale el botón. */
@@ -113,6 +114,8 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
   onCambiarCantidad?: (productoId: number, cantidad: number, motivo: string) => Promise<void>;
   /** Suma una línea del documento que no quedó en ningún producto (acoples, manguera…) como adicional de ESE producto en esa cotización. */
   onAgregarLinea?: (cotizacionId: number, linea: LineaCotizacion, productoId: number) => Promise<void>;
+  /** Marca o desmarca el flete aparte de una cotización. */
+  onCambiarFlete?: (cotizacionId: number, elegido: boolean) => Promise<void>;
 }) {
   const [abiertos, setAbiertos] = useState<Set<number>>(() => new Set(productos.length <= 4 ? productos.map(p => p.id) : []));
   const [agregandoLinea, setAgregandoLinea] = useState<string | null>(null);
@@ -186,7 +189,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
 
   // Fletes que cobran aparte los proveedores que dan el mejor precio de alguna línea: el cuadro de margen los muestra junto a la reserva.
   const fletesCotizados: Array<{ proveedor: string; cotizacionId: number; monto: number; nombre?: string }> = cotizaciones
-    .filter(c => c.fleteMonto != null && c.fleteMonto > 0 && margen.lineas.some(l => l.cotizada && l.proveedor === c.proveedorNombre))
+    .filter(c => c.fleteElegido !== false && c.fleteMonto != null && c.fleteMonto > 0 && margen.lineas.some(l => l.cotizada && l.proveedor === c.proveedorNombre))
     .map(c => ({ proveedor: c.proveedorNombre, cotizacionId: c.id, monto: c.fleteMonto as number, nombre: undefined as string | undefined }));
   // Servicios con SKU: el FLETE cuenta como flete real contra la reserva del 5 %; el ADICIONAL (grúa, instalación) es un gasto que no
   // estaba en el costeo y se resta aparte, sin tocar la reserva (1154: la grúa horquilla salía como flete y «ahorraba» contra la reserva).
@@ -223,6 +226,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
     const est = ESTILO_VEREDICTO[cmp.veredicto];
     const incluido = vaIncluidoEnOtro(item);
     const esElegida = compra?.[p.id] === c.id;
+    const fleteAparte = fletePorSumar(c);
     // Una oferta ≥ 50 % bajo lo costeado casi nunca es una ganga: otro producto, otra unidad (¿cotizó 1 set y no 30?) o mal leída.
     // No se corona «Mejor precio» ni se pinta de verde: se pide revisar primero.
     const sospechosa = !incluido && cmp.veredicto === 'MEJOR' && cmp.diffPct != null && Math.abs(cmp.diffPct) >= DIFERENCIA_SOSPECHOSA_PCT;
@@ -295,6 +299,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
           </div>
           <div className="text-right @3xl:hidden">
             <p className="text-[15px] font-semibold tabular-nums text-tinta dark:text-slate-100">{item.precioUnitario != null ? clpExacto(item.precioUnitario) : 'sin precio'}</p>
+            {fleteAparte > 0 && <p className="text-[11px] tabular-nums text-tinta-2 dark:text-slate-400" title="El flete de esta cotización va aparte y se cobra una sola vez">+ flete {clp(fleteAparte)}</p>}
           </div>
           <div className="min-w-0 col-start-2 col-span-2 @3xl:col-span-1 @3xl:col-start-auto">
             {/* Qué artículo ofrece este proveedor: la línea de su cotización que trae el precio (para elegir sabiendo qué se compra). */}
@@ -307,6 +312,7 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
           <div className="hidden @3xl:block text-right">
             {esMejor && <p title="Mejor precio de este producto" className="inline-flex items-center gap-0.5 text-[11px] font-medium text-amber-600"><Star size={11} className="fill-amber-400" /> Mejor precio</p>}
             <p className="text-[15px] font-semibold tabular-nums text-tinta dark:text-slate-100">{item.precioUnitario != null ? clpExacto(item.precioUnitario) : 'sin precio'}</p>
+            {fleteAparte > 0 && <p className="text-[11px] tabular-nums text-tinta-2 dark:text-slate-400" title="El flete de esta cotización va aparte y se cobra una sola vez">+ flete {clp(fleteAparte)}</p>}
             <p className="text-[11px] text-tinta-3">por unidad</p>
           </div>
           <div className="hidden @3xl:block text-right">
@@ -691,7 +697,8 @@ export function ComparadorPrecios({ productos, cotizaciones, costeado, venta, li
                     <td className="px-4 py-2"><p className="text-[13px] font-semibold text-zinc-900">{c.proveedorNombre}</p><p className="text-[11px] text-zinc-400">Cotización {numeroDe.get(c.id)} · #{c.id}</p></td>
                     <td className="px-3 py-2 text-[12.5px] whitespace-nowrap">{faltan === 0 ? <span className="font-semibold text-emerald-700">Todos ({cubiertos} de {productos.length})</span> : <span className="font-semibold text-amber-700">{cubiertos} de {productos.length} · faltan {faltan}</span>}</td>
                     <td className="px-3 py-2 text-right text-[13px] font-semibold text-tinta tabular-nums whitespace-nowrap">{total > 0 ? clp(total) : <span className="text-zinc-300">—</span>}{menorTotal != null && faltan === 0 && nAvisos === 0 && total === menorTotal && <span className="ml-1 text-[10.5px] font-semibold text-amber-600">★ menor</span>}
-                      {flete > 0 && <span className="block text-[11px] font-normal text-zinc-500" data-testid={`total-desglose-${c.id}`}>Productos {clp(subtotal)} + flete {clp(flete)}</span>}</td>
+                      {flete > 0 && <span className="block text-[11px] font-normal text-zinc-500" data-testid={`total-desglose-${c.id}`}>Productos {clp(subtotal)} + flete {clp(flete)}</span>}
+                      {c.fleteElegido != null && (c.fleteMonto ?? 0) > 0 && <span className="mt-1 block font-normal"><CasillaFlete cotizacionId={c.id} proveedor={corto(c.proveedorNombre, 22)} monto={c.fleteMonto!} elegido={c.fleteElegido} onCambiar={onCambiarFlete} /></span>}</td>
                     <td className="px-3 py-2 text-[12.5px] text-zinc-700">{c.plazoEntregaTexto || <span className="text-zinc-300">no dice</span>}</td>
                     <td className="px-3 py-2 text-[12.5px] whitespace-nowrap">{nAvisos > 0 ? <span className="font-medium text-rose-700">⚠ {nAvisos}</span> : <span className="text-emerald-600">sin avisos</span>}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">

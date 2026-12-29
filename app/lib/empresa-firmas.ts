@@ -55,6 +55,20 @@ export async function obtenerFirmaEmpresa(empresaId: number | string, firmaId: n
   return firmas.find(f => f.id === firmaId) ?? null;
 }
 
+/** Las imágenes con que puede firmar una empresa, para elegir antes de generar. Sin filas en `empresa_firmas`
+ *  (ficha antigua) queda la firma única, con id 0. */
+export async function imagenesParaFirmar(empresaId: number): Promise<{ firmas: { id: number; etiqueta: string; url: string }[]; timbre: string | null }> {
+  const [firmas, [rows]] = await Promise.all([
+    listarFirmasEmpresa(empresaId),
+    pool.query('SELECT firma_url, timbre_url FROM empresas WHERE id = ?', [empresaId]),
+  ]);
+  const e = (rows as { firma_url: string | null; timbre_url: string | null }[])[0];
+  return {
+    firmas: firmas.length ? firmas.map(({ id, etiqueta, url }) => ({ id, etiqueta, url })) : e?.firma_url ? [{ id: 0, etiqueta: 'Firma', url: e.firma_url }] : [],
+    timbre: e?.timbre_url || null,
+  };
+}
+
 /**
  * Deja EXACTAMENTE una firma marcada como principal y copia su URL a `empresas.firma_url`.
  * Se llama después de cada alta/baja/cambio. Si `firmaId` viene, esa pasa a ser la principal; si

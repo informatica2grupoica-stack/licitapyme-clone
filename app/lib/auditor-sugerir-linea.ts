@@ -15,6 +15,10 @@ export interface ProductoParaSugerir { idx: number; nombre: string; precioNeto: 
 export interface LineaParaSugerir { item: number; filaId: string; detalle: string; cantidad: number | null; costoNeto: number | null }
 export interface SugerenciaLinea { idx: number; filaId: string | null; item: number | null; confianza: 'alta' | 'media' | 'baja'; motivo: string }
 
+/** ¿Se asigna sin preguntar? Con un solo producto en la licitación basta que la IA diga que es ese: no hay otro con que confundirlo
+ *  (si no calza en medidas, lo dice la comparación con las bases). Con varios, solo con confianza alta. */
+export const seAsignaSola = (s: Pick<SugerenciaLinea, 'filaId' | 'confianza'>, lineas: number) => !!s.filaId && (s.confianza === 'alta' || (lineas === 1 && s.confianza === 'media'));
+
 const MODELO = 'kimi';   // Kimi en todo el Auditor (26-oct-2026); si falla, cae a la cadena normal (GLM)
 
 export const SISTEMA_SUGERIR = `Eres un asistente de compras públicas en Chile. Te doy (A) las LÍNEAS de una licitación (lo que el organismo pide comprar) y (B) productos que un proveedor cotizó. Para cada producto decide a qué línea corresponde.

@@ -139,6 +139,9 @@ test('la OC se reconoce aunque venga pegada a la factura y al proyecto', () => {
   assert.deepEqual(foliosDelAsunto(tef(1, 1, 'F29332OC4047PR206').descripcion), ['4047']);
   assert.deepEqual(foliosDelAsunto(tef(1, 1, 'OC4121F125PR183').descripcion), ['4121']);
   assert.deepEqual(foliosDelAsunto(tef(1, 1, 'DESP16371-PR195').descripcion), []);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'OC3995-F25783PR198').descripcion), ['3995']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'OC 3866-PR169 Pintur').descripcion), ['3866']);
+  assert.deepEqual(foliosDelAsunto(tef(1, 1, 'OC 2908-16-SE26').descripcion), []);   // OC de Mercado Público, no de Obuma
 });
 
 test('débito: propone por nombre, o por monto exacto solo si es único', async () => {

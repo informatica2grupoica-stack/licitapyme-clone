@@ -12,13 +12,15 @@ import type React from 'react';
 import { IconStar as Star, IconDotsVertical as Dots, IconCheck as Check, IconPaperclip as Clip, IconListCheck as ListChecks, IconWand as Sparkles, IconPencil as Pencil, IconTrash as Trash, IconInfoCircle as Info } from '@tabler/icons-react';
 import { LinksProducto, type LinksCosteo } from './LinksProducto';
 import type { useLinksLeidos } from './LinksLeidos';
-import { compararPrecioConCosteo, vaIncluidoEnOtro, type VeredictoPrecio } from '@/app/lib/compras-precio-vs-costeo';
+import { compararPrecioConCosteo, vaIncluidoEnOtro, fletePorSumar, type VeredictoPrecio } from '@/app/lib/compras-precio-vs-costeo';
 
 export interface SeleccionCelda { cotizacionId: number; productoId: number }
 export interface CotizacionMin {
   id: number; proveedorNombre: string; proveedorRut?: string | null; plazoEntregaTexto?: string | null; archivoUrl?: string | null;
   /** Flete cobrado aparte por el proveedor (neto). null/0 = incluido o sin costo. */
   fleteMonto?: number | null;
+  /** Casilla del flete aparte (migration-232); null = cotización de antes. */
+  fleteElegido?: boolean | null;
   /** Descuento global del documento y si va sobre el total de cada producto (piezas a precio de lista, migration-195). */
   descuentoPct?: number | null; descuentoSobreTotal?: boolean;
   items: Array<{ productoId: number; precioUnitario: number | null; precioBase?: number | null; adicionales: unknown[] }>;
@@ -100,7 +102,7 @@ export function MatrizPrecios({ productos, cotizaciones, costeado, linksCosteo =
   const resumen = useMemo(() => cotizaciones.map(c => {
     const cubiertos = productos.filter(p => c.items.some(i => i.productoId === p.id));
     const subtotal = productos.reduce((s, p) => { const it = c.items.find(i => i.productoId === p.id); return s + (it?.precioUnitario != null ? it.precioUnitario * num(p.cantidad) : 0); }, 0);
-    const flete = subtotal > 0 && c.fleteMonto != null && c.fleteMonto > 0 ? c.fleteMonto : 0;   // flete cobrado aparte: cuenta en el total
+    const flete = subtotal > 0 ? fletePorSumar(c) : 0;   // flete cobrado aparte: cuenta en el total
     const total = subtotal + flete;
     const nAvisos = productos.reduce((s, p) => s + (alertas?.[`${c.id}:${p.id}`]?.length ?? 0), 0);
     return { c, cubiertos: cubiertos.length, faltan: productos.length - cubiertos.length, subtotal, flete, total, nAvisos };

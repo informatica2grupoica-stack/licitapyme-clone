@@ -27,6 +27,8 @@ export interface CotizacionFilaUI {
   registradoPorNombre?: string | null; registradoAt?: string | null; archivoNombre?: string | null;
   /** Flete cobrado aparte (neto): se suma al total y se detalla. */
   fleteMonto?: number | null;
+  /** Casilla del flete aparte (migration-232); null = cotización de antes. */
+  fleteElegido?: boolean | null;
   /** Texto del documento (trae la tabla «LÍNEAS DEL DOCUMENTO»): de ahí salen las líneas que no quedaron en ningún producto. */
   descripcionLibre?: string | null;
   /** Notas de la lectura (incluye «IVA sin confirmar: …» cuando el documento no dice si sus precios llevan IVA). */
@@ -604,10 +606,11 @@ export function ListaCotizaciones({ negocioId, cotizaciones, productos, avisosPo
                               </Pill>
                             );
                           })}
-                          {flete > 0 && (
+                          {(flete > 0 || (c.fleteElegido === false && (c.fleteMonto ?? 0) > 0)) && (
                             <span className="inline-flex items-center gap-1.5 border border-zinc-200 rounded-md px-1.5 py-0.5 bg-white" data-testid={`cotizacion-flete-${c.id}`}>
                               <span className="text-zinc-600">Flete</span>
-                              <span className="font-semibold text-zinc-900 tabular-nums">{clp(flete)}</span>
+                              <span className="font-semibold text-zinc-900 tabular-nums">{clp(flete || c.fleteMonto!)}</span>
+                              {flete === 0 && <span className="text-[10.5px] text-zinc-500">no se suma</span>}
                               {puedeOperar && negocioId != null && onCambio != null && (
                                 <button type="button" disabled={quitandoFlete === c.id} onClick={() => quitarFlete(c)} title="Quitar este flete" aria-label="Quitar el flete"
                                   className="ml-0.5 inline-flex items-center gap-0.5 text-[10.5px] font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50">

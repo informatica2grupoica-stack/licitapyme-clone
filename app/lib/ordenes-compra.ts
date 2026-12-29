@@ -965,25 +965,26 @@ export interface OcExperiencia {
   descripcion: string;        // nombre de la OC — lo más parecido a "objeto de la contratación" que trae el registro
   monto: number | null;
   moneda: string | null;
+  recepcionConforme: boolean; // false = solo «Aceptada»
 }
 
 /**
  * OC reales de ESTA empresa que acreditan experiencia (estado Aceptada/Recepción conforme),
- * más recientes primero. Se usan como candidatos para la tabla de "Experiencia del Oferente" de
+ * primero las que ya tienen recepción conforme (lo que exigen casi todas las bases) y, dentro de eso, las más recientes. Se usan como candidatos para la tabla de "Experiencia del Oferente" de
  * los anexos — NUNCA se auto-confirman solas: la IA (ver resolverExperienciaDesdeOrdenesCompra en
  * anexos-ia-motor.ts) todavía tiene que juzgar si describen la experiencia que ESTA licitación
  * puntual pide, y el resultado queda marcado `via: 'ordenes_compra'` en la UI para que un humano
  * confirme la pertinencia antes de presentar — mismo criterio de cautela que pide el instructivo
  * ("no basta con que exista una OC; debe ser pertinente a la experiencia que se está acreditando").
  */
-export async function ocsParaExperiencia(empresaId: number, limite = 15): Promise<OcExperiencia[]> {
+export async function ocsParaExperiencia(empresaId: number, limite = 40): Promise<OcExperiencia[]> {
   const ph = ESTADOS_ACREDITAN_EXPERIENCIA.map(() => '?').join(',');
   const [rows] = await pool.query(
-    `SELECT codigo, nombre, comprador_organismo, moneda, total,
+    `SELECT codigo, nombre, comprador_organismo, moneda, total, codigo_estado,
             COALESCE(fecha_aceptacion, fecha_envio, fecha_creacion) AS fecha
        FROM ordenes_compra
       WHERE empresa_id = ? AND es_nuestra = 1 AND codigo_estado IN (${ph})
-      ORDER BY COALESCE(fecha_aceptacion, fecha_envio, fecha_creacion) DESC
+      ORDER BY codigo_estado = 12 DESC, COALESCE(fecha_aceptacion, fecha_envio, fecha_creacion) DESC
       LIMIT ?`,
     [empresaId, ...ESTADOS_ACREDITAN_EXPERIENCIA, limite],
   ) as any[];
@@ -994,5 +995,6 @@ export async function ocsParaExperiencia(empresaId: number, limite = 15): Promis
     descripcion: r.nombre || '',
     monto: r.total == null ? null : Number(r.total),
     moneda: r.moneda || null,
+    recepcionConforme: Number(r.codigo_estado) === 12,
   }));
 }

@@ -41,6 +41,7 @@ import { lineasPorTramo } from '@/app/lib/compras-adicionales-ia';
 import { vinculosDeCotizaciones } from '@/app/lib/compras-vinculos';
 import { vinculosVigentes, lineasOcPorVinculos } from '@/app/lib/compras-vinculos-core';
 import { adicionalesDeCotizaciones } from '@/app/lib/compras-adicionales';
+import { fleteParaOrden, tieneFleteConCasilla } from '@/app/lib/compras-flete-core';
 
 async function licitacionDeNegocio(negocioId: number): Promise<string | null> {
   const [rows] = await pool.query(`SELECT licitacion_codigo FROM negocios WHERE id = ? LIMIT 1`, [negocioId]) as any;
@@ -78,6 +79,8 @@ export interface ProveedorOrdenCompra {
   items: ItemOrdenCompra[]; subtotal: number;
   /** Flete neto de la compra directa a este proveedor (se precarga en el formulario de la OC). */
   fleteSugerido?: number | null;
+  /** La parte de `fleteSugerido` que no es de una cotización de la tarjeta (compras rápidas): al separar por cotización va con ellas. */
+  fleteDirecta?: number | null;
   /** Moneda y tipo de cambio de la cotización de este proveedor cuando NO es en pesos: precargan la OC como internacional. */
   monedaCotizacion?: string | null; tipoCambioCotizacion?: number | null;
   yaCreada: { obumaCompraOcId: string; folio: string | null; total: number; fechaOc: string; estado?: string | null; creadoPor?: string | null } | null;
@@ -160,7 +163,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
   ]);
   let detalle: any = null;
   if (escenario) { try { detalle = typeof escenario.detalle_json === 'string' ? JSON.parse(escenario.detalle_json) : escenario.detalle_json; } catch { /* detalle inválido, se trata como vacío */ } }
-  const porProducto: Array<{ productoId: number; descripcion: string; proveedor: string | null; precioUnitario: number | null; cantidad: number | null; subtotal: number | null }> = detalle?.porProducto || [];
+  const porProducto: Array<{ productoId: number; descripcion: string; proveedor: string | null; precioUnitario: number | null; cantidad: number | null; subtotal: number | null; cotizacionId?: number; incluyeFlete?: boolean | null; fleteMonto?: number | null; fleteElegido?: boolean | null }> = detalle?.porProducto || [];
   const cubiertos = porProducto.filter(p => p.proveedor && p.precioUnitario != null);
   // Compras rápidas APROBADAS por el jefe de ventas: entran a la OC con su tienda y su precio aunque no haya un escenario de compra elegido
   // (o aunque el escenario no las traiga). Pendientes o rechazadas no entran.
@@ -182,7 +185,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
 
   const productoIds = cubiertos.map(p => p.productoId);
   const codigoLicP = licitacionDeNegocio(negocioId);
-  const [[skuRows], [cotRows], [precioRows], [ocRows], aprob, todasObuma, compuertas] = await Promise.all([
+  const [[skuRows], [cotRows], [precioRows], [ocRows], aprob, todasObuma, compuertas, [sinFleteRows]] = await Promise.all([
     pool.query(
       `SELECT producto_id, obuma_producto_id, obuma_codigo_comercial FROM compras_sku
         WHERE negocio_id = ? AND producto_id IN (${productoIds.map(() => '?').join(',')})`,
@@ -199,7 +202,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       [negocioId, ...productoIds],
     ) as any,
     pool.query(
-      `SELECT proveedor_nombre, proveedor_rut, obuma_compra_oc_id, obuma_folio, total_neto, items_json, creado_por_nombre, DATE_FORMAT(fecha_oc, '%Y-%m-%d') AS fecha_oc
+      `SELECT proveedor_nombre, proveedor_rut, obuma_compra_oc_id, obuma_folio, total_neto, flete_monto, items_json, creado_por_nombre, DATE_FORMAT(fecha_oc, '%Y-%m-%d') AS fecha_oc
          FROM compras_orden_compra_obuma WHERE negocio_id = ? ORDER BY created_at, id`,
       [negocioId],
     ) as any,
@@ -207,7 +210,17 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     // OC reales ya hechas en Obuma para esta licitación (lectura de base, sin llamar a Obuma). Ver más abajo.
     codigoLicP.then(c => c ? comprasObumaDeLicitacion(c) : []).catch(() => []),
     obtenerAprobaciones(negocioId).catch(() => ({ compra: null, margen: null })),
+    // Cotizaciones con la casilla del flete desmarcada (migration-232; sin ella, ninguna).
+    pool.query(`SELECT id FROM compras_cotizacion WHERE negocio_id = ? AND flete_elegido = 0`, [negocioId]).catch(() => [[]]) as any,
   ]);
+  const sinFlete = new Set<number>((sinFleteRows as any[]).map(r => Number(r.id)));
+  // Flete que va aparte en la OC. Compra directa: el de su cotización, si no va ya en el precio. Las demás: el que quedó marcado al elegir la
+  // compra (el que se aprobó); las cotizaciones de antes no traen casilla y siguen como estaban.
+  const fleteAparteDe = (c: any): number | null => {
+    if (c.origen === 'directa') return Number(c.flete_monto) > 0 && !Number(c.incluye_flete) && !sinFlete.has(Number(c.id)) ? Number(c.flete_monto) : null;
+    const x = porProducto.find(p => p.cotizacionId === Number(c.id) && p.fleteElegido && tieneFleteConCasilla({ ...p, fleteMonto: p.fleteMonto ?? null }));
+    return x?.fleteMonto ?? null;
+  };
   const skuPorProducto = new Map<number, { obumaProductoId: string | null; obumaCodigoComercial: string | null }>(
     (skuRows as any[]).map(r => [r.producto_id, { obumaProductoId: r.obuma_producto_id, obumaCodigoComercial: r.obuma_codigo_comercial }]),
   );
@@ -230,7 +243,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     fichaPorNombre.set(c.proveedor_nombre, { proveedorId: c.proveedor_id, rut: comprador && rutPlanoProveedor(c.proveedor_rut) === comprador ? null : c.proveedor_rut });
     // QA 13-nov: con incluye_flete=1 el flete ya va repartido en el precio de los productos (cargarFleteAProductos); sugerirlo otra vez
     // como línea aparte de la OC lo cobraba dos veces.
-    if (c.origen === 'directa' && Number(c.flete_monto) > 0 && !Number(c.incluye_flete)) fletePorDirecta.set(c.proveedor_nombre, Number(c.flete_monto));
+    if (c.origen === 'directa' && fleteAparteDe(c) != null) fletePorDirecta.set(c.proveedor_nombre, fleteAparteDe(c)!);
     if (c.moneda && c.moneda !== 'CLP') monedaPorProveedor.set(c.proveedor_nombre, { moneda: c.moneda, tipoCambio: Number(c.tipo_cambio_usado) > 0 ? Number(c.tipo_cambio_usado) : null });
   }
 
@@ -248,7 +261,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
 
   // Las OC que emitió Licitank, por proveedor y con los productos que de verdad llevan (items_json). Un proveedor puede tener más de una:
   // 1089 (17-nov-2026): la 4062 de SINERGIA solo llevaba el Set Instrumental y la Mesa auxiliar quedó marcada «4062» sin poder emitirse.
-  type OcLicitank = { obumaCompraOcId: string; folio: string | null; total: number; fechaOc: string; productos: Set<number> | null; creadoPor?: string | null; juntos: Map<number, { precio: number; subtotal: number }> };
+  type OcLicitank = { obumaCompraOcId: string; folio: string | null; total: number; fechaOc: string; productos: Set<number> | null; conFlete: boolean; creadoPor?: string | null; juntos: Map<number, { precio: number; subtotal: number }> };
   // Se indexan por RUT (no cambia) y, si no hay, por el nombre sin espacios/tildes: el texto crudo fallaba cuando Obuma o la cotización
   // escribían el nombre distinto (4061 de 4152-22-LE26: «TRANSPORTES Y» vs «TRANSPORTES  Y»).
   const ocsLicitankPorProveedor = new Map<string, OcLicitank[]>();
@@ -281,7 +294,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       const comparten = new Set(guardados.filter(i => i.unidoA != null).flatMap(i => [Number(i.productoId), Number(i.unidoA)]));
       for (const i of guardados) if (comparten.has(Number(i.productoId))) juntos.set(Number(i.productoId), { precio: Number(i.precioUnitario), subtotal: Number(i.subtotal) });
     } catch { /* items_json corrupto: se asume que cubre todo */ }
-    const oc: OcLicitank = { obumaCompraOcId: r.obuma_compra_oc_id, folio: r.obuma_folio, total: Number(r.total_neto), fechaOc: r.fecha_oc, productos: productos?.size ? productos : null, creadoPor: r.creado_por_nombre ?? null, juntos };
+    const oc: OcLicitank = { obumaCompraOcId: r.obuma_compra_oc_id, folio: r.obuma_folio, total: Number(r.total_neto), fechaOc: r.fecha_oc, productos: productos?.size ? productos : null, conFlete: Number(r.flete_monto) > 0, creadoPor: r.creado_por_nombre ?? null, juntos };
     // Una OC emitida con el nombre anterior sigue siendo de este proveedor: si no, se podría emitir dos veces.
     const hoy = nombreHoy.get(nombreComparable(r.proveedor_nombre));
     for (const k of new Set([...clavesProveedor(r.proveedor_rut, r.proveedor_nombre), ...(hoy ? clavesProveedor(null, hoy) : [])])) ocsLicitankPorProveedor.set(k, [...(ocsLicitankPorProveedor.get(k) ?? []), oc]);
@@ -314,7 +327,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     return {
       id: Number(c.id), numero: numeroDe.get(Number(c.id)) ?? 0,
       moneda: extranjera ? c.moneda : null, tipoCambio: extranjera && Number(c.tipo_cambio_usado) > 0 ? Number(c.tipo_cambio_usado) : null,
-      flete: c.origen === 'directa' && Number(c.flete_monto) > 0 && !Number(c.incluye_flete) ? Number(c.flete_monto) : null,
+      flete: fleteAparteDe(c),
     };
   };
 
@@ -364,6 +377,12 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       estadoLinea: rapidasAprobadas.has(p.productoId) ? 'APROBADA' : rapidasSinAprobar.get(p.productoId) === 'RECHAZADA' ? 'RECHAZADA' : rapidasSinAprobar.has(p.productoId) ? 'SIN_DECIDIR' : hayDecisiones ? ((estadoPorProducto.get(p.productoId) as 'APROBADA' | 'RECHAZADA' | undefined) ?? 'SIN_DECIDIR') : null,
     });
     grupo.subtotal += subtotal;
+  }
+  // El flete de cada cotización elegida del proveedor (la compra directa ya lo trae arriba, por su nombre).
+  const deCotizaciones = (items: ItemOrdenCompra[]) => items.filter(i => i.cotizacion && cotPorId.get(i.cotizacion.id)?.origen !== 'directa');
+  for (const g of grupos.values()) {
+    const f = fleteParaOrden(deCotizaciones(g.items));
+    if (f != null) { g.fleteDirecta = g.fleteSugerido ?? null; g.fleteSugerido = f + (g.fleteSugerido ?? 0); }
   }
 
   // Chequeo anti-duplicado (pedido explícito, 14-sep-2026: caso real donde el encargado ya había
@@ -417,7 +436,12 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     const porComprar = (it: ItemOrdenCompra) => it.estadoLinea !== 'RECHAZADA'
       && (['', 'PENDIENTE', 'COTIZANDO'].includes(subestado.get(it.productoId) ?? '') || sinOcRapida.has(it.productoId));
     if (faltan.some(porComprar)) {
-      lista.push(...tarjetas, { ...g, items: faltan, subtotal: faltan.reduce((s, it) => s + it.subtotal, 0), yaCreada: null });
+      // El flete de una cotización que ya salió en otra orden no se cobra de nuevo al emitir lo que falta de ella.
+      const cobradas = new Set(vigentes.filter(oc => oc.conFlete).flatMap(oc => deCotizaciones(conOc(oc)).map(i => i.cotizacion!.id)));
+      for (const it of faltan) if (it.cotizacion && cobradas.has(it.cotizacion.id)) it.cotizacion = { ...it.cotizacion, flete: null };
+      const deTodo = fleteParaOrden(deCotizaciones(g.items));   // null = no hay fletes con casilla: queda como antes
+      const fleteFaltan = deTodo == null && cobradas.size === 0 ? g.fleteSugerido : fleteParaOrden(faltan);
+      lista.push(...tarjetas, { ...g, fleteSugerido: fleteFaltan, items: faltan, subtotal: faltan.reduce((s, it) => s + it.subtotal, 0), yaCreada: null });
     } else {
       const ultima = tarjetas[tarjetas.length - 1];
       ultima.items.push(...faltan); ultima.subtotal += faltan.reduce((s, it) => s + it.subtotal, 0);

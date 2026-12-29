@@ -80,7 +80,12 @@ test('OC 4069: $595.000 de $809.000 es pagada en parte', () => {
 test('redondeos, factura menor que la OC y anticipos', () => {
   assert.equal(estadoPagoOc([{ tipo: 'PAGO_TOTAL', monto: 3876587 }], { total: 3876604 }).estado, 'PAGADA');
   assert.equal(estadoPagoOc([{ tipo: 'PAGO_TOTAL', monto: 900 }], { total: 1000, facturas: [{ total: 900 }, { total: 100, anulada: true }] }).estado, 'PAGADA');
-  assert.equal(estadoPagoOc([{ tipo: 'ANTICIPO', monto: 1000 }], { total: 1000 }).estado, 'ANTICIPO');
+  const ant = (...m: number[]) => m.map(monto => ({ tipo: 'ANTICIPO', monto }));
+  assert.equal(estadoPagoOc(ant(5000000, 1505184), { total: 6505184 }).estado, 'PAGADA');   // entera en dos abonos
+  const r = estadoPagoOc(ant(5000000, 1505184), { total: 7171419 });                        // la misma, con la OC modificada después
+  assert.deepEqual([r.estado, r.falta], ['ANTICIPO', 666235]);
+  assert.equal(estadoPagoOc(ant(500), { total: 1000, facturas: [{ total: 500 }] }).estado, 'ANTICIPO');   // factura parcial: falta otra
+  assert.equal(estadoPagoOc(ant(500), undefined).estado, 'ANTICIPO');
   assert.equal(estadoPagoOc([{ tipo: 'PAGO_TOTAL', monto: 1 }], undefined).estado, 'PAGADA');   // sin datos de la OC, como antes
   assert.equal(estadoPagoOc([], { total: 1000 }).estado, 'SIN_PAGO');
 });

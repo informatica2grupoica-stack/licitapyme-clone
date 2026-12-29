@@ -73,9 +73,9 @@ export const incluidosSinSuProducto = <T extends { proveedor: string; precioBase
 export const CONCEPTO_DESPACHO = 'Despacho del proveedor';
 
 /** Flete de la cotización que hay que SUMAR aparte al total: 0 si ya va repartido en el precio de los productos (si no, se contaba dos veces:
- *  CALVAC «Productos $3.148.081 + flete $15.000»). */
-export const fletePorSumar = (c: { fleteMonto?: number | null; items: Array<{ adicionales?: unknown[] | null }> }): number =>
-  c.fleteMonto != null && c.fleteMonto > 0 && !c.items.some(i => i.adicionales?.some(a => (a as { concepto?: string }).concepto === CONCEPTO_DESPACHO)) ? c.fleteMonto : 0;
+ *  CALVAC «Productos $3.148.081 + flete $15.000») o si su casilla está desmarcada (no se le compra el flete). */
+export const fletePorSumar = (c: { fleteMonto?: number | null; fleteElegido?: boolean | null; items: Array<{ adicionales?: unknown[] | null }> }): number =>
+  c.fleteElegido !== false && c.fleteMonto != null && c.fleteMonto > 0 && !c.items.some(i => i.adicionales?.some(a => (a as { concepto?: string }).concepto === CONCEPTO_DESPACHO)) ? c.fleteMonto : 0;
 
 /** El flete que cobra la cotización: el de la cabecera o, si quedó a mano (cabecera vacía), el repartido en sus productos × lo que se pide. */
 export function fleteDeLaCotizacion(c: { fleteMonto?: number | null; items: Array<{ productoId: number; adicionales?: unknown[] | null }> }, cantidadDe: (productoId: number) => number): number {

@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { clienteActual } from '@/app/lib/medidor-cliente';
-import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta, movimientoDeNegocio, completarPagosAntiguos } from '@/app/lib/banco-movimientos';
+import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta, movimientoDeNegocio, completarPagosAntiguos, transferenciasParaRepartir, repartirTransferencia } from '@/app/lib/banco-movimientos';
 import { listarPagosOc } from '@/app/lib/compras-pagos-oc';
 
 export const runtime = 'nodejs';
@@ -25,7 +25,12 @@ async function acceso(request: NextRequest, negocioId: string) {
   if (!asignacion) return { error: NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 }) };
   if (!(await puedeOperarReparto(userId, request.headers.get('x-user-rol'), asignacion.asignadoA, asignacion.coencargados)))
     return { error: NextResponse.json({ error: 'Sin acceso.' }, { status: 403 }) };
-  return { id, userId, nombre: request.headers.get('x-user-nombre') };
+  // Al repartir se tocan órdenes de otras licitaciones: la persona tiene que poder operar cada una.
+  const puede = async (otro: number) => {
+    const suya = await obtenerAsignacion(otro);
+    return !!suya && puedeOperarReparto(userId, request.headers.get('x-user-rol'), suya.asignadoA, suya.coencargados);
+  };
+  return { id, userId, nombre: request.headers.get('x-user-nombre'), puede };
 }
 
 export async function GET(request: NextRequest, { params }: Params) {
@@ -37,6 +42,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       const movimiento = await movimientoDeNegocio(a.id, movimientoId);
       return movimiento ? NextResponse.json({ success: true, movimiento }) : NextResponse.json({ error: 'No encontré esa transferencia.' }, { status: 404 });
     }
+    if (request.nextUrl.searchParams.get('repartir')) return NextResponse.json({ success: true, transferencias: await transferenciasParaRepartir(a.id, a.puede) });
     const clienteId = await clienteActual(a.userId);
     const [lectura, bancoEstado, prop] = await Promise.all([ultimaLectura(clienteId), ultimaLectura(clienteId, 'bancoestado'), propuestasDeNegocio(a.id)]);
     return NextResponse.json({ success: true, lectura, bancoEstado, ...prop });
@@ -50,11 +56,16 @@ async function __POST(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId);
     if ('error' in a) return a.error;
-    const body = await request.json().catch(() => ({})) as { accion?: string; forzar?: boolean; ocFolio?: string; movimientoIds?: number[] };
+    const body = await request.json().catch(() => ({})) as { accion?: string; forzar?: boolean; ocFolio?: string; movimientoIds?: number[]; movimientoId?: number; partes?: Array<{ negocioId: number; ocFolio: string; monto: number }> };
     if (body.accion === 'confirmar') {
       const ids = (body.movimientoIds ?? []).map(Number).filter(n => Number.isFinite(n));
       if (!body.ocFolio || !ids.length) return NextResponse.json({ error: 'Falta la orden o los movimientos.' }, { status: 400 });
       await confirmarPropuesta(a.id, String(body.ocFolio), ids, a.userId, a.nombre);
+      return NextResponse.json({ success: true, pagos: await listarPagosOc(a.id), ...(await propuestasDeNegocio(a.id)) });
+    }
+    if (body.accion === 'repartir') {
+      const partes = (Array.isArray(body.partes) ? body.partes : []).slice(0, 20).map(p => ({ negocioId: Number(p?.negocioId), ocFolio: String(p?.ocFolio ?? ''), monto: Number(p?.monto) }));
+      await repartirTransferencia(a.id, Number(body.movimientoId), partes, a.puede, a.userId, a.nombre);
       return NextResponse.json({ success: true, pagos: await listarPagosOc(a.id), ...(await propuestasDeNegocio(a.id)) });
     }
     const { lectura, leyoAhora } = await leerBanco(await clienteActual(a.userId), a.userId, !!body.forzar);

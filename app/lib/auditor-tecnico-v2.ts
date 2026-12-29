@@ -65,7 +65,7 @@ async function llamarJSON(system: string, user: string, motor: MotorComparacion)
 }
 
 // ── Requisitos heredados de la línea (informe de viabilidad) ─────────────────────────────────────
-async function leerInforme(codigo: string, negocioId: number): Promise<any | null> {
+export async function leerInforme(codigo: string, negocioId: number): Promise<any | null> {
   // El informe de viabilidad es el de la EMPRESA dueña del negocio (ICA: viabilidad_licitacion; otra empresa: el suyo), nunca el de otra.
   try { return await leerInformeViabilidad(codigo, await clienteDeNegocio(negocioId)); } catch { return null; }
 }

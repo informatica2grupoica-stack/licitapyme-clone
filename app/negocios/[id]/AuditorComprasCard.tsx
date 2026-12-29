@@ -30,6 +30,7 @@ import { PorDecidirPareo } from './PorDecidirPareo';
 import type { LinksCosteo } from './LinksProducto';
 import { useLinksLeidos } from './LinksLeidos';
 import { useFichasCompras, tecnicoPorCelda, TecnicoDeCelda } from './FichasEnCotizacion';
+import { guardarFleteElegido } from './CasillaFlete';
 import { ArmarCompra, type Comb, type Recomendada, type EvaluacionCompra } from './ArmarCompra';
 import { lineasDesdeTabla } from '@/app/lib/compras-cotizacion-lineas';
 import { dolaresPorConfirmar, fleteEnDolares } from '@/app/lib/compras-cotizacion-dolares-core';
@@ -46,7 +47,7 @@ interface Cotizacion {
   origen: Origen; descripcionLibre: string | null; precioUnitario: number | null; precioTotal: number | null; precioTotalClp?: number | null;
   precioUnitarioBruto: number | null; descuentoPct: number | null; descuentoSobreTotal?: boolean; vigenciaAt?: string | null;
   moneda: string; tipoCambioUsado: number | null; notas?: string | null; precioUnitarioClp: number | null;
-  plazoEntregaTexto: string | null; incluyeFlete: boolean | null; fleteMonto: number | null; despachoModalidad?: string | null; fleteCondicion?: string | null; homologadaAt: string | null; archivoUrl: string | null;
+  plazoEntregaTexto: string | null; incluyeFlete: boolean | null; fleteMonto: number | null; fleteElegido?: boolean | null; despachoModalidad?: string | null; fleteCondicion?: string | null; homologadaAt: string | null; archivoUrl: string | null;
   items: Array<{ productoId: number; precioUnitario: number | null; precioBase: number | null; adicionales: Array<{ id: number; concepto: string; cantidad: number; precioUnitario: number }>; cumple: Cumple; detalleDesviacion: string | null; set?: { unidadesPorSet: number; precioSet: number; modo: 'pieza' | 'sobrante' | 'no' } | null }>;
 }
 interface Producto { id: number; descripcion: string; subestado: string; cantidad?: number | null; esServicio?: boolean; unidad?: string | null
@@ -851,6 +852,14 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
     return () => { vigente = false; clearTimeout(t); };
   }, [marcasCompra, negocioId, datosCompra]);
 
+  const cambiarFlete = async (cotizacionId: number, elegido: boolean) => {
+    try {
+      if (!(await guardarFleteElegido(negocioId, cotizacionId, elegido))) return;
+      toast.success(elegido ? 'Flete agregado' : 'Flete quitado', elegido ? 'Se suma aparte de los productos.' : 'Ya no se suma a la compra.');
+      await cargar(); recargarCompartido();
+    } catch (e: any) { toast.error('No se pudo cambiar el flete', e.message); }
+  };
+
   // Un clic en el precio de un proveedor = «este producto se lo compro a él» (otro clic en el mismo, lo quita).
   const elegirCelda = (productoId: number, cotizacionId: number) =>
     setCompra(c => {
@@ -1467,6 +1476,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
             await cargar(); recargarCompartido();
           } catch (e: any) { toast.error('No se pudo guardar el precio', e.message); return false; }
         } : undefined}
+        onCambiarFlete={puedeOperar ? cambiarFlete : undefined}
         onAgregarLinea={puedeOperar ? async (cotizacionId, l, productoId) => {
           const c = cotizaciones.find(x => x.id === cotizacionId); if (!c) return;
           try {
@@ -1522,7 +1532,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
       <GuiaPaso titulo="Qué hacer aquí" estado={elegidaComb ? { ok: true, texto: 'Ya hay una compra elegida. Pídela a aprobación en el paso «Aprobación y SKU».' } : { ok: false, texto: 'Todavía no has elegido tu compra.' }}
         pasos={['Mira las compras recomendadas (la más barata, la más rápida, a un solo proveedor) o la que armaste tú en el paso anterior.', 'Toca «Ver detalle» para revisar proveedores, precios y avisos, y pulsa «Elegir esta combinación» (si te apartas de la más rápida, escribe el motivo).', 'Listo: el jefe de ventas la aprueba en «Aprobación y SKU».']} />
       <ArmarCompra negocioId={negocioId} recomendadas={recomendadas} elegida={elegidaComb} compra={compra} setCompra={setCompra}
-        evaluacion={evaluacion} evaluando={evaluando} puedeOperar={puedeOperar} onElegida={async () => { await cargar(); recargarCompartido(); }}
+        evaluacion={evaluacion} evaluando={evaluando} puedeOperar={puedeOperar} onCambiarFlete={cambiarFlete} onElegida={async () => { await cargar(); recargarCompartido(); }}
         cambiosCantidad={productos.filter(p => p.cantidadMotivo).map(p => ({ productoId: p.id, descripcion: p.descripcion, cantidad: p.cantidad ?? null, costeo: p.cantidadCosteo ?? null, motivo: p.cantidadMotivo!, por: p.cantidadCambiadaPorNombre ?? null }))} />
       </div>
     </div>

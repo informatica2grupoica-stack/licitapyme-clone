@@ -70,6 +70,8 @@ export interface DatosAuditorAnexo {
   itemsComerciales: ItemComercialAuditor[];
   /** Auditor nuevo (opciones + comparador). Vacío/ausente en licitaciones del Auditor antiguo. */
   fichas?: FichaLineaAuditor[];
+  /** Líneas que el costeo marca «no ofertamos». */
+  lineasNoOfertadas?: number[];
 }
 
 export interface MatchAuditor { etiqueta: string; valor: string }
@@ -198,14 +200,27 @@ export function resolverTablaConAuditor(etiquetas: string[], datos: DatosAuditor
 const RE_PLAZO_ENTREGA = /plazo.*entrega/i;
 const RE_GARANTIA_PRODUCTO = /garant[ií]a.*(equipo|producto|t[eé]cnica)|garant[ií]a\s*$/i;
 
+const RE_CANTIDAD_OFRECIDA = /cantidad.*(?:ofrecid|ofertad)/i;
+const NO_SE_OFERTA = 'No se oferta';
+
+/** Los tramos de la etiqueta de una celda: «fila — columna» (motor) o «columna · fila» (pantalla). */
+const tramosDe = (etiqueta: string) => etiqueta.split(/\s+[—·]\s+/);
+const lineaDeLaEtiqueta = (etiqueta: string) => etiqueta.match(/\bl[ií]nea\s*(?:n?[°º.]*\s*)?(\d{1,3})\b/i)?.[1];
+
+/** «Lugar de entrega» bajo la columna «PLAZOS DE ENTREGA» (3797-59-LE26, Anexo 4): pide el lugar, no el plazo. */
+export const esLugarDeEntrega = (etiqueta: string) => tramosDe(etiqueta).some(t =>
+  /^\W*(?:lugar(?:es)?|direcci[oó]n|domicilio|punto|comuna)\b.*(?:entrega|despacho)/i.test(t) && !/plazo/i.test(t));
+
 // Un plazo por línea en un solo texto («1. Herramientas 7 días corridos / 2. Pinturas…», 3797-59-LE26): a la casilla que nombra
-// su línea o su rubro va solo el suyo; a la que no dice cuál, la lista completa.
-function plazoDeLaCasilla(texto: string, etiqueta: string): string {
+// su línea o su rubro va solo el suyo; a la que no dice cuál, la lista completa. Si la fila nombra otra cosa que no está en la
+// lista, null: queda pendiente.
+function plazoDeLaCasilla(texto: string, etiqueta: string): string | null {
   const lineas = [...texto.matchAll(/^\s*(\d{1,3})\s*[.)-]\s*(.+?)\s+(\d+\s*d[ií]as?\b.*)$/gim)].map(m => ({ n: m[1], rubro: norm(m[2]), plazo: m[3].replace(/\s+/g, ' ').trim() }));
   if (lineas.length < 2) return texto;
-  const n = etiqueta.match(/\bl[ií]nea\s*(?:n?[°º.]*\s*)?(\d{1,3})\b/i)?.[1];
+  const n = lineaDeLaEtiqueta(etiqueta);
   const suyas = lineas.filter(l => (n ? l.n === n : l.rubro.length > 3 && norm(etiqueta).includes(l.rubro)));
-  return suyas.length === 1 ? suyas[0].plazo : texto.replace(/[^\S\n]+/g, ' ');
+  if (suyas.length === 1) return suyas[0].plazo;
+  return n || !RE_PLAZO_ENTREGA.test(tramosDe(etiqueta)[0]) ? null : texto.replace(/[^\S\n]+/g, ' ');
 }
 
 export function resolverCamposSueltosConAuditor(etiquetas: string[], datos: DatosAuditorAnexo): MatchAuditor[] {
@@ -213,9 +228,18 @@ export function resolverCamposSueltosConAuditor(etiquetas: string[], datos: Dato
   const plazo = datos.itemsComerciales.find(i => i.tipo === 'dato' && RE_PLAZO_ENTREGA.test(i.titulo));
   const garantia = datos.itemsComerciales.find(i => i.tipo === 'dato' && RE_GARANTIA_PRODUCTO.test(i.titulo));
 
+  const noOfertadas = new Set((datos.lineasNoOfertadas ?? []).map(String));
+
   for (const etiqueta of etiquetas) {
+    if (esLugarDeEntrega(etiqueta)) continue;
+    const linea = lineaDeLaEtiqueta(etiqueta);
+    if (linea && noOfertadas.has(linea) && (RE_PLAZO_ENTREGA.test(etiqueta) || RE_CANTIDAD_OFRECIDA.test(etiqueta))) {
+      if (tramosDe(etiqueta).length > 1) resultados.push({ etiqueta, valor: NO_SE_OFERTA }); // fuera de una tabla queda pendiente
+      continue;
+    }
     if (plazo?.valorTexto && RE_PLAZO_ENTREGA.test(etiqueta)) {
-      resultados.push({ etiqueta, valor: plazoDeLaCasilla(plazo.valorTexto, etiqueta) });
+      const valor = plazoDeLaCasilla(plazo.valorTexto, etiqueta);
+      if (valor) resultados.push({ etiqueta, valor });
     } else if (garantia?.valorTexto && RE_GARANTIA_PRODUCTO.test(etiqueta)) {
       resultados.push({ etiqueta, valor: garantia.valorTexto });
     }

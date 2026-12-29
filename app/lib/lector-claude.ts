@@ -60,6 +60,9 @@ async function bloqueDelArchivo(archivo: Buffer): Promise<Anthropic.ContentBlock
   return { type: 'document', source: { type: 'base64', media_type: mime, data } };
 }
 
+/** ¿Claude puede recibir el archivo entero? Si no, la pregunta le llegaría sin documento. */
+export const originalSirveParaClaude = async (b: Buffer): Promise<boolean> => (await bloqueDelArchivo(b)) != null;
+
 /** Los mensajes de LICITANK (system + user, estilo OpenAI) → los de Claude, con el documento original en el primer turno de la persona. */
 export function armarMensajes(mensajes: MensajeIA[], documento: Anthropic.ContentBlockParam | null): { system: string; messages: Anthropic.MessageParam[] } {
   const messages: Anthropic.MessageParam[] = mensajes.filter(m => m.role !== 'system').map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));

@@ -96,6 +96,44 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - 2026-10-26 · **Regla / decisión:** las cuatro las pidió el dueño; el 19% reemplaza la regla vieja de dejar el IVA pendiente. Siempre reglas generales, nunca arreglos para una licitación.
 - 2026-10-26 · **Regla / decisión:** la respuesta SÍ/NO de integridad la elige siempre el oferente.
 
+## 2026-12-28 — Pauta con lo aprobado antes de «Generar con Claude» (local, sin desplegar)
+- **Pedido del dueño:** que los anexos se llenen con lo que se trabajó y aprobó, sin equivocarse. «Tú la revisas y corriges antes de generar». Sin IA para armarla.
+- **Cómo:** `anexos-pauta-core.ts` (puro) + `anexos-pauta.ts` (lee) + `GET …/anexos-claude/pauta` + ventana `PautaAnexos.tsx`. El botón abre la ventana; recién «Generar con esta pauta» gasta.
+- **Plazo:** el que aprobó el equipo en Comercial; si no hay, el del proveedor aprobado más lento. Queda EN BLANCO si alguno no dice el suyo o pasa el máximo. Avisa en vivo si se promete menos de lo que demora un proveedor o más que el máximo; no bloquea.
+- **Garantía:** aprobada, compromiso confirmado, o la más corta de los proveedores si todos la dicen y alcanza. En blanco si falta alguna. Compara la de la cotización o ficha con la exigida; la boleta de garantía no cuenta.
+- **A Claude** le llega como fuente «persona». Del navegador solo viajan plazo y garantía; el resto se arma de nuevo en el servidor. Sin proveedores ni montos: los precios siguen saliendo del costeo.
+- **Regla que cambia:** la marca y el modelo de los productos APROBADOS ahora sí van a Claude, solo por la pauta y solo donde la casilla quedó vacía. `auditor_negocio` y las fuentes siguen sin entregarlos.
+- **Verificado:** pruebas; pauta de 5 licitaciones reales; ventana vista con datos reales (1754) y en celular claro y oscuro (1979). **Sin probar:** una generación real con pauta (gasta IA) ni la pestaña Pre-postulación completa.
+- **Pendiente para el 29-dic (dueño):** probar la pauta con una licitación real que él elija (aprobados, empresa y costeo listos; tope US$ 3) y ajustar que lo que se le enseña al asistente (`asistente_recuerdo`) no llega a «Generar con Claude», que usa sus propias reglas (`claude_notas`). Falta definir cómo unirlos.
+- La pantalla usa el núcleo: no importar ahí nada que llegue a `db.ts` (rompía la ficha del negocio; por eso existe `plazos-texto.ts`).
+- **Multiempresa:** usa el mismo control que «Generar con Claude» (solo Grupo ICA por ahora); sin datos de empresa en el código.
+
+## 2026-12-28 — Elegir la firma antes de generar y editor tipo Word (sin commit ni desplegar)
+
+- **Pedido del dueño:** poder generar solo el anexo, solo con firma o solo con timbre, elegir la firma viendo las imágenes, y editar el borrador «como si estuviera en Word».
+- **Firma y timbre:** en «Generar con Claude» se elige cada uno con su imagen; por defecto va «Sin firma» y «Sin timbre». El servidor comprueba que la firma sea de la empresa que postula (`imagenesParaFirmar`, `conSellos`).
+- **Editor Word** (`EditorWord.tsx`, `editor-word-dom.ts`, `anexos-word-editor.ts`): se escribe sobre la hoja, con negrita, tamaño, alineación, deshacer, y firma o timbre que se mueven y cambian de tamaño. Al guardar solo se cambian los párrafos e imágenes tocados del `.docx` original; se guarda como borrador nuevo.
+- **No se puede** borrar una selección que cruza celdas (desarmaría la tabla del organismo) ni agregar filas o tablas.
+- **Excel** se edita como planilla (las fórmulas no); **PDF** sigue con textos y sellos encima, ahora con miniaturas y esquina para agrandar.
+- **Librería nueva:** `docx-preview` 0.4.1 dibuja la hoja; `package.json` y `package-lock.json` van en el commit.
+- **Error corregido en el motor:** con la firma puesta sobre la leyenda (`saltoAntesDeImagen`), Word perdía el centrado y el espaciado de ese párrafo, porque `<w:pPr>` quedaba después de la imagen.
+- **Probado** en una página de prueba con 11 Word de esta licitación (todos los párrafos editables) y abriendo lo guardado en Word. **Falta** una corrida real de «Generar con Claude» con firma elegida, guardar un Excel o PDF desde pantalla y usarlo en licitank.cl con sesión.
+- **Multiempresa:** firmas y timbre salen de la ficha de cada empresa.
+
+## 2026-12-28 — Llenado corregido y ojo en los borradores de Claude (3797-59-LE26, sin commit ni desplegar)
+
+- **Pedido del dueño:** mejorar el llenado para esta y las próximas, ver el anexo antes de descargarlo y que la letra sea la del anexo. Los precios no se tocaron.
+- **Ojo «Ver cómo quedó»** en cada borrador (`AnexosClaudePanel.tsx`): abre `DocumentViewerModal` con la lista de borradores.
+- **Plazos:** «Lugar de entrega» ya no recibe plazos y Claude lo puede copiar de las bases (`esLugarDeEntrega`). Una fila que no está en la lista de plazos queda pendiente. La línea que el costeo marca «no ofertamos» dice «No se oferta» en plazo y cantidad (`lineasNoOfertadas`).
+- **«Nº / Dpto./Of.» en una casilla:** va «492, Of. 78» (`direccion_numero_oficina`).
+- **Pie «<Nombre y firma>» / «<Representante Legal…>»:** el nombre va una vez y abajo el cargo.
+- **Letra:** el nombre sobre la firma salía en la letra por defecto si el hueco venía vacío; ahora usa la del párrafo. La letra de máquina (Consolas) de los económicos L1 a L4 viene así del municipio.
+- **Experiencia:** a Claude le llegan 40 OC con su estado, primero las de recepción conforme; una «Aceptada» solo si las bases la aceptan.
+- **Borrador repetido:** si Claude rehace un anexo en la misma corrida queda solo el último, salvo que ya esté puesto en la postulación. No cubre PDF.
+- **Probado** sin IA: tests, los Word reales de esta licitación y 117 anexos de otras (9 cambian, sin nombres perdidos). **Falta** ver el ojo en pantalla y una corrida real de «Generar con Claude».
+- **Pendiente:** el período inicio/término de la experiencia queda en blanco: las OC no traen esas fechas.
+- **Multiempresa:** general, sin datos de empresa en el código.
+
 ## 2026-12-28 — Documentos de Inversiones Claro cargados en Empresas
 
 - **Cargado en producción** (`empresa_documentos`, empresa 1): el programa de integridad firmado ante notario y la carpeta administrativa de diciembre 2026, cada uno con una descripción de datos revisados a mano.

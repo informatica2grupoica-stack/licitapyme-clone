@@ -301,11 +301,22 @@ export function leerTransferencias(o: OpcionesSecurity, desde?: string): Promise
     const inicio = desde ? new Date(Number(desde.slice(0, 4)), Number(desde.slice(5, 7)) - 1, 1) : new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
     const nombreMes = (d: Date) => `${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
     const transferencias: TransferenciaSecurity[] = [];
+    let leido: Date | null = null;
     // Del mes actual hacia atrás.
     for (let d = new Date(hoy.getFullYear(), hoy.getMonth(), 1); d >= inicio; d = new Date(d.getFullYear(), d.getMonth() - 1, 1)) {
       log(`Leyendo ${nombreMes(d)}`);
-      transferencias.unshift(...await leerMes(page, d.getFullYear(), d.getMonth() + 1));
+      try {
+        const mes = await leerMes(page, d.getFullYear(), d.getMonth() + 1);
+        transferencias.unshift(...mes);
+        leido = d;
+        if (desde) { log(`  ${mes.length} transferencias`); await esperar(3000); }
+      } catch (e) {
+        // Carga hacia atrás: si el banco no entrega un mes viejo, se guarda lo que sí entregó.
+        if (!desde || !leido) throw e;
+        log(`  No se pudo leer ${nombreMes(d)} (${(e as Error).message}). Me detengo y guardo lo anterior.`);
+        break;
+      }
     }
-    return { periodo: `Transferencias ${nombreMes(inicio)} a ${nombreMes(hoy)}`, transferencias };
+    return { periodo: `Transferencias ${nombreMes(leido ?? inicio)} a ${nombreMes(hoy)}`, transferencias };
   });
 }

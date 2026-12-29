@@ -27,7 +27,7 @@ import { quitarFondoBlanco } from '@/app/lib/imagen-sin-fondo';
 import {
   normalizarParaIds, unificarRunsDeMarcadores, rellenarCeldaVacia, rellenarRunPorIndice,
   insertarImagenEnParrafo, rellenarFinDeParrafo, reemplazarTextoDeParrafo, verificarParrafos, abrirDocx, guardarDocx,
-  eliminarRespaldoVmlDuplicado, sustituirCamposFormularioLegado, compactarVaciosDeRelleno, marcarKeepNext, agregarTextoBajoLineaFirma, marcarCheckbox, marcarParentesis, type Parrafo,
+  eliminarRespaldoVmlDuplicado, sustituirCamposFormularioLegado, compactarVaciosDeRelleno, marcarKeepNext, agregarTextoBajoLineaFirma, marcarCheckbox, marcarParentesis, listarParrafos, type Parrafo,
 } from '@/app/lib/anexos-docx';
 import {
   analizarAnexo, extraerTablasCrudo,
@@ -370,7 +370,7 @@ async function resolverTodo(
   // resolvió no llega siquiera al paso de abajo. Los PRECIOS no salen de acá: el Auditor guarda el total
   // de la línea, titulado con su primer producto, y quedaba como unitario de esa fila (3797-59-LE26).
   let pendientesTrasAuditor = pendientes;
-  if (datosAuditor && (datosAuditor.lineasTecnicas.length || datosAuditor.itemsComerciales.length)) {
+  if (datosAuditor && (datosAuditor.lineasTecnicas.length || datosAuditor.itemsComerciales.length || datosAuditor.lineasNoOfertadas?.length)) {
     const etiquetasPendientes = pendientes.map(c => c.etiqueta);
     const matchesAuditor = [
       ...resolverTablaConAuditor(etiquetasPendientes, datosAuditor),
@@ -1559,10 +1559,14 @@ export async function generarAnexoFinal(
       // anexos-pdf-firma.ts), `que` es siempre 'ninguna' acá, así que ese texto dejó de escribirse
       // por completo. Es contenido de la declaración (quién firma), no del estampado de la imagen
       // — no tiene por qué depender de si la imagen se pone ahora, después, o nunca.
+      // Si el dato ya quedó escrito justo bajo la raya («<Nombre y firma>» reemplazado, 3797-59-LE26), no se repite.
+      const parrafosAhora = listarParrafos(xml);
+      const iRaya = parrafosAhora.findIndex(p => p.paraId === linea.paraId);
+      const bajoLaRaya = iRaya < 0 ? '' : parrafosAhora.slice(iRaya + 1, iRaya + 3).map(p => p.texto).join('\n');
       const lineasDebajo = [
         linea.pideNombre && empresa.representante_nombre ? empresa.representante_nombre : null,
         linea.pideRut && empresa.representante_rut ? empresa.representante_rut : null,
-      ].filter((l): l is string => l != null);
+      ].filter((l): l is string => l != null && !bajoLaRaya.includes(l));
       if (lineasDebajo.length) {
         xml = agregarTextoBajoLineaFirma(xml, linea.paraId, lineasDebajo);
         xml = marcarKeepNext(xml, linea.paraId);

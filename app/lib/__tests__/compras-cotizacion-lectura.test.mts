@@ -20,6 +20,11 @@ test('vigencia: emisión + días y "válida hasta"', () => {
   assert.equal(vigenciaDelTexto('Validez de la oferta: 15 dias'), null); // sin fecha de emisión no se inventa
   assert.equal(vigenciaDelTexto('sin datos'), null);
 });
+test('vigencia en días hábiles (Barraca Guayacán, 402): salta fines de semana y feriados', () => {
+  assert.equal(vigenciaDelTexto('222950 23-11-2026 Nota: Cotización valida por 7 días hábiles'), '2026-12-02');
+  assert.equal(vigenciaDelTexto('Fecha: 04-12-2026 VALIDEZ OFERTA 2 DIAS HABILES'), '2026-12-09'); // el 8 es feriado
+  assert.equal(vigenciaDelTexto('Fecha: 04-12-2026 VALIDEZ OFERTA 5 DIAS CORRIDOS. Entrega 3 días hábiles'), '2026-12-09');
+});
 test('flete incluido / no incluido / silencio', () => {
   assert.equal(incluyeFleteDelTexto('Despacho incluido en Santiago'), true);
   assert.equal(incluyeFleteDelTexto('Flete no incluido'), false);

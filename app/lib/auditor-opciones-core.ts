@@ -15,6 +15,7 @@ import {
 import type { SalidaLector, ProductoLector } from '@/app/lib/auditor-lector';
 import { enMoneda, monedaDeTexto, nombreMoneda } from '@/app/lib/moneda-texto';
 import { etiquetasDeItem, listaCorta } from '@/app/lib/auditor-etiquetas';
+import { plazosDelTexto } from '@/app/lib/plazos-texto';
 
 // ── Montos y plazos ──────────────────────────────────────────────────────────────────────────────
 /** "$1.234.567" → 1234567 · "1.234,56" → 1234.56 · "12,5" → 12.5 · "US$ 1,400" → 1400. null si no hay número. */
@@ -61,6 +62,29 @@ function diasDelTexto(t: string | null | undefined): number | null {
   if (!t) return null;
   const m = t.match(/(\d{1,3})\s*(?:d[ií]as?|d\.)/i) || t.match(/^\s*(\d{1,3})\s*$/);
   return m ? Number(m[1]) : null;
+}
+
+/** Plazo de entrega de una cotización en días. Lo escrito en días manda; si no, horas, semanas o meses; «inmediata», «hoy» o «mañana» = 1. null = no lo dice. */
+export function plazoDeCotizacion(texto: string, tipoDias?: string): { plazoDias: number | null; tipoDias: string } {
+  const tipo = tipoDias || 'no_declarado', dias = diasDelTexto(texto);
+  if (dias != null) return { plazoDias: dias, tipoDias: tipo };
+  const otros = plazosDelTexto(texto).sort((a, b) => b.dias - a.dias)[0];
+  if (otros) return { plazoDias: otros.dias, tipoDias: otros.corridos ? 'corridos' : tipo };
+  return { plazoDias: /\b(?:inmediat[ao]s?|hoy|ma[ñn]ana)(?![a-z])/i.test(texto) ? 1 : null, tipoDias: tipo };
+}
+
+/** «Entrega en 25 días hábiles y el máximo es 5 días hábiles»: el proveedor ofrece más que el plazo máximo de las bases (viabilidad → plazos.plazo_entrega).
+ *  Si el máximo cambia por línea («15 días (L1), 30 días (L2)») se compara con el más largo: pasa seguro. null = alcanza, o no hay con qué comparar. Si un lado no dice hábiles o corridos, se lee de la forma que lo deja dentro: solo avisa cuando es seguro. */
+export function plazoExcedido(p: { plazoDias: number | null; plazoTexto: string; tipoDias: string } | null, maximo: { max?: unknown; unidad?: unknown } | null | undefined): string | null {
+  const unidad = `${maximo?.max ?? ''} ${maximo?.unidad ?? ''}`;
+  if (!p?.plazoDias || /m[aá]s de|o m[aá]s|m[ií]nim/i.test(unidad)) return null;   // «10 o más» es un tramo de puntaje, no un tope
+  const mayor = plazosDelTexto(unidad).sort((a, b) => b.dias - a.dias)[0], max = mayor?.dias;
+  if (!max) return null;
+  const tipo = (t: string) => (/h[aá]bil/i.test(t) ? 'hábiles' : /corrido/i.test(t) ? 'corridos' : null);
+  const suyo = tipo(`${p.tipoDias} ${p.plazoTexto}`), pedido = tipo(unidad) ?? (mayor.corridos ? 'corridos' : null);
+  const a = suyo ?? (pedido ? 'corridos' : 'hábiles'), b = pedido ?? 'hábiles';
+  const pasa = a === b ? p.plazoDias > Number(max) : a === 'hábiles' ? p.plazoDias * 1.4 > Number(max) : p.plazoDias > Math.ceil(Number(max) * 1.4);
+  return pasa ? `Entrega en ${p.plazoDias} días${suyo ? ` ${suyo}` : ''} y el máximo es ${max} días${pedido ? ` ${pedido}` : ''}` : null;
 }
 
 // ── Producto normalizado (lo que salió del Lector, con números ya interpretados) ─────────────────
@@ -153,6 +177,15 @@ export function ivaPorTotalesDelDocumento(texto: string): string | null {
   const hay = (v: number) => cifras.some(c => Math.abs(c - v) <= 2);
   for (const neto of cifras) if (hay(neto * 0.19) && hay(neto * 1.19)) return `Neto ${f(neto)} + IVA 19% ${f(Math.round(neto * 0.19))} = Total ${f(Math.round(neto * 1.19))}: los precios del documento son netos`;
   return null;
+}
+
+/** Regla 3c del IVA: con «Precio c/IVA $59.990 | Precio s/IVA $50.412» la frase del documento vale para uno solo de los dos, y al elegir el otro se
+ *  descontaba el IVA dos veces (Cencosud, 693-36-LE26: $42.363). Que dos precios del producto difieran justo en 19 % (±$1) dice cuál es cuál. */
+export function ivaPorParDePrecios(p: ProductoLector, precio: number | null): 'incluido' | 'neto' | null {
+  if (precio == null || precio < 1000) return null;
+  const otros = (p.comercial?.precios || []).filter(x => !CONDICIONES_NO_RIGEN.has(x.condicion || '')).map(x => parsearMonto(x.valor)).filter((n): n is number => n != null && n > 0);
+  const esNeto = otros.some(n => Math.abs(precio * 1.19 - n) <= 1), esBruto = otros.some(n => Math.abs(n * 1.19 - precio) <= 1);
+  return esNeto === esBruto ? null : esNeto ? 'neto' : 'incluido';
 }
 
 /** El MONTO del IVA del pie («IVA 19%: $2.552»): no es un precio del producto. «IVA incluido», «con IVA» o «+ IVA» sí describen un precio y no calzan. */
@@ -284,6 +317,7 @@ export function separadorDeMilesClaro(texto: string, precio: number): boolean {
  *   1. El documento DICE si el precio incluye IVA («+ IVA», «neto», «IVA incluido»…) → se respeta tal cual.
  *   2. Link de tienda web SIN declararlo → se asume CON IVA (así publican las tiendas chilenas), se descuenta y queda marcado «IVA asumido».
  *   3b. Cotización cuyo pie cuadra «Subtotal + IVA 19% = Total» → los precios son NETOS (ivaPorTotalesDelDocumento, 27-oct-2026).
+ *   3c. El documento muestra el MISMO precio con y sin IVA (uno es el otro × 1,19) → el menor es el neto y el mayor lo incluye (ivaPorParDePrecios, 28-dic-2026).
  *   3. Cotización o documento SIN declararlo (ni 3b) → NO se supone: el costo queda bloqueado (V3) hasta que se declare. Quien cotiza lo declara con
  *      «Corregir precio o IVA…» (motivo obligatorio, queda registrado) o se le pregunta al proveedor.
  *   4. Precio ingresado a mano: siempre con su IVA declarado (neto o incluido) y motivo.
@@ -314,6 +348,8 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
     if (esWeb && iva === 'no_declarado' && c.iva !== 'neto') { iva = 'incluido'; ivaSupuesto = true; }
     const ivaPorTotales = !esWeb && iva === 'no_declarado' && texto ? ivaPorTotalesDelDocumento(texto) : null;
     if (ivaPorTotales) iva = 'neto';
+    const ivaPorPar = ivaPorParDePrecios(p, precio);
+    if (ivaPorPar) { iva = ivaPorPar; ivaSupuesto = false; }   // lo prueba el documento: ya no es un supuesto
     // Moneda extranjera → CLP solo si una persona dijo que sí (dueño, 24-dic-2026: «debe preguntarme si realizamos el cambio»): recién ahí la lectura
     // trae `tiposCambio`, con el valor de ese día. Mientras tanto el precio queda en `otraMoneda`. Una proforma de importación (Ruta B) conserva su USD: se costea con su propia fórmula.
     let monedaDoc = monedaDeTexto(c.moneda);   // el Lector a veces escribe una frase, no un código (ver moneda-texto.ts)
@@ -342,7 +378,7 @@ export function normalizarProductos(salida: SalidaLector, texto?: string, esWeb 
       unidadPrecio: c.unidad_precio || '', contenidoEmpaque: c.contenido_empaque || '',
       unidadesPorEmpaque: unidadesPorEmpaqueValidas(parsearMonto(c.unidades_por_empaque), [c.contenido_empaque || '', c.unidad_precio || '', nombre]),
       cantidadCotizada: p.probado?.cantidad ?? parsearMonto(cantTexto) ?? cantidadCorregida, moq: parsearMonto(c.moq), correccion,
-      stock: c.stock || '', plazoTexto, plazoDias: diasDelTexto(plazoTexto), tipoDias: c.tipo_dias || 'no_declarado',
+      stock: c.stock || '', plazoTexto, ...plazoDeCotizacion(plazoTexto, c.tipo_dias),
       despacho: c.despacho || '', incoterm: (c.incoterm || '').trim(),
       costosAdicionales: (c.costos_adicionales || []).map(x => ({ detalle: x.detalle || '', monto: parsearMonto(x.monto), texto: x.monto || '' })),
       garantia: c.garantia || '', condiciones,
@@ -904,6 +940,14 @@ export function destinoDeFicha(
   if (!deLaLinea.length) return { filaId: filaSugerida };
   if (deLaLinea.length === 1 && coincidenciaIdentidad(deLaLinea[0], productos[0]) !== 'distinto') return { opcionIds: [deLaLinea[0].id] };
   return { motivo: deLaLinea.length === 1 ? 'La opción de su ítem es de otra marca o modelo.' : 'Su ítem tiene varias opciones y ninguna dice esa marca y modelo.', filaId: filaSugerida };
+}
+
+/** La cotización que trae el producto de la ficha entre las que todavía no tienen ítem. null = ninguna, o más de una (no se adivina). */
+export function cotizacionDeFicha<T extends { marca?: string | null; modelo?: string | null; sku?: string | null }>(
+  productos: Array<{ marca?: string | null; modelo?: string | null; sku?: string | null }>, sinItem: T[],
+): T | null {
+  const calzan = sinItem.filter(c => productos.some(p => coincidenciaIdentidad(c, p) === 'coincide'));
+  return calzan.length === 1 ? calzan[0] : null;
 }
 
 /** Lo que la bases piden que HAGAMOS (despacho, instalación, puesta en marcha, capacitación): ninguna ficha de producto lo demuestra. */
