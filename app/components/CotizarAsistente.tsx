@@ -9,18 +9,40 @@ import { useConfirm } from '@/app/components/ui/confirm';
 import { useToast } from '@/app/components/ui/toast';
 import { AUDITOR_CAMBIO, pedir, plata } from '@/app/components/CotizacionesAsistente';
 import { conPreciosDeCotizaciones } from '@/app/lib/costeo-editor-fusion';
-import { marcadaAlPartir, plano, type Cotizar, type Duda, type ItemCosto } from '@/app/lib/asistente-licitacion-core';
+import { marcadaAlPartir, plano, type CostoCruzado, type Cotizar, type Duda, type ItemCosto } from '@/app/lib/asistente-licitacion-core';
 
 const TITULO = 'text-[13px] font-semibold text-tinta dark:text-slate-50';
 const TEXTO = 'text-xs leading-relaxed text-tinta-2 dark:text-slate-300';
 const clave = (d: Duda) => `${d.extraccionId}:${d.idx}`;
+/** Con el costo en la clave: si el costo cambia, se vuelve a mirar. */
+const claveCruce = (c: CostoCruzado) => `${c.filaId}:${Math.round(c.costo)}`;
+const leerVistos = (negocioId: string): string[] => { try { const v = JSON.parse(localStorage.getItem(`costos-vistos:${negocioId}`) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 
 export function CotizarAsistente({ negocioId, cotizar, onCambio }: { negocioId: string; cotizar: Cotizar; onCambio: () => void }) {
   const [resueltas, setResueltas] = useState<Set<string>>(new Set());
+  const [vistos, setVistos] = useState<string[]>(() => leerVistos(negocioId));
+  const estaBien = (c: CostoCruzado) => { const v = [...vistos, claveCruce(c)]; setVistos(v); try { localStorage.setItem(`costos-vistos:${negocioId}`, JSON.stringify(v)); } catch { /* sin guardar, vuelve a preguntar la próxima vez */ } };
   const dudas = cotizar.dudas.filter(d => !resueltas.has(clave(d)));
-  if (!dudas.length && !cotizar.costos.length) return null;
+  const cruces = (cotizar.cruces ?? []).filter(c => !vistos.includes(claveCruce(c)));
+  if (!dudas.length && !cotizar.costos.length && !cruces.length) return null;
   return (
     <div className="max-h-[46vh] shrink-0 overflow-y-auto border-b border-linea dark:border-slate-800">
+      {cruces.length > 0 && (
+        <Bloque titulo="¿Este costo es de otro producto?" cuenta={`${cruces.length} por revisar`}>
+          <ul className="divide-y divide-linea dark:divide-slate-800">
+            {cruces.map(c => (
+              <li key={claveCruce(c)} className="py-2.5">
+                <p className={`${TITULO} break-words`}>Ítem {c.item} · {c.producto}</p>
+                <p className="mt-0.5 break-words text-[13px] leading-relaxed text-tinta dark:text-slate-100">
+                  En el costeo cuesta <span className="font-semibold tabular-nums">{plata(c.costo)} neto</span>. Es el mismo precio que cotizó {c.proveedor} para el <span className="font-semibold">ítem {c.deItem}</span>, {c.deProducto}.
+                </p>
+                <p className={`mt-0.5 ${TEXTO}`}>Si se puso ahí por error, corrígelo en el costeo.</p>
+                <Boton tamano="sm" className="mt-2" onClick={() => estaBien(c)}>Está bien así</Boton>
+              </li>
+            ))}
+          </ul>
+        </Bloque>
+      )}
       {dudas.length > 0 && <Dudas negocioId={negocioId} dudas={dudas} destinos={cotizar.destinos} onLista={d => { setResueltas(r => new Set(r).add(clave(d))); onCambio(); }} />}
       {cotizar.costos.length > 0 && <Precios negocioId={negocioId} costos={cotizar.costos} onCambio={onCambio} />}
     </div>

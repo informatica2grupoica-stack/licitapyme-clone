@@ -11,7 +11,7 @@ import { construirContextoProyecto, documentosConTexto, jsonHoraChile, type Mens
 import { accesoAuditor, herramientasDe, type UsuarioConector } from '@/app/lib/anexos-claude-mcp';
 import { CLIENTE_ICA, filtroDocsVisibles } from '@/app/lib/tenant';
 import { AvisoMcp } from '@/app/lib/mcp-protocolo';
-import { armarPanelAuditorCompartido, cargarEstadoCosteo, cotizadosSinItem, lineasAuditables } from '@/app/lib/auditor-opciones';
+import { armarPanelAuditorCompartido, cargarEstadoCosteo, cotizadosSinItem, lineasAuditables, type LineaAuditorDTO } from '@/app/lib/auditor-opciones';
 import { elegidaDeLinea } from '@/app/lib/auditor-eleccion';
 import { presupuestoNeto } from '@/app/lib/auditor-compras';
 import { conPrecioDeCotizacion } from '@/app/lib/costeo-editor-fusion';
@@ -21,7 +21,7 @@ import { postuladasPara } from '@/app/lib/antecedentes';
 import { balancePerdidas, historialProveedor, productosParecidos } from '@/app/lib/antecedentes-core';
 import { recuerdosDe, recuerdosParaIA, recuerdoValido, sinOrigenAjeno } from '@/app/lib/asistente-recuerdos';
 import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
-import { etiquetasDeItem } from '@/app/lib/auditor-etiquetas';
+import { etiquetasDeItem, nombreDeQuienCotiza } from '@/app/lib/auditor-etiquetas';
 import { seAsignaSola } from '@/app/lib/auditor-sugerir-linea';
 import { precioNetoUnitario } from '@/app/lib/auditor-compras-core';
 import { avanceDeNegocio } from '@/app/lib/negocio-avance';
@@ -33,7 +33,7 @@ import { ahoraChileSQL, diasCalendarioChile } from '@/app/lib/tz';
 import { registrarUsoIA } from '@/app/lib/ia-uso';
 import { lectorClaudeActivo } from '@/app/lib/lector-claude';
 import { esMensajeSinSaldo, marcarSinSaldo } from '@/app/lib/ia-saldo';
-import { buscarEnFuentes, costoConCache, fuentesDeAnalisis, leerFuente, montosARevisar, pasoConCotizaciones, fraseDeGrupos, grupoDelItem, GRUPOS_ITEM, resumenPorGrupos, avisosDePrecio, type Cotizar, pasoCotizar, type CotizacionPaso, type GrupoItem, type ItemPaso } from '@/app/lib/asistente-licitacion-core';
+import { buscarEnFuentes, costoConCache, fuentesDeAnalisis, leerFuente, montosARevisar, pasoConCotizaciones, fraseDeGrupos, grupoDelItem, GRUPOS_ITEM, resumenPorGrupos, avisosDePrecio, costosCruzados, fichasRevisadas, type CostoCruzado, type Cotizar, pasoCotizar, type CotizacionPaso, type GrupoItem, type ItemPaso } from '@/app/lib/asistente-licitacion-core';
 
 export const MODELO_ASISTENTE = 'claude-haiku-5-5';
 const MAX_VUELTAS = 10;
@@ -86,8 +86,17 @@ export async function situacionDe(u: UsuarioConector, codigo: string): Promise<S
   }
   // Solo al pedir fichas, elegir o mandar a aprobar: los demás pasos no necesitan ver las cotizaciones.
   if (!paso || paso.n !== 3 || !['Ver cotizaciones', 'Enviar a aprobar', 'Subir fichas'].includes(paso.boton) || !(await accesoAuditor(u))) return { paso, avance, negocio };
-  const items = await cotizacionesDelPaso(negocio.id, codigo);
-  return { paso: paso.boton === 'Subir fichas' ? paso : pasoConCotizaciones(paso, items), avance, negocio, ...loQueSeMuestra(items) };
+  const [items, panel] = await Promise.all([cotizacionesDelPaso(negocio.id, codigo), armarPanelAuditorCompartido(negocio.id, codigo)]);
+  const cruces = crucesDe(panel.lineas);
+  return { paso: paso.boton === 'Subir fichas' ? paso : pasoConCotizaciones(paso, items), avance, negocio, ...loQueSeMuestra(items), ...(cruces.length ? { cotizar: { dudas: [], costos: [], destinos: [], cruces } } : {}) };
+}
+
+function crucesDe(todas: LineaAuditorDTO[]): CostoCruzado[] {
+  const etiqueta = etiquetasDeItem(todas);
+  return costosCruzados(todas.filter(l => !l.noOfertada).map(l => ({
+    filaId: l.filaId, item: etiqueta.get(l.filaId) ?? String(l.item), producto: l.detalle, costo: l.costeadoNeto,
+    cotizado: l.opciones.filter(o => o.estado !== 'descartada').map(o => ({ neto: o.verificacion?.costoNetoUnitario ?? null, nombre: o.producto?.nombre ?? '', proveedor: nombreDeQuienCotiza(o) })),
+  })));
 }
 
 const MAX_EN_PANEL = 6;
@@ -117,7 +126,7 @@ async function cotizacionesDelPaso(negocioId: number, codigo: string): Promise<I
         const lineas = nuevo ? lineasAuditables(nuevo) : [];
         const venta = lineas.find(x => x.id === l.filaId)?.precioVentaUnitario;
         return {
-          id: o.id, proveedor: o.proveedorRazonSocial || 'Proveedor sin nombre', neto, elegida: o.id === elegida,
+          id: o.id, proveedor: nombreDeQuienCotiza(o), neto, elegida: o.id === elegida,
           ficha: o.respaldos.some(x => x.vigente && x.tipo === 'ficha_tecnica'),
           total: r?.total ?? null, noCumple: r?.noCumple ?? 0, plazo: o.plazoExcedido, sinPlazo: sinPlazo(o), falta: r ? r.total - r.cumple - r.noCumple : 0,
           margen: neto != null ? pct(neto, l.precioVentaUnitario) : null,
@@ -131,12 +140,12 @@ async function cotizacionesDelPaso(negocioId: number, codigo: string): Promise<I
 /** Lo cotizado que no se sabe a qué ítem va y los productos sin costo que ya tienen cotización. Van TODOS; los precios, netos. */
 async function cotizarDelPaso(negocioId: number, codigo: string, avance: AvanceNegocio, u: UsuarioConector): Promise<Cotizar> {
   const sinItem = await cotizadosSinItem(negocioId);
-  if (!sinItem.length && !avance.cotizadosSinCosto) return { dudas: [], costos: [], destinos: [] };
+  if (!sinItem.length && !avance.cotizadosSinCosto && !avance.cotizados) return { dudas: [], costos: [], destinos: [] };
   const [panel, puedeCostear] = await Promise.all([armarPanelAuditorCompartido(negocioId, codigo), u.rol === 'admin' ? true : permisosCrudosDeUsuario(u.id).then(p => !!p.costeo_editor)]);
   const etiqueta = etiquetasDeItem(panel.lineas), destinos = panel.lineas.map(l => ({ filaId: l.filaId, item: etiqueta.get(l.filaId) ?? String(l.item), producto: l.detalle }));
   const leido = new Map(panel.documentos.flatMap(d => d.productos.map(p => [`${d.extraccionId}:${p.idx}`, p] as const)));
   return {
-    destinos,
+    destinos, cruces: crucesDe(panel.lineas),
     dudas: sinItem.filter(c => !seAsignaSola(c, panel.lineas.length)).map(c => {
       const p = leido.get(`${c.extraccionId}:${c.idx}`);
       return {
@@ -149,7 +158,7 @@ async function cotizarDelPaso(negocioId: number, codigo: string, avance: AvanceN
       return !vivas.length ? [] : [{
         filaId: l.filaId, item: etiqueta.get(l.filaId) ?? String(l.item), producto: l.detalle, cantidad: l.cantidad,
         opciones: vivas.map(o => ({
-          id: o.id, proveedor: o.proveedorRazonSocial || 'Proveedor sin nombre', neto: o.verificacion?.costoNetoUnitario ?? null, elegida: o.id === elegida,
+          id: o.id, proveedor: nombreDeQuienCotiza(o), neto: o.verificacion?.costoNetoUnitario ?? null, elegida: o.id === elegida,
           avisos: avisosDePrecio({ plazo: o.plazoExcedido, noCumple: o.tecnico.resultado?.resumen.noCumple ?? 0, bloqueos: o.verificacion?.bloqueos ?? [], alertas: o.verificacion?.alertas ?? [] }),
         })).sort((a, b) => (a.neto ?? Infinity) - (b.neto ?? Infinity)),
       }];
@@ -164,6 +173,7 @@ CÓMO TRABAJAS
 - Si preguntan con qué empresa conviene postular, mira "listar_empresas" y los criterios de evaluación: compara con lo que las bases puntúan (sobre todo la experiencia) y con los documentos que tiene cargados cada empresa. Di cuál y por qué; la decide la persona.
 - Si preguntan si conviene o qué es lo difícil, antes de responder busca en las bases el plazo máximo de entrega, el presupuesto máximo y las causales de inadmisibilidad, y nombra los que puedan dejar la oferta fuera o ser imposibles de cumplir. El puntaje por plazo no es el plazo máximo: si no calzan, dilo.
 - Si preguntan cuál cotización o proveedor conviene, usa "comparar_cotizaciones" y busca en las bases el plazo máximo de entrega. Recomienda UNA y di por qué: primero lo que deja la oferta fuera (algo que no cumple, plazo mayor al máximo), después el precio neto. Que no tenga ficha («tiene_ficha» false) no la deja fuera por sí solo: si "requisitos_comparados" es mayor que 0 y "no_cumple" y "falta_dato" vienen vacíos, su propia cotización ya muestra que cumple (clavos, perfiles, un modelo exacto) y la puedes recomendar; agrega que hay que pedir la ficha solo si las bases exigen adjuntarla. Si no tiene ficha y le faltan datos, o no hay requisitos comparados, dilo primero: todavía no se puede recomendar. Antes de decir que no tiene ficha, mira «fichas_subidas_sin_asignar_a_una_cotizacion»: si una es de esa marca o modelo, léela y di que está subida pero sin asignar. Si dos proveedores cotizan el mismo modelo y les falta o incumplen lo mismo, la más cerca es la más barata, aunque un documento nuestro nombre a la otra. Si a la mejor le faltan datos o no cumple algo, empieza con «Ninguna cumple todo todavía», di cuál está más cerca, cuántos datos le faltan y que con eso NO se manda a aprobar. Cuando una cumple todo, di «Manda a aprobar la de X». Si su "plazo_por_confirmar" es true, nunca digas que cumple todo: di que cumple los requisitos comparados y que ANTES de mandarla hay que pedirle el plazo al proveedor, con el máximo de las bases (p. ej. «que confirme que entrega en 5 días hábiles»). Si el máximo cambia por línea, usa el de la línea del producto. Di siempre el margen que queda con ese precio (margen_con_venta_actual_pct); si baja de 20 %, avisa que hay que llevar el precio al costeo: el botón está en este mismo panel, en «Tus cotizaciones». Si un documento dice que es de prueba o no válido para postular, avísalo. Si vienen «exigencias que el Auditor no comparó», crúzalas una por una con el texto de la ficha de cada proveedor ANTES de elegir y nombra las que no calzan (qué piden y qué trae): una diferencia ahí también deja la oferta fuera, y no puedes decir que un proveedor no tiene incumplimientos sin haberlo hecho. Si hay cotizaciones que aún no están en un ítem, dilo y léelas también: la comparación está incompleta sin ellas. Si «pasa_el_plazo_maximo» trae texto, esa cotización queda fuera. La elige la persona con «Usar esta», en «Tus cotizaciones» de este panel.
+- NUNCA recomiendes, sumes ni combines con otra una cotización que tenga algo en "no_cumple" o que en «fichas_ya_revisadas» diga NO CUMPLE, aunque sea la única o la más barata: di qué no cumple y que hay que buscar otra. Antes de decir que no hay fichas o que falta la de un producto, mira «fichas_ya_revisadas». Antes de decir que un proveedor no cotizó un producto, busca su nombre en el texto de las cotizaciones. Si viene «costos_que_parecen_de_otro_producto», avísalo como pregunta: puede estar bien.
 - Junto a la comparación de cotizaciones vienen los ANTECEDENTES: lo que el equipo hizo en licitaciones que ya se postularon. Para otro producto, usa "antecedentes" con su nombre. Al recomendar una cotización o hablar de margen, agrega un punto «Antes:» con el antecedente más útil, nombrando el producto de esa vez. Es una pista, no una regla: mandan las bases de esta. Si hay algo que ayude, dilo en una o dos frases con el código de esa licitación y cómo terminó (p. ej. «En 1005-22-LE26 ofertamos 43,5 % sobre el ganador y perdimos»). No digas que se ganó o se perdió POR el precio o por el proveedor: el sistema no guarda la causa. Sí puedes decir los hechos: en qué lugar quedamos por precio, quién ganó, si ganó la oferta más barata o si la nuestra fue rechazada en la apertura. Un caso o dos no son una tendencia, dilo así. Mira «licitacion_de»: si la licitación era de otra cosa (un carro para trasplantar árboles no es un carro para notebooks), no lo uses. Si el producto de antes no es realmente parecido, no lo uses; si no hay nada parecido, dilo en una frase corta.
 - LICITACIONES GRANDES: si "comparar_cotizaciones" trae «conteo» y «grupos», parte con el conteo tal cual y di por dónde empezar: primero los que cumplen todo (se mandan a aprobar juntos), después los que solo esperan el plazo (se piden juntos, un mensaje por proveedor: «proveedores_que_no_dicen_el_plazo» trae TODOS los que no lo dicen y sus ítems, también los que tienen otra cosa pendiente), después los que tienen datos por confirmar, y al final los que no cumplen o no tienen cotización. Nombra los productos con su número de ítem; si un grupo tiene más de 10, di cuántos son y muestra los primeros 10, y ofrece el resto. No recomiendes una cotización con el puro resumen: pide antes el detalle de ese ítem.
 - Si preguntan qué falta, di solo lo que el sistema marca pendiente. Que un dato no aparezca en las bases no significa que falte.
@@ -216,6 +226,21 @@ async function compararCotizaciones(negocioId: number, codigo: string, pedido = 
   const seRepite = new Set(lineas.map(l => l.item)).size < lineas.length;
   const nums = pedido.match(/\d+/g)?.map(Number) ?? [];
   const max = informe?.plazos?.plazo_entrega;
+  // Lo que ya se comparó con las bases va siempre: con el puro número el asistente dijo «hay 0 fichas» y sumó un producto que no cumplía (564953-95-LP26).
+  const etiqueta = etiquetasDeItem(entero.lineas);
+  const revisadas = (de: LineaAuditorDTO[]) => fichasRevisadas(de.flatMap(l => l.opciones.filter(o => o.estado !== 'descartada').flatMap(o => {
+    const ficha = o.respaldos.find(r => r.vigente && r.tipo === 'ficha_tecnica'), filas = o.tecnico.resultado?.filas;
+    const malas = (filas ?? []).filter(f => f.estadoCelda === 'NO_CUMPLE').map(f => f.requeridoTexto.slice(0, 120));
+    if (!ficha && !malas.length) return [];
+    const faltan = (filas ?? []).filter(f => f.estadoCelda === 'FALTA_DATO').length;
+    return [{
+      item: etiqueta.get(l.filaId) ?? String(l.item), producto: l.detalle.slice(0, 70), proveedor: nombreDeQuienCotiza(o), ficha: ficha?.documentoNombre ?? 'sin ficha, se comparó con su cotización',
+      resultado: !filas ? 'todavía no se compara con las bases' : malas.length ? 'NO CUMPLE: no se puede recomendar' : faltan ? `faltan ${faltan} datos por confirmar` : 'sin diferencias con las bases',
+      ...(malas.length ? { no_cumple: malas.slice(0, 3) } : {}),
+    }];
+  })));
+  const cruces = crucesDe(entero.lineas);
+  const costosDudosos = cruces.length ? { costos_que_parecen_de_otro_producto: cruces.map(c => ({ item: c.item, producto: c.producto.slice(0, 70), costo_neto: c.costo, es_el_precio_cotizado_de: `ítem ${c.deItem} ${c.deProducto.slice(0, 70)}`, proveedor: c.proveedor })) } : {};
   const maximo = max?.max ? `${max.max} ${max.unidad ?? ''}`.trim() : 'no lo tiene: búscalo en las bases';
   // Licitación grande: el detalle de todo no cabe (237 productos eran 220.000 letras y se cortaba en 60.000 sin avisar). Va el resumen de todos y el detalle se pide por ítem.
   if (!nums.length && (lineas.length > 20 || cuantas > 40)) {
@@ -223,6 +248,7 @@ async function compararCotizaciones(negocioId: number, codigo: string, pedido = 
       aviso: 'Licitación grande: este es el resumen de TODOS los productos, con la cotización elegida o la más cercana de cada uno. Para recomendar una cotización o explicar qué le falta a un producto, vuelve a llamar con "items" (p. ej. "12, 15"), hasta 5 por vez.',
       plazo_maximo_segun_viabilidad: maximo, productos_que_no_se_ofertan: entero.lineas.length - lineas.length,
       cotizaciones_que_aun_no_estan_en_un_item: sinItem.length, fichas_subidas_sin_asignar_a_una_cotizacion: entero.fichasSinAsignar.length,
+      fichas_ya_revisadas: revisadas(lineas), ...costosDudosos,
       ...resumenPorGrupos(lineas.map(l => {
         const elegida = elegidaDeLinea(l, o => o.verificacion?.costoNetoUnitario != null)?.opcion.id;
         const vivas = l.opciones.filter(o => o.estado !== 'descartada'), aprobada = vivas.find(o => o.estado === 'aprobada'), enviada = vivas.find(o => o.estado === 'en_aprobacion');
@@ -230,7 +256,7 @@ async function compararCotizaciones(negocioId: number, codigo: string, pedido = 
           linea: seRepite ? l.lineaReal : null, item: l.item, producto: l.detalle, aprobacion: aprobada ? 'aprobados' as const : enviada ? 'en_aprobacion' as const : null,
           cotizaciones: vivas.map((o): CotizacionPaso => {
             const r = o.tecnico.resultado?.resumen, neto = o.verificacion?.costoNetoUnitario ?? null;
-            return { id: o.id, proveedor: o.proveedorRazonSocial || 'Proveedor sin nombre', neto, elegida: o.id === (aprobada?.id ?? enviada?.id ?? elegida), ficha: false, total: r?.total ?? null, noCumple: r?.noCumple ?? 0,
+            return { id: o.id, proveedor: nombreDeQuienCotiza(o), neto, elegida: o.id === (aprobada?.id ?? enviada?.id ?? elegida), ficha: o.respaldos.some(x => x.vigente && x.tipo === 'ficha_tecnica'), total: r?.total ?? null, noCumple: r?.noCumple ?? 0,
               falta: r ? r.total - r.cumple - r.noCumple : 0, plazo: o.plazoExcedido, sinPlazo: sinPlazo(o), margen: neto != null && l.precioVentaUnitario ? Math.round((1 - neto / l.precioVentaUnitario) * 1000) / 10 : null, alCosteo: null };
           }),
         };
@@ -256,6 +282,7 @@ async function compararCotizaciones(negocioId: number, codigo: string, pedido = 
       exigencias_que_el_auditor_no_comparo: sinComparar,
       textos_de_fichas_y_cotizaciones: [...textos.values()].slice(0, 12).map(e => ({ archivo: e.documentoNombre, texto: String(e.data?.texto ?? '').slice(0, 3_500) })),
     } : {}),
+    fichas_ya_revisadas: revisadas(panel.lineas.filter(l => !l.noOfertada)), ...costosDudosos,
     fichas_subidas_sin_asignar_a_una_cotizacion: panel.fichasSinAsignar.slice(0, 20).map(f => f.nombre),
     cotizaciones_que_aun_no_estan_en_un_item: sinItem.slice(0, 40).map(c => ({ producto: c.nombre, proveedor: c.proveedor })),
     productos: panel.lineas.filter(l => !l.noOfertada).map(l => ({
@@ -264,7 +291,7 @@ async function compararCotizaciones(negocioId: number, codigo: string, pedido = 
       const filas = o.tecnico.resultado?.filas ?? [];
       const de = (e: string) => filas.filter(f => f.estadoCelda === e).map(f => f.requeridoTexto.slice(0, 160));
       return {
-        proveedor: o.proveedorRazonSocial, marca: o.marca, modelo: o.modelo, costo_neto_unitario: o.verificacion?.costoNetoUnitario ?? null,
+        proveedor: nombreDeQuienCotiza(o), marca: o.marca, modelo: o.modelo, costo_neto_unitario: o.verificacion?.costoNetoUnitario ?? null,
         margen_con_venta_actual_pct: o.verificacion?.costoNetoUnitario != null && l.precioVentaUnitario ? Math.round((1 - o.verificacion.costoNetoUnitario / l.precioVentaUnitario) * 1000) / 10 : null,
         plazo_entrega: o.producto?.plazoTexto || 'NO LO DICE', plazo_en_dias: o.producto?.plazoDias != null ? `${o.producto.plazoDias} días${o.producto.tipoDias === 'corridos' ? ' corridos' : o.producto.tipoDias === 'habiles' ? ' hábiles' : ''}` : null, plazo_por_confirmar: sinPlazo(o), pasa_el_plazo_maximo: o.plazoExcedido ?? null, tiene_ficha: o.respaldos.some(r => r.vigente && r.tipo === 'ficha_tecnica'), elegida: o.id === (l.opcionDefinitivaId ?? l.opcionElegidaId),
         archivos: o.respaldos.filter(r => r.vigente).map(r => r.documentoNombre), requisitos_comparados: filas.length, no_cumple: de('NO_CUMPLE'), falta_dato: de('FALTA_DATO'),

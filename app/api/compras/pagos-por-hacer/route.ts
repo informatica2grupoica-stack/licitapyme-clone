@@ -1,5 +1,5 @@
 // app/api/compras/pagos-por-hacer/route.ts
-// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión); POST (formulario) accion = banco | cuenta | revisado | subir | devolver | pagado.
+// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | cuenta | revisado | subir | devolver | pagado.
 // Solo administradores y quien tenga `compras_pagar`. No transfiere plata: el jefe realiza el pago en su banco.
 import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
@@ -7,7 +7,7 @@ import { clienteDeHeader } from '@/app/lib/tenant';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
-import { contarPorRevisar, devolver, elegirBanco, guardarCuenta, listarPorHacer, marcarPagado, marcarRevisado, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+import { contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, guardarCuenta, listarPorHacer, marcarPagado, marcarRevisado, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,6 +25,8 @@ export async function GET(request: NextRequest) {
     const a = await acceso(request);
     if ('error' in a) return a.error;
     if (request.nextUrl.searchParams.get('contar')) return NextResponse.json({ success: true, porRevisar: await contarPorRevisar(a.clienteId) });
+    const cuenta = Number(request.nextUrl.searchParams.get('cuenta'));
+    if (cuenta > 0) return NextResponse.json({ success: true, propuesta: await cuentaPropuestaDe(a.clienteId, cuenta) });
     return NextResponse.json({ success: true, pagos: await listarPorHacer(a.clienteId) });
   } catch (error) {
     console.error('[compras/pagos-por-hacer][GET]', String(error).slice(0, 300));

@@ -29,6 +29,7 @@ export async function avanceDeNegocio(negocioId: number, codigo: string, u: { id
       `SELECT id, documento_nombre, documento_url_local, categoria, subcategoria FROM documentos_cache WHERE licitacion_codigo = ? AND categoria = 'DOCUMENTOS_PROPIOS' ORDER BY id`, [cod])),
     pool.query<RowDataPacket[]>(
       `SELECT o.id, o.fila_id, o.estado, o.via, o.proveedor_razon_social AS proveedor,
+              (SELECT r.documento_nombre FROM auditor_respaldo r WHERE r.opcion_id = o.id AND r.vigente = 1 AND r.tipo <> 'ficha_tecnica' ORDER BY r.id DESC LIMIT 1) AS documento,
               EXISTS (SELECT 1 FROM auditor_respaldo r WHERE r.opcion_id = o.id AND r.vigente = 1 AND r.tipo IN ('ficha_tecnica', 'link_web')) AS ficha,
               (SELECT t.estado_tecnico FROM auditor_verificacion_tecnica t WHERE t.opcion_id = o.id AND t.pasada = 'L1' ORDER BY t.id DESC LIMIT 1) AS tecnico,
               (SELECT e.tipo FROM auditor_evento e WHERE e.opcion_id = o.id AND e.tipo IN ('aprobacion_solicitada', 'aprobada', 'rechazada') ORDER BY e.id DESC LIMIT 1) AS ultimo,
@@ -90,7 +91,7 @@ export async function avanceDeNegocio(negocioId: number, codigo: string, u: { id
   const enDocumentos = anexosEnDocumentos(documentosPropiosDeOferta(propios as DocPropio[]).filter(d => esDocumentoSuelto(d, urls)), documentos.filter(d => !conArchivo(d)).map(d => ({ id: d.itemId, titulo: d.titulo })));
   const nombres = (ls: typeof lineas) => ls.slice(0, 40).map(l => `${l.item} ${l.detalle ?? ''}`.trim().slice(0, 120));
   return {
-    pendientes: { sinCosto: nombres(lineas.filter(l => !l.costoRegistradoNeto)), sinCotizacion: nombres(lineas.filter(l => !opciones.has(l.id))), sinAprobar: nombres(sinAprobar), sinFicha: sinFicha.slice(0, 40).map(o => String(o.proveedor || 'proveedor sin nombre')) },
+    pendientes: { sinCosto: nombres(lineas.filter(l => !l.costoRegistradoNeto)), sinCotizacion: nombres(lineas.filter(l => !opciones.has(l.id))), sinAprobar: nombres(sinAprobar), sinFicha: sinFicha.slice(0, 40).map(o => String(o.proveedor || (o.documento ? `«${o.documento}»` : 'proveedor sin nombre'))) },
     productos: lineas.length,
     sinCosto: lineas.filter(l => !l.costoRegistradoNeto).length,
     sinCotizacion: lineas.filter(l => !opciones.has(l.id)).length,

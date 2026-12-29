@@ -16,7 +16,7 @@ import { useConfirm } from '@/app/components/ui/confirm';
 import { useSession } from '@/app/lib/session-context';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { validarCuenta, validarSolicitud, type CuentaProveedor, type Disponible, type TipoSolicitud } from '@/app/lib/compras-solicitud-pago-core';
-import { CamposCuenta, cuentaVacia, titularDistinto } from '@/app/compras/pagos/CamposCuenta';
+import { CamposCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta, titularDistinto } from '@/app/compras/pagos/CamposCuenta';
 import type { OcParaMandar, SolicitudPago } from '@/app/lib/compras-solicitud-pago';
 
 type SaldoOc = Disponible & { folio: string };
@@ -143,7 +143,7 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
   const revisar = (o: OcParaMandar) => {
     const f = filas[o.folio], v = validarSolicitud({ tipo: f.tipo, monto: parsearMontoCL(f.monto), razon: f.razon }, o);
     const sinConfirmar = (o.proveedor.porConfirmar.length > 0 || otroTitular(o)) && !f.confirmado;
-    const errorCuenta = pideCuenta(o) ? validarCuenta(f.cuenta).error ?? (o.cuentaPropuesta && !f.cuentaRevisada ? 'Compara la cuenta con la cotización y marca la casilla.' : null) : null;
+    const errorCuenta = pideCuenta(o) ? validarCuenta(f.cuenta).error ?? (o.cuentaPropuesta && !f.cuentaRevisada ? FALTA_COMPARAR : null) : null;
     return { monto: v.monto ?? null, error: o.proveedor.bloqueo ? null : v.error ?? null, errorCuenta, sinConfirmar, ok: !v.error && !errorCuenta && !o.proveedor.bloqueo && !sinConfirmar };
   };
   const total = (ocs ?? []).reduce((s, o) => s + (filas[o.folio]?.tipo === 'COMPLETO' ? o.disponible ?? 0 : parsearMontoCL(filas[o.folio]?.monto) ?? 0), 0);
@@ -198,14 +198,10 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
               {pideCuenta(o) && (
                 <div className="border-t border-linea pt-3 dark:border-slate-800" data-testid={`mandar-pago-cuenta-${o.folio}`}>
                   <h4 className="text-[13px] font-semibold text-tinta dark:text-slate-100">Cuenta bancaria del proveedor</h4>
-                  <p className="mb-3 mt-0.5 text-xs text-tinta-2 dark:text-slate-400">{o.cuentaPropuesta
-                    ? <>La sacamos de {o.cuentaPropuesta.url ? <a href={o.cuentaPropuesta.url} target="_blank" rel="noopener noreferrer" className="break-words font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">{o.cuentaPropuesta.documento}</a> : o.cuentaPropuesta.documento}, leída el {fecha(o.cuentaPropuesta.fecha)}. Compárala antes de mandar: queda en su ficha para los próximos pagos.</>
-                    : 'No tiene una guardada. Pídesela y escríbela aquí: queda en su ficha para los próximos pagos.'}</p>
-                  {!!o.cuentaPropuesta?.otras.length && <div className="mb-3"><Banner variante="warning">Otra cotización de este proveedor trae una cuenta distinta (terminada en {o.cuentaPropuesta.otras.join(' y en ')}). Pregúntale cuál usa hoy.</Banner></div>}
+                  <div className="mb-3 mt-0.5">{o.cuentaPropuesta ? <OrigenCuenta p={o.cuentaPropuesta} />
+                    : <p className="text-xs text-tinta-2 dark:text-slate-400">No tiene una guardada. Pídesela y escríbela aquí: queda en su ficha para los próximos pagos.</p>}</div>
                   <CamposCuenta c={f.cuenta} rut={p.rut ?? ''} onCambio={cuenta => cambiar(o.folio, { cuenta, cuentaRevisada: false })} />
-                  {o.cuentaPropuesta && <label className="mt-3 flex items-start gap-2 text-[13px] text-tinta dark:text-slate-100">
-                    <input type="checkbox" checked={f.cuentaRevisada} onChange={e => cambiar(o.folio, { cuentaRevisada: e.target.checked })} data-testid={`cuenta-revisada-${o.folio}`} className="mt-0.5 h-4 w-4 accent-teal-700" />
-                    <span>Revisé la cuenta y es la del proveedor.</span></label>}
+                  {o.cuentaPropuesta && <CuentaRevisada valor={f.cuentaRevisada} onCambio={cuentaRevisada => cambiar(o.folio, { cuentaRevisada })} testid={`cuenta-revisada-${o.folio}`} />}
                   {intento && r.errorCuenta && <p className="mt-2 text-xs text-urgente" role="alert">{r.errorCuenta}</p>}
                 </div>
               )}

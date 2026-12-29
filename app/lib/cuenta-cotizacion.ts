@@ -2,6 +2,7 @@
 // Busca en las cotizaciones que el Auditor YA leyó (auditor_extraccion) la cuenta bancaria de un proveedor. No lee documentos ni gasta IA, y no guarda nada.
 import pool from '@/app/lib/db';
 import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
+import { proveedorConForma } from '@/app/lib/auditor-complementos-core';
 import { proponerCuenta, type CuentaPropuesta, type LecturaConCuenta } from '@/app/lib/cuenta-cotizacion-core';
 
 /** Por RUT sin puntos ni guion. Si la búsqueda falla, se escribe a mano como siempre. */
@@ -19,7 +20,7 @@ export async function cuentasEnCotizaciones(clienteId: number, proveedores: { ru
     const lecturas: LecturaConCuenta[] = [];
     for (const r of rows as { j: string; documento: string | null; url: string | null; fecha: string }[]) {
       try {
-        const p = JSON.parse(r.j)?.salida?.proveedor;
+        const p = proveedorConForma(JSON.parse(r.j)?.salida)?.proveedor;
         if (p?.rut?.valor && p.transferencia) lecturas.push({ rut: p.rut.valor, nombre: p.razon_social?.valor ?? '', transferencia: p.transferencia, documento: r.documento ?? 'cotización', url: r.url ?? '', fecha: r.fecha });
       } catch { /* una lectura dañada no frena las demás */ }
     }

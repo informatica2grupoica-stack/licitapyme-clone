@@ -21,7 +21,7 @@ import {
 import { pedirJson, ultimoJson } from '@/app/lib/pedir-json';
 import { AUDITOR_CAMBIO } from '@/app/components/CotizacionesAsistente';
 import type { PanelAuditorDTO, LineaAuditorDTO, OpcionDTO, DocumentoCotizacionDTO } from '@/app/lib/auditor-opciones';
-import { etiquetasDeItem, tramosDeItems } from '@/app/lib/auditor-etiquetas';
+import { etiquetasDeItem, nombreDeQuienCotiza, tramosDeItems } from '@/app/lib/auditor-etiquetas';
 import { elegidaDeLinea } from '@/app/lib/auditor-eleccion';
 import RankingOpcionesAuditor from './RankingOpcionesAuditor';
 import { EditorLectura, EstadoCuentas, ResumenCuentas } from './CorregirLectura';
@@ -691,7 +691,8 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
   };
 
   // Verificación automática (spec: cada documento nuevo dispara el verificador técnico de su opción): corre sola sobre las opciones de
-  // vía completa que todavía no se verificaron. Se llama después de agregar un link, leer una cotización o subir una ficha.
+  // vía completa que todavía no se verificaron. Sin ficha NO corre sola (dueño, 29-dic-2026: 9 de cada 10 gastaban IA para decir «falta dato»): espera la ficha,
+  // y quien quiera compararla solo con su cotización tiene el botón. Se llama después de agregar un link, leer una cotización o subir una ficha.
   // De a 3 ítems a la vez, con el avance a la vista y un solo aviso al final: de a uno, 84 ítems tomaban cerca de 40 minutos (1274285-66-L126).
   const [avanceComparar, setAvanceComparar] = useState<{ hechos: number; total: number } | null>(null);
   const [avancePrecios, setAvancePrecios] = useState<{ hechos: number; total: number } | null>(null);
@@ -707,17 +708,17 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     // Una llamada por LÍNEA: si varias opciones de la misma línea esperan, se compara la línea una sola vez.
     const porComparar: Array<{ l: LineaAuditorDTO; pend: number[] }> = [];
     for (const l of data.lineas) {
-      const pend = l.opciones.filter(o => o.via === 'completa' && o.estado !== 'descartada' && !['aprobada', 'en_aprobacion'].includes(o.estado)
+      const pend = l.opciones.filter(o => o.via === 'completa' && o.estado !== 'descartada' && !['aprobada', 'en_aprobacion'].includes(o.estado) && conFicha(o)
         && o.tecnico.estado === 'NO_CORRIDO' && !o.tecnico.error && o.tecnico.requisitosTotal > 0 && o.respaldos.some(r => r.extraccionId != null) && !yaIntentadas.current.has(o.id));
       if (!pend.length) continue;
-      for (const o of l.opciones) yaIntentadas.current.add(o.id);
-      // Si la línea ya tenía comparación, solo se compara lo nuevo; si nunca se comparó, va completa (una sola llamada).
+      for (const o of pend) yaIntentadas.current.add(o.id);
+      // Si la línea ya tenía comparación, o alguna sigue sin ficha, solo se compara lo nuevo; si no, va completa (una sola llamada).
       porComparar.push({ l, pend: pend.map(o => o.id) });
     }
     const enLote = porComparar.length > 1;
     await compararLineas(porComparar.map(x => x.l), async l => {
       const { pend } = porComparar.find(x => x.l === l)!;
-      if (l.opciones.some(o => o.tecnico.resultado)) { for (const id of pend) await verificarTecnico(id, true, enLote); } else await verificarTecnico(pend[0], false, enLote);
+      if (l.opciones.some(o => o.tecnico.resultado || (o.via === 'completa' && o.estado !== 'descartada' && !conFicha(o)))) { for (const id of pend) await verificarTecnico(id, true, enLote); } else await verificarTecnico(pend[0], false, enLote);
     });
     // El verificador de costo con IA corre sobre las opciones con un respaldo de costo leído que todavía no pasaron por él.
     const sinCosto = data.lineas.flatMap(l => l.opciones.filter(o => o.via === 'completa' && o.estado !== 'descartada' && !['aprobada', 'en_aprobacion'].includes(o.estado)
@@ -932,7 +933,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
     const detalle = !uxV2 ? undefined : envios.map(p => {
       const o = panel.lineas.flatMap(l => l.opciones).find(x => x.id === p.opcionId)!;
       const ficha = o.respaldos.filter(x => x.vigente && x.tipo === 'ficha_tecnica').map(x => x.documentoNombre).join(', ');
-      return `Ítem ${etiquetaItem.get(p.filaId)} · ${o.proveedorRazonSocial || 'Sin proveedor'} · ${fmtCLP(precioDeOpcion(o).neto)} · ${ficha ? `ficha: ${ficha}` : 'sin ficha técnica'}`;
+      return `Ítem ${etiquetaItem.get(p.filaId)} · ${nombreDeQuienCotiza(o)} · ${fmtCLP(precioDeOpcion(o).neto)} · ${ficha ? `ficha: ${ficha}` : 'sin ficha técnica'}`;
     });
     const si = await confirmar(lista.length ? { ...avisoCosto, lista, confirmarLabel: `${puedeAprobar ? 'Aprobar' : 'Enviar'} ${total} igual` } : {
       titulo: puedeAprobar ? `¿Aprobar ${total} ítem${total === 1 ? '' : 's'}?` : `¿Enviar a aprobar ${total} ítem${total === 1 ? '' : 's'}?`,
@@ -1001,7 +1002,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
       if (otra) return { color: 'bg-amber-500', texto: `Cotizada en ${nombreMoneda(otra.moneda)}` };
       const nunca = activas.some(porComparar) && !activas.some(o => o.tecnico.resultado);
       if (!nunca && activas.some(precioPendiente)) return { color: 'bg-amber-500', texto: 'Falta confirmar el precio', costo: cotizado };
-      return { color: nunca ? 'bg-amber-500' : 'bg-slate-400', texto: nunca ? 'Cotizada · sin comparar' : 'Cotizada · ninguna cumple', costo: cotizado };
+      return { color: nunca ? 'bg-amber-500' : 'bg-slate-400', texto: nunca ? (activas.some(conFicha) ? 'Cotizada · sin comparar' : 'Cotizada · falta la ficha') : 'Cotizada · ninguna cumple', costo: cotizado };
     }
     const abiertos = (l.opciones.find(o => o.id === f.mejor!.opcionId)?.tecnico.resultado?.filas ?? []).filter(x => estadoVisible(x) !== 'CUMPLE').length;
     const falta = !abiertos ? 'Falta dato' : abiertos === 1 ? '1 requisito por confirmar' : `${abiertos} requisitos por confirmar`;
@@ -1448,7 +1449,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                             {sugeridas.map(o => (
                               <button key={o.id} disabled={moviendo} onClick={() => moverFicha(null, fsa.url, fsa.nombre, { opcionId: o.id })}
                                 className="rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-left text-[13px] font-medium text-teal-800 hover:bg-teal-50 disabled:opacity-50">
-                                {o.proveedorRazonSocial || 'Sin proveedor'}{(o.marca || o.modelo) ? ` · ${[o.marca, o.modelo].filter(Boolean).join(' ')}` : ''}
+                                {nombreDeQuienCotiza(o)}{(o.marca || o.modelo) ? ` · ${[o.marca, o.modelo].filter(Boolean).join(' ')}` : ''}
                               </button>
                             ))}
                           </div>
@@ -1718,7 +1719,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                             const sinFicha = filas.filter(o => !o.respaldos.some(x => x.vigente && ['ficha_tecnica', 'link_web'].includes(x.tipo)));
                             return <div className="mr-auto min-w-0 text-[13px]">
                               {filas.length > 0 && <p className={sinFicha.length ? 'font-medium text-amber-800 dark:text-amber-200' : 'text-slate-600 dark:text-slate-300'}>{sinFicha.length
-                                ? `${filas.length - sinFicha.length} de ${filas.length} con ficha técnica. Falta la de ${sinFicha.slice(0, 3).map(o => o.proveedorRazonSocial || 'un proveedor sin nombre').join(', ')}${sinFicha.length > 3 ? ` y ${sinFicha.length - 3} más` : ''}.`
+                                ? `${filas.length - sinFicha.length} de ${filas.length} con ficha técnica. Falta la de ${sinFicha.slice(0, 3).map(o => nombreDeQuienCotiza(o)).join(', ')}${sinFicha.length > 3 ? ` y ${sinFicha.length - 3} más` : ''}.`
                                 : filas.length === 1 ? 'La cotización tiene su ficha técnica.' : `Las ${filas.length} cotizaciones tienen su ficha técnica.`}</p>}
                               {filas.length > 1 && <p className="text-slate-600 dark:text-slate-300">Marca con cuál vas.</p>}
                             </div>;
@@ -1761,7 +1762,7 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                               const esElegida = elegida?.opcion.id === o.id, bloqueada = ['en_aprobacion', 'aprobada'].includes(o.estado);
                               const falta = bloqueada ? null : faltaParaEnviar(o);
                               const faltan = r ? r.total - r.cumple : 0;
-                              const estado = o.plazoExcedido && !r?.noCumple ? { c: 'bg-red-600', t: 'Pasa el plazo máximo' } : r ? (faltan === 0 ? { c: 'bg-emerald-600', t: 'Cumple todo' } : r.noCumple ? { c: 'bg-red-600', t: `${r.noCumple} no cumple${r.noCumple === 1 ? '' : 'n'}${faltan > r.noCumple ? ` · faltan ${faltan - r.noCumple} por confirmar` : ''}` } : { c: 'bg-amber-500', t: `Faltan ${faltan} por confirmar` }) : { c: 'bg-slate-300', t: 'Sin comparar' };
+                              const estado = o.plazoExcedido && !r?.noCumple ? { c: 'bg-red-600', t: 'Pasa el plazo máximo' } : r ? (faltan === 0 ? { c: 'bg-emerald-600', t: 'Cumple todo' } : r.noCumple ? { c: 'bg-red-600', t: `${r.noCumple} no cumple${r.noCumple === 1 ? '' : 'n'}${faltan > r.noCumple ? ` · faltan ${faltan - r.noCumple} por confirmar` : ''}` } : { c: 'bg-amber-500', t: `Faltan ${faltan} por confirmar` }) : { c: 'bg-slate-300', t: sinCompararTexto(o) };
                               const enCurso = ocupado === o.id, cargandoFicha = subiendoFicha.has(`o${o.id}`);
                               const subirFichaAqui = (
                                 <label className={`${btnSubir} ${cargandoFicha || enCurso ? 'pointer-events-none opacity-60' : ''}`} title="La cotización queda elegida al cargarle su ficha">
@@ -1773,14 +1774,14 @@ export function AuditorOpcionesPanel({ negocioId, licitacionCodigo, puedeAprobar
                               return (
                                 <li key={o.id} className={`flex gap-1 py-2 pl-1 pr-3 ${esElegida ? 'bg-teal-50/60 dark:bg-teal-950/30' : ''}`}>
                                   <button type="button" role="checkbox" aria-checked={esElegida} disabled={enviada || enCurso || !!elegida?.unica && esElegida}
-                                    aria-label={`Elegir la cotización de ${o.proveedorRazonSocial || 'proveedor sin nombre'}`}
+                                    aria-label={`Elegir la cotización de ${nombreDeQuienCotiza(o)}`}
                                     title={enviada ? 'El ítem ya se envió a aprobar' : elegida?.unica && esElegida ? 'Es la única cotización del ítem' : esElegida ? 'Quitar la elección' : 'Ir con esta cotización'}
                                     onClick={() => accion(o.id, 'elegir_opcion', { elegir: !esElegida }, esElegida ? 'Elección quitada' : 'Cotización elegida')}
                                     className="grid h-9 w-9 shrink-0 place-items-center rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"><Casilla marcada={esElegida} /></button>
                                   <div className="min-w-0 flex-1 py-1.5">
                                     <div className="grid gap-x-4 gap-y-2 @xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_8.5rem_8.5rem]">
                                       <div className="min-w-0">
-                                        <p className="text-[13.5px] font-semibold text-slate-900">{o.proveedorRazonSocial || 'Sin proveedor'}{[o.marca, o.modelo].filter(Boolean).length > 0 && <span className="font-normal text-slate-600"> · {[o.marca, o.modelo].filter(Boolean).join(' ')}</span>}{esElegida && <span className="ml-2 text-xs font-semibold text-teal-700">Elegida</span>}</p>
+                                        <p className="text-[13.5px] font-semibold text-slate-900">{nombreDeQuienCotiza(o)}{[o.marca, o.modelo].filter(Boolean).length > 0 && <span className="font-normal text-slate-600"> · {[o.marca, o.modelo].filter(Boolean).join(' ')}</span>}{esElegida && <span className="ml-2 text-xs font-semibold text-teal-700">Elegida</span>}</p>
                                         <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-slate-600">
                                           {cots.length ? cots.map(x => <span key={x.id} className="min-w-0">{doc(x)}</span>) : <span>Sin cotización</span>}
                                         </p>
@@ -3174,7 +3175,7 @@ function CuadroLinea({ opcionVista = null, onOpcionVista, negocioId, linea, vist
             <th className="w-32 pr-3 pb-2 text-xs text-slate-500 font-semibold">Opción</th>
             {columnas.map(o => (
               <th key={o.id} className={`pb-2 pr-4 min-w-[210px] font-normal ${o.estado === 'descartada' ? 'opacity-50' : ''}`}>
-                <p className="font-semibold text-zinc-800">{o.proveedorRazonSocial || 'Proveedor sin identificar'}</p>
+                <p className="font-semibold text-zinc-800">{nombreDeQuienCotiza(o)}</p>
                 <p className="text-slate-600">{[o.marca, o.modelo].filter(Boolean).join(' ') || o.producto?.nombre || 'Producto sin identificar'}</p>
                 <span className={`inline-block mt-1 text-xs font-semibold px-2 py-0.5 rounded-full ${ESTADO_OPCION[o.estado]?.cls}`}>{ESTADO_OPCION[o.estado]?.label}</span>
               </th>
@@ -3575,7 +3576,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
             items={tarjetasTodas.map((o, n) => {
               const pr = o.verificacion?.costoNetoUnitario ?? o.producto?.precio ?? null;
               const repetido = tarjetasTodas.filter(x => (x.proveedorRazonSocial || '') === (o.proveedorRazonSocial || '')).length > 1;
-              return { key: String(o.id), label: (o.proveedorRazonSocial || 'Proveedor sin identificar') + (repetido ? ` · ${n + 1}` : ''), sub: pr != null ? fmtCLP(pr) : o.producto?.otraMoneda ? enMoneda(o.producto.otraMoneda.moneda, o.producto.otraMoneda.precio) : 'sin precio',
+              return { key: String(o.id), label: nombreDeQuienCotiza(o) + (repetido ? ` · ${n + 1}` : ''), sub: pr != null ? fmtCLP(pr) : o.producto?.otraMoneda ? enMoneda(o.producto.otraMoneda.moneda, o.producto.otraMoneda.precio) : 'sin precio',
                 punto: o.estado === 'aprobada' ? 'bg-emerald-600' : o.estado === 'en_aprobacion' ? 'bg-teal-600' : 'bg-slate-300' };
             })} />
         </div>
@@ -3596,7 +3597,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
                 {/* 1 · El producto y su precio */}
                 <div className="px-4 py-3">
                   <p className="text-[13.5px] font-medium text-slate-900 leading-tight">{nombreCorto(o)}</p>
-                  <p className="text-[13px] text-slate-600">{o.proveedorRazonSocial || 'Proveedor sin identificar'} · {ESTADO_OPCION[o.estado]?.label}</p>
+                  <p className="text-[13px] text-slate-600">{nombreDeQuienCotiza(o)} · {ESTADO_OPCION[o.estado]?.label}</p>
                   {(() => {
                     // Directo al grano (pedido 26-oct-2026): cotización vs costeo, ambos netos unitarios, y si estamos más bajos o no.
                     // Sin costo verificado todavía (precio dudoso, IVA sin definir) se usa lo que dice el documento, marcado «por confirmar».
@@ -3634,7 +3635,7 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
                     <div>
                       <dt className={rotulo}>Técnico</dt>
                       <dd className="mt-0.5 text-[13px] text-slate-700">
-                        {!r ? (sinRequisitos(o) ? <><span className="font-medium text-slate-700">Sin requisitos técnicos</span><span className="block text-xs text-slate-600">las bases no traen exigencias para este ítem</span></> : <span className="font-medium text-slate-600">{verificando.has(o.id) ? 'Comparando…' : 'Sin comparar'}</span>) : (<>
+                        {!r ? (sinRequisitos(o) ? <><span className="font-medium text-slate-700">Sin requisitos técnicos</span><span className="block text-xs text-slate-600">las bases no traen exigencias para este ítem</span></> : <span className="font-medium text-slate-600">{verificando.has(o.id) ? 'Comparando…' : sinCompararTexto(o)}</span>) : (<>
                           <span className="inline-flex items-center gap-1.5 font-medium"><span aria-hidden className={`w-1.5 h-1.5 rounded-full ${k.no ? 'bg-red-600' : k.falta ? 'bg-amber-500' : k.complementadas ? 'bg-teal-600' : 'bg-emerald-600'}`} />{k.no ? `${k.no} no cumple${k.no === 1 ? '' : 'n'}` : k.falta ? `${k.falta} por confirmar` : k.complementadas ? `${k.complementadas} espera${k.complementadas === 1 ? '' : 'n'} al EM` : 'Cumple todo'}</span>
                           {k.complementadas > 0 && (k.no > 0 || k.falta > 0) && <span className="block text-xs text-teal-700">{k.complementadas} complementado{k.complementadas === 1 ? '' : 's'}, espera{k.complementadas === 1 ? '' : 'n'} al EM</span>}
                           <span className="block text-xs text-slate-600 tabular-nums">{k.cumple} de {k.cumple + k.falta + k.no + k.complementadas} cumplen</span>
@@ -3714,8 +3715,8 @@ function CuadroTecnico({ opcionVista = null, onOpcionVista, negocioId, linea, vi
           {!verTodas && <TabsV2 aria="Cotizaciones de este ítem" valor={String(actual.id)} onCambio={k => { setDetalle(null); setOpSel(Number(k)); }}
             items={vivas.map((o, n) => {
               const k = cuenta(o), repetido = vivas.filter(x => (x.proveedorRazonSocial || '') === (o.proveedorRazonSocial || '')).length > 1;
-              const [sub, punto] = !o.tecnico.resultado ? ['Sin comparar', 'bg-slate-300'] : k.no ? [`${k.no} no cumple${k.no === 1 ? '' : 'n'}`, 'bg-red-600'] : k.falta + k.complementadas ? [`Faltan ${k.falta + k.complementadas}`, 'bg-amber-500'] : o.plazoExcedido ? ['Pasa el plazo máximo', 'bg-red-600'] : ['Cumple todo', 'bg-emerald-600'];
-              return { key: String(o.id), label: (o.proveedorRazonSocial || 'Proveedor sin identificar') + (repetido ? ` · ${n + 1}` : ''), sub, punto };
+              const [sub, punto] = !o.tecnico.resultado ? [sinCompararTexto(o), 'bg-slate-300'] : k.no ? [`${k.no} no cumple${k.no === 1 ? '' : 'n'}`, 'bg-red-600'] : k.falta + k.complementadas ? [`Faltan ${k.falta + k.complementadas}`, 'bg-amber-500'] : o.plazoExcedido ? ['Pasa el plazo máximo', 'bg-red-600'] : ['Cumple todo', 'bg-emerald-600'];
+              return { key: String(o.id), label: nombreDeQuienCotiza(o) + (repetido ? ` · ${n + 1}` : ''), sub, punto };
             })} />}
           <button type="button" onClick={() => { setDetalle(null); setVerTodas(x => !x); }} className="text-[13px] font-medium text-teal-700 hover:underline dark:text-teal-300">{verTodas ? 'Ver una por una' : `Ver las ${vivas.length} lado a lado`}</button>
         </div>
@@ -3950,7 +3951,7 @@ function FichasDeLaLinea({ negocioId, columnas, ocupado, verificando, onVerifica
           <div key={o.id} className="px-4 py-3 flex flex-wrap items-start gap-x-6 gap-y-2">
             <div className="min-w-[180px] flex-1">
               <p className="text-[13.5px] font-medium text-slate-900 leading-tight">{nombre}</p>
-              <p className="text-[13px] text-slate-600">{o.proveedorRazonSocial || 'Proveedor sin identificar'}</p>
+              <p className="text-[13px] text-slate-600">{nombreDeQuienCotiza(o)}</p>
               <MarcaElegida o={o} />
             </div>
             {o.respaldos.some(r => r.vigente && r.documentoUrl && r.tipo !== 'ficha_tecnica') && <div className="min-w-0 flex-1 basis-[180px]">
@@ -4120,6 +4121,9 @@ function Fila({ etiqueta, children }: { etiqueta: string; children: React.ReactN
 function sinRequisitos(o: OpcionDTO): boolean { return o.via === 'completa' && o.tecnico.estado === 'SIN_REQUISITOS'; }
 /** Falta correr el comparador: vía completa, con requisitos, y sin resultado todavía. */
 function porComparar(o: OpcionDTO): boolean { return o.via === 'completa' && o.tecnico.requisitosTotal > 0 && !o.tecnico.resultado; }
+/** Tiene ficha, catálogo o página del producto: lo mismo que el comparador toma por ficha. */
+function conFicha(o: OpcionDTO): boolean { return o.respaldos.some(r => r.vigente && ['ficha_tecnica', 'link_web'].includes(r.tipo)) || /ficha|catalogo/.test(o.documentoInfo?.tipo ?? ''); }
+const sinCompararTexto = (o: OpcionDTO): string => porComparar(o) && !conFicha(o) ? 'Falta la ficha' : 'Sin comparar';
 
 /** La opción ya se comparó y no está descartada por técnica, pero su costo no entra porque falta confirmar el precio o el IVA del documento. */
 function precioPendiente(o: OpcionDTO): boolean {

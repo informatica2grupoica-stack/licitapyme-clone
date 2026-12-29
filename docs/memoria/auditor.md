@@ -6,6 +6,25 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/auditor.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-29 — Cinco arreglos salidos de 564953-95-LP26 (local, sin desplegar)
+Pedido del dueño («Sí, corrige los 5»):
+- **Neto por las sumas** (`ivaPorTotalesDelDocumento`): si neto + IVA da el total AL PESO, el IVA puede correrse hasta 0,002 % del neto. De 115 cotizaciones desde el 20-nov solo cambia Dartel 69540.
+- **Proveedor:** `proveedorConForma` acepta los datos como texto suelto al guardar y al leer (sirve para lo ya leído); `nombreDelProveedor` = razón social, fantasía o sitio web. El panel muestra el del documento si la opción no lo tiene. Si el documento no trae nombre: RUT o archivo (`nombreDeQuienCotiza`).
+- **Costo cruzado** (`costosCruzados`): el costo de un ítem es, al peso, el precio cotizado de otro. Sale en el asistente como pregunta con «Está bien así» (se recuerda en ese navegador). No bloquea nada.
+- **Asistente:** `comparar_cotizaciones` trae `fichas_ya_revisadas` y los costos dudosos; regla nueva: nunca recomendar, sumar ni combinar algo que no cumple.
+- **Comparación automática solo con ficha** (`autoVerificar` del panel). Sin ficha dice «Falta la ficha» y queda el botón «Comparar con las bases». Medido desde el 10-dic: 520 sin ficha, 463 «falta dato», 20 cumplían todo y 37 no cumplían; esas 57 ahora piden apretar el botón. La cola de fichas y Compras no cambian.
+- **Probado** solo leyendo, con 5 vigentes y cliente de IA falso (sin gastar). **Falta:** ver al asistente real contestar con la regla nueva y mirar el panel del Auditor en pantalla.
+- **Multiempresa:** sin datos de empresa nuevos; sirve igual para otro cliente.
+
+## 2026-12-29 — Revisión completa de 564953-95-LP26 (negocio 1955): fallas encontradas (las cinco primeras, corregidas arriba)
+Solo lectura, sin gastar IA. En orden de importancia:
+- **IVA por totales** (`ivaPorTotalesDelDocumento` y `cotizacion-cuentas.ts`): Dartel 69540 queda «no declarado» en sus 11 productos porque su IVA difiere $17 del 19 % exacto y la tolerancia es $2. Las filas suman el neto y neto + IVA = total: es neto. Es la única de 112 cotizaciones con cierre desde diciembre que la cuenta exacta arreglaría.
+- **Costo en la fila equivocada:** la Curvadora quedó con $6.299, el precio del Desguarnizador. Nada avisa cuando el costo de un ítem es el precio cotizado de otro. Buscarlo en 630 filas dio 18 avisos, varios legítimos: sirve para preguntar, no para bloquear.
+- **Asistente:** ante «dos fichas no cumplen» respondió que no veía fichas (solo cuenta las sueltas); recomendó sumar la FX-350LA después de que su ficha salió «No cumple»; dijo que el Desguarnizador no estaba en la cotización (es el ítem 8).
+- **Proveedor vacío:** en Cot Prisa la lectura trajo `razon_social` como texto y el código espera `{valor}`.
+- **Gasto:** 13 de las 15 comparaciones técnicas guardadas se hicieron sin ficha y solo podían dar «falta dato».
+- **Dudoso:** el partidor 3RW3018 sale «No cumple» por los contactos auxiliares, pero las bases describen un Siemens SIRIUS con sus mismos datos eléctricos.
+
 ## 2026-12-28 — Ojo: LEER el Auditor escribe en la base
 - `armarPanelAuditor` pasa opciones entre tanteo, formalizada y verificada, y `armarPrePostulacion` agrega o anula compromisos. Un script de medición sin bloqueo dejó 31 opciones de 2446-294-LP26 en «verificada» (21:11): el mismo recálculo que al abrir la pantalla, sin aprobar ni descartar nada. No se revirtió.
 - En scripts contra producción, bloquear todo lo que no sea SELECT/SHOW/WITH antes de importar el Auditor. El GET de `/comercial` también puede escribir.

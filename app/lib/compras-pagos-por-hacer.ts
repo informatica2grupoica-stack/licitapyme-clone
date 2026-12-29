@@ -11,6 +11,8 @@ import { tipoDeParte } from '@/app/lib/banco-reparto-core';
 import { avisarPago, completarCuenta, conPagado, leerContexto, listarSolicitudes, revisarOc, saldoDe, YA_TIENE_CUENTA, type SolicitudPago } from '@/app/lib/compras-solicitud-pago';
 import { asuntoDePago, BANCOS_PAGO, bancoPago, TOLERANCIA_PAGO_SOLICITUD, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor, type RevisionProveedor } from '@/app/lib/compras-solicitud-pago-core';
 import { revisarRiesgoRut } from '@/app/lib/proveedor-riesgo';
+import { cuentasEnCotizaciones } from '@/app/lib/cuenta-cotizacion';
+import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
 import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import { revisionObligatoria, revisionVigente, type RevisionHecha, type Riesgo } from '@/app/lib/proveedor-riesgo-core';
 
@@ -106,6 +108,12 @@ async function armar(clienteId: number, filas: Fila[]): Promise<PagoPorHacer[]> 
 /** Cuántos esperan revisión: el número del menú. */
 export async function contarPorRevisar(clienteId: number): Promise<number> {
   return (await filasDe(clienteId, "s.estado = 'POR_REVISAR'", [])).length;
+}
+
+/** Para «Ingresar cuenta»: la que trae una cotización ya leída del proveedor de ese pago. No guarda nada. */
+export async function cuentaPropuestaDe(clienteId: number, id: number): Promise<CuentaPropuesta | null> {
+  const [[s]] = await pool.query('SELECT proveedor_rut AS rut, proveedor_nombre AS nombre FROM compras_solicitud_pago WHERE id = ? AND cliente_id = ? LIMIT 1', [id, clienteId]) as any;
+  return s?.rut ? (await cuentasEnCotizaciones(clienteId, [s])).get(rutPlanoProveedor(s.rut)) ?? null : null;
 }
 
 /** Todas las abiertas, y las pagadas o devueltas del último mes. */

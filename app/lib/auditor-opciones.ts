@@ -10,7 +10,7 @@ import pool from '@/app/lib/db';
 import { codigoDocsDeNegocio } from '@/app/lib/tenant';
 import { leerLineasOfertadas } from '@/app/lib/lineas-oferta';
 import { porUnidadDePieza } from '@/app/lib/auditor-piezas';
-import { descuentoGlobalDe, sugerenciasDeComplementos, sugerenciaDeOtraCotizacion, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, proveedorQueFalta, type PiezaParaSumar, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
+import { descuentoGlobalDe, sugerenciasDeComplementos, sugerenciaDeOtraCotizacion, plegarComplementos, sumaPorUnidad, esPropiaEmpresa, proveedorQueFalta, nombreDelProveedor, type PiezaParaSumar, type ComplementoGuardado, type SugerenciaComplemento } from '@/app/lib/auditor-complementos-core';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { lineasDelCosteo, precioNetoUnitario, type LineaCosteo, type MargenProyecto } from '@/app/lib/auditor-compras-core';
 import { MARGEN_VENTA_DEFECTO, type EstadoCosteoEditor } from '@/app/lib/costeo-editor';
@@ -414,9 +414,11 @@ export async function armarPanelAuditor(negocioId: number, licitacionCodigo: str
       }
     }
 
+    // La opción se creó sin proveedor, pero su cotización sí lo dice (Cot Prisa, 564953-95-LP26): se muestra el del documento.
+    const provLeido = proveedorQueFalta({ rut: o.proveedor_rut, razon: o.proveedor_razon_social }, { rut: data?.salida.proveedor?.rut?.valor, razon: nombreDelProveedor(data?.salida.proveedor) }, propias);
     const dto: OpcionDTO = {
       id: o.id, filaId: o.fila_id, marca: s(o.marca), modelo: s(o.modelo), version: s(o.version_producto), sku: s(o.sku_proveedor),
-      ...(esPropiaEmpresa({ rut: o.proveedor_rut, razon: o.proveedor_razon_social }, propias) ? { proveedorRazonSocial: null, proveedorRut: null } : { proveedorRazonSocial: s(o.proveedor_razon_social), proveedorRut: s(o.proveedor_rut) }),
+      ...(provLeido ? { proveedorRazonSocial: provLeido.razon, proveedorRut: provLeido.rut ?? s(o.proveedor_rut) } : esPropiaEmpresa({ rut: o.proveedor_rut, razon: o.proveedor_razon_social }, propias) ? { proveedorRazonSocial: null, proveedorRut: null } : { proveedorRazonSocial: s(o.proveedor_razon_social), proveedorRut: s(o.proveedor_rut) }),
       via: o.via, estado: estadoOp, motivoDescarte: s(o.motivo_descarte),
       firmadaPorNombre: s(o.firmada_por_nombre), firmadaAt: fechaS(o.firmada_at), aprobadaPorNombre: o.estado === 'aprobada' ? aprobadores.get(o.id) ?? null : null, creadoAt: fechaS(o.creado_at) || '',
       respaldos, producto, verificacion, plazoExcedido: plazoExcedido(producto, informe?.plazos?.plazo_entrega),
@@ -575,7 +577,7 @@ function armarDocumentos(
     if (e && !e.error) {
       const data = cargadas.get(e.id)?.data ?? null;
       if (data) {
-        base.proveedor = data.salida.proveedor?.razon_social?.valor || data.salida.proveedor?.nombre_fantasia?.valor || null;
+        base.proveedor = nombreDelProveedor(data.salida.proveedor);
         base.rut = data.salida.proveedor?.rut?.valor || null;
         base.fechaEmision = data.salida.documento?.fecha_emision || null;
         base.formalidad = data.salida.documento?.formalidad || null;
@@ -619,7 +621,7 @@ async function crearOpcionDesdeProducto(params: {
 
   // ¿Ya hay una opción de ESTE proveedor y ESTE producto en la línea? Entonces el documento es un respaldo
   // más de esa opción (el costo evoluciona: nunca se duplica la opción ni se pisa el respaldo anterior).
-  const rut = (prov.rut?.valor || '').trim(), razon = (prov.razon_social?.valor || prov.nombre_fantasia?.valor || (link ? hostDe(documentoUrl) : '') || '').trim();
+  const rut = (prov.rut?.valor || '').trim(), razon = (nombreDelProveedor(prov) || (link ? hostDe(documentoUrl) : '') || '').trim();
   const [existentes] = await pool.query(
     `SELECT id, estado, marca, modelo, sku_proveedor, proveedor_rut, proveedor_razon_social FROM auditor_opcion WHERE negocio_id = ? AND fila_id = ? AND estado <> 'descartada'`, [negocioId, filaId]) as any;
   const coincide = (existentes as any[]).filter(o => {
@@ -709,7 +711,7 @@ export async function sugerirYAsignarSinLinea(negocioId: number, extraccionId: n
     const pend = await productosPendientesDeLinea(negocioId, extraccionId, ex.data, soloNuevos);
     if (!pend.length) return res;
     const lineas = await conLoQuePiden(negocioId, lineasAuditables(await cargarEstadoCosteo(negocioId)));
-    const proveedor = ex.data.salida.proveedor?.razon_social?.valor || '';
+    const proveedor = nombreDelProveedor(ex.data.salida.proveedor) || '';
     const sug: SugerenciaLinea[] = await sugerirLineas(
       pend.map(p => ({ idx: p.idx, nombre: p.nombre, precioNeto: p.precio != null ? precioNetoUnitario({ precio: p.precio, iva: p.iva, moneda: p.moneda, factor_unidades: p.unidadesPorEmpaque }).neto : null, cantidad: p.cantidadCotizada, proveedor })),
       lineas.map(l => ({ item: l.item, filaId: l.id, detalle: l.pide ? `${l.detalle} · las bases piden: ${l.pide.slice(0, 250)}` : l.detalle, cantidad: l.cantidad, costoNeto: l.costoEstimadoNeto })), negocioId);
@@ -746,7 +748,7 @@ export async function cotizadosSinItem(negocioId: number): Promise<CotizadoSinIt
   return [...(await extraccionesPorIds((exts as any[]).map(e => e.id))).values()].flatMap(ex => !ex.data ? [] : normalizarExtraccion(ex.data).flatMap(p => {
     const k = `${ex.id}:${p.idx}`, d = dec.get(k);
     if (p.esCargo || !conPrecioLeido(p) || usados.has(k) || (d && d.tipo !== 'sugerida')) return [];
-    return [{ extraccionId: ex.id, idx: p.idx, nombre: p.nombre, marca: p.marca, modelo: p.modelo, sku: p.sku, proveedor: ex.data!.salida.proveedor?.razon_social?.valor || '', filaId: d?.filaId ?? null, confianza: (d?.confianza || 'baja') as SugerenciaLinea['confianza'] }];
+    return [{ extraccionId: ex.id, idx: p.idx, nombre: p.nombre, marca: p.marca, modelo: p.modelo, sku: p.sku, proveedor: nombreDelProveedor(ex.data!.salida.proveedor) || '', filaId: d?.filaId ?? null, confianza: (d?.confianza || 'baja') as SugerenciaLinea['confianza'] }];
   }));
 }
 
@@ -1058,7 +1060,7 @@ async function pasarALecturaNueva(negocioId: number, nombre: string, idsViejos: 
         [r.opcion_id, negocioId, r.tipo, r.url, r.documento_url, r.documento_nombre, p.precio, p.iva, r.sostiene_costo, actor.id, actor.nombre, ahora, nuevaId, idxNuevo]);
       actualizadas++;
       // La lectura anterior no encontró el proveedor y esta sí (3333-58-LE26, Tecnored): la opción quedaba «Sin proveedor».
-      const falta = proveedorQueFalta({ rut: r.proveedor_rut, razon: r.proveedor_razon_social }, { rut: prov?.rut?.valor, razon: prov?.razon_social?.valor || prov?.nombre_fantasia?.valor }, propias);
+      const falta = proveedorQueFalta({ rut: r.proveedor_rut, razon: r.proveedor_razon_social }, { rut: prov?.rut?.valor, razon: nombreDelProveedor(prov) }, propias);
       if (falta) await pool.query(`UPDATE auditor_opcion SET proveedor_razon_social = ?, proveedor_rut = ?, actualizado_at = ? WHERE id = ?`, [falta.razon, falta.rut, ahora, r.opcion_id]);
       const antes = num(r.precio_declarado);
       await evento(negocioId, r.opcion_id, 'documento_nuevo', 'lector', `Re-análisis de ${nombre}: ${p.nombre} pasó de ${antes != null ? '$' + Math.round(antes).toLocaleString('es-CL') : 'sin precio'} a ${p.precio != null ? '$' + Math.round(p.precio).toLocaleString('es-CL') : 'sin precio'}.${falta ? ` Proveedor: ${falta.razon}` : ''}`);
@@ -1496,7 +1498,7 @@ export async function ponerComplemento(negocioId: number, opcionId: number, clav
     const corr = (await correccionesDeCosto(negocioId)).get(opcionId);
     // Con `reparto` se pide el total sin repartir: el reparto lo hace la cantidad que eligió la persona.
     const unidades = !reparto && principal?.cantidadCotizada && principal.cantidadCotizada > 0 ? principal.cantidadCotizada : 1;
-    const calc = sugerenciaDeOtraCotizacion(exX.data, exId, idxX, corr?.iva ?? principal?.iva, unidades, exX.data.salida.proveedor?.razon_social?.valor || exX.documentoNombre);
+    const calc = sugerenciaDeOtraCotizacion(exX.data, exId, idxX, corr?.iva ?? principal?.iva, unidades, nombreDelProveedor(exX.data.salida.proveedor) || exX.documentoNombre);
     if ('error' in calc) throw new Error(calc.error);
     s = calc; origen = { extraccionId: exId, idx: idxX };
   } else {

@@ -178,6 +178,17 @@ export function proveedorQueFalta(opcion: { rut?: string | null; razon?: string 
   return { razon, rut: rut || null };
 }
 
+/** El Lector a veces entrega los datos del proveedor como texto suelto y no como { valor, cita } (Cot Prisa, 564953-95-LP26): se perdía el nombre. Muta `salida`. */
+export function proveedorConForma<S extends SalidaLector | null | undefined>(salida: S): S {
+  const p = salida?.proveedor as Record<string, unknown> | undefined;
+  if (p && typeof p === 'object') for (const [k, v] of Object.entries(p)) if (typeof v === 'string') p[k] = { valor: v.trim(), cita: '' };
+  return salida;
+}
+
+/** Cómo se llama quien cotiza según su documento: razón social, nombre de fantasía o su sitio web. null = el documento no lo dice. */
+export const nombreDelProveedor = (p: SalidaLector['proveedor']): string | null =>
+  [p?.razon_social, p?.nombre_fantasia, p?.website].map(d => (d?.valor || '').trim()).find(Boolean) || null;
+
 /** Si el proveedor que leyó el Lector es la propia empresa, lo deja vacío, guarda a quién nombraba como «otra empresa» y lo anota en observaciones.
  *  Devuelve true si cambió algo. Muta `salida` (se llama justo después de leer, antes de guardar). */
 export function limpiarProveedorPropio(salida: SalidaLector, propias: Array<{ rut: string | null; razon_social: string | null }>): boolean {

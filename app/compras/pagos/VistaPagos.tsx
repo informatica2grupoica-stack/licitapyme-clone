@@ -1,7 +1,7 @@
 'use client';
 
 // Lista de «Pagos por hacer»: tres vistas (por revisar, subidos al banco, cerrados), datos para copiar al banco y las tres acciones.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
 import { IconCheck as Check, IconCopy as Copy, IconLoader2 as Loader2, IconPaperclip as Paperclip } from '@tabler/icons-react';
@@ -10,11 +10,12 @@ import { Banner } from '@/app/components/ui/Banner';
 import { useToast } from '@/app/components/ui/toast';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Pestanas } from '@/app/components/ui/kit/Pestanas';
-import { Vacio } from '@/app/components/ui/kit/Estructura';
+import { Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
 import { Dato, Estado, Tarjeta } from '@/app/components/ui/kit/Tarjeta';
-import { CamposCuenta, cuentaVacia } from '@/app/compras/pagos/CamposCuenta';
+import { CamposCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta } from '@/app/compras/pagos/CamposCuenta';
 import { BANCOS_PAGO, bancoPago, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
+import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
 import { ResultadoRiesgo } from '@/app/compras/proveedores/RevisarRutModal';
 
 export type Vista = 'POR_REVISAR' | 'SUBIDO' | 'CERRADOS';
@@ -241,9 +242,19 @@ function CuentaModal({ p, onCerrar, onListo }: { p: PagoPorHacer; onCerrar: () =
   const toast = useToast(), extranjero = !!p.proveedor?.extranjero, rut = p.proveedor?.rut ?? p.proveedorRut ?? '';
   const [c, setC] = useState<CuentaProveedor>(cuentaVacia(p.proveedor?.nombre ?? p.proveedorNombre, extranjero ? '' : rut));
   const [guardando, setGuardando] = useState(false), [error, setError] = useState<string | null>(null);
+  const [propuesta, setPropuesta] = useState<CuentaPropuesta | null>(null), [revisada, setRevisada] = useState(false), [buscando, setBuscando] = useState(!extranjero);
+  // La cuenta que trae una cotización ya leída, para no escribirla. Si no hay o falla, se escribe a mano.
+  useEffect(() => {
+    if (extranjero) return;
+    let vivo = true;
+    fetch(`/api/compras/pagos-por-hacer?cuenta=${p.id}`, { cache: 'no-store' }).then(r => r.json()).then((d: { propuesta?: CuentaPropuesta | null }) => { if (vivo && d.propuesta) { setPropuesta(d.propuesta); setC(d.propuesta.cuenta); } })
+      .catch(() => {}).finally(() => { if (vivo) setBuscando(false); });
+    return () => { vivo = false; };
+  }, [p.id, extranjero]);
   const guardar = async () => {
     const v = validarCuenta(c, extranjero);
     if (v.error !== undefined) return setError(v.error);
+    if (propuesta && !revisada) return setError(FALTA_COMPARAR);
     setGuardando(true); setError(null);
     try {
       const fd = new FormData();
@@ -258,10 +269,14 @@ function CuentaModal({ p, onCerrar, onListo }: { p: PagoPorHacer; onCerrar: () =
   return (
     <Modal open onClose={() => { if (!guardando) onCerrar(); }} title="Cuenta bancaria del proveedor" subtitle={`${p.proveedorNombre ?? 'Proveedor'} · Queda guardada en su ficha para los próximos pagos.`} footer={<>
       <Boton variante="fantasma" onClick={onCerrar} disabled={guardando}>Cancelar</Boton>
-      <Boton variante="primario" onClick={guardar} disabled={guardando} icono={guardando ? <Loader2 size={16} className="animate-spin" /> : undefined} data-testid="cuenta-guardar">{guardando ? 'Guardando…' : 'Guardar cuenta'}</Boton>
+      <Boton variante="primario" onClick={guardar} disabled={guardando || buscando} icono={guardando ? <Loader2 size={16} className="animate-spin" /> : undefined} data-testid="cuenta-guardar">{guardando ? 'Guardando…' : 'Guardar cuenta'}</Boton>
     </>}>
       <div className="space-y-4">
-        <CamposCuenta c={c} rut={rut} extranjero={extranjero} onCambio={v => { setC(v); setError(null); }} />
+        {buscando ? <Esqueleto className="h-48 rounded-lg" /> : <>
+          {propuesta && <OrigenCuenta p={propuesta} />}
+          <CamposCuenta c={c} rut={rut} extranjero={extranjero} onCambio={v => { setC(v); setRevisada(false); setError(null); }} />
+          {propuesta && <CuentaRevisada valor={revisada} onCambio={v => { setRevisada(v); setError(null); }} testid="cuenta-revisada" />}
+        </>}
         {error && <p className="text-xs text-urgente" role="alert">{error}</p>}
       </div>
     </Modal>

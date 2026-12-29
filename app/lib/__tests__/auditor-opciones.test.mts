@@ -3,6 +3,7 @@
 // bloqueo (V1, V2, V3, V4 con R1/R2, V6, V7). Correr con: npx tsx --test app/lib/__tests__/auditor-opciones.test.mts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { nombreDelProveedor, proveedorConForma } from '../auditor-complementos-core';
 import { normalizarExtraccion, factorSegunLinea, medidaPorEnvase, parsearMonto, fechaISO, normalizarProductos, emparejarProductos, puntuar, verificarOpcion, faltantesProveedor, coincidenciaIdentidad, modelosParecidos, emparejarProductoReleido, separarPrecioPegadoACantidad, ivaPorTotalesDelDocumento, ivaConfiable, margenProyectoConOpciones, margenConAsociados, evaluarAvance, type ProductoNormalizado } from '../auditor-opciones-core';
 import type { LineaCosteo } from '../auditor-compras-core';
 import { textoParaLector, MAX_TEXTO_IA } from '../lectura-verificar';
@@ -663,4 +664,19 @@ test('línea por metros cotizada en rollos o cajas: el precio se lleva al metro 
   // Cotizado por metro, o la cuenta no cuadra, o la línea no va por metros: no se toca.
   assert.equal(medidaPorEnvase(prod({ nombre: 'Cable 14 AWG rollo 100 m', cantidadCotizada: 1380 }), l), null);
   assert.equal(medidaPorEnvase(prod({ nombre: 'Tubo PVC 110 mm x 3 m', cantidadCotizada: 2 }), linea({ unidad: 'Unidad', cantidad: 6 })), null);
+});
+
+test('IVA del pie corrido unos pesos (Dartel 69540): vale solo si neto + IVA da el total al peso', () => {
+  assert.match(ivaPorTotalesDelDocumento('17.673.539\n3.357.989\n21.031.528') ?? '', /netos/);
+  assert.match(ivaPorTotalesDelDocumento('Neto $17.673.539\nIVA $3.357.989\nTotal $21.031.528') ?? '', /netos/);
+  assert.equal(ivaPorTotalesDelDocumento('17.673.539\n3.357.989\n21.031.529'), null, 'el total no es la suma exacta');
+  assert.equal(ivaPorTotalesDelDocumento('17.673.539\n3.359.000\n21.032.539'), null, 'el IVA está demasiado lejos del 19 %');
+});
+
+test('proveedor leído como texto suelto (Cot Prisa): no se pierde el nombre', () => {
+  const s: any = proveedorConForma({ proveedor: { razon_social: ' Prisa S.A. ', rut: { valor: '1-9', cita: 'x' }, transferencia: { banco: 'B' } } } as any);
+  assert.equal(nombreDelProveedor(s.proveedor), 'Prisa S.A.');
+  assert.deepEqual([s.proveedor.rut.cita, s.proveedor.transferencia.banco], ['x', 'B']);
+  assert.equal(nombreDelProveedor({ razon_social: { valor: '' }, website: { valor: 'calculadoras.cl' } } as any), 'calculadoras.cl');
+  assert.equal(nombreDelProveedor({}), null); assert.equal(proveedorConForma(null), null);
 });

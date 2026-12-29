@@ -18,7 +18,7 @@ import { parseJsonIA, parseJsonIAConTraza, sacarCaracteresSueltos } from '@/app/
 import { transcribirArchivo, leidoDeImagen, tipoDeArchivo, MARCA_OCR_COMBINADO } from '@/app/lib/lectura-archivo';
 import { transcribirConVision } from '@/app/lib/lectura-vision';
 import * as P from '@/app/lib/auditor-lector-prompts';
-import { limpiarProveedorPropio } from '@/app/lib/auditor-complementos-core';
+import { limpiarProveedorPropio, proveedorConForma } from '@/app/lib/auditor-complementos-core';
 import { monedaDeTexto } from '@/app/lib/moneda-texto';
 import { textoParaLector, MAX_TEXTO_COTIZACION, preciosAusentes, turnoDeRevision, completarProductos } from '@/app/lib/lectura-verificar';
 import { leerTablaCotizacion, type LecturaTabla } from '@/app/lib/cotizacion-cuentas';
@@ -307,6 +307,7 @@ export async function leerYGuardarDocumento(params: {
   const ahora = ahoraChileSQL();
   try {
     const { salida, motor, texto, metodo } = await leerDocumento(url, nombre, modo, combinarOCR);
+    proveedorConForma(salida);
     // «Señores / Razón social: Comercial MP SpA» es el CLIENTE de la cotización (nosotros), no el proveedor (casos GETAC y horno Unox, 26-oct-2026).
     try {
       const [propias] = await pool.query(`SELECT e.rut, e.razon_social FROM empresas e JOIN negocios n ON n.cliente_id = e.cliente_id WHERE n.id = ?`, [negocioId]) as any;
@@ -364,7 +365,7 @@ export async function extraccionPorId(id: number): Promise<{ id: number; negocio
   const r = (rows as any[])[0];
   if (!r) return null;
   let data: ExtraccionGuardada | null = null;
-  try { const j = JSON.parse(r.extraccion_json); data = j?.salida ? j : null; } catch { /* legado / vacío */ }
+  try { const j = JSON.parse(r.extraccion_json); data = j?.salida ? j : null; proveedorConForma(data?.salida); } catch { /* legado / vacío */ }
   return { id: r.id, negocioId: r.negocio_id, documentoUrl: r.documento_url, documentoNombre: r.documento_nombre, error: r.error, creadoAt: String(r.creado_at), data };
 }
 
@@ -376,7 +377,7 @@ export async function extraccionesPorIds(ids: number[]): Promise<Map<number, { i
   const [rows] = await pool.query(`SELECT id, documento_url, documento_nombre, extraccion_json, error FROM auditor_extraccion WHERE id IN (?)`, [unicos]) as any;
   for (const r of rows as any[]) {
     let data: ExtraccionGuardada | null = null;
-    try { const j = JSON.parse(r.extraccion_json); data = j?.salida ? j : null; } catch { /* legado / vacío */ }
+    try { const j = JSON.parse(r.extraccion_json); data = j?.salida ? j : null; proveedorConForma(data?.salida); } catch { /* legado / vacío */ }
     out.set(r.id, { id: r.id, documentoUrl: r.documento_url, documentoNombre: r.documento_nombre, error: r.error, data });
   }
   return out;

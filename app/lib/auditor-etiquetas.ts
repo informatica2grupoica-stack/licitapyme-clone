@@ -14,6 +14,12 @@ export function etiquetasDeItem(lineas: Array<{ filaId: string; item: number; li
   }));
 }
 
+/** Quién cotiza una opción. Si el documento no trae el nombre, el RUT o el archivo: con eso la persona lo ubica. */
+export function nombreDeQuienCotiza(o: { proveedorRazonSocial: string | null; proveedorRut: string | null; respaldos: Array<{ vigente: boolean; tipo: string; documentoNombre: string | null }> }): string {
+  const archivo = o.respaldos.find(r => r.vigente && r.tipo !== 'ficha_tecnica')?.documentoNombre;
+  return o.proveedorRazonSocial || (o.proveedorRut ? `Proveedor RUT ${o.proveedorRut}` : archivo ? `Cotización «${archivo}»` : 'Proveedor sin nombre');
+}
+
 /** «45 a 52, 60»: 37 números seguidos no se leen. */
 export function listaCorta(etiquetas: string[]): string {
   const tramos: string[][] = [];

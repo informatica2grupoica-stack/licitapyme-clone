@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fraseDeGrupos, grupoDelItem, avisosDePrecio, marcadaAlPartir, pasoCotizar, type Cotizar, type OpcionCosto, pasoConCotizaciones, resumenPorGrupos, resumenAlTerminar, type CotizacionPaso, type ItemPaso } from '../asistente-licitacion-core';
+import { costosCruzados, fichasRevisadas, fraseDeGrupos, grupoDelItem, avisosDePrecio, marcadaAlPartir, pasoCotizar, type Cotizar, type OpcionCosto, pasoConCotizaciones, resumenPorGrupos, resumenAlTerminar, type CotizacionPaso, type ItemPaso } from '../asistente-licitacion-core';
 import { conPrecioDeCotizacion, conPreciosDeCotizaciones, type EstadoCosteoEditor } from '../costeo-editor-fusion';
 import type { PasoNegocio } from '../negocio-siguiente-paso';
 import { plazoDeCotizacion, plazoExcedido } from '../auditor-opciones-core';
@@ -144,4 +144,21 @@ test('con la lista a la vista, el paso cuenta solo los que traen precio y conser
   const p = pasoCotizar<Omit<PasoNegocio, 'n'>>({ titulo: 'Pasa 3', detalle: '', destino: 'costeo', boton: 'Abrir costeo' }, c);
   assert.match(p.titulo, /2 productos$/);
   assert.deepEqual([p.boton, p.otro?.destino], ['', 'costeo']);
+});
+
+test('costo de un producto que es el precio cotizado de otro (564953-95-LP26): se avisa, salvo que calce con lo suyo o sea el mismo producto', () => {
+  const l = (filaId: string, producto: string, costo: number | null, neto: number | null, nombre = producto) => ({ filaId, item: filaId, producto, costo, cotizado: neto == null ? [] : [{ neto, nombre, proveedor: 'Dartel' }] });
+  const [c, ...mas] = costosCruzados([l('1', 'Curvadora', 6299, 21990), l('2', 'Desguarnizador', null, 6299)]);
+  assert.deepEqual([c.item, c.deItem, c.costo, c.proveedor, mas.length], ['1', '2', 6299, 'Dartel', 0]);
+  assert.equal(costosCruzados([l('1', 'Curvadora', 6299, 6299), l('2', 'Desguarnizador', null, 6299)]).length, 0, 'calza con su propia cotización');
+  assert.equal(costosCruzados([l('1', 'Guante de cabritilla', 1500, null), l('2', 'Guantes cabritilla', 1500, 1500)]).length, 0, 'el mismo producto en dos partes');
+  assert.equal(costosCruzados([l('1', 'Curvadora', null, null), l('2', 'Desguarnizador', null, 6299)]).length, 0, 'sin costo no hay nada que mirar');
+});
+
+test('fichas revisadas: primero las que no cumplen, y dice cuántas no cupieron', () => {
+  const f = (item: string, mala = false) => ({ item, producto: 'x', proveedor: 'p', ficha: 'f.pdf', resultado: '', ...(mala ? { no_cumple: ['120 mm'] } : {}) });
+  const r = fichasRevisadas([f('1'), f('2', true), f('3')]);
+  assert.deepEqual([r.total, r.no_cumplen, r.detalle[0].item, 'no_cupieron' in r], [3, 1, '2', false]);
+  const corto = fichasRevisadas([f('1'), f('2', true), f('3')], 130);
+  assert.deepEqual([corto.detalle.map(x => x.item), corto.no_cupieron], [['2'], 2]);
 });

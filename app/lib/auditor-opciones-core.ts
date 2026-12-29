@@ -163,11 +163,14 @@ export function ivaPorTotalesDelDocumento(texto: string): string | null {
   const ivas = montos(new RegExp(String.raw`\bi\.?v\.?a\.?(?:\s*\(?19\s*%\)?)?` + CIFRA, 'gi'));
   const totales = montos(new RegExp(String.raw`\btotal(?:\s+a\s+pagar|\s+general|\s+con\s+i\.?v\.?a\.?)?` + CIFRA, 'gi'));
   const f = (n: number) => `$${n.toLocaleString('es-CL')}`;
+  // Hay sistemas que suman el IVA fila por fila y el pie queda unos pesos corrido (Dartel, 564953-95-LP26: $17 en 17 millones). Vale si neto + IVA da el total al peso.
+  const ivaCorrido = (neto: number, iva: number) => Math.abs(neto * 0.19 - iva) <= neto * 0.00002;
   for (const neto of netos) {
     if (neto < 1000) continue;
     for (const iva of ivas) {
-      if (Math.abs(neto * 0.19 - iva) > 2) continue;
-      const total = totales.find(t => Math.abs(neto + iva - t) <= 2);
+      const justo = Math.abs(neto * 0.19 - iva) <= 2;
+      if (!justo && !ivaCorrido(neto, iva)) continue;
+      const total = totales.find(t => Math.abs(neto + iva - t) <= (justo ? 2 : 0));
       if (total != null) return `Subtotal ${f(neto)} + IVA 19% ${f(iva)} = Total ${f(total)}: los precios del documento son netos`;
     }
   }
@@ -176,6 +179,10 @@ export function ivaPorTotalesDelDocumento(texto: string): string | null {
   const cifras = [...new Set([...texto.matchAll(/(?<![\d.,])(\d{1,3}(?:\.\d{3})+)(?![\d,]|\.\d)/g)].map(m => parsearMonto(m[1])).filter((n): n is number => n != null && n >= 10000))].slice(0, 400);
   const hay = (v: number) => cifras.some(c => Math.abs(c - v) <= 2);
   for (const neto of cifras) if (hay(neto * 0.19) && hay(neto * 1.19)) return `Neto ${f(neto)} + IVA 19% ${f(Math.round(neto * 0.19))} = Total ${f(Math.round(neto * 1.19))}: los precios del documento son netos`;
+  for (const neto of cifras) {
+    const iva = cifras.find(c => ivaCorrido(neto, c) && cifras.includes(neto + c));
+    if (iva) return `Neto ${f(neto)} + IVA 19% ${f(iva)} = Total ${f(neto + iva)}: los precios del documento son netos`;
+  }
   return null;
 }
 

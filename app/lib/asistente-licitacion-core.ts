@@ -129,7 +129,37 @@ export interface AvisoPrecio { texto: string; frena: boolean }
 export interface OpcionCosto { id: number; proveedor: string; /** null = no hay un precio que se pueda usar. */ neto: number | null; elegida: boolean; avisos: AvisoPrecio[] }
 /** Un producto sin costo que ya tiene cotización. */
 export interface ItemCosto { filaId: string; item: string; producto: string; cantidad: number | null; opciones: OpcionCosto[] }
-export interface Cotizar { dudas: Duda[]; costos: ItemCosto[]; /** Los ítems a los que se puede mandar una duda. */ destinos: Array<{ filaId: string; item: string; producto: string }> }
+/** El costo de un producto es, al peso, el precio cotizado de OTRO. Puede ser correcto (un kit, el mismo producto en dos partes): se pregunta, no se corrige solo. */
+export interface CostoCruzado { filaId: string; item: string; producto: string; costo: number; deItem: string; deProducto: string; proveedor: string }
+export interface Cotizar { /** Costos que parecen puestos en el producto equivocado. */ cruces?: CostoCruzado[]; dudas: Duda[]; costos: ItemCosto[]; /** Los ítems a los que se puede mandar una duda. */ destinos: Array<{ filaId: string; item: string; producto: string }> }
+
+export interface LineaConCosto { filaId: string; item: string; producto: string; costo: number | null; cotizado: Array<{ neto: number | null; nombre: string; proveedor: string }> }
+const raices = (s: string) => new Set(plano(s).split(/[^a-zñ]+/).filter(p => p.length >= 4 && !VACIAS.has(p)).map(p => p.slice(0, 5)));
+const seParecen = (a: string, b: string) => { const de = raices(b); return [...raices(a)].some(r => de.has(r)); };
+
+/** Curvadora costeada en $6.299, que era el precio del desguarnizador (564953-95-LP26). Todo en neto. */
+export function costosCruzados(lineas: LineaConCosto[]): CostoCruzado[] {
+  const igual = (a: number | null, b: number) => a != null && Math.abs(a - b) <= 1.5;
+  return lineas.flatMap(l => {
+    const costo = l.costo;
+    if (!costo || l.cotizado.some(c => igual(c.neto, costo))) return [];
+    for (const x of lineas) {
+      if (x === l || seParecen(l.producto, x.producto)) continue;
+      const c = x.cotizado.find(q => igual(q.neto, costo) && !seParecen(l.producto, q.nombre));
+      if (c) return [{ filaId: l.filaId, item: l.item, producto: l.producto, costo, deItem: x.item, deProducto: x.producto, proveedor: c.proveedor }];
+    }
+    return [];
+  });
+}
+
+/** Una ficha ya comparada con las bases, para que el asistente no diga que no hay ni recomiende algo que no cumple. */
+export interface FichaRevisada { item: string; producto: string; proveedor: string; ficha: string; resultado: string; no_cumple?: string[] }
+/** Primero las que no cumplen. Con tope de letras, y diciendo cuántas quedaron fuera. */
+export function fichasRevisadas(fichas: FichaRevisada[], maximo = 14_000) {
+  let letras = 0;
+  const caben = [...fichas].sort((a, b) => Number(!a.no_cumple) - Number(!b.no_cumple)).filter(f => (letras += JSON.stringify(f).length) <= maximo);
+  return { total: fichas.length, no_cumplen: fichas.filter(f => f.no_cumple).length, detalle: caben, ...(caben.length < fichas.length ? { no_cupieron: fichas.length - caben.length } : {}) };
+}
 
 /** De lo que revisó el Auditor, solo lo que hace dudar del PRECIO. Flete, stock, marca o datos del proveedor se ven al aprobar: aquí solo estorban. */
 export function avisosDePrecio(o: { plazo?: string | null; noCumple: number; bloqueos: Array<{ codigo: string; mensaje: string }>; alertas: Array<{ codigo: string; nivel: string; mensaje: string }> }): AvisoPrecio[] {
