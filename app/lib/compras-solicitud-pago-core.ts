@@ -119,6 +119,7 @@ export const BANCOS_CHILE = ['BANCO DE CHILE', 'BANCO DEL ESTADO DE CHILE', 'BAN
   'BANCO SECURITY', 'BANCO BICE', 'BANCO FALABELLA', 'BANCO RIPLEY', 'BANCO CONSORCIO', 'BANCO INTERNACIONAL', 'COOPEUCH', 'MERCADO PAGO', 'TENPO', 'PREPAGO LOS HEROES'];
 export const TIPOS_CUENTA = ['Cuenta Corriente', 'Cuenta Vista', 'Cuenta RUT', 'Cuenta Ahorro'];
 
+export const correoValido = (t: string) => t.length <= 200 && /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(t);
 export interface CuentaProveedor { banco: string; tipo: string; numero: string; titular: string; rutTitular: string; correo: string }
 /** Revisa la cuenta escrita a mano y la deja lista para guardar. */
 export function validarCuenta(c: CuentaProveedor, extranjero = false): { error: string; cuenta?: undefined } | { error?: undefined; cuenta: CuentaProveedor } {
@@ -129,7 +130,7 @@ export function validarCuenta(c: CuentaProveedor, extranjero = false): { error: 
   if (/^0+$/.test(t.numero)) return { error: 'El N° de cuenta no puede ser cero.' };
   if (t.titular.length < 3 || t.titular.length > 200) return { error: 'Escribe a nombre de quién está la cuenta.' };
   if (!extranjero && !rutProveedorValido(t.rutTitular)) return { error: 'El RUT del titular no es válido: revisa el número y el dígito verificador.' };
-  if (t.correo && (t.correo.length > 200 || !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(t.correo))) return { error: 'El correo no parece válido.' };
+  if (t.correo && !correoValido(t.correo)) return { error: 'El correo no parece válido.' };
   return { cuenta: { ...t, rutTitular: extranjero ? '' : t.rutTitular } };
 }
 

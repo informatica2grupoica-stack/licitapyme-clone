@@ -13,7 +13,7 @@ import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
 import { Dato, Estado, Tarjeta } from '@/app/components/ui/kit/Tarjeta';
 import { CamposCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta } from '@/app/compras/pagos/CamposCuenta';
-import { BANCOS_PAGO, bancoPago, PRIMERA_TRANSFERENCIA_SECURITY, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
+import { BANCOS_PAGO, bancoPago, correoValido, PRIMERA_TRANSFERENCIA_SECURITY, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
 import { ResultadoRiesgo } from '@/app/compras/proveedores/RevisarRutModal';
@@ -104,7 +104,7 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
 
       <div className="space-y-3 pb-24">
         {lista.map(p => (
-          <TarjetaPago key={p.id} p={p} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={monto => mandar({ accion: 'robot', ids: String(p.id), monto }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onRevisado={() => mandar({ accion: 'revisado', ids: String(p.id), visto: p.riesgo?.color ?? '' }, 'No se pudo guardar la revisión')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
+          <TarjetaPago key={p.id} p={p} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={(monto, correo) => mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onRevisado={() => mandar({ accion: 'revisado', ids: String(p.id), visto: p.riesgo?.color ?? '' }, 'No se pudo guardar la revisión')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
             onElegir={v => setMarcados(m => v ? [...m, p.id] : m.filter(x => x !== p.id))} onAccion={tipo => setAccion({ tipo, pagos: [p] })} onCuenta={() => setCuentaDe(p)} />
         ))}
       </div>
@@ -144,11 +144,12 @@ function EnSecurity({ e, id }: { e: NonNullable<PagoPorHacer['enBanco']>; id: nu
 }
 
 function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegido, onElegir, onAccion, onCuenta }: {
-  p: PagoPorHacer; ocupado: boolean; onRobot: (monto: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onRevisado: () => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
+  p: PagoPorHacer; ocupado: boolean; onRobot: (monto: string, correo: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onRevisado: () => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
 }) {
   const prov = p.proveedor, abierta = p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO', toast = useToast();
   const llenable = p.estado === 'POR_REVISAR' && p.banco === 'security' && !!prov?.banco && !p.faltaRevisar && !p.problema;
-  const [subiendo, setSubiendo] = useState(false), conRobot = llenable && p.hayRobot && !prov?.extranjero, enCurso = p.robotSituacion === 'en_curso', dudoso = p.robotSituacion === 'dudoso';
+  const [subiendo, setSubiendo] = useState(false), resto = p.estado === 'SUBIDO' && !p.enBanco?.sobra && porCargar(p) > 0 && !!p.enBanco,
+    conRobot = (llenable || (resto && p.banco === 'security' && !!prov?.banco && !p.faltaRevisar && !p.problema)) && p.hayRobot && !prov?.extranjero, enCurso = p.robotSituacion === 'en_curso', dudoso = p.robotSituacion === 'dudoso';
   // La extensión abre Security con la sesión de la persona y llena el formulario; nunca lo envía.
   const llenarEnSecurity = () => {
     if (!document.documentElement.dataset.extensionBancos) return toast.error('Falta la extensión', 'Instala o actualiza la extensión de bancos de LICITANK en este Chrome y recarga la página.');
@@ -209,7 +210,7 @@ function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegi
         {!p.subidoAt && p.estado === 'PAGADO' && <div className="mt-3 text-[13px]"><Estado color="#059669">Pagado</Estado></div>}
         {p.estado === 'DEVUELTO' && <div className="mt-3 text-[13px]"><Estado color="#dc2626">Devuelto: {p.motivo}</Estado></div>}
 
-        {p.estado === 'POR_REVISAR' && p.robot && (enCurso || p.robot.error || dudoso) && (
+        {(p.estado === 'POR_REVISAR' || enCurso || resto) && abierta && p.robot && (enCurso || p.robot.error || dudoso) && (
           <div className="mt-3 text-[13px]" role="status" data-testid={`robot-${p.id}`}>
             {enCurso ? <span className="inline-flex items-center gap-2 text-tinta dark:text-slate-100"><Loader2 size={16} className="animate-spin text-slate-400" />{p.robot.paso}… Lo pidió {p.robot.por ?? 'alguien'}.</span>
               : <p className={dudoso ? 'text-urgente' : 'text-alerta'}>{p.robot.error ?? 'El robot se cortó a medio enviar. Al reintentar, primero mira en el banco si se cargó.'}</p>}
@@ -226,8 +227,9 @@ function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegi
             {p.estado === 'POR_REVISAR'
               ? <><Boton variante={llenable ? 'secundario' : 'primario'} tamano="sm" disabled={!!p.problema || p.faltaRevisar || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
                 {llenable && (!conRobot || p.robot?.error) && !dudoso && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && !p.enBanco?.filas.length && <Boton variante={conRobot ? 'secundario' : 'primario'} tamano="sm" onClick={llenarEnSecurity} data-testid={`llenar-${p.id}`}>Llenar en Security</Boton>}
-                {conRobot && <Boton variante="primario" tamano="sm" disabled={ocupado} onClick={() => setSubiendo(true)} data-testid={`robot-subir-${p.id}`}>{p.robot?.error || dudoso ? 'Reintentar en Security' : p.enBanco?.filas.length && p.enBanco.falta ? 'Subir el resto' : 'Subir a Security'}</Boton>}</>
+                </>
               : <Boton variante="secundario" tamano="sm" disabled={!!p.problema} onClick={() => onAccion('pagado')} data-testid={`pagado-${p.id}`}>Marcar pagado</Boton>}
+            {conRobot && <Boton variante="primario" tamano="sm" disabled={ocupado} onClick={() => setSubiendo(true)} data-testid={`robot-subir-${p.id}`}>{p.robot?.error || dudoso ? 'Reintentar en Security' : p.enBanco?.filas.length && p.enBanco.falta ? 'Subir el resto' : 'Subir a Security'}</Boton>}
           </div>
         )}
       </div>
@@ -349,17 +351,21 @@ function CuentaModal({ p, onCerrar, onListo }: { p: PagoPorHacer; onCerrar: () =
   );
 }
 
+/** Lo que falta cargar en el banco, según lo último que se vio ahí. */
+const porCargar = (p: PagoPorHacer) => p.enBanco && !p.enBanco.sobra ? Math.min(p.enBanco.falta, falta(p)) : falta(p);
+
 /** Cuánto carga el robot ahora. Todo, o una parte: el banco limita la primera transferencia a una cuenta nueva. */
-function SubirSecurityModal({ p, onCerrar, onSubir }: { p: PagoPorHacer; onCerrar: () => void; onSubir: (monto: string) => Promise<boolean> }) {
-  const maximo = p.enBanco && !p.enBanco.sobra ? p.enBanco.falta : falta(p), b = p.proveedor?.banco, primera = PRIMERA_TRANSFERENCIA_SECURITY;
+function SubirSecurityModal({ p, onCerrar, onSubir }: { p: PagoPorHacer; onCerrar: () => void; onSubir: (monto: string, correo: string) => Promise<boolean> }) {
+  const maximo = porCargar(p), b = p.proveedor?.banco, primera = PRIMERA_TRANSFERENCIA_SECURITY;
   const nueva = !p.pagosHechos.cantidad && !p.enBanco?.filas.some(f => f.estado === 'PAGADA'), esperando = p.enBanco?.filas.some(f => f.estado === 'PENDIENTE');
   const [monto, setMonto] = useState(nueva && !esperando ? Math.min(primera, maximo) : maximo), [mandando, setMandando] = useState(false);
+  const [correo, setCorreo] = useState(b?.correo ?? ''), correoMalo = !correoValido(correo.trim());
   const partes = tramosDe(monto, bancoPago('security')!.tope), error = monto > maximo ? `Es más de lo que falta (${clp(maximo)}).` : monto <= 0 ? 'Escribe cuánto cargar.' : null;
-  const subir = async () => { setMandando(true); if (await onSubir(String(monto))) onCerrar(); else setMandando(false); };
+  const subir = async () => { setMandando(true); if (await onSubir(String(monto), correo.trim())) onCerrar(); else setMandando(false); };
   return (
     <Modal open onClose={() => { if (!mandando) onCerrar(); }} title="Subir a Security" subtitle={`OC ${p.ocFolio} · ${p.proveedorNombre ?? 'Proveedor'}`} footer={<>
       <Boton variante="fantasma" onClick={onCerrar} disabled={mandando}>Cancelar</Boton>
-      <Boton variante="primario" onClick={subir} disabled={mandando || !!error} icono={mandando ? <Loader2 size={16} className="animate-spin" /> : undefined} data-testid="robot-confirmar">{mandando ? 'Partiendo…' : `Subir ${clp(monto)}`}</Boton>
+      <Boton variante="primario" onClick={subir} disabled={mandando || !!error || correoMalo} icono={mandando ? <Loader2 size={16} className="animate-spin" /> : undefined} data-testid="robot-confirmar">{mandando ? 'Partiendo…' : `Subir ${clp(monto)}`}</Boton>
     </>}>
       <div className="space-y-4 text-[13px] text-tinta dark:text-slate-100">
         <p>A {b?.titular || p.proveedorNombre}, {b?.banco}, cuenta <b className="font-semibold tabular-nums">{b?.numero}</b>.</p>
@@ -373,6 +379,9 @@ function SubirSecurityModal({ p, onCerrar, onSubir }: { p: PagoPorHacer; onCerra
             <Boton variante="secundario" tamano="sm" onClick={() => setMonto(maximo)}>Todo: {clp(maximo)}</Boton>
           </div>}
         </div>
+        <label className="block font-medium">Correo del proveedor
+          <input type="email" value={correo} maxLength={200} placeholder="pagos@proveedor.cl" data-testid="robot-correo" aria-invalid={!!correo && correoMalo} onChange={e => setCorreo(e.target.value)} className={`${CAMPO} h-9`} />
+          <span className={`mt-1 block text-xs font-normal ${correo && correoMalo ? 'text-urgente' : 'text-tinta-2 dark:text-slate-400'}`}>{correo && correoMalo ? 'El correo no parece válido.' : 'Security lo exige y le avisa ahí la transferencia. Queda guardado para los próximos pagos.'}</span></label>
         {nueva && maximo > primera && <p className="text-alerta">{esperando ? 'Ya hay una transferencia esperando a esta cuenta nueva. El banco puede rechazar el resto hasta que esa se pague y pase su plazo.' : `Parece una cuenta nueva: Security acepta hasta ${clp(primera)} en la primera transferencia. El resto se sube cuando esa se pague y pase el plazo del banco.`}</p>}
         <p className="text-tinta-2 dark:text-slate-400">El robot mira primero qué hay en el banco y nunca carga más de lo que falta. Queda esperando aprobación: todavía no se paga.</p>
       </div>

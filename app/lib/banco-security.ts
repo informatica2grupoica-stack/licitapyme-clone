@@ -323,6 +323,9 @@ export function leerTransferencias(o: OpcionesSecurity, desde?: string): Promise
   });
 }
 
+/** Los avisos del banco traen pegados la «×», el título y el botón de la ventanita. */
+const limpio = (t: string) => t.replace(/^\s*×?\s*(Transferencias en Línea)?\s*/i, '').replace(/\s*Cerrar\s*$/i, '');
+
 export interface DestinoTransferencia { nombre: string; rut: string; cuenta: string; banco: string; tipo: string; correo: string; comentario: string }
 /** De quiénes interesa ver las transferencias. Las pendientes se miran todas; las pagadas, solo las de estas cuentas o RUT. */
 export interface BuscarCargadas { cuentas: string[]; ruts: string[] }
@@ -440,11 +443,11 @@ export function subirTransferencias(o: OpcionesSecurity, d: DestinoTransferencia
       log('Pasando al paso 2');
       await f.$eval(EN_FORMULARIO + '#enviar-paso-1', a => (a as HTMLElement).click());
       const boton = await resultado(f, () => alerta, '#enviar-paso-2', 45);
-      if (boton.error) throw new ErrorBanco(`El banco no aceptó la transferencia: ${boton.error}`, 'detenido');
+      if (boton.error) throw new ErrorBanco(`El banco no aceptó la transferencia: ${limpio(boton.error)}`, 'detenido');
       if (!boton.texto) throw new ErrorBanco('El banco no mostró el paso 2. No se envió nada.', 'detenido');
       await quieto(f);   // el banco pregunta el rol del usuario y recién ahí rotula el botón
       const antes = await resultado(f, () => alerta, '#enviar-paso-2', 1);
-      if (antes.error) throw new ErrorBanco(`El banco no aceptó la transferencia: ${antes.error}`, 'detenido');
+      if (antes.error) throw new ErrorBanco(`El banco no aceptó la transferencia: ${limpio(antes.error)}`, 'detenido');
       const paso2 = await f.evaluate(en => ({ clave: !!(document.querySelector(en + '#clave-dinamica') as HTMLElement | null)?.offsetParent, boton: (document.querySelector(en + '#enviar-paso-2')?.textContent ?? '').trim(), texto: (document.querySelector(en + '#container-paso-2') as HTMLElement | null)?.innerText ?? '' }), EN_FORMULARIO);
       if (!enviaAAprobacion(paso2.boton)) throw new ErrorBanco(/^pagar$/i.test(paso2.boton)
         ? 'Con el usuario del servidor el banco muestra «Pagar», no «Enviar a aprobación». El robot se detuvo sin enviar nada: hace falta un usuario del banco sin poder de firma.'

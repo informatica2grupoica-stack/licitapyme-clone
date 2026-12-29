@@ -70,7 +70,7 @@ export async function resumenSolicitudes(clienteId: number, negocioId: number) {
  *  no está enlazado en el catálogo (cupo diario). */
 async function fichaDeOc(oc: OcConFacturas): Promise<FichaProveedor | null> {
   const buscar = async (donde: string, valor: string) => ((await pool.query(
-    `SELECT id, nombre_empresa, rut, obuma_proveedor_id, banco, tipo_cuenta, numero_cuenta, titular_cuenta, rut_titular, correo_pagos, obuma_banco, obuma_tipo_cuenta, obuma_numero_cuenta
+    `SELECT id, nombre_empresa, rut, obuma_proveedor_id, banco, tipo_cuenta, numero_cuenta, titular_cuenta, rut_titular, COALESCE(NULLIF(correo_pagos, ''), NULLIF(correo, '')) AS correo_pagos, obuma_banco, obuma_tipo_cuenta, obuma_numero_cuenta
        FROM compras_proveedor WHERE ${donde} ORDER BY activo DESC, (obuma_proveedor_id IS NOT NULL) DESC, id LIMIT 1`, [valor]) as any)[0] as any[])[0];
   const rut = oc.proveedorRut, comun = !!rut && !esRutGenericoExtranjero(rut);
   let p = oc.proveedorObumaId ? await buscar('obuma_proveedor_id = ?', oc.proveedorObumaId) : null;
@@ -212,6 +212,14 @@ export async function completarCuenta(prov: { id: number | null; rut: string | n
     metadata: { proveedor_id: id, oc_folio: ocFolio, rut_titular: c.rutTitular || null },
   });
   return id;
+}
+/** El correo al que el banco avisa la transferencia. Security lo exige cuando va un comentario, y el comentario lleva el N° de la OC. */
+export async function guardarCorreoPagos(prov: { id: number; nombre: string }, correo: string, codigo: string, ocFolio: string, actor: { id: number; nombre: string | null }): Promise<void> {
+  await pool.query('UPDATE compras_proveedor SET correo_pagos = ?, updated_at = ? WHERE id = ?', [correo, ahoraChileSQL(), prov.id]);
+  await registrarEvento({
+    tipo: 'COMPRAS_PROVEEDOR_CUENTA', licitacionCodigo: codigo, actorId: actor.id, actorNombre: actor.nombre,
+    mensaje: `${actor.nombre ?? 'Alguien'} guardó el correo de pagos de "${prov.nombre}": ${correo}.`.slice(0, 490), metadata: { proveedor_id: prov.id, oc_folio: ocFolio },
+  });
 }
 export const YA_TIENE_CUENTA = 'Este proveedor ya tiene una cuenta guardada. Actualiza la lista; si está mala, corrígela en Proveedores.';
 
