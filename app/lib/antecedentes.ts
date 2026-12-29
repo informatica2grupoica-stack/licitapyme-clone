@@ -14,7 +14,7 @@ const POSTULADAS = `COALESCE(n.cliente_id, 1) = ? AND n.activo = TRUE AND (n.est
 async function cargar(clienteId: number): Promise<Postulada[]> {
   const [[negocios], [opciones], [recibidas]] = await Promise.all([
     pool.query<RowDataPacket[]>(
-      `SELECT n.id, n.licitacion_codigo, n.licitacion_nombre, n.licitacion_organismo, DATE_FORMAT(n.licitacion_cierre, '%Y-%m-%d') AS cierre, n.estado_pipeline, n.monto_ofertado, k.datos_json,
+      `SELECT n.id, n.asignado_a, n.licitacion_codigo, n.licitacion_nombre, n.licitacion_organismo, DATE_FORMAT(n.licitacion_cierre, '%Y-%m-%d') AS cierre, n.estado_pipeline, n.monto_ofertado, k.datos_json,
               a.monto_adjudicado_total, a.numero_oferentes, a.lineas
          FROM negocios n LEFT JOIN negocio_costeo_editor k ON k.negocio_id = n.id LEFT JOIN adjudicacion_cache a ON a.licitacion_codigo = n.licitacion_codigo
         WHERE ${POSTULADAS} ORDER BY n.licitacion_cierre DESC`, [clienteId]),
@@ -52,7 +52,7 @@ async function cargar(clienteId: number): Promise<Postulada[]> {
       : sinPrecioDeRelleno(adj).map(l => ({ nombre: l.descripcion || l.producto || '', cantidad: l.cantidad ?? null, costoNeto: null, ventaNeta: null, adjudicadoNeto: Number(l.montoUnitario) || null, cotizaciones: [] }));
     if (!productos.length) return [];
     return [{
-      licitacion: n.licitacion_codigo, nombre: n.licitacion_nombre ? String(n.licitacion_nombre).slice(0, 120) : null, organismo: n.licitacion_organismo, cierre: n.cierre ?? '', resultado: resultadoDe(n.estado_pipeline),
+      asignadoA: n.asignado_a, licitacion: n.licitacion_codigo, nombre: n.licitacion_nombre ? String(n.licitacion_nombre).slice(0, 120) : null, organismo: n.licitacion_organismo, cierre: n.cierre ?? '', resultado: resultadoDe(n.estado_pipeline),
       ofertadoNeto: Number(n.monto_ofertado) || ofertas.find(o => o.nuestra)?.monto || null, adjudicadoNeto: Number(n.monto_adjudicado_total) || null, oferentes: n.numero_oferentes ?? null,
       ganadores: [...new Set(adj.map(l => l.proveedor).filter((x): x is string => !!x))].slice(0, 4), comparable: adj.length === 1,
       ofertas, productos,
@@ -63,7 +63,11 @@ async function cargar(clienteId: number): Promise<Postulada[]> {
 // Cambia poco y se lee entera: 10 minutos por cliente, en memoria del proceso.
 const VIDA_MS = 10 * 60_000;
 const cache = new Map<number, { hasta: number; datos: Promise<Postulada[]> }>();
-export function postuladasDelCliente(clienteId: number): Promise<Postulada[]> {
+/** Las que puede ver esta persona: un admin todas; los demás, solo las suyas (dueño, 29-dic-2026: traen costos y proveedores). */
+export const postuladasPara = async (u: { id: number; rol?: string | null; clienteId: number }): Promise<Postulada[]> =>
+  (await postuladasDelCliente(u.clienteId)).filter(p => u.rol === 'admin' || p.asignadoA === u.id);
+
+function postuladasDelCliente(clienteId: number): Promise<Postulada[]> {
   const ya = cache.get(clienteId);
   if (ya && ya.hasta > Date.now()) return ya.datos;
   const datos = cargar(clienteId);

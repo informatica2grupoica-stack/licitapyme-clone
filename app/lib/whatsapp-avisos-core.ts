@@ -17,14 +17,15 @@ export const TIPOS_AVISO: { tipo: TipoAviso; label: string; desc: string }[] = [
   { tipo: 'cierra_pronto', label: 'Cierra pronto',                  desc: 'Resumen de las licitaciones asignadas que están por cerrar.' },
   { tipo: 'radar',         label: 'Licitaciones nuevas del radar',  desc: 'Resumen de lo nuevo que calza con las palabras clave (solo administradores).' },
   { tipo: 'factura',       label: 'Factura recibida',               desc: 'Cuando llega una factura o nota de un proveedor (administradores y Compras).' },
+  { tipo: 'pago',          label: 'Pagos a proveedores',            desc: 'Cuando se manda un pago, se sube al banco, se devuelve o se paga (quien lo pidió, quien lo sube y administradores).' },
 ];
 
 export type Destinatario = Persona & { telefono: string | null };
 
 /** ¿Se manda por defecto cuando el perfil no eligió nada? Ganada, perdida y apertura sí (son los avisos de siempre);
- *  los demás los autoriza el admin perfil por perfil (decisión del dueño, 09-nov-2026). */
+ *  los demás los autoriza el admin perfil por perfil (decisión del dueño, 09-nov-2026). Los pagos vienen encendidos (29-dic-2026). */
 export function porDefecto(_rol: string, tipo: TipoAviso): boolean {
-  return tipo === 'ganada' || tipo === 'perdida' || tipo === 'apertura' || tipo === 'oc_cancelada';
+  return tipo === 'ganada' || tipo === 'perdida' || tipo === 'apertura' || tipo === 'oc_cancelada' || tipo === 'pago';
 }
 
 /**
@@ -68,6 +69,9 @@ export interface DatosAviso {
   ordenCodigo?: string | null;
   /** Texto propio del tipo: el estado (estado_mp), el plazo (oc_vencer), el cierre (cierra_pronto) o el resumen (radar). */
   detalle?: string | null;
+  /** Solo en 'pago': título del paso y ruta de la pantalla. */
+  titulo?: string;
+  ruta?: string;
 }
 
 const clp = (n: number) => '$' + Math.round(n).toLocaleString('es-CL');
@@ -84,6 +88,7 @@ const ENCABEZADO: Record<TipoAviso, { icono: string; titulo: string; frase: stri
   cierra_pronto: { icono: '⏰', titulo: 'Cierra pronto', frase: 'estas licitaciones asignadas están por cerrar:' },
   radar:         { icono: '📡', titulo: 'Licitaciones nuevas en el radar', frase: 'el radar encontró licitaciones nuevas:' },
   factura:       { icono: '🧾', titulo: 'Factura recibida', frase: 'llegó una factura de un proveedor:' },
+  pago:          { icono: '💳', titulo: 'Pago a proveedor', frase: 'hay novedades de un pago:' },
 };
 
 /** Texto del aviso: un emoji de encabezado por tipo, con negritas de WhatsApp (*así*) y un enlace que se abre solo con un toque. */
@@ -102,6 +107,9 @@ export function redactarAviso(d: DatosAviso): string {
   // Factura: no pertenece a una licitación; el detalle trae el texto y el enlace va a la pantalla de facturas.
   if (d.tipo === 'factura') {
     return [`${e.icono} *Licitank · ${e.titulo}*`, '', saludo, '', (d.detalle || '').trim(), '', `Ver en Licitank: ${base}/compras/facturas-recibidas`].join('\n');
+  }
+  if (d.tipo === 'pago') {
+    return [`${e.icono} *Licitank · ${d.titulo ?? e.titulo}*`, '', saludo, '', (d.detalle || '').trim(), '', `Ver en Licitank: ${base}${d.ruta ?? '/compras/pagos'}`].join('\n');
   }
   const lineas = [
     `${e.icono} *Licitank · ${e.titulo}*`,

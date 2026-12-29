@@ -44,9 +44,9 @@ test('sin encargado (licitación sin asignar) solo quedan los grupos por rol o �
 
 test('el selector del perfil solo muestra los avisos que le corresponden', () => {
   const aplica = (rol: string, area?: string) => (Object.keys(REGLAS) as Array<keyof typeof REGLAS>).filter(a => alertaAplicaAPerfil(a, { rol, area }));
-  assert.deepEqual(aplica('usuario'), ['ganada', 'perdida', 'estado_mp', 'apertura', 'oc', 'oc_vencer', 'oc_cancelada', 'cierra_pronto']); // sin radar
+  assert.deepEqual(aplica('usuario'), ['ganada', 'perdida', 'estado_mp', 'apertura', 'oc', 'oc_vencer', 'oc_cancelada', 'cierra_pronto', 'pago']); // sin radar
   assert.ok(aplica('admin').includes('radar'));
-  assert.deepEqual(aplica('externo'), ['ganada', 'perdida', 'estado_mp', 'apertura', 'oc', 'oc_vencer', 'oc_cancelada', 'cierra_pronto']);
+  assert.deepEqual(aplica('externo'), ['ganada', 'perdida', 'estado_mp', 'apertura', 'oc', 'oc_vencer', 'oc_cancelada', 'cierra_pronto', 'pago']);
 });
 
 test('OC cancelada: encargados (comercial y de Compras) y admins; el Área Compras y Mercado Público en general no', () => {

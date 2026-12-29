@@ -38,6 +38,9 @@ const VISTAS_REDUCIDAS: Record<string, (clienteId: number) => string> = {
   usuarios: c => `SELECT id, nombre, cargo, area, rol, activo FROM usuarios WHERE cliente_id = ${c}`,
 };
 
+// Con dueño por empresa pero sin persona ni licitación: catálogos que cualquier perfil puede ver. Lo demás así (Obuma, puente…) no se entrega a un perfil normal.
+const CATALOGOS_DE_EMPRESA = new Set(['empresas', 'etiquetas']);
+
 interface ColumnaInfo { nombre: string; tipo: string; comentario: string }
 let columnasBD: Map<string, ColumnaInfo[]> | null = null;
 async function columnasPorTabla(): Promise<Map<string, ColumnaInfo[]>> {
@@ -57,7 +60,7 @@ async function columnasPorTabla(): Promise<Map<string, ColumnaInfo[]>> {
 /** Filtros por tabla: reemplazan `FROM tabla` por una subconsulta que solo deja ver lo de esta empresa (y, para perfiles
  *  normales, solo lo asignado a ellos). Una tabla que no se puede separar por empresa no se entrega a ninguna empresa-cliente. */
 interface Alcance { clienteId: number; restringidoUserId?: number | null }
-async function filtrosDeAcceso(tablas: string[], a: Alcance): Promise<{ filtros: Record<string, string>; accesibles: string[] }> {
+export async function filtrosDeAcceso(tablas: string[], a: Alcance): Promise<{ filtros: Record<string, string>; accesibles: string[] }> {
   const cols = await columnasPorTabla();
   const c = a.clienteId;
   const u = a.restringidoUserId ?? null;
@@ -86,7 +89,12 @@ async function filtrosDeAcceso(tablas: string[], a: Alcance): Promise<{ filtros:
     } else if (TABLAS_COMPARTIDAS.has(t)) {
       // sin filtro
     } else if (nombres.has('cliente_id')) {
-      filtros[t] = `SELECT * FROM ${t} WHERE COALESCE(cliente_id, 1) = ${c}`;
+      // Dueño (29-dic-2026): solo un admin ve lo de los demás. Con la empresa sola se filtraban comentarios, historial y compras de otros perfiles.
+      const mio = !u || CATALOGOS_DE_EMPRESA.has(t) ? '' : nombres.has('negocio_id') ? ` AND negocio_id IN (${misNegocios})`
+        : nombres.has('licitacion_codigo') ? ` AND CONVERT(licitacion_codigo USING utf8mb4) COLLATE utf8mb4_unicode_ci IN (${misNegocios.replace('SELECT id', 'SELECT licitacion_codigo')})`
+        : nombres.has('usuario_id') ? ` AND usuario_id = ${u}` : null;
+      if (mio === null) continue;
+      filtros[t] = `SELECT * FROM ${t} WHERE COALESCE(cliente_id, 1) = ${c}${mio}`;
     } else if (nombres.has('negocio_id')) {
       filtros[t] = `SELECT * FROM ${t} WHERE negocio_id IN (${misNegocios})`;
     } else if (c === 1 && (!u || TABLAS_MERCADO_ICA.has(t))) {

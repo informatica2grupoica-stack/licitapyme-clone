@@ -2,7 +2,11 @@
 
 ## 2026-12-29 — El asistente ya está desplegado, pero apagado en producción
 - El código subió con el commit 1e08cea9. En el VPS falta `ASISTENTE_HAIKU=1` en el .env y recrear el contenedor; mientras tanto responde el chat de siempre (Kimi).
-- Hoy solo los admin tienen el permiso `chat_licitacion`: Fernanda, Lenia, Nicolás y Felipe, que llevan licitaciones, no ven el asistente hasta que se les marque en Usuarios → permisos.
+- **Regla del dueño (29-dic):** el asistente lo tienen los perfiles que hacen licitaciones (Fernanda, Lenia, Nicolás, Felipe), cada uno ve SOLO lo suyo; solo un admin ve todo.
+- **Huecos cerrados (en código, sin desplegar):** (1) los antecedentes traían costos y proveedores de otros perfiles → `postuladasPara`; (2) el permiso `chat_licitacion` abre también el chat de cada menú, y ahí las tablas con `cliente_id` no se recortaban por persona (comentarios, historial, Obuma, cancelaciones) → `filtrosDeAcceso`; (3) los recuerdos siguen sirviendo a todos, pero sin decir de quién ni de qué licitación → `sinOrigenAjeno`.
+- **Orden obligado:** primero desplegar esto y DESPUÉS dar el permiso a los cuatro (al 29-dic no se ha dado). Al revés se filtran datos.
+- Costo de la regla: cada perfil aprende solo de sus propias postuladas (0 a 4 hoy); un admin, de las 334.
+- **Multiempresa:** el recorte sirve igual para cualquier cliente. Pruebas: `chat-perfiles.test.mts`.
 - Sirve en licitaciones ya comenzadas: calcula el paso con lo que ya está guardado. En postuladas o cerradas solo responde preguntas.
 
 ## 2026-12-28 — El asistente con licitaciones de muchos productos (local, sin desplegar)

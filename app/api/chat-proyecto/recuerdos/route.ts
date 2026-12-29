@@ -6,7 +6,7 @@ import type { RowDataPacket } from 'mysql2';
 import pool from '@/app/lib/db';
 import { getAuthedUser, puedeChatearLicitacion, tienePermiso } from '@/app/lib/api-auth';
 import { asistenteActivo } from '@/app/lib/asistente-licitacion';
-import { borrarRecuerdo, guardarRecuerdo, recuerdosDe, recuerdoValido } from '@/app/lib/asistente-recuerdos';
+import { borrarRecuerdo, guardarRecuerdo, recuerdosDe, recuerdoValido, sinOrigenAjeno } from '@/app/lib/asistente-recuerdos';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest) {
   const rs = asistenteActivo() ? await recuerdosDe(u.clienteId) : null;   // apagado, nadie los usa: el botón no aparece
   return NextResponse.json({
     disponible: rs !== null,
-    recuerdos: (rs ?? []).map(({ porId, ...r }) => ({ ...r, puedeBorrar: u.rol === 'admin' || porId === u.id })),
+    recuerdos: sinOrigenAjeno(rs ?? [], u).map(({ porId, ...r }) => ({ ...r, puedeBorrar: u.rol === 'admin' || porId === u.id })),
   });
 }
 

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
+import { avisarPagoFuera } from '@/app/lib/compras-pago-canales';
 import { listarPagosOc, ocsConFacturas, foliosComoGasto, type AdjuntoPago, type OcConFacturas } from '@/app/lib/compras-pagos-oc';
 import { crearProveedor, validarProveedorObuma } from '@/app/lib/compras-proveedores';
 import { rutPlanoProveedor, rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
@@ -218,7 +219,7 @@ export async function anularSolicitud(clienteId: number, negocioId: number, id: 
   if (!r.affectedRows) throw new Error('No se puede retirar: ya la subieron al banco o la devolvieron, o la pidió otra persona.');
 }
 
-/** Aviso de un paso del pago: campana, ventanita en pantalla y teléfono. `pagan` = administradores y quien tenga `compras_pagar`; `personas` = ids sueltos.
+/** Aviso de un paso del pago: campana, ventanita en pantalla, teléfono, correo y WhatsApp. `pagan` = administradores y quien tenga `compras_pagar`; `personas` = ids sueltos.
  *  A quien hizo la acción no se le avisa. Mismo freno que compras-avisos.ts: en local, o con COMPRAS_AVISOS_SOLO_YO=1, llega solo a quien la hizo.
  *  Devuelve a quiénes les llegó. Nunca frena la acción. */
 export async function avisarPago(
@@ -231,11 +232,14 @@ export async function avisarPago(
       : `SELECT id, nombre FROM usuarios WHERE activo = 1 AND cliente_id = ? AND id <> ? AND (id IN (?)${a.pagan ? " OR rol = 'admin' OR JSON_EXTRACT(permisos, '$.compras_pagar') = TRUE" : ''})`,
     soloYo ? [actor.id] : [clienteId, actor.id, a.personas?.length ? a.personas : [0]]) as any;
     const [[neg]] = await pool.query('SELECT licitacion_codigo, licitacion_nombre FROM negocios WHERE id = ? LIMIT 1', [a.negocioId]) as any;
+    const mensaje = `${soloYo ? '[PRUEBA · solo para ti] ' : ''}${a.mensaje}`;
     for (const u of dest as any[]) await registrarEvento({
       tipo: 'COMPRAS_SOLICITUD_PAGO', licitacionCodigo: neg?.licitacion_codigo ?? null, licitacionNombre: neg?.licitacion_nombre ?? null,
-      usuarioId: u.id, usuarioNombre: u.nombre, actorId: actor.id, actorNombre: actor.nombre, mensaje: `${soloYo ? '[PRUEBA · solo para ti] ' : ''}${a.mensaje}`.slice(0, 490),
+      usuarioId: u.id, usuarioNombre: u.nombre, actorId: actor.id, actorNombre: actor.nombre, mensaje: mensaje.slice(0, 490),
       metadata: { negocio_id: a.negocioId, folios: a.folios, paso: a.paso, url: a.url },
     });
-    return (dest as any[]).map(u => Number(u.id));
+    const ids = (dest as any[]).map(u => Number(u.id));
+    void avisarPagoFuera(clienteId, ids, { paso: a.paso, codigo: neg?.licitacion_codigo ?? null, mensaje, url: a.url });
+    return ids;
   } catch (e) { console.error('[solicitudes-pago][aviso]', String(e).slice(0, 200)); return []; }
 }

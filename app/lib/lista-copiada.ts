@@ -237,8 +237,10 @@ function tablasDeProductos(d: DocLista, buscar: ReturnType<typeof buscador>): Ta
     const sigue: boolean = !propias && !!col && actual.length > 0 && ((cabecera !== '' && tabla.filas.some(f => rotulos(f, col!) === cabecera))
       || (esFila(tabla.filas[0] ?? [], col) && tabla.filas.filter(f => esFila(f, col!)).length >= tabla.filas.length * 0.8));
     if (!propias && !sigue) continue;
-    // Una coincidencia suelta en una tabla larga (criterios, multas, plazos) no la hace lista de productos.
-    if (propias) { const conocidas = tabla.filas.filter(f => f.length === propias.ancho && buscar(f[propias.nombre].t).length).length; const conDatos = tabla.filas.filter(f => f.filter(x => x.t && !x.heredada).length >= 2).length; if (conocidas < Math.min(5, conDatos * 0.2)) continue; }
+    // Una coincidencia suelta en una tabla larga (criterios, multas, plazos) no la hace lista de productos. Salvo que traiga el
+    // mismo encabezado que la anterior: es otra línea del mismo formulario y la IA leyó una sola fila (564953-95-LP26, 1 de 5).
+    const mismoFormulario = !!propias && actual.length > 0 && cabecera !== '' && tabla.filas.some(f => rotulos(f, propias) === cabecera);
+    if (propias && !mismoFormulario) { const conocidas = tabla.filas.filter(f => f.length === propias.ancho && buscar(f[propias.nombre].t).length).length; const conDatos = tabla.filas.filter(f => f.filter(x => x.t && !x.heredada).length >= 2).length; if (conocidas < Math.min(5, conDatos * 0.2)) continue; }
     if (propias && col && (propias.ancho !== col.ancho || propias.nombre !== col.nombre || propias.cant !== col.cant)) cerrar();
     if (propias) col = { ...propias, unidad: propias.unidad >= 0 ? propias.unidad : col && actual.length ? col.unidad : -1, partes: col && actual.length && col.partes.length > propias.partes.length ? col.partes : propias.partes };
     const k = col!;

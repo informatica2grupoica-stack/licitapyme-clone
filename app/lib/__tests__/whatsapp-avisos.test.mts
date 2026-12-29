@@ -133,3 +133,12 @@ test('factura: viene apagado para todos, solo recibe quien lo activó, y el mens
   assert.match(t, /^🧾 \*Licitank · Factura recibida\*\n\nHola Alexis, llegó una factura de un proveedor:\n\nFactura 33434/);
   assert.match(t, /Ver en Licitank: https:\/\/app\.licitank\.cl\/compras\/facturas-recibidas$/);
 });
+
+test('pago: viene encendido, llega solo a los elegidos con celular y sin el aviso apagado, con el título del paso y su enlace', () => {
+  assert.equal(porDefecto('usuario', 'pago'), true);
+  const equipo = [u({ id: 3, rol: 'admin' }), u({ id: 4 }), u({ id: 5, telefono: null })];
+  assert.deepEqual(ids(elegirDestinatarios('pago', null, equipo, sinPrefs, { omitirAudiencia: true })), [3, 4]);
+  assert.deepEqual(ids(elegirDestinatarios('pago', null, equipo, new Map([[4, { pago: false }]]), { omitirAudiencia: true })), [3]);
+  const t = redactarAviso({ tipo: 'pago', codigo: 'X-1', licitacionNombre: null, nombreDestinatario: 'Ana Soto', urlBase: 'https://app.licitank.cl/', titulo: 'Pago subido al banco', ruta: '/compras/7?fase=compra', detalle: 'OC 1 por $1.000' });
+  assert.equal(t, '💳 *Licitank · Pago subido al banco*\n\nHola Ana, hay novedades de un pago:\n\nOC 1 por $1.000\n\nVer en Licitank: https://app.licitank.cl/compras/7?fase=compra');
+});

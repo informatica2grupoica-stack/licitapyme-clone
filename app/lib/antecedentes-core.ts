@@ -10,6 +10,8 @@ export interface CotizacionAntes { proveedor: string | null; producto: string; e
 export interface ProductoAntes { nombre: string; cantidad: number | null; costoNeto: number | null; ventaNeta: number | null; adjudicadoNeto: number | null; cotizaciones: CotizacionAntes[] }
 export interface OfertaRecibida { nuestra: boolean; rechazada: boolean; monto: number | null }
 export interface Postulada {
+  /** De quién es: solo un admin ve las de los demás. */
+  asignadoA?: number | null;
   licitacion: string; /** De qué era la licitación: «carro de transporte» no dice que era para trasplantar árboles. */ nombre?: string | null; organismo: string | null; cierre: string; resultado: Resultado;
   ofertadoNeto: number | null; adjudicadoNeto: number | null; ganadores: string[]; oferentes: number | null;
   /** Mercado Público la adjudicó como una sola línea: el total adjudicado y lo que ofertamos son comparables. */

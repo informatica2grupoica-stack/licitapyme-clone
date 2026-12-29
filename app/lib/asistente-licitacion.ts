@@ -17,9 +17,9 @@ import { presupuestoNeto } from '@/app/lib/auditor-compras';
 import { conPrecioDeCotizacion } from '@/app/lib/costeo-editor-fusion';
 import { extraccionesPorIds } from '@/app/lib/auditor-lector';
 import { leerInforme } from '@/app/lib/auditor-tecnico-v2';
-import { postuladasDelCliente } from '@/app/lib/antecedentes';
+import { postuladasPara } from '@/app/lib/antecedentes';
 import { balancePerdidas, historialProveedor, productosParecidos } from '@/app/lib/antecedentes-core';
-import { recuerdosDe, recuerdosParaIA, recuerdoValido } from '@/app/lib/asistente-recuerdos';
+import { recuerdosDe, recuerdosParaIA, recuerdoValido, sinOrigenAjeno } from '@/app/lib/asistente-recuerdos';
 import { avanceDeNegocio } from '@/app/lib/negocio-avance';
 import { siguientePasoNegocio, type AvanceNegocio, type PasoNegocio } from '@/app/lib/negocio-siguiente-paso';
 import { normalizarEstado } from '@/app/lib/pipeline';
@@ -235,13 +235,13 @@ async function compararCotizaciones(negocioId: number, codigo: string, pedido = 
 }
 
 /** Lo que pasó en las licitaciones ya postuladas con productos parecidos y con los proveedores de esta. */
-async function antecedentes(clienteId: number, negocioId: number, codigo: string, producto: string): Promise<string> {
-  const [todas, panel] = await Promise.all([postuladasDelCliente(clienteId), armarPanelAuditorCompartido(negocioId, codigo)]);
+async function antecedentes(usuario: UsuarioConector, negocioId: number, codigo: string, producto: string): Promise<string> {
+  const [todas, panel] = await Promise.all([postuladasPara(usuario), armarPanelAuditorCompartido(negocioId, codigo)]);
   const postuladas = todas.filter(p => p.licitacion !== codigo);
   const productos = producto ? [producto] : panel.lineas.filter(l => !l.noOfertada).map(l => l.detalle).slice(0, 12);
   const proveedores = [...new Set(panel.lineas.flatMap(l => l.opciones.filter(o => o.estado !== 'descartada').map(o => o.proveedorRazonSocial)).filter((x): x is string => !!x))].slice(0, 15);
   return JSON.stringify({
-    nota: `Se revisaron ${postuladas.length} licitaciones postuladas. Montos netos. El costo es el estimado al postular. Sin costo ni venta: es antigua y solo se sabe a cuánto se adjudicó.`,
+    nota: `Se revisaron ${postuladas.length} licitaciones postuladas${usuario.rol === 'admin' ? '' : ' de esta persona (las de otros perfiles no se le muestran)'}. Montos netos. El costo es el estimado al postular. Sin costo ni venta: es antigua y solo se sabe a cuánto se adjudicó.`,
     balance_general: balancePerdidas(postuladas) || undefined,
     productos_parecidos: productos.map(b => ({ producto_de_esta_licitacion: b.slice(0, 160), antes: productosParecidos(b, postuladas, productos.length > 4 ? 2 : 4) })),
     proveedores_de_esta_licitacion: proveedores.map(v => historialProveedor(v, postuladas)).filter(Boolean),
@@ -256,7 +256,7 @@ export async function responderAsistente(
   await (await import('@/app/lib/medidor-cliente')).verificarTopeIA();
   const [situacion, documentos, proyecto, recuerdos] = await Promise.all([
     situacionDe(p.usuario, p.codigo), documentosConTexto(p.codigo, p.usuario.clienteId), construirContextoProyecto(p.codigo, p.usuario.clienteId, Infinity),
-    p.usuario.rol === 'externo' ? null : recuerdosDe(p.usuario.clienteId),
+    p.usuario.rol === 'externo' ? null : recuerdosDe(p.usuario.clienteId).then(rs => rs && sinOrigenAjeno(rs, p.usuario)),
   ]);
   let recuerdo: string | undefined;
   const analisis = fuentesDeAnalisis(proyecto);
@@ -326,13 +326,13 @@ ${lista(analisis)}`;
           if (!(await accesoAuditor(p.usuario))) throw new AvisoMcp('El perfil de la persona no tiene acceso al Auditor.');
           // Los antecedentes van siempre junto a la comparación: como herramienta aparte, el modelo no la pedía (0 de 2 pruebas).
           const [comparacion, antes] = await Promise.all([compararCotizaciones(situacion.negocio.id, p.codigo, String(args.items ?? '')),
-            p.usuario.rol === 'externo' ? null : antecedentes(p.usuario.clienteId, situacion.negocio.id, p.codigo, '').catch(e => { console.warn('[asistente] antecedentes', String(e).slice(0, 200)); return null; })]);
+            p.usuario.rol === 'externo' ? null : antecedentes(p.usuario, situacion.negocio.id, p.codigo, '').catch(e => { console.warn('[asistente] antecedentes', String(e).slice(0, 200)); return null; })]);
           salida = antes ? `${comparacion}\n\nANTECEDENTES (lo que el equipo hizo en licitaciones ya postuladas):\n${antes}` : comparacion;
         } else if (b.name === 'antecedentes') {
           if (!situacion.negocio) throw new AvisoMcp('Esta licitación no tiene un negocio creado.');
           // Trae costos de otras licitaciones: mismo permiso que el Auditor, y nunca para un externo (solo ve las suyas).
           if (p.usuario.rol === 'externo' || !(await accesoAuditor(p.usuario))) throw new AvisoMcp('El perfil de la persona no puede ver los antecedentes de otras licitaciones.');
-          salida = await antecedentes(p.usuario.clienteId, situacion.negocio.id, p.codigo, String(args.producto ?? '').trim());
+          salida = await antecedentes(p.usuario, situacion.negocio.id, p.codigo, String(args.producto ?? '').trim());
         } else if (b.name === 'proponer_recuerdo' && recuerdos) {
           const texto = String(args.texto ?? '').replace(/\s+/g, ' ').trim();
           if (!recuerdoValido(texto)) throw new AvisoMcp('Escríbelo de nuevo: una frase de 10 a 300 letras, sin montos ni datos bancarios. Si solo era un monto, no lo propongas.');

@@ -72,7 +72,7 @@ export function ListaRecuerdos() {
           <li key={f.id} className="flex items-start gap-2 py-2">
             <div className="min-w-0 flex-1">
               <p className="text-[13px] text-tinta dark:text-slate-100">{f.texto}</p>
-              <p className="text-[11px] text-tinta-2 dark:text-slate-400">{f.por ?? 'Equipo'} · {f.fecha} · {f.licitacion}</p>
+              <p className="text-[11px] text-tinta-2 dark:text-slate-400">{[f.por ?? 'Equipo', f.fecha, f.licitacion].filter(Boolean).join(' · ')}</p>
             </div>
             {f.puedeBorrar && (
               <button type="button" onClick={() => borrar(f)} aria-label={`Borrar: ${f.texto}`} title="Borrar"

@@ -120,3 +120,13 @@ test('el nombre queda como está escrito en las bases o anexos; lo que no se enc
   assert.equal(marcaQueAgrega('Set de DIU', 'sin marca específica'), '');
   assert.equal(marcaQueAgrega('Set de llaves', 'Norbar 1/2'), 'Norbar 1/2');
 });
+
+test('formulario con una tabla por línea: si la IA leyó un solo producto de la línea, la tabla no se bota (564953-95-LP26)', () => {
+  const linea = (...filas: string[]) => tabla('Línea|Material (ítem)|Cantidad|Valor Total Neto', ...filas);
+  const d = doc(linea('1|Banco de pruebas|1|', '1|Tablero de control|7|')
+    + linea('2|Partidor suave|1|', '2|Programador lógico (PLC)|11|', '2|Regulador de factor de potencia|12|', '2|Variador de frecuencia|2|', '2|Sensor de temperatura|12|', 'Total ofertado por línea N°2|||$'));
+  const k = manifiestoCopiado([d], [ia('Banco de pruebas', 1), ia('Tablero de control', 7), ia('Partidor suave', 1, 2)], 2, nueva)!;
+  assert.deepEqual(k.lista.map(x => [x.linea, x.descripcion, x.cantidad]), [[1, 'Banco de pruebas', 1], [1, 'Tablero de control', 7],
+    [2, 'Partidor suave', 1], [2, 'Programador lógico (PLC)', 11], [2, 'Regulador de factor de potencia', 12], [2, 'Variador de frecuencia', 2], [2, 'Sensor de temperatura', 12]]);
+  assert.match(k.aviso, /Entraron por estar en la tabla.*Variador de frecuencia/);
+});

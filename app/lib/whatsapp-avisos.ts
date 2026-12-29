@@ -68,6 +68,9 @@ export interface EventoAviso {
   claveExtra?: string;
   /** Resúmenes por persona: el llamador ya decidió quién recibe; solo se aplican perfil, cuenta y celular. */
   destinoIds?: number[];
+  /** Solo en 'pago': título del paso y ruta de la pantalla. */
+  titulo?: string;
+  ruta?: string;
 }
 
 export async function encolarAvisoWhatsapp(ev: EventoAviso): Promise<number> {
@@ -88,6 +91,7 @@ export async function encolarAvisoWhatsapp(ev: EventoAviso): Promise<number> {
       const texto = redactarAviso({
         tipo: ev.tipo, codigo: ev.codigo, licitacionNombre: ev.nombre, organismo: ev.organismo, monto: ev.monto,
         nombreDestinatario: d.nombre, urlBase: process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000', ordenCodigo: ev.ordenCodigo, detalle: ev.detalle,
+        titulo: ev.titulo, ruta: ev.ruta,
       });
       const base = ev.claveExtra ?? ((ev.tipo === 'oc' || ev.tipo === 'oc_vencer' || ev.tipo === 'oc_cancelada') && ev.ordenCodigo ? ev.ordenCodigo : ev.codigo);
       const [r] = await pool.query(

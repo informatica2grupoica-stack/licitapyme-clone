@@ -30,6 +30,10 @@ export async function recuerdosDe(clienteId: number): Promise<Recuerdo[] | null>
   }
 }
 
+/** La frase sirve a todos, pero de quién y de qué licitación salió solo lo ve un admin o quien la enseñó. */
+export const sinOrigenAjeno = (rs: Recuerdo[], u: { id: number; rol?: string | null }): Recuerdo[] =>
+  rs.map(r => (u.rol === 'admin' || r.porId === u.id ? r : { ...r, por: null, licitacion: '' }));
+
 /** Guarda lo que la persona confirmó. Si ya estaba, no lo repite. */
 export async function guardarRecuerdo(clienteId: number, usuarioId: number, codigo: string, texto: string): Promise<void> {
   const ya = await recuerdosDe(clienteId);
@@ -49,4 +53,4 @@ export async function borrarRecuerdo(clienteId: number, usuario: { id: number; r
 
 /** Bloque para el asistente. '' si no hay nada. */
 export const recuerdosParaIA = (rs: Recuerdo[]): string =>
-  rs.map(r => `- ${r.texto} (lo dijo ${r.por ?? 'el equipo'} el ${r.fecha}, en ${r.licitacion})`).join('\n');
+  rs.map(r => `- ${r.texto} (lo dijo ${r.por ?? 'el equipo'} el ${r.fecha}${r.licitacion ? `, en ${r.licitacion}` : ''})`).join('\n');

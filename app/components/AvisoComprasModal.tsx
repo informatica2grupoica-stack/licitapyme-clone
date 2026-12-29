@@ -9,17 +9,10 @@ import { useRouter } from 'next/navigation';
 import { IconAlertTriangle as Alerta, IconCircleCheck as Check, IconPencil as Lapiz, IconX as X } from '@tabler/icons-react';
 import { useSession } from '@/app/lib/session-context';
 import { suscribirRealtime } from '@/app/lib/use-realtime';
+import { PASO_PAGO, type PasoPago } from '@/app/lib/compras-solicitud-pago-core';
 import { enfocarProducto } from '@/app/compras/[negocioId]/comprasNavegacion';
 
 interface Aviso { id: number; tipo: string; mensaje: string; url: string; paso: string }
-
-// «Mandar a pago»: cada paso con su título y su botón. El paso viene en la metadata del aviso.
-const PASO_PAGO: Record<string, { titulo: string; boton: string; bien: boolean }> = {
-  mandado: { titulo: 'Nuevo pago por subir al banco', boton: 'Revisar el pago', bien: true },
-  subido: { titulo: 'Pago subido al banco', boton: 'Ver el pago', bien: true },
-  devuelto: { titulo: 'Te devolvieron un pago', boton: 'Ir a corregir', bien: false },
-  pagado: { titulo: 'Pago realizado', boton: 'Ver la orden', bien: true },
-};
 
 const clave = (id: number) => `aviso-compras-visto-${id}`;
 // historial_eventos.tipo es varchar(40): los tipos son COMPRAS_APROB_<COMPRA|MARGEN|PRODUCTO>_<RECHAZADA|CAMBIOS|APROBADA> (los viejos «…_AVIS» truncados también cuentan).
@@ -84,7 +77,7 @@ export function AvisoComprasModal() {
   };
 
   if (!aviso) return null;
-  const pago = aviso.tipo === 'COMPRAS_SOLICITUD_PAGO' ? PASO_PAGO[aviso.paso] ?? { titulo: 'Aviso de un pago', boton: 'Ver', bien: true } : null;
+  const pago = aviso.tipo === 'COMPRAS_SOLICITUD_PAGO' ? PASO_PAGO[aviso.paso as PasoPago] ?? { titulo: 'Aviso de un pago', boton: 'Ver', bien: true } : null;
   const aprobada = pago ? pago.bien : /_APROBADA(_AVIS\w*)?$/.test(aviso.tipo);
   const cambios = /_CAMBIOS(_AVIS\w*)?$/.test(aviso.tipo);
   const incidencia = aviso.tipo === 'COMPRAS_INCIDENCIA_FICHA';

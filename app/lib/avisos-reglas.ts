@@ -15,10 +15,11 @@
 //   cierra_pronto    encargado de la licitación · Mercado Público
 //   radar            admins
 //   factura          admins · Compras   (llegó una factura de un proveedor; sin licitación, no hay encargado; 15-dic-2026)
+//   pago             quien pidió el pago · admins   (y quien sube pagos al banco: la lista exacta la arma avisarPago; 29-dic-2026)
 //
 // El WhatsApp además exige que la persona tenga el aviso activado en su perfil (ver whatsapp-avisos-core.ts).
 
-export type Alerta = 'ganada' | 'perdida' | 'estado_mp' | 'apertura' | 'oc' | 'oc_vencer' | 'oc_cancelada' | 'cierra_pronto' | 'radar' | 'factura';
+export type Alerta = 'ganada' | 'perdida' | 'estado_mp' | 'apertura' | 'oc' | 'oc_vencer' | 'oc_cancelada' | 'cierra_pronto' | 'radar' | 'factura' | 'pago';
 export type Grupo = 'encargado' | 'admin' | 'compras' | 'mp';
 
 export const REGLAS: Record<Alerta, Grupo[]> = {
@@ -32,6 +33,7 @@ export const REGLAS: Record<Alerta, Grupo[]> = {
   cierra_pronto: ['encargado', 'mp'],
   radar:         ['admin'],
   factura:       ['admin', 'compras'],
+  pago:          ['encargado', 'admin'],
 };
 
 export interface Persona {

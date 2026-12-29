@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 const { default: pool } = await import('../db');
-const { borrarRecuerdo, guardarRecuerdo, recuerdosDe, recuerdosParaIA, recuerdoValido } = await import('../asistente-recuerdos');
+const { borrarRecuerdo, guardarRecuerdo, recuerdosDe, recuerdosParaIA, recuerdoValido, sinOrigenAjeno } = await import('../asistente-recuerdos');
 
 // Base de mentira: guarda cada consulta y responde lo que le digan. No toca ninguna base real.
 let consultas: { sql: string; datos: unknown[] }[] = [];
@@ -51,4 +51,12 @@ test('un administrador borra lo de otros; lo repetido no se guarda dos veces', a
 test('al asistente le llega quién lo dijo, cuándo y en qué licitación', async () => {
   filas = [fila('Ferretería Sur no despacha a regiones')];
   assert.equal(recuerdosParaIA((await recuerdosDe(1))!), '- Ferretería Sur no despacha a regiones (lo dijo Ana el 28-12-2026, en 1-1-LE26)');
+});
+
+test('a otro perfil le sirve la frase, pero no ve de quién ni de qué licitación salió', async () => {
+  filas = [fila('Ferretería Sur no despacha a regiones')];
+  const rs = (await recuerdosDe(1))!;
+  assert.equal(recuerdosParaIA(sinOrigenAjeno(rs, { id: 8, rol: 'usuario' })), '- Ferretería Sur no despacha a regiones (lo dijo el equipo el 28-12-2026)');
+  assert.deepEqual(sinOrigenAjeno(rs, { id: 7, rol: 'usuario' }), rs);
+  assert.deepEqual(sinOrigenAjeno(rs, { id: 1, rol: 'admin' }), rs);
 });

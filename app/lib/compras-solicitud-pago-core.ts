@@ -6,6 +6,14 @@ import { rutPlanoProveedor, rutProveedorValido } from './compras-proveedores-val
 import { esRutGenericoExtranjero } from './rut-generico';
 
 export type TipoSolicitud = 'COMPLETO' | 'ABONO';
+/** Los avisos de un pago: mismo título en la ventanita, el correo y el WhatsApp. */
+export type PasoPago = 'mandado' | 'subido' | 'devuelto' | 'pagado';
+export const PASO_PAGO: Record<PasoPago, { titulo: string; boton: string; bien: boolean }> = {
+  mandado: { titulo: 'Nuevo pago por subir al banco', boton: 'Revisar el pago', bien: true },
+  subido: { titulo: 'Pago subido al banco', boton: 'Ver el pago', bien: true },
+  devuelto: { titulo: 'Te devolvieron un pago', boton: 'Ir a corregir', bien: false },
+  pagado: { titulo: 'Pago realizado', boton: 'Ver la orden', bien: true },
+};
 /** SUBIDO = está en el banco esperando que el jefe lo realice: todavía NO es un pago. */
 export type EstadoSolicitud = 'POR_REVISAR' | 'SUBIDO' | 'PAGADO' | 'DEVUELTO' | 'ANULADO';
 /** Las que ya comprometen plata de la OC aunque todavía no estén pagadas. */
