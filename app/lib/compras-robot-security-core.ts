@@ -1,7 +1,5 @@
 // app/lib/compras-robot-security-core.ts
 // Reglas puras del robot que sube pagos a Banco Security (docs/memoria/compras.md). Sin BD ni navegador.
-import { tramosDe } from './compras-solicitud-pago-core';
-
 /** PENDIENTE = no se ha enviado · ENVIANDO = se apretó «Enviar a aprobación» y no se alcanzó a ver el comprobante · ENVIADA = el banco mostró el comprobante. */
 export interface ParteRobot { monto: number; estado: 'PENDIENTE' | 'ENVIANDO' | 'ENVIADA'; operacion: string | null }
 export interface RobotSecurity { estado: 'EN_CURSO' | 'DETENIDO' | 'LISTO'; at: string; por: string | null; paso: string; error: string | null; partes: ParteRobot[] }
@@ -10,19 +8,42 @@ export interface RobotSecurity { estado: 'EN_CURSO' | 'DETENIDO' | 'LISTO'; at: 
 export const ROBOT_MUERTO_MIN = 10;
 const minutos = (sql: string) => new Date(sql.replace(' ', 'T') + 'Z').getTime() / 60_000;   // ambas son hora de pared de Chile
 
-/** dudoso = una parte quedó a medio enviar: alguien tiene que mirar el banco antes de repetirla. */
+/** dudoso = una parte quedó a medio enviar. Al reintentar, el robot mira primero en el banco si se cargó. */
 export function situacionRobot(r: RobotSecurity | null, ahora: string): 'libre' | 'en_curso' | 'dudoso' {
   if (!r) return 'libre';
   if (r.estado === 'EN_CURSO' && minutos(ahora) - minutos(r.at) < ROBOT_MUERTO_MIN) return 'en_curso';
   return r.partes.some(p => p.estado === 'ENVIANDO') ? 'dudoso' : 'libre';
 }
 
-/** Las partes por cargar. Si un intento anterior alcanzó a enviar alguna, se sigue desde ahí sin repetirla. */
-export function partesDelRobot(r: RobotSecurity | null, falta: number, tope: number, noEstaEnElBanco = false): ParteRobot[] {
-  const previas = r?.partes.map(p => p.estado === 'ENVIANDO' && noEstaEnElBanco ? { ...p, estado: 'PENDIENTE' as const } : p) ?? [];
-  if (!previas.some(p => p.estado !== 'PENDIENTE')) return tramosDe(falta, tope).map(monto => ({ monto, estado: 'PENDIENTE', operacion: null }));
-  if (previas.reduce((s, p) => s + p.monto, 0) !== Math.round(falta)) throw new Error('El monto cambió después de que el robot envió una parte. Termina este pago a mano en el banco.');
-  return previas;
+/** Una transferencia que Security muestra en «Estado de transferencias». PENDIENTE = cargada, espera que la paguen. */
+export interface CargadaSecurity { numero: string; fecha: string; monto: number; estado: 'PENDIENTE' | 'PAGADA'; rut: string; referencia: string; creadaPor: string }
+export type FilaEnBanco = Pick<CargadaSecurity, 'numero' | 'fecha' | 'monto' | 'estado' | 'creadaPor'>;
+/** Lo último que se vio en el banco de un pago. falta = por cargar; sobra = cargado de más; duda = no se puede saber solo. */
+export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobra: number; duda: string | null }
+
+export const rutPlano = (t: string) => t.replace(/[^0-9k]/gi, '').replace(/^0+/, '').toUpperCase();
+const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
+
+/** Cruza un pago con lo que hay en el banco, por RUT y número de OC. `ajenas` = operaciones anotadas en otros pagos de la misma OC;
+ *  `otroSinNumero` = hay otro pago abierto de la misma OC y no se sabe cuáles son las suyas. */
+export function conciliar(p: { folio: string; ruts: string[]; monto: number; pagado: number; ocPagado: number; createdAt: string; ajenas: Set<string>; otroSinNumero: boolean }, cargadas: CargadaSecurity[]): Omit<EnBanco, 'at'> {
+  const ruts = new Set(p.ruts.map(rutPlano).filter(Boolean)), folio = new RegExp(`(^|\\D)0*${p.folio.replace(/\D/g, '')}(\\D|$)`);
+  const delProveedor = cargadas.filter(c => ruts.has(rutPlano(c.rut)) && !p.ajenas.has(c.numero));
+  const suyas = delProveedor.filter(c => folio.test(c.referencia)), total = (l: { monto: number }[]) => l.reduce((s, c) => s + c.monto, 0);
+  const pendientes = suyas.filter(c => c.estado === 'PENDIENTE'), pagadas = suyas.filter(c => c.estado === 'PAGADA').sort((a, b) => b.fecha.localeCompare(a.fecha));
+  const nuevas = pagadas.filter(c => c.fecha >= p.createdAt);
+  // Pagadas en el banco que Licitank todavía no registra: también cuentan.
+  const sinRegistrar = Math.max(0, total(nuevas) - p.pagado, total(pagadas) - p.ocPagado);
+  const vistas = [...nuevas];
+  for (const c of pagadas) if (!vistas.includes(c) && total(vistas) < sinRegistrar) vistas.push(c);
+  const falta = p.monto - p.pagado - sinRegistrar - total(pendientes);
+  const sinOc = delProveedor.find(c => c.estado === 'PENDIENTE' && !/\bO\.?\s?C\b/i.test(c.referencia));
+  return {
+    filas: [...pendientes, ...vistas].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(({ numero, fecha, monto, estado, creadaPor }) => ({ numero, fecha, monto, estado, creadaPor })),
+    falta: Math.max(0, falta), sobra: Math.max(0, -falta),
+    duda: p.otroSinNumero && pendientes.length ? 'Hay otro pago abierto de la misma OC y no se puede saber a cuál corresponden las transferencias del banco.'
+      : sinOc ? `En el banco hay una transferencia de ${pesos(sinOc.monto)} a este proveedor sin número de OC (N° ${sinOc.numero}).` : null,
+  };
 }
 
 // El mismo banco se llama distinto en Licitank y en la lista de Security. El que no está aquí, o calza con más de uno, no se adivina.

@@ -17,7 +17,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer, { type Frame, type Page } from 'puppeteer-core';
-import { enviaAAprobacion, opcionDeBanco, tipoEnSecurity } from './compras-robot-security-core';
+import { enviaAAprobacion, opcionDeBanco, rutPlano, tipoEnSecurity, type CargadaSecurity } from './compras-robot-security-core';
 
 const PORTADA = 'https://empresas.bancosecurity.cl/';
 const INGRESO = 'https://www.bancosecurity.cl/empresas/ingreso-clientes/';
@@ -324,7 +324,69 @@ export function leerTransferencias(o: OpcionesSecurity, desde?: string): Promise
 }
 
 export interface DestinoTransferencia { nombre: string; rut: string; cuenta: string; banco: string; tipo: string; correo: string; comentario: string }
+/** De quiénes interesa ver las transferencias. Las pendientes se miran todas; las pagadas, solo las de estas cuentas o RUT. */
+export interface BuscarCargadas { cuentas: string[]; ruts: string[] }
+const DIAS_CARGADAS = 150, DIAS_PAGADAS = 60;   // el banco deja consultar hasta 6 meses
+
+/** «Estado de transferencias»: lo que está cargado y espera pago, y lo ya pagado. Solo consulta. Si algo no calza, lanza error: nunca devuelve una lista a medias. */
+async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecurity[]> {
+  const dia = (hace: number) => { const [a, m, d] = new Date(Date.now() - hace * 86_400_000).toLocaleDateString('sv-SE', { timeZone: 'America/Santiago' }).split('-'); return `${d}/${m}/${a}`; };
+  const desde = dia(DIAS_CARGADAS), hasta = dia(0), iso = (t: string) => t.replace(/(\d{2})\/(\d{2})\/(\d{4})/, '$3-$2-$1'), corte = iso(dia(DIAS_PAGADAS));
+  const falla = () => new ErrorBanco('No pude leer «Estado de transferencias» en Security. No se cargó nada.', 'pagina_cambio');
+  const hasta40 = async (listo: (f: Frame) => Promise<boolean>) => {
+    for (let i = 0; i < 40; i++) { await esperar(1000); const f = marco(page, 'mainFrame'); if (f && await listo(f).catch(() => false)) return f; }
+    throw falla();
+  };
+  await clicEnMarco(page, 'leftFrame', 'Estado de transferencias');
+  const f1 = await hasta40(f => f.evaluate(() => !!document.querySelector('[name=txtFechaDesde]') && !/Desplegando/.test(document.body.innerText)));
+  await f1.evaluate((d, h) => {
+    (document.querySelector('[name=txtFechaDesde]') as HTMLInputElement).value = d; (document.querySelector('[name=txtFechaHasta]') as HTMLInputElement).value = h;
+    ([...document.querySelectorAll('a')].find(a => /validaForm/.test(a.getAttribute('onclick') ?? '')) as HTMLElement).click();
+  }, desde, hasta);
+  const f = await hasta40(x => x.evaluate((d, h) => document.readyState === 'complete' && /Desplegando/.test(document.body.innerText) && document.body.innerText.includes(d) && document.body.innerText.includes(h), desde, hasta));
+  const filas = await f.evaluate(() => {
+    const titulos = [...document.querySelectorAll('.MarcoTit1')];
+    return [...document.querySelectorAll('table.Grid')].flatMap(t => {
+      const titulo = titulos.filter(x => x.compareDocumentPosition(t) & 4).pop()?.textContent?.trim() ?? '';
+      return [...(t as HTMLTableElement).rows].slice(1).map(r => ({ titulo, url: r.querySelector('a')?.href ?? '', c: [...r.cells].map(x => x.innerText.trim()) }));
+    });
+  });
+  const leidas = filas.map(r => ({ url: r.url, numero: r.c[0], cuenta: soloNumeros(r.c[2] ?? '').replace(/^0+/, ''), monto: montoCl(r.c[3]), fecha: `${iso(r.c[4] ?? '')} ${r.c[5]}`,
+    estado: /Pendientes/i.test(r.titulo) ? 'PENDIENTE' as const : /Pagadas/i.test(r.titulo) ? 'PAGADA' as const : /Eliminadas|Expiradas/i.test(r.titulo) ? null : undefined }));
+  if (leidas.some(r => r.estado === undefined || !r.url || !/^\d+$/.test(r.numero) || !r.monto || !/^\d{4}-\d{2}-\d{2} \d/.test(r.fecha))) throw falla();
+
+  // El RUT, la OC y quién la creó están en el detalle de cada una.
+  const detalles = async (l: typeof leidas) => {
+    const out: CargadaSecurity[] = [];
+    for (let i = 0; i < l.length; i += 4) {
+      const d = await f.evaluate(urls => Promise.all(urls.map(async u => {
+        const doc = new DOMParser().parseFromString(new TextDecoder(document.characterSet).decode(await (await fetch(u, { credentials: 'include' })).arrayBuffer()), 'text/html');
+        const v = (t: string) => [...doc.querySelectorAll('tr')].find(r => !r.querySelector('table') && r.cells[0]?.textContent?.trim().startsWith(t))?.cells[1]?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+        return { rut: v('RUT destinatario'), referencia: v('Referencia'), creadaPor: v('Creada por'), monto: v('Monto a Transferir') };
+      })), l.slice(i, i + 4).map(x => x.url));
+      d.forEach((x, k) => { const r = l[i + k]; if (!x.rut || montoCl(x.monto) !== r.monto) throw falla(); out.push({ numero: r.numero, fecha: r.fecha, monto: r.monto, estado: r.estado!, rut: x.rut, referencia: x.referencia, creadaPor: x.creadaPor }); });
+    }
+    return out;
+  };
+  const filasPend = leidas.filter(r => r.estado === 'PENDIENTE'), pendientes = await detalles(filasPend), ruts = new Set(b.ruts.map(rutPlano));
+  const cuentas = new Set([...b.cuentas.map(c => soloNumeros(c).replace(/^0+/, '')), ...filasPend.filter((_, i) => ruts.has(rutPlano(pendientes[i].rut))).map(r => r.cuenta)]);
+  return [...pendientes, ...await detalles(leidas.filter(r => r.estado === 'PAGADA' && r.fecha >= corte && cuentas.has(r.cuenta)))];
+}
+
+/** Solo mira lo que hay cargado y pagado en el banco. */
+export function verCargadas(o: OpcionesSecurity, b: BuscarCargadas): Promise<CargadaSecurity[]> {
+  return conSesion(o, async page => {
+    page.on('dialog', x => { x.dismiss().catch(() => {}); });
+    await clicEnMarco(page, 'topFrame', 'Transferencias');
+    return leerCargadas(page, b);
+  });
+}
+
 export interface AvisosSubida {
+  /** Con lo que ya hay en el banco, dice qué montos cargar (ninguno = ya está todo). Si lanza error, no se carga nada. */
+  decidir: (cargadas: CargadaSecurity[]) => Promise<number[]>;
+  /** Lo que quedó en el banco después de cargar; null = no se pudo volver a mirar. */
+  alFinal: (cargadas: CargadaSecurity[] | null) => Promise<void>;
   empieza: (i: number) => Promise<void>;
   /** Se llama justo antes del clic final; si falla, no se envía. */
   antesDeEnviar: (i: number) => Promise<void>;
@@ -333,16 +395,21 @@ export interface AvisosSubida {
 const EN_FORMULARIO = '#no-preestablecidas-tab ';
 const soloNumeros = (t: string) => t.replace(/\D/g, '');
 
-/** Carga una transferencia por monto y la deja «Enviada a aprobación». No paga: si el banco ofrece otro botón, se detiene sin enviar. */
-export function subirTransferencias(o: OpcionesSecurity, d: DestinoTransferencia, montos: number[], avisos: AvisosSubida): Promise<void> {
+/** Mira lo que ya hay en el banco, carga una transferencia por cada monto que falta y la deja «Enviada a aprobación». No paga: si el banco ofrece otro botón, se detiene sin enviar. */
+export function subirTransferencias(o: OpcionesSecurity, d: DestinoTransferencia, buscar: BuscarCargadas, avisos: AvisosSubida): Promise<void> {
   return conSesion(o, async (page, log) => {
     let alerta = '';
     page.on('dialog', x => { alerta = x.message(); x.dismiss().catch(() => {}); });
     const cuenta = soloNumeros(d.cuenta).replace(/^0+/, ''), rut = d.rut.replace(/[^0-9k]/gi, '').toUpperCase();
+    // «Transferencias» se aprieta una sola vez: repetirlo recarga el menú y cierra el formulario ya abierto (pasó en el banco real, 2026-12-29).
+    await clicEnMarco(page, 'topFrame', 'Transferencias');
+    log('Mirando lo que ya está cargado');
+    const montos = await avisos.decidir(await leerCargadas(page, buscar));
+    if (!montos.length) return;
+    alerta = '';
     for (const [i, monto] of montos.entries()) {
       await avisos.empieza(i);
-      log('Abriendo Transferencias → Transferir en línea a terceros');
-      await clicEnMarco(page, 'topFrame', 'Transferencias');
+      log('Abriendo Transferir en línea a terceros');
       await clicEnMarco(page, 'leftFrame', 'Transferir en línea a terceros');
       const f = await formularioVacio(page);
 
@@ -395,20 +462,25 @@ export function subirTransferencias(o: OpcionesSecurity, d: DestinoTransferencia
       if (malo || !fin.texto) throw new ErrorBanco(`Se apretó «Enviar a aprobación» y el banco no confirmó${malo ? `: ${malo}` : ''}. Mira en Security si se cargó antes de repetirla.`, 'detenido');
       await avisos.enviada(i, /(?:transacci[oó]n|operaci[oó]n|comprobante)\D{0,25}(\d{5,})/i.exec(fin.texto)?.[1] ?? null);
     }
+    await avisos.alFinal(await leerCargadas(page, buscar).catch(() => null));
   });
 }
 
-/** El marco del formulario recién abierto, en el paso 1 y sin datos. */
+/** El marco del formulario recién abierto, en el paso 1 y sin datos. Tiene que seguir igual en dos miradas seguidas: el banco a veces recarga. */
 async function formularioVacio(page: Page): Promise<Frame> {
+  let visto: Frame | null = null;
   for (let i = 0; i < 30; i++) {
     await esperar(1000);
+    let ahora: Frame | null = null;
     for (const f of page.frames()) {
       const listo = await f.evaluate(en => {
         const m = document.querySelector(en + '#Monto') as HTMLInputElement | null, c = document.querySelector(en + '#destinatario-cuenta') as HTMLInputElement | null;
         return !!m?.offsetParent && !m.value && !!c && !c.value && !(document.querySelector(en + '#destinatario-banco') as HTMLSelectElement).disabled && (window as any).jQuery?.active === 0;
       }, EN_FORMULARIO).catch(() => false);
-      if (listo) return f;
+      if (listo) ahora = f;
     }
+    if (ahora && ahora === visto) return ahora;
+    visto = ahora;
   }
   throw new ErrorBanco('No se abrió el formulario de transferencias del banco. No se envió nada.', 'pagina_cambio');
 }

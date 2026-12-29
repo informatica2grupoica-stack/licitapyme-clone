@@ -85,14 +85,18 @@ export function PrecioYMargen({ negocioId, compra, margen, escenario, margenActu
 
   const todas: [TipoCompuerta, Compuerta | null][] = [['COMPRA', compra], ['MARGEN', margen]];
   const pendientes = todas.filter(([, a]) => a?.estado === 'PENDIENTE').map(([t]) => t);
-  const porEnviar = todas.filter(([, a]) => !a || a.estado === 'RECHAZADA'
-    || (a.estado === 'PENDIENTE' && (reenviando || compraDesactualizada))).map(([t]) => t);
+  // Misma tolerancia que el servidor al aprobar (resolverAprobacion).
+  const margenViejo = margen?.estado === 'PENDIENTE' && margen.detalle?.margenPct != null && margenActual?.margenPct != null
+    && Math.abs(margenActual.margenPct - margen.detalle.margenPct) > 0.1;
+  const porEnviar = todas.filter(([t, a]) => !a || a.estado === 'RECHAZADA'
+    || (a.estado === 'PENDIENTE' && (reenviando || compraDesactualizada || (t === 'MARGEN' && margenViejo)))).map(([t]) => t);
 
   const motivos = [porEnviar.includes('COMPRA') ? motivosCompra : null, porEnviar.includes('MARGEN') ? motivoMargen : null].filter(Boolean);
   const sinEscenario = porEnviar.includes('COMPRA') && !escenario;
   const enviar = puedeOperar && porEnviar.length > 0;
   const decidir = esJefeDeVentas && pendientes.length > 0 && !reenviando;
-  const viejo = compraDesactualizada && pendientes.includes('COMPRA');
+  const compraVieja = compraDesactualizada && pendientes.includes('COMPRA');
+  const viejo = compraVieja || margenViejo;
 
   const correr = async (accion: () => Promise<void>) => {
     setOcupado(true);
@@ -102,7 +106,7 @@ export function PrecioYMargen({ negocioId, compra, margen, escenario, margenActu
 
   // Lo enviado manda; si aún no se envía (o quedó viejo), se muestra lo vigente.
   const precio = compra && !compraDesactualizada ? compra.detalle?.costoTotal : escenario?.costoTotal;
-  const margenPct: number | null = margen?.estado !== 'RECHAZADA' && margen?.detalle?.margenPct != null ? margen.detalle.margenPct : margenActual?.margenPct ?? null;
+  const margenPct: number | null = margen?.estado !== 'RECHAZADA' && !margenViejo && margen?.detalle?.margenPct != null ? margen.detalle.margenPct : margenActual?.margenPct ?? null;
   const ganancia = margenActual?.ventaNeta != null && margenActual.costoNeto != null ? margenActual.ventaNeta - margenActual.costoNeto : null;
   const sinValidar: string[] = compra?.detalle?.validacionesPendientes ?? [];
 
@@ -123,7 +127,7 @@ export function PrecioYMargen({ negocioId, compra, margen, escenario, margenActu
 
       {(enviar || pendientes.length > 0) && (
         <div className="border-t border-linea dark:border-slate-800 px-5 py-4 space-y-2">
-          {viejo && <p className="text-xs font-semibold text-urgente flex items-start gap-1"><AlertTriangle size={14} className="flex-shrink-0" /> La compra cambió después de enviarla: envíala de nuevo antes de aprobar.</p>}
+          {viejo && <p className="text-xs font-semibold text-urgente flex items-start gap-1"><AlertTriangle size={14} className="flex-shrink-0" /> {compraVieja ? 'La compra cambió después de enviarla: envíala' : 'El margen cambió después de enviarlo: envíalo'} de nuevo antes de aprobar.</p>}
           {decidir && sinValidar.length > 0 && (
             <p className="text-xs text-urgente">Se envió sin hacer: {sinValidar.join(', ')}.{compra?.detalle?.motivoExcesoPresupuesto && <> Motivo: «{compra.detalle.motivoExcesoPresupuesto}».</>}</p>
           )}

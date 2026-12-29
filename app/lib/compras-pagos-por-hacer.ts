@@ -14,7 +14,7 @@ import { revisarRiesgoRut } from '@/app/lib/proveedor-riesgo';
 import { cuentasEnCotizaciones } from '@/app/lib/cuenta-cotizacion';
 import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
 import { hayRobotSecurity } from '@/app/lib/banco-movimientos';
-import { situacionRobot, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
+import { situacionRobot, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
 import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import { revisionObligatoria, revisionVigente, type RevisionHecha, type Riesgo } from '@/app/lib/proveedor-riesgo-core';
 
@@ -49,6 +49,8 @@ export interface PagoPorHacer extends SolicitudPago {
   problema: string | null;
   /** Lo que ha hecho el robot de Security con este pago, y cómo está ahora. */
   robot: RobotSecurity | null; robotSituacion: ReturnType<typeof situacionRobot>;
+  /** Lo último que se vio de este pago en Security (cargado a mano o por el robot). */
+  enBanco: EnBanco | null;
   /** La empresa tiene su cuenta de Security en el servidor. */
   hayRobot: boolean;
 }
@@ -87,7 +89,7 @@ async function armarNegocio(clienteId: number, negocioId: number, filas: Fila[])
     if (!s) continue;
     const revision = f.revision ? JSON.parse(f.revision) : null, abierta = s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO', oc = ctx.ocs.find(o => o.folio === s.ocFolio);
     const base = { ...s, negocioId, codigo: f.codigo, licitacion: f.licitacion, proveedorRut: f.rut, asunto: asuntoDePago(s.ocFolio, referencia.get(s.ocFolio)), proveedorId: null, riesgo: null, revisado: null, faltaRevisar: false, pagosHechos: { cantidad: 0, monto: 0 }, cuentaEscritaPor: (revision?.cuentaEscritaPor ?? null) as string | null,
-      robot: (revision?.robot ?? null) as RobotSecurity | null, robotSituacion: situacionRobot(revision?.robot ?? null, ahoraChileSQL()), hayRobot: hayRobotSecurity(clienteId) };
+      robot: (revision?.robot ?? null) as RobotSecurity | null, robotSituacion: situacionRobot(revision?.robot ?? null, ahoraChileSQL()), enBanco: (revision?.enBanco ?? null) as EnBanco | null, hayRobot: hayRobotSecurity(clienteId) };
     if (!abierta) { out.push({ ...base, oc: null, proveedor: null, problema: null }); continue; }
     if (!oc) { out.push({ ...base, oc: null, proveedor: revision, problema: 'La orden ya no está en la licitación o quedó anulada.' }); continue; }
     if (!revisadas.has(oc.folio)) revisadas.set(oc.folio, await revisarOc(oc, saldoDe(oc, ctx, pagos, todas)));
@@ -133,8 +135,8 @@ export async function listarPorHacer(clienteId: number): Promise<PagoPorHacer[]>
 /** Lo que la extensión muestra dentro del banco: solo lo que hay que escribir en la transferencia, de los pagos por revisar de ESE banco. */
 export async function porSubirEn(clienteId: number, banco: BancoPago) {
   const pagos = await armar(clienteId, await filasDe(clienteId, "s.estado = 'POR_REVISAR' AND s.banco = ?", [banco]));
-  // Lo que tomó el robot no se ofrece en la extensión: se cargaría dos veces.
-  return pagos.filter(p => !p.problema && p.robotSituacion === 'libre' && !p.robot?.partes.some(x => x.estado === 'ENVIADA')).map(p => {
+  // Lo que tomó el robot o ya se vio en Security no se ofrece en la extensión: se cargaría dos veces.
+  return pagos.filter(p => !p.problema && p.robotSituacion === 'libre' && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && !p.enBanco?.filas.length).map(p => {
     const b = p.faltaRevisar ? null : p.proveedor?.banco;   // la cuenta aparece recién cuando lo revisaron
     return {
       id: p.id, proveedor: p.proveedorNombre ?? 'Proveedor sin nombre', ocFolio: p.ocFolio, codigo: p.codigo, asunto: p.asunto,

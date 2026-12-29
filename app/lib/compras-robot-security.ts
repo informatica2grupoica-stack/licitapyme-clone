@@ -1,14 +1,18 @@
 // app/lib/compras-robot-security.ts
-// «Subir a Security»: el robot entra al banco con la cuenta del servidor, llena cada transferencia y la deja «Enviada a aprobación». NO paga:
-// si a ese usuario el banco le muestra otro botón, se detiene. Lo pide una persona, pago por pago; trabaja en segundo plano y su avance queda
-// en revision_json.robot. Cada parte se anota ENVIANDO antes de enviarla: si algo se corta ahí, nadie la repite sin mirar el banco.
+// «Subir a Security»: el robot entra al banco con la cuenta del servidor, mira qué hay ya cargado o pagado de esa OC, llena solo lo que falta y lo deja
+// «Enviado a aprobación». NO paga: si a ese usuario el banco le muestra otro botón, se detiene. Lo pide una persona, pago por pago; trabaja en segundo
+// plano. revision_json.robot = su avance (cada parte se anota ENVIANDO antes de enviarla); revision_json.enBanco = lo último que se vio en el banco.
+// «Revisar Security»: solo mira, para todos los pagos abiertos; el que ya está completo en el banco pasa solo a «En el banco».
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
-import { ErrorBanco, subirTransferencias } from '@/app/lib/banco-security';
+import { mensajeSeguro } from '@/app/lib/errores-api';
+import { ErrorBanco, subirTransferencias, verCargadas } from '@/app/lib/banco-security';
 import { revisarRobotSecurity, usarRobotSecurity } from '@/app/lib/banco-movimientos';
-import { bancoPago } from '@/app/lib/compras-solicitud-pago-core';
-import { elegidas, subirAlBanco, type Actor } from '@/app/lib/compras-pagos-por-hacer';
-import { partesDelRobot, situacionRobot, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
+import { bancoPago, tramosDe } from '@/app/lib/compras-solicitud-pago-core';
+import { elegidas, listarPorHacer, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
+import { conciliar, situacionRobot, type CargadaSecurity, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
+
+const plata = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
 
 async function guardar(clienteId: number, id: number, r: RobotSecurity) {
   r.at = ahoraChileSQL();
@@ -17,13 +21,30 @@ async function guardar(clienteId: number, id: number, r: RobotSecurity) {
     [JSON.stringify(r), id, clienteId]) as any;
   if (!x.affectedRows) throw new Error('Otra persona cambió este pago mientras el robot trabajaba.');
 }
+const guardarEnBanco = (clienteId: number, id: number, e: EnBanco) => pool.query(
+  `UPDATE compras_solicitud_pago SET revision_json = JSON_SET(COALESCE(revision_json, '{}'), '$.enBanco', CAST(? AS JSON)) WHERE id = ? AND cliente_id = ?`, [JSON.stringify(e), id, clienteId]);
 
-/** Deja el robot andando y vuelve. `noEstaEnElBanco` = la persona miró el banco y la parte dudosa no se cargó. `args` solo lo usan las pruebas. */
-export async function subirConRobot(clienteId: number, id: number, noEstaEnElBanco: boolean, actor: Actor, args: string[] = []): Promise<{ termino: Promise<void> }> {
+const rutsDe = (p: PagoPorHacer) => [p.proveedor?.rut, p.proveedorRut, p.proveedor?.banco?.rutTitular].filter((x): x is string => !!x);
+const buscarDe = (l: PagoPorHacer[]) => ({ cuentas: l.flatMap(p => p.proveedor?.banco?.numero ?? []), ruts: l.flatMap(rutsDe) });
+
+/** Compara un pago con lo que muestra el banco, dejando fuera lo que es de otros pagos de la misma OC. */
+async function comparar(clienteId: number, p: PagoPorHacer, cargadas: CargadaSecurity[]): Promise<EnBanco> {
+  const [rows] = await pool.query(
+    `SELECT estado, subido_texto AS texto FROM compras_solicitud_pago WHERE cliente_id = ? AND oc_folio = ? AND id <> ? AND estado IN ('POR_REVISAR','SUBIDO','PAGADO')`, [clienteId, p.ocFolio, p.id]) as any;
+  const otros = (rows as { estado: string; texto: string | null }[]).map(o => ({ estado: o.estado, numeros: o.texto?.match(/\d{6,}/g) ?? [] }));
+  return { at: ahoraChileSQL(), ...conciliar({
+    folio: p.ocFolio, ruts: rutsDe(p), monto: p.monto, pagado: p.pagado, ocPagado: p.oc?.pagado ?? 0, createdAt: p.createdAt,
+    ajenas: new Set(otros.flatMap(o => o.numeros)), otroSinNumero: otros.some(o => o.estado !== 'PAGADO' && !o.numeros.length),
+  }, cargadas) };
+}
+const numeros = (e: EnBanco) => e.filas.map(f => f.numero).filter(Boolean).join(', ');
+
+/** Deja el robot andando y vuelve. `args` solo lo usan las pruebas. */
+export async function subirConRobot(clienteId: number, id: number, actor: Actor, args: string[] = []): Promise<{ termino: Promise<void> }> {
   if (process.env.NODE_ENV !== 'production' && !args.length) throw new Error('El robot solo carga pagos desde el servidor publicado, no desde una copia de prueba.');
   await revisarRobotSecurity(clienteId);
   const con = await pool.getConnection(), candado = `robot-security:${clienteId}`;
-  let r: RobotSecurity, p: Awaited<ReturnType<typeof elegidas>>[number];
+  let r: RobotSecurity, p: PagoPorHacer;
   try {
     const [[l]] = await con.query('SELECT GET_LOCK(?, 10) AS ok', [candado]) as any;   // dos clics a la vez: uno espera y ve al robot andando
     if (!Number(l?.ok)) throw new Error('El robot está ocupado. Intenta de nuevo.');
@@ -32,35 +53,106 @@ export async function subirConRobot(clienteId: number, id: number, noEstaEnElBan
     if (p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema}`);
     if (p.faltaRevisar) throw new Error(`OC ${p.ocFolio}: primero revisa al proveedor.`);
     if (!p.proveedor?.banco?.numero || p.proveedor.extranjero) throw new Error(`OC ${p.ocFolio}: falta la cuenta bancaria del proveedor.`);
-    const s = situacionRobot(p.robot, ahoraChileSQL());
-    if (s === 'en_curso') throw new Error('El robot ya está cargando este pago.');
-    if (s === 'dudoso' && !noEstaEnElBanco) throw new Error('Una parte quedó a medio enviar. Mira en Security si se cargó antes de repetirla.');
-    r = { estado: 'EN_CURSO', at: '', por: actor.nombre, paso: 'Entrando al banco', error: null, partes: partesDelRobot(p.robot, p.monto - p.pagado, bancoPago('security')!.tope, noEstaEnElBanco) };
+    if (situacionRobot(p.robot, ahoraChileSQL()) === 'en_curso') throw new Error('El robot ya está cargando este pago.');
+    r = { estado: 'EN_CURSO', at: '', por: actor.nombre, paso: 'Mirando lo que ya está en el banco', error: null, partes: p.robot?.partes ?? [] };
     await guardar(clienteId, id, r);
   } finally {
     await con.query('SELECT RELEASE_LOCK(?)', [candado]).catch(() => {});
     con.release();
   }
 
-  const b = p.proveedor!.banco!, faltan = r.partes.filter(x => x.estado === 'PENDIENTE');
+  const b = p.proveedor!.banco!;
   const correr = async () => {
+    let faltan: RobotSecurity['partes'] = [], visto: EnBanco | null = null;
     try {
-      if (faltan.length) await usarRobotSecurity(clienteId, actor.id, o => subirTransferencias(o,
+      await usarRobotSecurity(clienteId, actor.id, o => subirTransferencias(o,
         { nombre: b.titular || p.proveedorNombre || '', rut: b.rutTitular || p.proveedor!.rut || '', cuenta: b.numero ?? '', banco: b.banco ?? '', tipo: b.tipo ?? '', correo: b.correo ?? '', comentario: p.asunto },
-        faltan.map(x => x.monto), {
-          empieza: async i => { r.paso = `Llenando la transferencia ${r.partes.indexOf(faltan[i]) + 1} de ${r.partes.length}`; await guardar(clienteId, id, r); },
+        buscarDe([p]), {
+          decidir: async cargadas => {
+            visto = await comparar(clienteId, p, cargadas);
+            await guardarEnBanco(clienteId, id, visto);
+            const enviadas = r.partes.filter(x => x.estado === 'ENVIADA'), suma = (l: { monto: number }[]) => l.reduce((s, x) => s + x.monto, 0);
+            if (suma(enviadas) > Math.max(suma(visto.filas), p.pagado)) {
+              r.partes = [];   // si fue a propósito, el próximo intento las vuelve a cargar
+              throw new ErrorBanco(`El robot había cargado ${plata(suma(enviadas))} y en Security solo aparecen ${plata(suma(visto.filas))}. Revisa si alguien eliminó una transferencia; si fue a propósito, reintenta y se carga de nuevo.`, 'detenido');
+            }
+            r.partes = enviadas;   // lo que quedó a medio enviar ya se sabe: o está en el banco, o falta y se carga
+            if (visto.sobra) throw new ErrorBanco(`En Security hay ${plata(visto.sobra)} de más para esta OC. No se cargó nada: revisen cuáles hay que eliminar antes de pagar.`, 'detenido');
+            if (visto.duda) throw new ErrorBanco(`${visto.duda} No se cargó nada: revísalo en Security.`, 'detenido');
+            faltan = tramosDe(visto.falta, bancoPago('security')!.tope).map(monto => ({ monto, estado: 'PENDIENTE', operacion: null }));
+            r.partes = [...enviadas, ...faltan];
+            await guardar(clienteId, id, r);
+            return faltan.map(x => x.monto);
+          },
+          empieza: async i => { r.paso = `Llenando la transferencia ${i + 1} de ${faltan.length}`; await guardar(clienteId, id, r); },
           antesDeEnviar: async i => { faltan[i].estado = 'ENVIANDO'; await guardar(clienteId, id, r); },
-          enviada: async (i, operacion) => { faltan[i].estado = 'ENVIADA'; faltan[i].operacion = operacion; await guardar(clienteId, id, r); },
+          enviada: async (i, operacion) => {
+            faltan[i].estado = 'ENVIADA'; faltan[i].operacion = operacion;
+            if (i === faltan.length - 1) r.paso = 'Comprobando en el banco';
+            await guardar(clienteId, id, r);
+            visto = { ...visto!, at: ahoraChileSQL(), falta: visto!.falta - faltan[i].monto, filas: [...visto!.filas, { numero: operacion ?? '', fecha: ahoraChileSQL(), monto: faltan[i].monto, estado: 'PENDIENTE', creadaPor: '' }] };
+            await guardarEnBanco(clienteId, id, visto);
+          },
+          alFinal: async cargadas => {
+            if (!cargadas) return;   // las cargó y el banco las confirmó; solo no se pudo volver a mirar
+            visto = await comparar(clienteId, p, cargadas);
+            await guardarEnBanco(clienteId, id, visto);
+            if (visto.falta || visto.sobra) throw new ErrorBanco(`El robot terminó, pero en Security ${visto.sobra ? `hay ${plata(visto.sobra)} de más` : `faltan ${plata(visto.falta)}`}. Revísalo antes de que alguien pague.`, 'detenido');
+          },
         }), args);
       r.estado = 'LISTO'; r.paso = '';
       await guardar(clienteId, id, r);
-      const ops = r.partes.map(x => x.operacion).filter(Boolean);
-      await subirAlBanco(clienteId, [id], `Enviado a aprobación por el robot en ${r.partes.length} transferencia${r.partes.length === 1 ? '' : 's'}${ops.length ? `. N° ${ops.join(', ')}` : ''}`.slice(0, 500), async () => [], false, actor);
+      const ops = numeros(visto!);
+      await subirAlBanco(clienteId, [id], `${faltan.length ? `Enviado a aprobación por el robot en ${faltan.length} transferencia${faltan.length === 1 ? '' : 's'}` : 'Ya estaba cargado en Security'}${ops ? `. N° ${ops}` : ''}`.slice(0, 500), async () => [], false, actor);
     } catch (e) {
       if (!(e instanceof ErrorBanco)) console.error('[robot-security]', id, String((e as Error)?.message ?? e).slice(0, 300));
       r.estado = 'DETENIDO';
-      r.error = (e instanceof ErrorBanco ? e.message : `El robot se detuvo: ${/^[A-ZÁÉÍÓÚ]/.test((e as Error)?.message ?? '') && !/Error|Protocol|SQL/.test((e as Error).message) ? (e as Error).message : 'falla inesperada.'}`).slice(0, 400);
+      r.error = textoDeFalla(e, r.partes.some(x => x.estado === 'ENVIANDO')).slice(0, 400);
       await guardar(clienteId, id, r).catch(() => {});
+    }
+  };
+  return { termino: correr() };
+}
+
+function textoDeFalla(e: unknown, aMedias = false): string {
+  if (e instanceof ErrorBanco) return e.message;
+  if (aMedias) return 'El robot se cortó justo al enviar una transferencia. Al reintentar, primero mira en el banco si se cargó.';
+  if (/frame|target|context|protocol|session|timeout|navigation|browser/i.test((e as Error)?.message ?? '')) return 'La página del banco se cortó. No quedó nada a medias: puedes reintentar.';
+  return `El robot se detuvo: ${mensajeSeguro(e, 'falla inesperada.')}`;
+}
+
+// ── «Revisar Security» ──────────────────────────────────────────────────────────────────────────────────────────────────
+export interface RevisionSecurity { estado: 'EN_CURSO' | 'LISTA' | 'ERROR'; texto: string }
+const revisiones = new Map<number, RevisionSecurity>();   // por empresa; basta en memoria: dura un minuto y el resultado queda en cada pago
+export const revisionSecurity = (clienteId: number) => revisiones.get(clienteId) ?? null;
+
+/** Entra una vez, mira lo cargado y lo pagado, y lo anota en cada pago abierto. No carga nada. */
+export async function revisarSecurity(clienteId: number, actor: Actor, args: string[] = []): Promise<{ termino: Promise<void> }> {
+  if (process.env.NODE_ENV !== 'production' && !args.length) throw new Error('El robot solo entra al banco desde el servidor publicado, no desde una copia de prueba.');
+  await revisarRobotSecurity(clienteId);
+  const abiertos = async () => (await listarPorHacer(clienteId)).filter(p => (p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO') && !p.proveedor?.extranjero && p.robotSituacion !== 'en_curso');
+  const antes = await abiertos();
+  if (!antes.length) throw new Error('No hay pagos abiertos que revisar.');
+  revisiones.set(clienteId, { estado: 'EN_CURSO', texto: '' });
+  const correr = async () => {
+    try {
+      const cargadas = await usarRobotSecurity(clienteId, actor.id, o => verCargadas(o, buscarDe(antes)), args);
+      let encontrados = 0, conAviso = 0, completos = 0;
+      for (const p of await abiertos()) {   // de nuevo: alguien pudo mover uno mientras el robot miraba
+        const e = await comparar(clienteId, p, cargadas);
+        if (!e.filas.length && !e.duda && !p.enBanco) continue;
+        await guardarEnBanco(clienteId, p.id, e);
+        if (e.filas.length) encontrados++;
+        if (e.sobra || e.duda) conAviso++;
+        if (p.estado !== 'POR_REVISAR' || p.banco !== 'security' || e.falta || e.sobra || e.duda || !e.filas.length) continue;
+        const quienes = [...new Set(e.filas.map(f => f.creadaPor).filter(Boolean))].join(' y ');
+        await subirAlBanco(clienteId, [p.id], `Encontrado en Security. N° ${numeros(e)}`.slice(0, 500), async () => [], false, { id: actor.id, nombre: quienes ? `${quienes}, directo en el banco`.slice(0, 160) : actor.nombre })
+          .then(() => { completos++; }, () => {});   // p. ej. falta revisar al proveedor: queda a la vista igual
+      }
+      revisiones.set(clienteId, { estado: 'LISTA', texto: `${encontrados} ${encontrados === 1 ? 'pago tiene' : 'pagos tienen'} transferencias en Security${completos ? `; ${completos} ${completos === 1 ? 'pasó' : 'pasaron'} a «En el banco»` : ''}${conAviso ? `; ${conAviso} con algo que revisar` : ''}.` });
+    } catch (e) {
+      if (!(e instanceof ErrorBanco)) console.error('[revisar-security]', String((e as Error)?.message ?? e).slice(0, 300));
+      revisiones.set(clienteId, { estado: 'ERROR', texto: textoDeFalla(e) });
     }
   };
   return { termino: correr() };
