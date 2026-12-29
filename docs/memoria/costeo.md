@@ -6,6 +6,13 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 > Historial: `docs/memoria/historial/costeo.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-29 — Una línea de varios productos quedaba con uno solo (564953-95-LP26, en el commit d282ee5e, sin desplegar)
+La línea 7 pide 5 productos y el costeo (negocio 1955) tenía solo «Partidor suave». La IA leyó uno y le pegó las fichas de los otros 4; el lector botó la tabla de esa línea en los anexos 5 y 6 por reconocer menos del 20 % de sus filas, y no avisó cuáles faltaban.
+- **Regla:** una tabla con el mismo encabezado que la anterior es otra línea del mismo formulario: se copia aunque la IA haya leído una sola fila (`mismoFormulario` en `lista-copiada.ts`).
+- **Producción, corregido sin IA a pedido del dueño (12:15):** informe y costeo de 40 a 44 productos (PLC 11, regulador 12, variador 2, sensor 12), cada ficha en su producto; ningún precio, link ni fila anterior cambió. Respaldo `scripts/scratch/respaldo-564953-95-LP26-escritura.json`, script `_v564corrige.mts`.
+**Verificado:** 3.043 pruebas, y antes/después sobre 698 informes de la copia local: ninguna otra lista cambia (`_cmp564.mts`).
+**Pendiente:** desplegar antes de re-analizar esta licitación. «CASIO» en la calculadora sale de una foto referencial de las bases, no es exigencia.
+
 ## 2026-12-24 — En el costeo grande las alertas van en una línea, no encima de la planilla (sin commit ni desplegar)
 - **Regla del dueño:** la planilla necesita el espacio; las alertas no pueden bajarla ni achicarla. En pantalla completa y burbuja grande, un aviso nuevo se suma a `resumenAvisos` (`CosteoEditorCard.tsx`), nunca como caja en la cabecera.
 - Los avisos van en una línea junto a Costo/Precio total: rojo primero y color del más grave. El clic abre el detalle completo flotando sobre la planilla (Esc cierra solo ese panel). Quién más está en el costeo va al lado, en celeste. No se quitó ningún aviso. La tarjeta del panel del negocio no cambió.
