@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Órdenes de compra</title>
+  <link rel="stylesheet" href="/estilos.css">
+</head>
+<body>
+  <main>
+    <h1>Órdenes de compra</h1>
+    <p>Neto por pagar: <strong id="por-pagar"></strong></p>
+
+    <form id="formulario">
+      <label>Proveedor <input id="proveedor"></label>
+      <label>Neto <input id="neto" type="number"></label>
+      <button type="submit">Agregar orden</button>
+    </form>
+    <p id="mensaje" role="alert"></p>
+
+    <label>Estado
+      <select id="filtro">
+        <option value="todas">Todas</option>
+        <option value="pendiente">Pendientes</option>
+        <option value="pagada">Pagadas</option>
+      </select>
+    </label>
+
+    <table>
+      <thead>
+        <tr><th>N.º</th><th>Proveedor</th><th>Neto</th><th>IVA</th><th>Total</th><th>Estado</th><th></th></tr>
+      </thead>
+      <tbody id="filas"></tbody>
+    </table>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

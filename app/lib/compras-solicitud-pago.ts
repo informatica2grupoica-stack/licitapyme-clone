@@ -67,7 +67,7 @@ export async function resumenSolicitudes(clienteId: number, negocioId: number) {
  *  no está enlazado en el catálogo (cupo diario). */
 async function fichaDeOc(oc: OcConFacturas): Promise<FichaProveedor | null> {
   const buscar = async (donde: string, valor: string) => ((await pool.query(
-    `SELECT id, nombre_empresa, rut, obuma_proveedor_id, banco, tipo_cuenta, numero_cuenta, titular_cuenta, rut_titular, obuma_banco, obuma_tipo_cuenta, obuma_numero_cuenta
+    `SELECT id, nombre_empresa, rut, obuma_proveedor_id, banco, tipo_cuenta, numero_cuenta, titular_cuenta, rut_titular, correo_pagos, obuma_banco, obuma_tipo_cuenta, obuma_numero_cuenta
        FROM compras_proveedor WHERE ${donde} ORDER BY activo DESC, (obuma_proveedor_id IS NOT NULL) DESC, id LIMIT 1`, [valor]) as any)[0] as any[])[0];
   const rut = oc.proveedorRut, comun = !!rut && !esRutGenericoExtranjero(rut);
   let p = oc.proveedorObumaId ? await buscar('obuma_proveedor_id = ?', oc.proveedorObumaId) : null;
@@ -84,8 +84,8 @@ async function fichaDeOc(oc: OcConFacturas): Promise<FichaProveedor | null> {
     id: p?.id ?? null, nombre: p?.nombre_empresa ?? null, rut: rutPropio, enObuma: !!obumaId,
     compras: { cantidad: Number(h?.n ?? 0), monto: Number(h?.monto ?? 0), ultima: h?.ultima ?? null },
     // Manda lo escrito en Licitank; si no hay, lo leído de Obuma.
-    banco: p?.numero_cuenta ? { banco: p.banco, tipo: p.tipo_cuenta, numero: String(p.numero_cuenta), titular: p.titular_cuenta, rutTitular: p.rut_titular }
-      : p?.obuma_numero_cuenta ? { banco: p.obuma_banco, tipo: p.obuma_tipo_cuenta, numero: String(p.obuma_numero_cuenta), titular: null, rutTitular: null } : null,
+    banco: p?.numero_cuenta ? { banco: p.banco, tipo: p.tipo_cuenta, numero: String(p.numero_cuenta), titular: p.titular_cuenta, rutTitular: p.rut_titular, correo: p.correo_pagos }
+      : p?.obuma_numero_cuenta ? { banco: p.obuma_banco, tipo: p.obuma_tipo_cuenta, numero: String(p.obuma_numero_cuenta), titular: null, rutTitular: null, correo: p.correo_pagos } : null,
   };
 }
 

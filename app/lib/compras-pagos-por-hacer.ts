@@ -118,7 +118,7 @@ export async function porSubirEn(clienteId: number, banco: BancoPago) {
     return {
       id: p.id, proveedor: p.proveedorNombre ?? 'Proveedor sin nombre', ocFolio: p.ocFolio, codigo: p.codigo, asunto: p.asunto,
       titular: b?.titular || p.proveedorNombre, rut: b?.rutTitular || p.proveedor?.rut || p.proveedorRut,
-      banco: b ? [b.banco, b.tipo].filter(Boolean).join(' · ') || null : null, cuenta: b?.numero ?? null,
+      banco: b ? [b.banco, b.tipo].filter(Boolean).join(' · ') || null : null, cuenta: b?.numero ?? null, correo: b?.correo ?? null,
       montos: tramosDe(p.monto - p.pagado, bancoPago(banco)!.tope), avisos: [...(!p.faltaRevisar ? [] : ['Falta revisar al proveedor en LICITANK, en Pagos por hacer.']), ...[...(p.riesgo?.graves ?? []), ...(p.riesgo?.alertas ?? [])].map(x => x.texto), ...(p.proveedor?.porConfirmar ?? []), ...(p.oc?.avisos ?? [])],
     };
   });

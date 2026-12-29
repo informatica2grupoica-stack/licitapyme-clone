@@ -140,7 +140,7 @@ function TarjetaPago({ p, ocupado, onBanco, onRevisado, elegible, elegido, onEle
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200" role="group" aria-label={`Banco para pagar la OC ${p.ocFolio}`}>
             Pagar desde
             <Pestanas<string> id={`banco-${p.id}`} valor={p.banco ?? ''} onCambio={v => { if (!ocupado && v !== p.banco) onBanco(v as BancoPago); }} opciones={BANCOS_PAGO.map(b => ({ valor: b.id, etiqueta: b.banco }))} />
-            <span className="text-xs text-tinta-2 dark:text-slate-400">{!p.banco ? 'Elige el banco para ver cómo dividir el monto.' : p.banco === 'bancoestado' ? 'También aparece en el cuadro de la extensión, dentro de BancoEstado.' : ''}</span>
+            <span className="text-xs text-tinta-2 dark:text-slate-400">{!p.banco ? 'Elige desde qué banco se paga.' : p.banco === 'bancoestado' ? 'También aparece en el cuadro de la extensión, dentro de BancoEstado.' : ''}</span>
           </div>
         )}
 
@@ -193,23 +193,26 @@ function RevisionDelProveedor({ p, ocupado, onRevisado }: { p: PagoPorHacer; ocu
   );
 }
 
-/** Lo que hay que escribir en el banco, cada dato con su botón de copiar. */
+/** Lo que hay que escribir en el banco, cada dato con su botón de copiar y en el orden en que lo pide Security (Transferir en línea a terceros). */
 function DatosBanco({ p, tope, onCuenta }: { p: PagoPorHacer; tope: number; onCuenta: () => void }) {
   const b = p.proveedor?.banco, tramos = tramosDe(falta(p), tope);
   const rut = b?.rutTitular || p.proveedor?.rut || p.proveedorRut;
   return (
     <div className="mt-3 border-t border-linea pt-3 dark:border-slate-800">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 @2xl:grid-cols-4">
-        {b ? <>
-          <Dato rotulo="Titular"><Copiar valor={b.titular || p.proveedorNombre || ''} /></Dato>
-          <Dato rotulo="RUT"><Copiar valor={rut ?? ''} /></Dato>
-          <Dato rotulo="Banco del proveedor"><span className="whitespace-normal">{[b.banco, b.tipo].filter(Boolean).join(' · ') || 'Sin banco: pídelo'}</span></Dato>
-          <Dato rotulo="N° de cuenta"><Copiar valor={b.numero} /></Dato>
-        </> : <div className="col-span-2 text-[13px] text-tinta dark:text-slate-200"><p>Falta la cuenta bancaria de este proveedor.</p><Boton variante="secundario" tamano="sm" className="mt-2" onClick={onCuenta} data-testid={`cuenta-${p.id}`}>Ingresar cuenta</Boton></div>}
-        <Dato rotulo="Asunto"><Copiar valor={p.asunto} /></Dato>
-        <div className="col-span-2 @2xl:col-span-3"><Dato rotulo={tramos.length > 1 ? `${tramos.length} transferencias` : 'Monto'}>
-          <span className="flex flex-wrap gap-x-4 gap-y-1">{tramos.map((t, i) => <Copiar key={i} valor={String(t)} texto={clp(t)} />)}</span>
+        <div className={tramos.length > 1 ? 'col-span-2 @2xl:col-span-4' : ''}><Dato rotulo="Monto">
+          <Copiar valor={String(falta(p))} texto={clp(falta(p))} />
+          {tramos.length > 1 && <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-normal"><span className="text-tinta-2 dark:text-slate-400">Si el banco no lo acepta junto, en {tramos.length}:</span>{tramos.map((t, i) => <Copiar key={i} valor={String(t)} texto={clp(t)} />)}</span>}
         </Dato></div>
+        {b ? <>
+          <Dato rotulo="Nombre"><Copiar valor={b.titular || p.proveedorNombre || ''} /></Dato>
+          <Dato rotulo="RUT"><Copiar valor={rut ?? ''} /></Dato>
+          <Dato rotulo="N° de cuenta"><Copiar valor={b.numero.replace(/[\s.-]/g, '')} /></Dato>
+          <Dato rotulo="Banco"><span className="whitespace-normal">{b.banco || 'Sin banco: pídelo'}</span></Dato>
+          <Dato rotulo="Tipo de cuenta">{b.tipo || 'Sin tipo: pídelo'}</Dato>
+          {b.correo && <Dato rotulo="E-mail"><Copiar valor={b.correo} /></Dato>}
+        </> : <div className="col-span-2 text-[13px] text-tinta dark:text-slate-200"><p>Falta la cuenta bancaria de este proveedor.</p><Boton variante="secundario" tamano="sm" className="mt-2" onClick={onCuenta} data-testid={`cuenta-${p.id}`}>Ingresar cuenta</Boton></div>}
+        <Dato rotulo="Comentario o asunto"><Copiar valor={p.asunto} /></Dato>
       </dl>
     </div>
   );

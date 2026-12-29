@@ -1,7 +1,7 @@
 // Recorrido automático (docs/memoria/bancos.md, 2026-12-14): después de que la persona ENTRÓ al banco, va sola a
 // «Consultar transferencia», «Cartola en línea» y «Cartola histórica», junta transferencias y compras con débito y las
-// envía a Licitank. Además muestra los pagos por subir con botones para copiar: la persona los pega y transfiere, la extensión no
-// escribe en el banco. Solo aprieta esos accesos, «Consultar», «Buscar», «Volver» y los números de cartola: no transfiere,
+// envía a Licitank. Además muestra los pagos por subir con botones para copiar: la persona los pega y transfiere. Si aprieta
+// «Llenar», escribe esos datos en «Preparar» o en «Crear Beneficiario» y se detiene. Solo aprieta esos accesos, «Consultar», «Buscar», «Volver» y los números de cartola: no transfiere,
 // no autoriza, no descarga y no ve la clave. Se detiene con «Detener» o si la persona toca la página.
 (() => {
   if (window !== window.top) return;
@@ -10,7 +10,7 @@
   const HORAS_ENTRE_PASADAS = 6;                     // sola, a lo más cada 6 horas
   const CLAVE = 'licitank-banco';
   const ID = 'licitank-banco';
-  const ACCESOS = { transferencias: 'Consultar Transferencia', linea: 'Cartola en Línea Chequera Electrónica', historica: 'Cartola Histórica Chequera Electrónica' };
+  const ACCESOS = { transferencias: 'Consultar Transferencia', linea: 'Cartola en Línea Chequera Electrónica', historica: 'Cartola Histórica Chequera Electrónica', preparar: 'Preparar' };
 
   const memoria = () => { try { return JSON.parse(localStorage.getItem(CLAVE)) || {}; } catch { return {}; } };
   const recordar = m => localStorage.setItem(CLAVE, JSON.stringify(m));
@@ -77,6 +77,7 @@
     transferencias: ['Transferencias', 'Consultar'],
     linea: ['Cuentas', 'Chequera Electrónica', 'Cartola en Línea'],
     historica: ['Cuentas', 'Chequera Electrónica', 'Cartola Histórica'],
+    preparar: ['Transferencias', 'Preparar'],
   };
   const ir = async acceso => {
     await pulsar('Inicio');
@@ -215,7 +216,7 @@
 
   const empezar = async (anual = false) => {
     const otraVez = () => empezar(anual);
-    if (corriendo) return;
+    if (corriendo || llenando) return;
     corriendo = true;
     detenido = null;
     boton_.hidden = true;
@@ -260,7 +261,7 @@
     const alTocar = e => {
       if (!e.isTrusted || e.composedPath().some(n => n.id === ID)) return;
       tocado = true;
-      if (corriendo) detenido = 'Paraste el recorrido al usar la página.';
+      if (corriendo || llenando) detenido = 'Me detuve porque usaste la página.';
     };
     window.addEventListener(tipo, alTocar, true);
     setInterval(() => { for (const d of documentos().slice(1)) d.addEventListener(tipo, alTocar, true); }, 1000);
@@ -307,6 +308,8 @@
     .pago b { font-weight: 600 }
     .dato { display: grid; grid-template-columns: 68px 1fr auto; gap: 8px; align-items: baseline; margin-top: 4px; font-size: 12px; overflow-wrap: anywhere }
     .dato button { margin: 0; padding: 3px 8px; font-size: 12px; background: #1d3640 }
+    .llenar button { margin: 8px 6px 4px 0; padding: 6px 12px }
+    .llenar button:disabled { opacity: .6; cursor: default }
     .aviso { color: #ffc857; font-size: 12px; margin-top: 4px }
     a { color: #3AD5B4 }
     button:focus-visible { outline: 2px solid #3AD5B4; outline-offset: 2px }`;
@@ -354,8 +357,134 @@
     accion = alPulsar;
   };
 
+  // ---------- Llenar el formulario del banco ----------
+  // Pedido del dueño (2026-12-29). Solo cuando la persona aprieta «Llenar» en un pago: escribe los datos y se detiene. Nunca aprieta
+  // «Continuar» ni el «Aceptar» del aviso del banco, no confirma y no firma. Elige al beneficiario solo si calzan el RUT Y la cuenta.
+  let llenando = false;
+  const rutPlano = t => String(t ?? '').replace(/[^0-9k]/gi, '').toUpperCase();
+  const rutConPuntos = t => { const r = rutPlano(t); return `${r.slice(0, -1).replace(/\B(?=(\d{3})+$)/g, '.')}-${r.slice(-1)}`; };
+  const cuentaPlana = t => String(t ?? '').replace(/\D/g, '').replace(/^0+/, '');
+  const sinTildes = t => String(t ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const campo = nombre => todos(`[formcontrolname="${nombre}"]`).find(n => /^(INPUT|SELECT)$/.test(n.tagName));
+  // El mismo banco se llama distinto en Licitank y en la lista de BancoEstado. El que no está aquí lo elige la persona.
+  const BANCOS = [/estado/, /santander/, /scotiabank/, /credito e inv|\bbci\b/, /itau/, /\bbice\b/, /security/, /falabella/, /ripley/, /consorcio/, /internacional/, /coopeuch/, /mercado ?pago/, /los heroes/, /^banco de chile|edwards/];
+  const TIPOS = [/corriente|cta\.? ?cte/, /\brut\b/, /vista|chequera/, /ahorro/];
+  const mismo = (reglas, a, b) => { const de = t => reglas.findIndex(x => x.test(sinTildes(t).toLowerCase())); return de(a) >= 0 && de(a) === de(b); };
+  const irAPreparar = async () => {
+    if (campo('mensaje')) return;
+    await ir('preparar');
+    if (!await esperar(() => campo('mensaje'))) throw new Error('No se abrió «Preparar». Entra tú a Transferencias → Preparar y aprieta «Llenar» otra vez.');
+    await pausa(800);
+  };
+  /** Escribe y comprueba que quedó; si el banco lo dejó distinto, lo borra para que nadie siga con un dato malo. */
+  const escribir = async (nombre, valor, igual = (a, b) => a === b) => {
+    const c = campo(nombre);
+    if (!c || c.disabled) return false;
+    poner(c, valor);
+    await pausa(250);
+    if (igual(c.value, valor)) return true;
+    poner(c, '');
+    return false;
+  };
+  const elegir = async (nombre, calza) => {
+    const c = await esperar(() => { const x = campo(nombre); return x && !x.disabled && x.options.length > 1 && x; }, 6000);
+    const o = c && [...c.options].find(x => calza(x.textContent.trim()));
+    if (!o) return false;
+    c.value = o.value;
+    for (const e of ['input', 'change', 'blur']) c.dispatchEvent(new Event(e, { bubbles: true }));
+    await pausa(500);
+    return c.value === o.value;
+  };
+
+  /** Llena «Preparar». Devuelve { lineas } o, si el proveedor no está en la agenda con esa cuenta, { falta, lineas }. */
+  const llenarTransferencia = async (p, monto) => {
+    await irAPreparar();
+    const beneficiario = () => todos('input').find(n => /benefici/i.test(n.placeholder) && n.getAttribute('formcontrolname') !== 'mensaje');
+    const abrir = beneficiario()?.parentElement.querySelector('.dsd-auto-complete-drop');
+    if (!abrir) throw new Error('El banco cambió su pantalla: usa los botones «Copiar».');
+    // Se vacía lo del pago anterior: si este no se puede llenar, que no quede en pantalla otro proveedor con su monto.
+    for (const c of [campo('moneda'), campo('mensaje'), beneficiario()]) if (c.value) poner(c, '');
+    await pausa(250);
+    if (campo('moneda').value.replace(/\D/g, '') > 0 || beneficiario()?.value.trim()) throw new Error('Quedaron datos del pago anterior y no pude borrarlos. Vuelve al inicio del banco y aprieta «Llenar» otra vez.');
+    const buscador = () => todos('.dpl-buscador_datatable input')[0];
+    const filas = () => { const t = buscador()?.closest('.msd-generic-modal__container')?.querySelector('table'); return t ? [...t.querySelectorAll('tbody tr')].filter(f => f.cells.length >= 5) : []; };
+    tocar(abrir);
+    if (!await esperar(() => filas().length)) throw new Error('El banco no mostró la lista de beneficiarios.');
+    await pausa(500);
+    const cerrar = () => tocar([...buscador()?.closest('.msd-generic-modal__container')?.querySelectorAll('button') ?? []].find(b => b.textContent.trim() === 'Volver'));
+    const rut = rutPlano(p.rut), filtradas = () => filas().every(f => rutPlano(f.cells[2].textContent) === rut);
+    poner(buscador(), rutConPuntos(p.rut));
+    buscador().dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    if (!await esperar(filtradas, 8000)) { cerrar(); throw new Error('No pude filtrar la lista por RUT: elige tú al beneficiario.'); }
+    await pausa(700);   // que la lista termine de cambiar antes de decir que no está
+    if (!filtradas()) { cerrar(); throw new Error('La lista del banco cambió mientras la leía. Aprieta «Llenar» otra vez.'); }
+    const suyas = filas(), exactas = suyas.filter(f => cuentaPlana(f.cells[4].textContent) === cuentaPlana(p.cuenta));
+    if (exactas.length !== 1) {
+      cerrar();
+      if (exactas.length) throw new Error('Está más de una vez en la agenda con esa cuenta: elige tú al beneficiario.');
+      return { falta: true, lineas: suyas.length
+        ? [`En el banco está con otra cuenta (termina en ${suyas.map(f => cuentaPlana(f.cells[4].textContent).slice(-4)).join(', ')}). Confirma por teléfono cuál es la correcta antes de seguir.`]
+        : ['No está creado en BancoEstado. Créalo una vez y después vuelve a apretar «Llenar».'] };
+    }
+    const elegido = [0, 1, 2].map(i => exactas[0].cells[i].textContent.trim()).filter(Boolean);
+    tocar(exactas[0].cells[0].querySelector('span span, span') ?? exactas[0].cells[0]);
+    const tomado = await esperar(() => {
+      const v = beneficiario()?.value ?? '';
+      return elegido.some(t => v.includes(t)) || (cuentaPlana(p.cuenta) && v.includes(cuentaPlana(p.cuenta)));
+    }, 5000);
+    if (!tomado) throw new Error('No pude comprobar que el banco tomó al beneficiario, así que no puse el monto. Revísalo y usa los botones «Copiar».');
+    const faltan = [];
+    if (!await escribir('moneda', String(monto), (a, b) => a.replace(/\D/g, '') === b)) faltan.push('el monto');
+    if (!await escribir('mensaje', p.asunto)) faltan.push('el mensaje');
+    return { lineas: [faltan.length ? `No pude llenar ${faltan.join(' ni ')}: complétalo tú.` : 'Listo.', 'Revisa beneficiario, cuenta y monto, y aprieta «Continuar» tú.'], mal: faltan.length > 0 };
+  };
+
+  /** Llena «Crear Beneficiario». La persona lee el aviso del banco, revisa y continúa. */
+  const llenarBeneficiario = async p => {
+    if (!campo('numeroCuenta')) {
+      await irAPreparar();
+      await pulsar('Nuevo Beneficiario');
+      if (!await esperar(() => campo('numeroCuenta'))) throw new Error('No se abrió «Crear Beneficiario». Entra tú con «Nuevo Beneficiario» y aprieta otra vez.');
+      await pausa(800);
+    }
+    const [banco, tipo] = String(p.banco ?? '').split(' · '), nombre = sinTildes(p.titular).replace(/[^\w .&-]/g, ' ').replace(/\s+/g, ' ').trim(), faltan = [];
+    if (!await escribir('alias', nombre.slice(0, 30).trim())) faltan.push('alias');
+    if (!await escribir('nombre', nombre.slice(0, 50).trim())) faltan.push('nombre');
+    if (!await escribir('rut', rutConPuntos(p.rut), (a, b) => rutPlano(a) === rutPlano(b))) faltan.push('RUT');
+    if (!await elegir('banco', o => mismo(BANCOS, banco, o))) faltan.push('banco', 'tipo de cuenta');
+    else if (!await elegir('tipoCuenta', o => mismo(TIPOS, tipo, o))) faltan.push('tipo de cuenta');
+    if (!await escribir('numeroCuenta', String(p.cuenta).replace(/\D/g, ''))) faltan.push('N° de cuenta');
+    if (p.correo && !await escribir('correo1', p.correo)) faltan.push('correo');
+    return { lineas: [faltan.length ? `Completa tú: ${faltan.join(', ')}.` : 'Listo.', 'Lee el aviso del banco, revisa los datos y aprieta «Continuar» tú. La primera transferencia a alguien nuevo tiene un tope de $1.000.000.'], mal: faltan.length > 0 };
+  };
+
+  /** Botones «Llenar» de un pago, con su resultado debajo. */
+  const botonesLlenar = p => {
+    const zona = el('div', 'llenar'), aviso = el('p', 'nota'); aviso.setAttribute('role', 'status'); aviso.hidden = true;
+    const hacer = (texto, trabajo) => {
+      const b = el('button', null, texto); b.type = 'button';
+      b.onclick = async e => {
+        if (!e.isTrusted || llenando) return;
+        const decirle = (t, mal) => { aviso.hidden = false; aviso.className = mal ? 'aviso' : 'nota'; aviso.textContent = t; };
+        if (corriendo) return decirle('Espera a que termine de buscar los pagos.', true);
+        llenando = tocado = true; detenido = null; b.disabled = true;
+        crear.hidden = true;
+        decirle('Llenando… no toques la página.');
+        try {
+          const r = await trabajo();
+          decirle(r.lineas.join(' '), r.mal || r.falta);
+          crear.hidden = !r.falta;
+        } catch (err) { decirle(err.message, true); } finally { llenando = false; b.disabled = false; }
+      };
+      return b;
+    };
+    const crear = hacer('Llenar nuevo beneficiario', () => llenarBeneficiario(p)); crear.hidden = true;
+    zona.append(...p.montos.map((m, i) => hacer(p.montos.length > 1 ? `Llenar ${i + 1}/${p.montos.length}` : 'Llenar', () => llenarTransferencia(p, m))), crear, aviso);
+    return zona;
+  };
+
   // ---------- Pagos por subir ----------
-  // Lo que «Pagos por hacer» mandó a este banco. Cada dato con su botón de copiar; nada se escribe en la página del banco.
+  // Lo que «Pagos por hacer» mandó a este banco. Cada dato con su botón de copiar y, arriba, «Llenar».
   let pagosCaja, abiertos = false;
   /** Copia por la vía normal y, si la página del banco la tiene bloqueada, por la antigua. */
   const alPortapapeles = async texto => {
@@ -396,6 +525,7 @@
     for (const p of r.pagos) {
       const caja = el('div', 'pago');
       caja.append(el('b', null, p.proveedor), el('div', 'nota', `OC ${p.ocFolio} · ${p.codigo}`));
+      if (p.cuenta) caja.append(botonesLlenar(p));
       if (p.cuenta) caja.append(copiable('Titular', p.titular), copiable('RUT', p.rut), el('div', 'dato'), copiable('Cuenta', p.cuenta));
       else caja.append(copiable('RUT', p.rut), el('div', 'aviso', 'Falta la cuenta bancaria: pídela y guárdala en Licitank → Proveedores.'));
       if (p.cuenta) caja.querySelector('.dato:empty').append(el('span', 'nota', 'Su banco'), el('span', null, p.banco || 'Sin banco: pídelo'));

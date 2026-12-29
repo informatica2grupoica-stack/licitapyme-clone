@@ -71,7 +71,7 @@ export interface FichaProveedor {
   id: number | null; nombre: string | null; rut: string | null; enObuma: boolean;
   /** Compras anteriores en Obuma, sin contar esta OC. */
   compras: { cantidad: number; monto: number; ultima: string | null };
-  banco: { banco: string | null; tipo: string | null; numero: string; titular: string | null; rutTitular: string | null } | null;
+  banco: { banco: string | null; tipo: string | null; numero: string; titular: string | null; rutTitular: string | null; correo?: string | null } | null;
 }
 
 export interface RevisionProveedor {

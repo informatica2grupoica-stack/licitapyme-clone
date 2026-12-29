@@ -1,0 +1,7 @@
+body { font-family: system-ui, sans-serif; color: #1f2937; background: #f5f6f8; margin: 0; }
+main { max-width: 900px; margin: 32px auto; padding: 24px; background: #fff; border-radius: 8px; }
+form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin: 20px 0 8px; }
+input, select, button { font: inherit; padding: 6px 10px; }
+#mensaje { color: #b42318; min-height: 1.4em; margin: 0 0 12px; }
+table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #e5e7eb; }

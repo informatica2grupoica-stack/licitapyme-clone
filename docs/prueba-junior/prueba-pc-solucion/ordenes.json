@@ -1,0 +1,6 @@
+[
+  { "id": 1, "proveedor": "Ferretería El Roble", "neto": 100000, "estado": "pendiente" },
+  { "id": 2, "proveedor": "Muebles del Sur", "neto": 250000, "estado": "pagada" },
+  { "id": 3, "proveedor": "Pinturas Andes", "neto": 80000, "estado": "pendiente" },
+  { "id": 4, "proveedor": "Papelería Central", "neto": 45000, "estado": "pagada" }
+]
