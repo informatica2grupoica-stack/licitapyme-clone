@@ -7,12 +7,12 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { listarPagosOc, ocsConFacturas, foliosComoGasto, type AdjuntoPago, type OcConFacturas } from '@/app/lib/compras-pagos-oc';
-import { validarProveedorObuma } from '@/app/lib/compras-proveedores';
+import { crearProveedor, validarProveedorObuma } from '@/app/lib/compras-proveedores';
 import { rutPlanoProveedor, rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import {
-  disponibleParaPedir, validarSolicitud, revisarProveedor, repartirPagos, MAX_OC_POR_ENVIO,
-  type Disponible, type EstadoSolicitud, type FichaProveedor, type RevisionProveedor, type TipoSolicitud, bancoPago, type BancoPago,
+  disponibleParaPedir, validarCuenta, validarSolicitud, revisarProveedor, repartirPagos, MAX_OC_POR_ENVIO,
+  type Disponible, type EstadoSolicitud, type FichaProveedor, type RevisionProveedor, type TipoSolicitud, bancoPago, type BancoPago, type CuentaProveedor,
 } from '@/app/lib/compras-solicitud-pago-core';
 
 export interface SolicitudPago {
@@ -25,7 +25,7 @@ export interface SolicitudPago {
   pagado: number;
 }
 type PagoLeido = { id: number; ocFolio: string; tipo: string; monto: number; fecha: string; createdAt: string };
-export interface PedidoPago { ocFolio: string; tipo: TipoSolicitud; monto: number | null; razon: string; proveedorConfirmado: boolean }
+export interface PedidoPago { ocFolio: string; tipo: TipoSolicitud; monto: number | null; razon: string; proveedorConfirmado: boolean; cuenta?: CuentaProveedor | null }
 type Consulta = Pick<typeof pool, 'query'>;
 
 export async function listarSolicitudes(clienteId: number, negocioId: number, con: Consulta = pool): Promise<SolicitudPago[]> {
@@ -128,15 +128,38 @@ export async function crearSolicitudes(
     return { p, oc, disp, monto: v.monto };
   });
 
-  const listas = [];
+  const listas = [], cuentas = new Map<string, CuentaProveedor>();   // por RUT: con dos OC del mismo proveedor se escribe una vez
   for (const x of calcular(await listarPagosOc(negocioId), await listarSolicitudes(clienteId, negocioId))) {
     const { proveedor, proveedorId } = await revisarOc(x.oc, x.disp);
     if (proveedor.bloqueo) throw new Error(`OC ${x.oc.folio}: ${proveedor.bloqueo}`);
     if (proveedor.porConfirmar.length && !x.p.proveedorConfirmado) throw new Error(`OC ${x.oc.folio}: confirma que revisaste al proveedor. ${proveedor.porConfirmar.join(' ')}`);
-    listas.push({ folio: x.oc.folio, monto: x.monto, proveedor, proveedorId });
+    const rut = proveedor.rut ? rutPlanoProveedor(proveedor.rut) : '';
+    let cuentaNueva = false;
+    if (proveedor.banco) {
+      if (x.p.cuenta && x.p.cuenta.numero.replace(/[\s.-]/g, '') !== proveedor.banco.numero.replace(/[\s.-]/g, ''))
+        throw new Error(`OC ${x.oc.folio}: otra persona ya guardó una cuenta distinta de este proveedor. Cierra esta ventana y ábrela de nuevo para verla.`);
+    } else if (!proveedor.extranjero) {   // sin cuenta no se puede transferir: la escribe quien manda el pago (regla del dueño, 29-dic-2026)
+      let c = cuentas.get(rut);
+      if (!c) {
+        if (!x.p.cuenta) throw new Error(`OC ${x.oc.folio}: falta la cuenta bancaria del proveedor. Escríbela para que se le pueda pagar.`);
+        const v = validarCuenta(x.p.cuenta);
+        if (v.error !== undefined) throw new Error(`OC ${x.oc.folio}: ${v.error}`);
+        if (rutPlanoProveedor(v.cuenta.rutTitular) !== rut && !x.p.proveedorConfirmado) throw new Error(`OC ${x.oc.folio}: el titular de la cuenta tiene otro RUT. Confirma que lo revisaste.`);
+        cuentas.set(rut, c = v.cuenta);
+      }
+      cuentaNueva = true;
+      proveedor.banco = c;
+    }
+    listas.push({ folio: x.oc.folio, monto: x.monto, proveedor, proveedorId, rut, cuentaNueva });
   }
   const adjuntos = new Map<string, AdjuntoPago[]>();
   for (const l of listas) adjuntos.set(l.folio, await subir(l.folio));
+
+  // La cuenta se guarda antes que el pedido: si el pedido falla, queda en la ficha y no hay que escribirla de nuevo.
+  for (const [rut, cuenta] of cuentas) {
+    const suyas = listas.filter(l => l.rut === rut), id = await completarCuenta({ id: suyas.find(l => l.proveedorId)?.proveedorId ?? null, rut: suyas[0].proveedor.rut, nombre: suyas[0].proveedor.nombre ?? '' }, cuenta, negocioId, suyas[0].folio, actor);
+    for (const l of suyas) l.proveedorId = id;
+  }
 
   const con = await pool.getConnection();
   try {
@@ -152,15 +175,39 @@ export async function crearSolicitudes(
         `INSERT INTO compras_solicitud_pago (cliente_id, negocio_id, lote, oc_folio, proveedor_id, proveedor_nombre, proveedor_rut, tipo, monto, razon, adjuntos_json, revision_json, creado_por, creado_por_nombre, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [clienteId, negocioId, lote, oc.folio, l.proveedorId, l.proveedor.nombre, l.proveedor.rut, p.tipo, monto, p.razon.trim(),
-          adj.length ? JSON.stringify(adj) : null, JSON.stringify(l.proveedor), actor.id, actor.nombre, fecha]);
+          adj.length ? JSON.stringify(adj) : null, JSON.stringify(l.cuentaNueva ? { ...l.proveedor, cuentaEscritaPor: actor.nombre ?? 'el asistente' } : l.proveedor), actor.id, actor.nombre, fecha]);
     }
     await con.commit();
   } catch (e) {
     await con.rollback().catch(() => {});
     throw e;
   } finally { con.release(); }
-  await avisarAQuienesPagan(clienteId, negocioId, listas, actor);
+  const [[neg]] = await pool.query('SELECT licitacion_codigo AS codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
+  const que = listas.length === 1 ? `la OC ${listas[0].folio} de ${listas[0].proveedor.nombre ?? 'proveedor'}` : `${listas.length} órdenes de compra`;
+  await avisarPago(clienteId, {
+    paso: 'mandado', pagan: true, negocioId, folios: listas.map(l => l.folio), url: '/compras/pagos',
+    mensaje: `${actor.nombre ?? 'Alguien'} mandó a pago ${que} por $${listas.reduce((s, l) => s + l.monto, 0).toLocaleString('es-CL')} con IVA (${neg?.codigo ?? 'sin código'}).${cuentas.size ? ' Trae la cuenta bancaria que faltaba.' : ''}`,
+  }, actor);
 }
+
+/** Guarda la cuenta que faltaba en la ficha del proveedor (la API de Obuma no guarda cuentas) y sirve para los pagos que vengan. Devuelve su ficha.
+ *  Solo completa: si ya hay una, no la cambia; eso se corrige en Proveedores. `c` ya viene revisada por validarCuenta. */
+export async function completarCuenta(prov: { id: number | null; rut: string | null; nombre: string }, c: CuentaProveedor, negocioId: number, ocFolio: string, actor: { id: number; nombre: string | null }): Promise<number> {
+  const id = prov.id ?? await crearProveedor({ rut: prov.rut, nombreEmpresa: prov.nombre }, actor.id, actor.nombre);
+  const [r] = await pool.query(
+    `UPDATE compras_proveedor SET banco = ?, tipo_cuenta = ?, numero_cuenta = ?, titular_cuenta = ?, rut_titular = ?, correo_pagos = COALESCE(?, correo_pagos), updated_at = ?
+      WHERE id = ? AND COALESCE(numero_cuenta, '') = '' AND COALESCE(obuma_numero_cuenta, '') = ''`,
+    [c.banco, c.tipo, c.numero, c.titular, c.rutTitular || null, c.correo || null, ahoraChileSQL(), id]) as any;
+  if (!r.affectedRows) throw new Error(YA_TIENE_CUENTA);
+  const [[neg]] = await pool.query('SELECT licitacion_codigo AS codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
+  await registrarEvento({
+    tipo: 'COMPRAS_PROVEEDOR_CUENTA', licitacionCodigo: neg?.codigo ?? null, actorId: actor.id, actorNombre: actor.nombre,
+    mensaje: `${actor.nombre ?? 'Alguien'} guardó la cuenta de "${prov.nombre}": ${c.banco}, terminada en ${c.numero.slice(-4)}.`.slice(0, 490),
+    metadata: { proveedor_id: id, oc_folio: ocFolio, rut_titular: c.rutTitular || null },
+  });
+  return id;
+}
+export const YA_TIENE_CUENTA = 'Este proveedor ya tiene una cuenta guardada. Actualiza la lista; si está mala, corrígela en Proveedores.';
 
 /** La retira quien la pidió (o un administrador), mientras nadie la haya subido al banco. */
 export async function anularSolicitud(clienteId: number, negocioId: number, id: number, actor: { id: number; nombre: string | null; admin: boolean }): Promise<void> {
@@ -171,22 +218,24 @@ export async function anularSolicitud(clienteId: number, negocioId: number, id: 
   if (!r.affectedRows) throw new Error('No se puede retirar: ya la subieron al banco o la devolvieron, o la pidió otra persona.');
 }
 
-/** Campana a los administradores de la empresa y a quien tenga el permiso de pagar (`compras_pagar`). Un aviso por envío.
- *  Mismo freno que compras-avisos.ts: en local, o con COMPRAS_AVISOS_SOLO_YO=1, llega solo a quien hizo la acción. Nunca frena el envío. */
-async function avisarAQuienesPagan(clienteId: number, negocioId: number, listas: { folio: string; monto: number; proveedor: RevisionProveedor }[], actor: { id: number; nombre: string | null }) {
+/** Aviso de un paso del pago: campana, ventanita en pantalla y teléfono. `pagan` = administradores y quien tenga `compras_pagar`; `personas` = ids sueltos.
+ *  A quien hizo la acción no se le avisa. Mismo freno que compras-avisos.ts: en local, o con COMPRAS_AVISOS_SOLO_YO=1, llega solo a quien la hizo.
+ *  Devuelve a quiénes les llegó. Nunca frena la acción. */
+export async function avisarPago(
+  clienteId: number, a: { paso: 'mandado' | 'subido' | 'devuelto'; pagan?: boolean; personas?: number[]; negocioId: number; folios: string[]; mensaje: string; url: string },
+  actor: { id: number; nombre: string | null },
+): Promise<number[]> {
   try {
     const soloYo = process.env.NODE_ENV !== 'production' || /^(1|true)$/i.test(process.env.COMPRAS_AVISOS_SOLO_YO || '');
     const [dest] = await pool.query(soloYo ? 'SELECT id, nombre FROM usuarios WHERE id = ?'
-      : `SELECT id, nombre FROM usuarios WHERE activo = 1 AND cliente_id = ? AND id <> ? AND (rol = 'admin' OR JSON_EXTRACT(permisos, '$.compras_pagar') = TRUE)`,
-    soloYo ? [actor.id] : [clienteId, actor.id]) as any;
-    const [[neg]] = await pool.query('SELECT licitacion_codigo, licitacion_nombre FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
-    const total = `$${listas.reduce((s, l) => s + l.monto, 0).toLocaleString('es-CL')}`;
-    const que = listas.length === 1 ? `la OC ${listas[0].folio} de ${listas[0].proveedor.nombre ?? 'proveedor'}` : `${listas.length} órdenes de compra`;
-    const mensaje = `${soloYo ? '[PRUEBA · solo para ti] ' : ''}${actor.nombre ?? 'Alguien'} mandó a pago ${que} por ${total} con IVA (${neg?.licitacion_codigo ?? 'sin código'}).`.slice(0, 490);
+      : `SELECT id, nombre FROM usuarios WHERE activo = 1 AND cliente_id = ? AND id <> ? AND (id IN (?)${a.pagan ? " OR rol = 'admin' OR JSON_EXTRACT(permisos, '$.compras_pagar') = TRUE" : ''})`,
+    soloYo ? [actor.id] : [clienteId, actor.id, a.personas?.length ? a.personas : [0]]) as any;
+    const [[neg]] = await pool.query('SELECT licitacion_codigo, licitacion_nombre FROM negocios WHERE id = ? LIMIT 1', [a.negocioId]) as any;
     for (const u of dest as any[]) await registrarEvento({
       tipo: 'COMPRAS_SOLICITUD_PAGO', licitacionCodigo: neg?.licitacion_codigo ?? null, licitacionNombre: neg?.licitacion_nombre ?? null,
-      usuarioId: u.id, usuarioNombre: u.nombre, actorId: actor.id, actorNombre: actor.nombre, mensaje,
-      metadata: { negocio_id: negocioId, folios: listas.map(l => l.folio), url: '/compras/pagos' },
+      usuarioId: u.id, usuarioNombre: u.nombre, actorId: actor.id, actorNombre: actor.nombre, mensaje: `${soloYo ? '[PRUEBA · solo para ti] ' : ''}${a.mensaje}`.slice(0, 490),
+      metadata: { negocio_id: a.negocioId, folios: a.folios, paso: a.paso, url: a.url },
     });
-  } catch (e) { console.error('[solicitudes-pago][aviso]', String(e).slice(0, 200)); }
+    return (dest as any[]).map(u => Number(u.id));
+  } catch (e) { console.error('[solicitudes-pago][aviso]', String(e).slice(0, 200)); return []; }
 }

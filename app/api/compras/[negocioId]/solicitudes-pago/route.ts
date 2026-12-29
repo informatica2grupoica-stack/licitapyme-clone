@@ -42,6 +42,11 @@ export async function GET(request: NextRequest, { params }: Params) {
   }
 }
 
+const cuentaDe = (c: Record<string, unknown>) => {
+  const t = (k: string) => String(c[k] ?? '');
+  return { banco: t('banco'), tipo: t('tipo'), numero: t('numero'), titular: t('titular'), rutTitular: t('rutTitular'), correo: t('correo') };
+};
+
 async function __POST(request: NextRequest, { params }: Params) {
   try {
     const a = await acceso(request, (await params).negocioId);
@@ -52,6 +57,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     if (!Array.isArray(crudos)) return NextResponse.json({ error: 'Los datos del envío no son válidos.' }, { status: 400 });
     const pedidos: PedidoPago[] = crudos.map(p => ({
       ocFolio: String(p?.ocFolio ?? '').trim(), tipo: p?.tipo, monto: parsearMontoCL(p?.monto), razon: String(p?.razon ?? ''), proveedorConfirmado: p?.proveedorConfirmado === true,
+      cuenta: p?.cuenta ? cuentaDe(p.cuenta) : null,
     }));
     const archivosDe = (folio: string) => (form.getAll(`archivo:${folio}`) as File[]).filter(f => f && typeof f !== 'string' && f.size > 0);
     for (const p of pedidos) {

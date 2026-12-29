@@ -32,7 +32,7 @@ export async function ajustarSolicitudes(negocioId: number, ocFolio: string, act
         tipo: 'COMPRAS_SOLICITUD_PAGO', licitacionCodigo: s.codigo, licitacionNombre: s.nombre, usuarioId: s.creado_por, usuarioNombre: s.creado_por_nombre,
         actorId: actor.id, actorNombre: actor.nombre,
         mensaje: `Ya se pagó la OC ${ocFolio} de ${s.proveedor_nombre ?? 'proveedor'} por $${s.monto.toLocaleString('es-CL')} (${s.codigo}).`.slice(0, 490),
-        metadata: { negocio_id: negocioId, folios: [ocFolio], url: `/compras/${negocioId}?fase=compra` },
+        metadata: { negocio_id: negocioId, folios: [ocFolio], paso: 'pagado', url: `/compras/${negocioId}?fase=compra` },
       });
     }
   } catch (e) { console.error('[solicitudes-pago][cierre]', String(e).slice(0, 200)); }

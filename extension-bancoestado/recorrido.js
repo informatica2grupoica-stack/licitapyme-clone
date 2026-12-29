@@ -403,7 +403,7 @@
     const abrir = beneficiario()?.parentElement.querySelector('.dsd-auto-complete-drop');
     if (!abrir) throw new Error('El banco cambió su pantalla: usa los botones «Copiar».');
     // Se vacía lo del pago anterior: si este no se puede llenar, que no quede en pantalla otro proveedor con su monto.
-    for (const c of [campo('moneda'), campo('mensaje'), beneficiario()]) if (c.value) poner(c, '');
+    for (const c of [campo('moneda'), campo('etiqueta'), campo('mensaje'), beneficiario()]) if (c?.value) poner(c, '');
     await pausa(250);
     if (campo('moneda').value.replace(/\D/g, '') > 0 || beneficiario()?.value.trim()) throw new Error('Quedaron datos del pago anterior y no pude borrarlos. Vuelve al inicio del banco y aprieta «Llenar» otra vez.');
     const buscador = () => todos('.dpl-buscador_datatable input')[0];
@@ -426,15 +426,13 @@
         ? [`En el banco está con otra cuenta (termina en ${suyas.map(f => cuentaPlana(f.cells[4].textContent).slice(-4)).join(', ')}). Confirma por teléfono cuál es la correcta antes de seguir.`]
         : ['No está creado en BancoEstado. Créalo una vez y después vuelve a apretar «Llenar».'] };
     }
-    const elegido = [0, 1, 2].map(i => exactas[0].cells[i].textContent.trim()).filter(Boolean);
     tocar(exactas[0].cells[0].querySelector('span span, span') ?? exactas[0].cells[0]);
-    const tomado = await esperar(() => {
-      const v = beneficiario()?.value ?? '';
-      return elegido.some(t => v.includes(t)) || (cuentaPlana(p.cuenta) && v.includes(cuentaPlana(p.cuenta)));
-    }, 5000);
+    // El banco lo deja como «NOMBRE | RUT | BANCO | Cuenta N° 0000…»: tiene que ser esa cuenta exacta.
+    const tomado = await esperar(() => cuentaPlana((beneficiario()?.value ?? '').split('|').pop()) === cuentaPlana(p.cuenta), 5000);
     if (!tomado) throw new Error('No pude comprobar que el banco tomó al beneficiario, así que no puse el monto. Revísalo y usa los botones «Copiar».');
     const faltan = [];
     if (!await escribir('moneda', String(monto), (a, b) => a.replace(/\D/g, '') === b)) faltan.push('el monto');
+    if (!await escribir('etiqueta', p.asunto.slice(0, 20).trim())) faltan.push('el concepto');   // el banco acepta 20
     if (!await escribir('mensaje', p.asunto)) faltan.push('el mensaje');
     return { lineas: [faltan.length ? `No pude llenar ${faltan.join(' ni ')}: complétalo tú.` : 'Listo.', 'Revisa beneficiario, cuenta y monto, y aprieta «Continuar» tú.'], mal: faltan.length > 0 };
   };

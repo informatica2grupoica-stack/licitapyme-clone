@@ -15,11 +15,12 @@ import { useToast } from '@/app/components/ui/toast';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { useSession } from '@/app/lib/session-context';
 import { parsearMontoCL } from '@/app/lib/numeros';
-import { validarSolicitud, type Disponible, type TipoSolicitud } from '@/app/lib/compras-solicitud-pago-core';
+import { validarCuenta, validarSolicitud, type CuentaProveedor, type Disponible, type TipoSolicitud } from '@/app/lib/compras-solicitud-pago-core';
+import { CamposCuenta, cuentaVacia, titularDistinto } from '@/app/compras/pagos/CamposCuenta';
 import type { OcParaMandar, SolicitudPago } from '@/app/lib/compras-solicitud-pago';
 
 type SaldoOc = Disponible & { folio: string };
-interface Fila { tipo: TipoSolicitud; monto: string; razon: string; archivos: File[]; confirmado: boolean }
+interface Fila { tipo: TipoSolicitud; monto: string; razon: string; archivos: File[]; confirmado: boolean; cuenta: CuentaProveedor }
 
 const clp = (n: number | null) => n == null ? '—' : `$${Math.round(n).toLocaleString('es-CL')}`;
 const fecha = (s: string | null) => s ? s.slice(0, 10).split('-').reverse().join('-') : '';
@@ -62,6 +63,7 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
     try {
       const r = await fetch(`${url}?id=${s.id}`, { method: 'DELETE' }), d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.error || 'Intenta de nuevo.');
+      window.dispatchEvent(new Event('pagos-por-hacer'));
       poner(d); toast.success('Solicitud retirada', `OC ${s.ocFolio}`);
     } catch (e: any) { toast.error('No se pudo retirar', e.message); }
   };
@@ -127,16 +129,22 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
       .then(({ ok, d }) => {
         if (!ok || !d.success) throw new Error(d.error || 'No se pudo revisar.');
         setError(null); setOcs(d.ocs);
-        setFilas(Object.fromEntries((d.ocs as OcParaMandar[]).map(o => [o.folio, { tipo: o.disponible == null ? 'ABONO' : 'COMPLETO', monto: '', razon: '', archivos: [], confirmado: false } satisfies Fila])));
+        setFilas(Object.fromEntries((d.ocs as OcParaMandar[]).map(o => [o.folio, { tipo: o.disponible == null ? 'ABONO' : 'COMPLETO', monto: '', razon: '', archivos: [], confirmado: false, cuenta: cuentaVacia(o.proveedor.nombre, o.proveedor.rut ?? '') } satisfies Fila])));
       }).catch(e => setError(e.message || 'No se pudo revisar.'));
   }, [url, lista]);
   useEffect(() => { leer(); }, [leer]);
 
   const cambiar = (folio: string, c: Partial<Fila>) => setFilas(v => ({ ...v, [folio]: { ...v[folio], ...c } }));
+  // Sin cuenta no se le puede transferir: se escribe aquí. Con dos órdenes del mismo proveedor, una sola vez. A los extranjeros no se les pide.
+  const sinCuenta = (o: OcParaMandar) => !o.proveedor.banco && !o.proveedor.extranjero && !o.proveedor.bloqueo && !o.motivo;
+  const primeraDe = (o: OcParaMandar) => (ocs ?? []).find(x => sinCuenta(x) && x.proveedor.rut === o.proveedor.rut) ?? o;
+  const pideCuenta = (o: OcParaMandar) => sinCuenta(o) && primeraDe(o) === o;
+  const otroTitular = (o: OcParaMandar) => pideCuenta(o) && titularDistinto(filas[o.folio].cuenta, o.proveedor.rut ?? '');
   const revisar = (o: OcParaMandar) => {
     const f = filas[o.folio], v = validarSolicitud({ tipo: f.tipo, monto: parsearMontoCL(f.monto), razon: f.razon }, o);
-    const sinConfirmar = o.proveedor.porConfirmar.length > 0 && !f.confirmado;
-    return { monto: v.monto ?? null, error: o.proveedor.bloqueo ? null : v.error ?? null, sinConfirmar, ok: !v.error && !o.proveedor.bloqueo && !sinConfirmar };
+    const sinConfirmar = (o.proveedor.porConfirmar.length > 0 || otroTitular(o)) && !f.confirmado;
+    const errorCuenta = pideCuenta(o) ? validarCuenta(f.cuenta).error ?? null : null;
+    return { monto: v.monto ?? null, error: o.proveedor.bloqueo ? null : v.error ?? null, errorCuenta, sinConfirmar, ok: !v.error && !errorCuenta && !o.proveedor.bloqueo && !sinConfirmar };
   };
   const total = (ocs ?? []).reduce((s, o) => s + (filas[o.folio]?.tipo === 'COMPLETO' ? o.disponible ?? 0 : parsearMontoCL(filas[o.folio]?.monto) ?? 0), 0);
   const bloqueada = (ocs ?? []).some(o => o.proveedor.bloqueo || o.motivo);
@@ -148,11 +156,12 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
     setEnviando(true);
     try {
       const fd = new FormData();
-      fd.set('pedidos', JSON.stringify(ocs.map(o => ({ ocFolio: o.folio, tipo: filas[o.folio].tipo, monto: filas[o.folio].monto, razon: filas[o.folio].razon, proveedorConfirmado: filas[o.folio].confirmado }))));
+      fd.set('pedidos', JSON.stringify(ocs.map(o => ({ ocFolio: o.folio, tipo: filas[o.folio].tipo, monto: filas[o.folio].monto, razon: filas[o.folio].razon, proveedorConfirmado: filas[o.folio].confirmado, cuenta: pideCuenta(o) ? filas[o.folio].cuenta : null }))));
       for (const o of ocs) for (const f of filas[o.folio].archivos) fd.append(`archivo:${o.folio}`, f);
       const r = await fetch(url, { method: 'POST', body: fd }), d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.error || 'Intenta de nuevo.');
       toast.success('Mandado a pago', `${ocs.length === 1 ? `OC ${ocs[0].folio}` : `${ocs.length} órdenes`} · ${clp(total)}`);
+      window.dispatchEvent(new Event('pagos-por-hacer'));   // el número del menú
       onListo(d);
     } catch (e: any) { toast.error('No se pudo mandar a pago', e.message); } finally { setEnviando(false); }
   };
@@ -186,10 +195,19 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
                 {p.banco && <li><Punto color="#059669">{[p.banco.banco, p.banco.tipo, `N° ${p.banco.numero}`].filter(Boolean).join(' · ')}</Punto></li>}
                 {[...p.avisos, ...o.avisosOc].map(a => <li key={a}><Punto color="#d97706">{a}</Punto></li>)}
               </ul>
-              {!p.bloqueo && p.porConfirmar.length > 0 && (
+              {pideCuenta(o) && (
+                <div className="border-t border-linea pt-3 dark:border-slate-800" data-testid={`mandar-pago-cuenta-${o.folio}`}>
+                  <h4 className="text-[13px] font-semibold text-tinta dark:text-slate-100">Cuenta bancaria del proveedor</h4>
+                  <p className="mb-3 mt-0.5 text-xs text-tinta-2 dark:text-slate-400">No tiene una guardada. Pídesela y escríbela aquí: queda en su ficha para los próximos pagos.</p>
+                  <CamposCuenta c={f.cuenta} rut={p.rut ?? ''} onCambio={cuenta => cambiar(o.folio, { cuenta })} />
+                  {intento && r.errorCuenta && <p className="mt-2 text-xs text-urgente" role="alert">{r.errorCuenta}</p>}
+                </div>
+              )}
+              {sinCuenta(o) && !pideCuenta(o) && <p className="text-xs text-tinta-2 dark:text-slate-400">Se usa la cuenta que escribes en la OC {primeraDe(o).folio}: es el mismo proveedor.</p>}
+              {!p.bloqueo && (p.porConfirmar.length > 0 || otroTitular(o)) && (
                 <label className="flex items-start gap-2 text-[13px] text-tinta dark:text-slate-100">
                   <input type="checkbox" checked={f.confirmado} onChange={e => cambiar(o.folio, { confirmado: e.target.checked })} className="mt-0.5 h-4 w-4 accent-teal-700" />
-                  <span>{p.porConfirmar.join(' ')} <b className="font-medium">Revisé al proveedor y es correcto.</b>
+                  <span>{[...p.porConfirmar, ...(otroTitular(o) ? ['El titular de la cuenta tiene otro RUT.'] : [])].join(' ')} <b className="font-medium">Revisé al proveedor y es correcto.</b>
                     {intento && r.sinConfirmar && <span className="block text-xs text-urgente">Marca la casilla para continuar.</span>}</span>
                 </label>
               )}

@@ -7,6 +7,7 @@ import { useSearchParams } from 'next/navigation';
 import { AppLayout } from '@/app/components/AppLayout';
 import { Banner } from '@/app/components/ui/Banner';
 import { Encabezado, TarjetaCargando } from '@/app/components/ui/kit/Estructura';
+import { suscribirRealtime } from '@/app/lib/use-realtime';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import { VistaPagos, type Vista } from './VistaPagos';
 
@@ -18,13 +19,17 @@ function Pagina() {
     .then(async r => ({ ok: r.ok, j: await r.json().catch(() => ({})) }))
     .then(({ ok, j }) => { if (ok) { setPagos(j.pagos); setError(null); } else setError(j.error || 'No se pudieron cargar los pagos.'); })
     .catch(() => setError('No se pudieron cargar los pagos. Revisa tu conexión.')), []);
-  useEffect(() => { leer(); }, [leer]);
+  useEffect(() => {
+    leer();
+    // Llega un pago nuevo (o alguien subió uno) con la pantalla abierta: la lista se pone al día sola.
+    return suscribirRealtime(ev => { if (ev.tipo === 'notificacion' && (ev.datos as { tipo?: string })?.tipo === 'COMPRAS_SOLICITUD_PAGO') leer(); });
+  }, [leer]);
   return (
     <div className="@container mx-auto w-full max-w-[1200px] px-4 py-4 @3xl:px-8 @3xl:py-6">
       <Encabezado titulo="Pagos por hacer" descripcion="Revisa cada orden, sube el pago al banco y márcalo aquí. El jefe lo realiza en su cuenta. Montos con IVA." />
       {error && <Banner variante="error" accion={{ label: 'Reintentar', onClick: leer }}>{error}</Banner>}
       {!pagos && !error && <div className="space-y-3">{Array.from({ length: 3 }).map((_, i) => <TarjetaCargando key={i} />)}</div>}
-      {pagos && <VistaPagos pagos={pagos} inicial={inicial} onCambio={setPagos} />}
+      {pagos && <VistaPagos pagos={pagos} inicial={inicial} onCambio={l => { setPagos(l); window.dispatchEvent(new Event('pagos-por-hacer')); }} />}
     </div>
   );
 }

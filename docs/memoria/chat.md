@@ -1,5 +1,10 @@
 # Chat IA (ankIA): burbuja, un chat por menú y chat general
 
+## 2026-12-29 — El asistente ya está desplegado, pero apagado en producción
+- El código subió con el commit 1e08cea9. En el VPS falta `ASISTENTE_HAIKU=1` en el .env y recrear el contenedor; mientras tanto responde el chat de siempre (Kimi).
+- Hoy solo los admin tienen el permiso `chat_licitacion`: Fernanda, Lenia, Nicolás y Felipe, que llevan licitaciones, no ven el asistente hasta que se les marque en Usuarios → permisos.
+- Sirve en licitaciones ya comenzadas: calcula el paso con lo que ya está guardado. En postuladas o cerradas solo responde preguntas.
+
 ## 2026-12-28 — El asistente con licitaciones de muchos productos (local, sin desplegar)
 - **Problema:** `comparar_cotizaciones` se cortaba en 60.000 letras sin avisar. 2422-194-LE26 (237 productos) eran unas 220.000: veía cerca de un cuarto. El panel mostraba solo 6 productos sin decirlo.
 - **Ahora:** con más de 20 productos o 40 cotizaciones recibe un renglón de TODOS, agrupados por lo que les falta (`resumenPorGrupos`), y pide el detalle por ítem, hasta 5 por vez. Si algo no cabe, lo dice. También trae qué proveedores no dicen el plazo y en qué ítems.

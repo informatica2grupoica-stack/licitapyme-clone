@@ -5,15 +5,13 @@
 // LICITANK no transfiere plata. Todo por cliente_id.
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
-import { registrarEvento } from '@/app/lib/historial';
 import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
 import { listarPagosOc, registrarPagoOc, type AdjuntoPago } from '@/app/lib/compras-pagos-oc';
 import { tipoDeParte } from '@/app/lib/banco-reparto-core';
-import { conPagado, leerContexto, listarSolicitudes, revisarOc, saldoDe, type SolicitudPago } from '@/app/lib/compras-solicitud-pago';
+import { avisarPago, completarCuenta, conPagado, leerContexto, listarSolicitudes, revisarOc, saldoDe, YA_TIENE_CUENTA, type SolicitudPago } from '@/app/lib/compras-solicitud-pago';
 import { asuntoDePago, BANCOS_PAGO, bancoPago, TOLERANCIA_PAGO_SOLICITUD, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor, type RevisionProveedor } from '@/app/lib/compras-solicitud-pago-core';
 import { revisarRiesgoRut } from '@/app/lib/proveedor-riesgo';
 import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
-import { crearProveedor } from '@/app/lib/compras-proveedores';
 import { revisionObligatoria, revisionVigente, type RevisionHecha, type Riesgo } from '@/app/lib/proveedor-riesgo-core';
 
 export interface Actor { id: number; nombre: string | null }
@@ -41,6 +39,8 @@ export interface PagoPorHacer extends SolicitudPago {
   faltaRevisar: boolean;
   /** Pagos ya registrados a este proveedor, en todas las licitaciones de la empresa. */
   pagosHechos: { cantidad: number; monto: number };
+  /** Quien mandó el pago escribió la cuenta, porque el proveedor no tenía. */
+  cuentaEscritaPor: string | null;
   /** No se puede subir: la OC cambió después de mandarla. */
   problema: string | null;
 }
@@ -77,13 +77,13 @@ async function armarNegocio(clienteId: number, negocioId: number, filas: Fila[])
   for (const f of filas) {
     const s = todas.find(x => x.id === f.id);
     if (!s) continue;
-    const abierta = s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO', oc = ctx.ocs.find(o => o.folio === s.ocFolio);
-    const base = { ...s, negocioId, codigo: f.codigo, licitacion: f.licitacion, proveedorRut: f.rut, asunto: asuntoDePago(s.ocFolio, referencia.get(s.ocFolio)), proveedorId: null, riesgo: null, revisado: null, faltaRevisar: false, pagosHechos: { cantidad: 0, monto: 0 } };
+    const revision = f.revision ? JSON.parse(f.revision) : null, abierta = s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO', oc = ctx.ocs.find(o => o.folio === s.ocFolio);
+    const base = { ...s, negocioId, codigo: f.codigo, licitacion: f.licitacion, proveedorRut: f.rut, asunto: asuntoDePago(s.ocFolio, referencia.get(s.ocFolio)), proveedorId: null, riesgo: null, revisado: null, faltaRevisar: false, pagosHechos: { cantidad: 0, monto: 0 }, cuentaEscritaPor: (revision?.cuentaEscritaPor ?? null) as string | null };
     if (!abierta) { out.push({ ...base, oc: null, proveedor: null, problema: null }); continue; }
-    if (!oc) { out.push({ ...base, oc: null, proveedor: f.revision ? JSON.parse(f.revision) : null, problema: 'La orden ya no está en la licitación o quedó anulada.' }); continue; }
+    if (!oc) { out.push({ ...base, oc: null, proveedor: revision, problema: 'La orden ya no está en la licitación o quedó anulada.' }); continue; }
     if (!revisadas.has(oc.folio)) revisadas.set(oc.folio, await revisarOc(oc, saldoDe(oc, ctx, pagos, todas)));
     const r = revisadas.get(oc.folio)!, vigentes = oc.facturas.filter(x => !x.anulada);
-    const [riesgo, pagosHechos] = await Promise.all([revisarRiesgoRut(r.proveedor.rut), pagosAlProveedor(clienteId, r.proveedor)]), hecha = (f.revision ? JSON.parse(f.revision).revisado : null) as RevisionHecha | null;
+    const [riesgo, pagosHechos] = await Promise.all([revisarRiesgoRut(r.proveedor.rut), pagosAlProveedor(clienteId, r.proveedor)]), hecha = (revision?.revisado ?? null) as RevisionHecha | null;
     const revisado = hecha && revisionVigente(hecha, riesgo) ? hecha : null;
     const sobra = r.debido == null ? 0 : r.pagado + r.pedido - r.debido;
     out.push({
@@ -103,6 +103,11 @@ async function armar(clienteId: number, filas: Fila[]): Promise<PagoPorHacer[]> 
   return out.sort((a, b) => a.id - b.id);
 }
 
+/** Cuántos esperan revisión: el número del menú. */
+export async function contarPorRevisar(clienteId: number): Promise<number> {
+  return (await filasDe(clienteId, "s.estado = 'POR_REVISAR'", [])).length;
+}
+
 /** Todas las abiertas, y las pagadas o devueltas del último mes. */
 export async function listarPorHacer(clienteId: number): Promise<PagoPorHacer[]> {
   return armar(clienteId, await filasDe(clienteId,
@@ -119,7 +124,7 @@ export async function porSubirEn(clienteId: number, banco: BancoPago) {
       id: p.id, proveedor: p.proveedorNombre ?? 'Proveedor sin nombre', ocFolio: p.ocFolio, codigo: p.codigo, asunto: p.asunto,
       titular: b?.titular || p.proveedorNombre, rut: b?.rutTitular || p.proveedor?.rut || p.proveedorRut,
       banco: b ? [b.banco, b.tipo].filter(Boolean).join(' · ') || null : null, cuenta: b?.numero ?? null, correo: b?.correo ?? null,
-      montos: tramosDe(p.monto - p.pagado, bancoPago(banco)!.tope), avisos: [...(!p.faltaRevisar ? [] : ['Falta revisar al proveedor en LICITANK, en Pagos por hacer.']), ...[...(p.riesgo?.graves ?? []), ...(p.riesgo?.alertas ?? [])].map(x => x.texto), ...(p.proveedor?.porConfirmar ?? []), ...(p.oc?.avisos ?? [])],
+      montos: tramosDe(p.monto - p.pagado, bancoPago(banco)!.tope), avisos: [...(p.cuentaEscritaPor && b ? [`Cuenta nueva, la escribió ${p.cuentaEscritaPor}: confírmala con el proveedor.`] : []), ...(!p.faltaRevisar ? [] : ['Falta revisar al proveedor en LICITANK, en Pagos por hacer.']), ...[...(p.riesgo?.graves ?? []), ...(p.riesgo?.alertas ?? [])].map(x => x.texto), ...(p.proveedor?.porConfirmar ?? []), ...(p.oc?.avisos ?? [])],
     };
   });
 }
@@ -160,27 +165,14 @@ export async function marcarRevisado(clienteId: number, id: number, visto: strin
   await cambiar(clienteId, [id], ['POR_REVISAR'], "revision_json = JSON_SET(revision_json, '$.revisado', CAST(? AS JSON))", [JSON.stringify(hecha)]);
 }
 
-/** La cuenta que faltaba, escrita a mano: queda en la ficha del proveedor (la API de Obuma no guarda cuentas) y sirve para los pagos que vengan.
- *  Solo completa: si ya hay una, no la cambia; eso se corrige en Proveedores. */
+/** La cuenta que faltaba, escrita por quien paga. */
 export async function guardarCuenta(clienteId: number, id: number, datos: CuentaProveedor, actor: Actor): Promise<void> {
   const [p] = await elegidas(clienteId, [id]);
   if (!p.proveedor || p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema ?? 'este pago ya está cerrado.'}`);
-  const YA_TIENE = 'Este proveedor ya tiene una cuenta guardada. Actualiza la lista; si está mala, corrígela en Proveedores.';
-  if (p.proveedor.banco) throw new Error(YA_TIENE);
+  if (p.proveedor.banco) throw new Error(YA_TIENE_CUENTA);
   const v = validarCuenta(datos, p.proveedor.extranjero);
   if (v.error !== undefined) throw new Error(v.error);
-  const c = v.cuenta, nombre = p.proveedor.nombre ?? p.proveedorNombre ?? '';
-  const proveedorId = p.proveedorId ?? await crearProveedor({ rut: p.proveedor.rut, nombreEmpresa: nombre }, actor.id, actor.nombre);
-  const [r] = await pool.query(
-    `UPDATE compras_proveedor SET banco = ?, tipo_cuenta = ?, numero_cuenta = ?, titular_cuenta = ?, rut_titular = ?, correo_pagos = COALESCE(?, correo_pagos), updated_at = ?
-      WHERE id = ? AND COALESCE(numero_cuenta, '') = '' AND COALESCE(obuma_numero_cuenta, '') = ''`,
-    [c.banco, c.tipo, c.numero, c.titular, c.rutTitular || null, c.correo || null, ahoraChileSQL(), proveedorId]) as any;
-  if (!r.affectedRows) throw new Error(YA_TIENE);
-  await registrarEvento({
-    tipo: 'COMPRAS_PROVEEDOR_CUENTA', licitacionCodigo: p.codigo, actorId: actor.id, actorNombre: actor.nombre,
-    mensaje: `${actor.nombre ?? 'Alguien'} guardó la cuenta de "${nombre}": ${c.banco}, terminada en ${c.numero.slice(-4)}.`.slice(0, 490),
-    metadata: { proveedor_id: proveedorId, oc_folio: p.ocFolio, rut_titular: c.rutTitular || null },
-  });
+  await completarCuenta({ id: p.proveedorId, rut: p.proveedor.rut, nombre: p.proveedor.nombre ?? p.proveedorNombre ?? '' }, v.cuenta, p.negocioId, p.ocFolio, actor);
 }
 
 /** Paso 2: el pago quedó subido en el banco. Pide un texto (N° de operación, nómina…) o un adjunto. */
@@ -201,8 +193,16 @@ export async function subirAlBanco(clienteId: number, ids: number[], texto: stri
   await cambiar(clienteId, ids, ['POR_REVISAR'], "estado = 'SUBIDO', subido_por = ?, subido_por_nombre = ?, subido_at = ?, subido_texto = ?, subido_adjuntos_json = ?",
     [actor.id, actor.nombre, ahoraChileSQL(), t || null, adj.length ? JSON.stringify(adj) : null]);
   const total = plata(pagos.reduce((s, p) => s + p.monto - p.pagado, 0));
-  await avisar(clienteId, 'admins', pagos, `${pagos.length === 1 ? `Hay un pago por ${total} esperando en ${banco}: OC ${pagos[0].ocFolio} de ${pagos[0].proveedorNombre ?? 'proveedor'} (${pagos[0].codigo})`
-    : `Hay ${pagos.length} pagos por ${total} esperando en ${banco}`}. Lo${pagos.length === 1 ? '' : 's'} subió ${actor.nombre ?? 'el contador'}.`, '/compras/pagos?ver=subidos', actor);
+  // Primero a quienes pagan y al jefe; después, a quien pidió cada pago y todavía no se enteró.
+  const yaSaben = await avisarPago(clienteId, {
+    paso: 'subido', pagan: true, negocioId: pagos[0].negocioId, folios: pagos.map(p => p.ocFolio), url: '/compras/pagos?ver=subidos',
+    mensaje: `${pagos.length === 1 ? `Hay un pago por ${total} esperando en ${banco}: OC ${pagos[0].ocFolio} de ${pagos[0].proveedorNombre ?? 'proveedor'} (${pagos[0].codigo})`
+      : `Hay ${pagos.length} pagos por ${total} esperando en ${banco}`}. Lo${pagos.length === 1 ? '' : 's'} subió ${actor.nombre ?? 'el contador'}.`,
+  }, actor);
+  for (const p of pagos) if (!yaSaben.includes(p.creadoPor)) await avisarPago(clienteId, {
+    paso: 'subido', personas: [p.creadoPor], negocioId: p.negocioId, folios: [p.ocFolio], url: `/compras/${p.negocioId}?fase=compra`,
+    mensaje: `Subieron al banco el pago de la OC ${p.ocFolio} de ${p.proveedorNombre ?? 'proveedor'} por ${plata(p.monto - p.pagado)} (${p.codigo}). Falta que el jefe lo realice.`,
+  }, actor);
 }
 
 /** Vuelve al asistente con el motivo. Sirve también para una ya subida, mientras no se haya pagado nada de ella. */
@@ -213,7 +213,7 @@ export async function devolver(clienteId: number, ids: number[], motivo: string,
   const pagos = await elegidas(clienteId, ids);
   for (const p of pagos) if (p.pagado > 0) throw new Error(`OC ${p.ocFolio}: ya se pagó ${plata(p.pagado)} de esta solicitud, no se puede devolver.`);
   await cambiar(clienteId, ids, ['POR_REVISAR', 'SUBIDO'], "estado = 'DEVUELTO', motivo = ?, resuelto_por = ?, resuelto_por_nombre = ?, resuelto_at = ?", [m, actor.id, actor.nombre, ahoraChileSQL()]);
-  for (const p of pagos) await avisar(clienteId, p.creadoPor, [p], `Devolvieron el pago de la OC ${p.ocFolio} (${p.codigo}): ${m}`, `/compras/${p.negocioId}?fase=compra`, actor);
+  for (const p of pagos) await avisarPago(clienteId, { paso: 'devuelto', personas: [p.creadoPor], negocioId: p.negocioId, folios: [p.ocFolio], mensaje: `Devolvieron el pago de la OC ${p.ocFolio} (${p.codigo}): ${m}`, url: `/compras/${p.negocioId}?fase=compra` }, actor);
 }
 
 /** Paso 3 a mano: el jefe ya lo realizó. Registra el pago de la OC con su respaldo (texto o archivo); la solicitud se cierra sola. */
@@ -244,20 +244,4 @@ export async function marcarPagado(
     await con.query('SELECT RELEASE_LOCK(?)', [candado]).catch(() => {});
     con.release();
   }
-}
-
-/** Campana a los administradores o a una persona. Mismo freno que compras-avisos.ts: en local llega solo a quien hizo la acción. */
-async function avisar(clienteId: number, aQuien: 'admins' | number, pagos: PagoPorHacer[], mensaje: string, url: string, actor: Actor) {
-  try {
-    const soloYo = process.env.NODE_ENV !== 'production' || /^(1|true)$/i.test(process.env.COMPRAS_AVISOS_SOLO_YO || '');
-    const [dest] = await pool.query(soloYo ? 'SELECT id, nombre FROM usuarios WHERE id = ?'
-      : `SELECT id, nombre FROM usuarios WHERE activo = 1 AND cliente_id = ? AND id <> ? AND ${aQuien === 'admins' ? "rol = 'admin'" : 'id = ?'}`,
-    soloYo ? [actor.id] : [clienteId, actor.id, ...(aQuien === 'admins' ? [] : [aQuien])]) as any;
-    for (const u of dest as any[]) await registrarEvento({
-      tipo: 'COMPRAS_SOLICITUD_PAGO', licitacionCodigo: pagos[0].codigo, licitacionNombre: pagos[0].licitacion,
-      usuarioId: u.id, usuarioNombre: u.nombre, actorId: actor.id, actorNombre: actor.nombre,
-      mensaje: `${soloYo ? '[PRUEBA · solo para ti] ' : ''}${mensaje}`.slice(0, 490),
-      metadata: { negocio_id: pagos[0].negocioId, folios: pagos.map(p => p.ocFolio), url },
-    });
-  } catch (e) { console.error('[pagos-por-hacer][aviso]', String(e).slice(0, 200)); }
 }

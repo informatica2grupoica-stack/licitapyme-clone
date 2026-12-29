@@ -390,6 +390,22 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
     return suscribirRealtime(ev => { if (ev.tipo === 'cambio') cargar(); });
   }, [puedeAprobar]);
 
+  // Badge de «Pagos por hacer»: los que esperan revisión. Solo quien puede subirlos al banco.
+  const puedePagar = (usuario?.rol === 'admin' || !!usuario?.permisos?.compras_pagar) && tieneModulo(usuario, 'compras');
+  const [totalPagos, setTotalPagos] = useState(0);
+  useEffect(() => {
+    if (!puedePagar) return;
+    const cargar = () => {
+      fetch('/api/compras/pagos-por-hacer?contar=1').then(r => r.json()).then(d => { if (d.success) setTotalPagos(d.porRevisar || 0); }).catch(() => {});
+    };
+    cargar();
+    window.addEventListener('pagos-por-hacer', cargar);
+    const dejar = suscribirRealtime(ev => {
+      if (ev.tipo === 'cambio' || (ev.tipo === 'notificacion' && (ev.datos as { tipo?: string })?.tipo === 'COMPRAS_SOLICITUD_PAGO')) cargar();
+    });
+    return () => { window.removeEventListener('pagos-por-hacer', cargar); dejar(); };
+  }, [puedePagar]);
+
   // Badge del "Puente": cuántas licitaciones esperan reparto. Igual que Aprobaciones, solo se
   // consulta si el perfil puede usarlo.
   const puedeRepartir = usuario?.rol === 'admin' || !!usuario?.permisos?.repartir_puente;
@@ -495,6 +511,8 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
     items: group.items.map(i => {
       if (i.href === '/aprobaciones')
         return { ...i, badge: totalAprobacionesPendientes > 0 ? totalAprobacionesPendientes : undefined };
+      if (i.href === '/compras/pagos')
+        return { ...i, badge: totalPagos > 0 ? totalPagos : undefined };
       if (i.href === '/puente')
         return { ...i, badge: totalPuente > 0 ? totalPuente : undefined };
       if (i.href === '/admin/errores')
@@ -719,7 +737,8 @@ function NotificacionesBell() {
       const data = ev.datos as Noti;
       setEventos(prev => [data, ...prev].slice(0, 20));
       setNoLeidas(n => n + 1);
-      toastRef.current.info('Nueva notificación', data.mensaje);
+      // Los pagos tienen su propia ventanita (AvisoComprasModal) en el mismo rincón: dos avisos iguales se tapaban.
+      if (data.tipo !== 'COMPRAS_SOLICITUD_PAGO') toastRef.current.info('Nueva notificación', data.mensaje);
     });
   }, [usuario, cargar]);
 

@@ -12,9 +12,8 @@ import { Boton } from '@/app/components/ui/kit/Boton';
 import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { Vacio } from '@/app/components/ui/kit/Estructura';
 import { Dato, Estado, Tarjeta } from '@/app/components/ui/kit/Tarjeta';
-import { Select } from '@/app/components/ui/Select';
-import { rutPlanoProveedor, rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
-import { BANCOS_CHILE, BANCOS_PAGO, bancoPago, TIPOS_CUENTA, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
+import { CamposCuenta, cuentaVacia } from '@/app/compras/pagos/CamposCuenta';
+import { BANCOS_PAGO, bancoPago, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import { ResultadoRiesgo } from '@/app/compras/proveedores/RevisarRutModal';
 
@@ -214,6 +213,7 @@ function DatosBanco({ p, tope, onCuenta }: { p: PagoPorHacer; tope: number; onCu
         </> : <div className="col-span-2 text-[13px] text-tinta dark:text-slate-200"><p>Falta la cuenta bancaria de este proveedor.</p><Boton variante="secundario" tamano="sm" className="mt-2" onClick={onCuenta} data-testid={`cuenta-${p.id}`}>Ingresar cuenta</Boton></div>}
         <Dato rotulo="Comentario o asunto"><Copiar valor={p.asunto} /></Dato>
       </dl>
+      {b && p.cuentaEscritaPor && <p className="mt-3 text-[13px] text-tinta dark:text-slate-200"><Estado color="#d97706">Cuenta nueva: la escribió {p.cuentaEscritaPor} al mandar este pago. Confírmala con el proveedor antes de subirlo.</Estado></p>}
     </div>
   );
 }
@@ -239,13 +239,8 @@ const hoy = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.
 /** La cuenta que falta, escrita a mano. Queda en la ficha del proveedor para los pagos que vengan. */
 function CuentaModal({ p, onCerrar, onListo }: { p: PagoPorHacer; onCerrar: () => void; onListo: (l: PagoPorHacer[]) => void }) {
   const toast = useToast(), extranjero = !!p.proveedor?.extranjero, rut = p.proveedor?.rut ?? p.proveedorRut ?? '';
-  const [c, setC] = useState<CuentaProveedor>({ banco: '', tipo: '', numero: '', titular: p.proveedor?.nombre ?? p.proveedorNombre ?? '', rutTitular: extranjero ? '' : rut, correo: '' });
+  const [c, setC] = useState<CuentaProveedor>(cuentaVacia(p.proveedor?.nombre ?? p.proveedorNombre, extranjero ? '' : rut));
   const [guardando, setGuardando] = useState(false), [error, setError] = useState<string | null>(null);
-  const otroRut = !extranjero && rutProveedorValido(c.rutTitular) && rutPlanoProveedor(c.rutTitular) !== rutPlanoProveedor(rut);
-  const campo = (k: keyof CuentaProveedor, rotulo: string, extra: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
-    <label className="block text-[13px] font-medium text-tinta dark:text-slate-100">{rotulo}
-      <input value={c[k]} onChange={e => { setC(v => ({ ...v, [k]: e.target.value })); setError(null); }} data-testid={`cuenta-${k}`} autoComplete="off" {...extra} className={`${CAMPO} h-9`} /></label>
-  );
   const guardar = async () => {
     const v = validarCuenta(c, extranjero);
     if (v.error !== undefined) return setError(v.error);
@@ -266,17 +261,7 @@ function CuentaModal({ p, onCerrar, onListo }: { p: PagoPorHacer; onCerrar: () =
       <Boton variante="primario" onClick={guardar} disabled={guardando} icono={guardando ? <Loader2 size={16} className="animate-spin" /> : undefined} data-testid="cuenta-guardar">{guardando ? 'Guardando…' : 'Guardar cuenta'}</Boton>
     </>}>
       <div className="space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          {campo('banco', 'Banco', { list: 'bancos-chile', placeholder: 'Ej: BANCO DE CHILE' })}
-          <datalist id="bancos-chile">{BANCOS_CHILE.map(b => <option key={b} value={b} />)}</datalist>
-          <div className="text-[13px] font-medium text-tinta dark:text-slate-100">Tipo de cuenta
-            <Select value={c.tipo} onChange={tipo => setC(v => ({ ...v, tipo }))} options={TIPOS_CUENTA.map(t => ({ value: t, label: t }))} className="mt-1 w-full" buttonClassName="h-9 w-full" /></div>
-          {campo('numero', 'N° de cuenta', { inputMode: extranjero ? 'text' : 'numeric' })}
-          {campo('titular', 'Titular')}
-          {!extranjero && campo('rutTitular', 'RUT del titular')}
-          {campo('correo', 'Correo para pagos (opcional)', { type: 'email' })}
-        </div>
-        {otroRut && <Banner variante="warning">El titular tiene un RUT distinto al del proveedor ({rut}). Confírmalo por teléfono antes de pagar.</Banner>}
+        <CamposCuenta c={c} rut={rut} extranjero={extranjero} onCambio={v => { setC(v); setError(null); }} />
         {error && <p className="text-xs text-urgente" role="alert">{error}</p>}
       </div>
     </Modal>
