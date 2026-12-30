@@ -7,13 +7,14 @@ import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { ErrorBanco, subirTransferencias, verCargadas } from '@/app/lib/banco-security';
-import { guardarLecturaSecurity, revisarRobotSecurity, usarRobotSecurity } from '@/app/lib/banco-movimientos';
-import { avisoPrimera, bancoPago, correoValido, tramosDe } from '@/app/lib/compras-solicitud-pago-core';
+import { anotarRevisionFallida, guardarLecturaSecurity, revisarRobotSecurity, usarRobotSecurity } from '@/app/lib/banco-movimientos';
+import { avisoPrimera, bancoPago, correoValido, tramosDe, type BancoPago } from '@/app/lib/compras-solicitud-pago-core';
 import { anotarCuentasPagadas, cuentasConocidas } from '@/app/lib/validar-cuenta';
 import { avisarPago, guardarCorreoPagos } from '@/app/lib/compras-solicitud-pago';
 import { FALTA_PASO } from '@/app/lib/pauta-pago-core';
-import { elegidas, listarPorHacer, registrarSolos, sinDuplicar, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
-import { conciliar, situacionRobot, type CargadaSecurity, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
+import { candadoCarga } from '@/app/lib/pago-en-banco';
+import { elegidas, listarPorHacer, registrarSolos, sinDuplicar, sinOtraPersona, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
+import { conciliar, conciliarCerrado, deMasEnCerrado, dudaAbierta, situacionRobot, type CargadaSecurity, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
 
 const plata = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
 
@@ -30,15 +31,37 @@ export const guardarEnBanco = (clienteId: number, id: number, e: EnBanco) => poo
 const rutsDe = (p: PagoPorHacer) => [p.proveedor?.rut, p.proveedorRut, p.proveedor?.banco?.rutTitular].filter((x): x is string => !!x);
 const buscarDe = (l: PagoPorHacer[]) => ({ cuentas: l.flatMap(p => p.proveedor?.banco?.numero ?? []), ruts: l.flatMap(rutsDe) });
 
+/** Los otros pagos de la misma OC, con las operaciones que tienen anotadas. */
+async function otrosDe(clienteId: number, p: PagoPorHacer) {
+  const [rows] = await pool.query(
+    `SELECT estado, monto, subido_texto AS texto FROM compras_solicitud_pago WHERE cliente_id = ? AND oc_folio = ? AND id <> ? AND estado IN ('POR_REVISAR','SUBIDO','PAGADO')`, [clienteId, p.ocFolio, p.id]) as any;
+  return (rows as { estado: string; monto: number; texto: string | null }[]).map(o => ({ estado: o.estado, monto: Number(o.monto), numeros: o.texto?.match(/\d{6,}/g) ?? [] }));
+}
 /** Compara un pago con lo que muestra el banco, dejando fuera lo que es de otros pagos de la misma OC. */
 export async function comparar(clienteId: number, p: PagoPorHacer, cargadas: CargadaSecurity[]): Promise<EnBanco> {
-  const [rows] = await pool.query(
-    `SELECT estado, subido_texto AS texto FROM compras_solicitud_pago WHERE cliente_id = ? AND oc_folio = ? AND id <> ? AND estado IN ('POR_REVISAR','SUBIDO','PAGADO')`, [clienteId, p.ocFolio, p.id]) as any;
-  const otros = (rows as { estado: string; texto: string | null }[]).map(o => ({ estado: o.estado, numeros: o.texto?.match(/\d{6,}/g) ?? [] }));
+  const otros = await otrosDe(clienteId, p);
   return { at: ahoraChileSQL(), ...conciliar({
     folio: p.ocFolio, ruts: rutsDe(p), monto: p.monto, pagado: p.pagado, ocPagado: p.oc?.pagado ?? 0, createdAt: p.createdAt,
     ajenas: new Set(otros.flatMap(o => o.numeros)), otroSinNumero: otros.some(o => o.estado !== 'PAGADO' && !o.numeros.length),
   }, cargadas) };
+}
+/** Los pagos ya cerrados siguen a la vista del banco: si queda algo de su OC esperando firma, se pagaría dos veces. Devuelve cuántos tienen algo de más. */
+export async function vigilarCerrados(clienteId: number, pagos: PagoPorHacer[], cargadas: CargadaSecurity[], banco: BancoPago): Promise<number> {
+  let conAlgo = 0;
+  for (const p of pagos) {
+    // Con otro pago abierto de la misma OC, lo que espera es de ese.
+    if (p.estado !== 'PAGADO' || pagos.some(o => o.ocFolio === p.ocFolio && (o.estado === 'POR_REVISAR' || o.estado === 'SUBIDO'))) continue;
+    const suyo = p.enBanco && (p.enBanco.banco ?? 'security') === banco;
+    if (p.enBanco && !suyo && (p.enBanco.sobra || p.enBanco.sobro)) continue;   // lo que se vio en el otro banco no se borra
+    const otros = await otrosDe(clienteId, p);
+    const e = conciliarCerrado({ folio: p.ocFolio, ruts: rutsDe(p), createdAt: p.createdAt, antes: suyo ? p.enBanco : null, ajenas: new Set(otros.flatMap(o => o.numeros)),
+      cubierto: p.monto + otros.filter(o => o.estado === 'PAGADO' && !o.numeros.length).reduce((s, o) => s + o.monto, 0) }, cargadas);
+    if (!e) continue;
+    const visto: EnBanco = { at: ahoraChileSQL(), ...e, ...(banco === 'bancoestado' ? { banco } : {}) }, d = deMasEnCerrado(visto);
+    await guardarEnBanco(clienteId, p.id, visto);
+    if (d.esperando || d.salio) conAlgo++;
+  }
+  return conAlgo;
 }
 export const numeros = (e: EnBanco) => e.filas.map(f => f.numero).filter(Boolean).join(', ');
 
@@ -46,7 +69,7 @@ export const numeros = (e: EnBanco) => e.filas.map(f => f.numero).filter(Boolean
 export async function subirConRobot(clienteId: number, id: number, monto: number | null, correoNuevo: string, actor: Actor, args: string[] = []): Promise<{ termino: Promise<void> }> {
   if (process.env.NODE_ENV !== 'production' && !args.length) throw new Error('El robot solo carga pagos desde el servidor publicado, no desde una copia de prueba.');
   await revisarRobotSecurity(clienteId);
-  const con = await pool.getConnection(), candado = `robot-security:${clienteId}`;
+  const con = await pool.getConnection(), candado = candadoCarga(clienteId);
   let r: RobotSecurity, p: PagoPorHacer, correo: string;
   try {
     const [[l]] = await con.query('SELECT GET_LOCK(?, 10) AS ok', [candado]) as any;   // dos clics a la vez: uno espera y ve al robot andando
@@ -56,6 +79,7 @@ export async function subirConRobot(clienteId: number, id: number, monto: number
     if (p.banco !== 'security' || !(p.estado === 'POR_REVISAR' || (p.estado === 'SUBIDO' && p.enBanco?.filas.length && p.enBanco.falta))) throw new Error('Este pago ya no está por subir a Security. Actualiza la lista.');
     if (p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema}`);
     sinDuplicar(p);
+    sinOtraPersona(p, actor);
     if (p.pauta?.paso) throw new Error(`OC ${p.ocFolio}: ${FALTA_PASO[p.pauta.paso]}`);
     if (!p.proveedor?.banco?.numero || p.proveedor.extranjero) throw new Error(`OC ${p.ocFolio}: falta la cuenta bancaria del proveedor.`);
     if (monto != null && !(Number.isInteger(monto) && monto > 0 && monto <= p.monto - p.pagado)) throw new Error(`Escribe un monto entre $1 y ${plata(p.monto - p.pagado)}.`);
@@ -155,38 +179,46 @@ export interface RevisionSecurity { estado: 'EN_CURSO' | 'LISTA' | 'ERROR'; text
 const revisiones = new Map<number, RevisionSecurity>();   // por empresa; basta en memoria: dura un minuto y el resultado queda en cada pago
 export const revisionSecurity = (clienteId: number) => revisiones.get(clienteId) ?? null;
 
-/** Entra una vez, mira lo cargado y lo pagado, y lo anota en cada pago abierto. No carga nada. */
+/** Entra una vez, mira lo cargado y lo pagado, y lo anota en cada pago abierto y en el cerrado que tenga algo de más. No carga nada. */
 export async function revisarSecurity(clienteId: number, actor: Actor, args: string[] = []): Promise<{ termino: Promise<void> }> {
   if (process.env.NODE_ENV !== 'production' && !args.length) throw new Error('El robot solo entra al banco desde el servidor publicado, no desde una copia de prueba.');
   await revisarRobotSecurity(clienteId);
-  const abiertos = async () => (await listarPorHacer(clienteId)).filter(p => (p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO') && !p.proveedor?.extranjero && p.robotSituacion !== 'en_curso');
-  const antes = await abiertos();
-  if (!antes.length) throw new Error('No hay pagos abiertos que revisar.');
+  const abiertos = (l: PagoPorHacer[]) => l.filter(p => (p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO') && p.robotSituacion !== 'en_curso');
+  const nacionales = (l: PagoPorHacer[]) => l.filter(p => !p.proveedor?.extranjero);   // a un extranjero no se le transfiere así, pero su pago también espera que se lea el banco
+  const todos = await listarPorHacer(clienteId), lista = abiertos(todos), antes = nacionales(lista);
+  // De los cerrados que tenían algo de más: si ya no espera, hay que saber si lo eliminaron o lo pagaron.
+  const vigiladas = todos.flatMap(p => p.estado === 'PAGADO' && p.enBanco && !p.enBanco.banco && (p.enBanco.sobra || p.enBanco.sobro) ? p.enBanco.filas.map(f => f.numero) : []);
+  if (!lista.length && !vigiladas.length) throw new Error('No hay pagos abiertos que revisar.');
   revisiones.set(clienteId, { estado: 'EN_CURSO', texto: '' });
   const correr = async () => {
+    const inicio = ahoraChileSQL();
     try {
       const conocidas = await cuentasConocidas(clienteId);
-      const inicio = ahoraChileSQL();
-      const { cargadas, lectura } = await usarRobotSecurity(clienteId, actor.id, o => verCargadas(o, { ...buscarDe(antes), ...(conocidas ? { conocidas } : {}) }), args);
+      const { cargadas, lectura } = await usarRobotSecurity(clienteId, actor.id, o => verCargadas(o, { ...buscarDe(antes), numeros: vigiladas, ...(conocidas ? { conocidas } : {}) }), args);
       const guardadas = await anotarCuentasPagadas(clienteId, cargadas);
       let encontrados = 0, conAviso = 0, completos = 0;
-      for (const p of await abiertos()) {   // de nuevo: alguien pudo mover uno mientras el robot miraba
+      const ahora = await listarPorHacer(clienteId);
+      for (const p of nacionales(abiertos(ahora))) {   // de nuevo: alguien pudo mover uno mientras el robot miraba
         const e = await comparar(clienteId, p, cargadas);
         if (!e.filas.length && ((!e.duda && !p.enBanco) || p.enBanco?.banco === 'bancoestado')) continue;   // lo visto en BancoEstado no se borra
         await guardarEnBanco(clienteId, p.id, e);
         if (e.filas.length) encontrados++;
-        if (e.sobra || e.duda) conAviso++;
-        if (p.estado !== 'POR_REVISAR' || p.banco !== 'security' || e.falta || e.sobra || e.duda || !e.filas.length) continue;
+        const duda = dudaAbierta(e, p.dudaRevisada);
+        if (e.sobra || duda) conAviso++;
+        if (p.estado !== 'POR_REVISAR' || p.banco !== 'security' || e.falta || e.sobra || duda || !e.filas.length) continue;
         const quienes = [...new Set(e.filas.map(f => f.creadaPor).filter(Boolean))].join(' y ');
         await subirAlBanco(clienteId, [p.id], `Encontrado en Security. N° ${numeros(e)}`.slice(0, 500), async () => [], false, { id: actor.id, nombre: quienes ? `${quienes}, directo en el banco`.slice(0, 160) : actor.nombre })
           .then(() => { completos++; }, () => {});   // p. ej. falta revisar al proveedor: queda a la vista igual
       }
+      conAviso += await vigilarCerrados(clienteId, ahora, cargadas, 'security');
       // Al final: la cartola dice lo que ya se pagó, y recién con lo de arriba anotado se sabe si sobra algo.
       let cerrados = 0;
       if (lectura) { await guardarLecturaSecurity(clienteId, actor.id, inicio, lectura); cerrados = await registrarSolos(clienteId, actor); }
-      revisiones.set(clienteId, { estado: 'LISTA', texto: `${encontrados} ${encontrados === 1 ? 'pago tiene' : 'pagos tienen'} transferencias en Security${completos ? `; ${completos} ${completos === 1 ? 'pasó' : 'pasaron'} a «En el banco»` : ''}${conAviso ? `; ${conAviso} con algo que revisar` : ''}.${cerrados ? ` ${cerrados} ${cerrados === 1 ? 'pago se cerró solo' : 'pagos se cerraron solos'}.` : ''}${lectura ? '' : ' No pude leer los pagos ya realizados: aprieta «Leer Security» en un rato.'}${guardadas ? ` ${guardadas} ${guardadas === 1 ? 'cuenta nueva' : 'cuentas nuevas'} en el historial.` : ''}` });
+      else await anotarRevisionFallida(clienteId, actor.id, inicio, new ErrorBanco('No se pudo leer la cartola de transferencias.', 'pagina_cambio'));
+      revisiones.set(clienteId, { estado: 'LISTA', texto: `${encontrados} ${encontrados === 1 ? 'pago tiene' : 'pagos tienen'} transferencias en Security${completos ? `; ${completos} ${completos === 1 ? 'pasó' : 'pasaron'} a «En el banco»` : ''}${conAviso ? `; ${conAviso} con algo que revisar` : ''}.${cerrados ? ` ${cerrados} ${cerrados === 1 ? 'pago se cerró solo' : 'pagos se cerraron solos'}.` : ''}${lectura ? '' : ' No pude leer los pagos ya realizados: vuelve a leer Security en 10 minutos.'}${guardadas ? ` ${guardadas} ${guardadas === 1 ? 'cuenta nueva' : 'cuentas nuevas'} en el historial.` : ''}` });
     } catch (e) {
       if (!(e instanceof ErrorBanco)) console.error('[revisar-security]', String((e as Error)?.message ?? e).slice(0, 300));
+      await anotarRevisionFallida(clienteId, actor.id, inicio, e).catch(() => {});
       revisiones.set(clienteId, { estado: 'ERROR', texto: textoDeFalla(e) });
     }
   };

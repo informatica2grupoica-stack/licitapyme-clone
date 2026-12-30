@@ -160,7 +160,7 @@
       const r = await respuesta('pendientes');
       if (!r?.filas) throw new Error();
       pendiente.porAprobar = r.filas;
-    } catch { seguir(); avisos.push('No pude leer las transferencias por aprobar.'); }
+    } catch { seguir(); avisos.push('No pude leer las transferencias por aprobar. Sin eso, los pagos por subir no muestran su cuenta: vuelve a apretar «Buscar pagos».'); }
     await pausa(descanso);
 
     if (rapida) return pulsar('Inicio');
@@ -485,11 +485,16 @@
     return { lineas: [faltan.length ? `Completa tú: ${faltan.join(', ')}.` : 'Listo.', 'Lee el aviso del banco, revisa los datos y aprieta «Continuar» tú. La primera transferencia a alguien nuevo tiene un tope de $1.000.000.'], mal: faltan.length > 0 };
   };
 
-  // Qué partes se llenaron hoy en este computador (solo número de pago y hora), para no cargar una dos veces.
-  const hoy = () => new Date().toLocaleDateString('es-CL');
-  const hechas = () => { try { const h = JSON.parse(localStorage.getItem(CLAVE + '-llenadas')); return h?.dia === hoy() ? h.partes : {}; } catch { return {}; } };
-  const anotar = clave => { try { localStorage.setItem(CLAVE + '-llenadas', JSON.stringify({ dia: hoy(), partes: { ...hechas(), [clave]: new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) } })); } catch { /* sin memoria: igual se llena */ } };
-  const claveDe = (p, i) => `${p.id}-${i}-${p.montos[i]}`;
+  /** Llena una parte, pero antes la deja a tu nombre en Licitank: si otra persona ya lo está cargando o la lista cambió, no se llena. */
+  const llenarParte = async (p, i) => {
+    const antes = p.llenadas?.[i], parte = { banco: 'bancoestado', i }, r = await pedir({ ...parte, tomar: p.id, monto: p.montos[i] });
+    if (!r.ok) throw new Error(r.error);
+    let hecho;
+    try { hecho = await llenarTransferencia(p, p.montos[i]); }
+    finally { if ((!hecho || hecho.falta) && !antes) await pedir({ ...parte, soltar: p.id }); }
+    if (!hecho.falta) { ultimoLlenado = Date.now(); (p.llenadas ??= [])[i] = r.hora; }
+    return hecho;
+  };
 
   /** «Ya quedó en el banco»: pide confirmar, lo marca subido en Licitank y lo saca de la lista. */
   const botonSubido = p => {
@@ -499,7 +504,7 @@
       if (!e.isTrusted || llenando) return;
       tocado = true;
       if (!seguro) {
-        const n = p.montos.length, faltan = p.montos.filter((_, i) => !hechas()[claveDe(p, i)]).length, total = `$${p.montos.reduce((s, m) => s + m, 0).toLocaleString('es-CL')}`;
+        const n = p.montos.length, faltan = p.montos.filter((_, i) => !p.llenadas?.[i]).length, total = `$${p.montos.reduce((s, m) => s + m, 0).toLocaleString('es-CL')}`;
         seguro = true; si.className = ''; si.textContent = 'Sí, marcar subido'; aviso.hidden = false;
         aviso.textContent = `${n > 1 ? `¿El banco ya recibió las ${n} transferencias, por ${total}?` : `¿El banco ya recibió la transferencia de ${total}?`}${n > 1 && faltan ? ` Con «Llenar» te ${faltan === 1 ? 'falta 1' : `faltan ${faltan}`}.` : ''} Se le avisa a quien aprueba.`;
         return;
@@ -516,12 +521,16 @@
   /** Botones «Llenar» de un pago, con su resultado debajo. */
   const botonesLlenar = p => {
     const zona = el('div', 'llenar'), aviso = el('p', 'nota'); aviso.setAttribute('role', 'status'); aviso.hidden = true;
-    const hacer = (texto, trabajo) => {
+    const hacer = (texto, trabajo, repetir) => {
       const b = el('button', null, texto); b.type = 'button';
+      let seguro = false;
       b.onclick = async e => {
         if (!e.isTrusted || llenando) return;
         const decirle = (t, mal) => { aviso.hidden = false; aviso.className = mal ? 'aviso' : 'nota'; aviso.textContent = t; };
         if (corriendo) return decirle('Espera a que termine de buscar los pagos.', true);
+        const aviso2 = !seguro && repetir?.(b);
+        if (aviso2) { seguro = tocado = true; return decirle(aviso2, true); }
+        seguro = false;
         llenando = tocado = true; detenido = null; b.disabled = true;
         crear.hidden = true;
         decirle('Llenando… no toques la página.');
@@ -535,8 +544,12 @@
     };
     const crear = hacer('Llenar nuevo beneficiario', () => llenarBeneficiario(p)); crear.hidden = true;
     zona.append(...p.montos.map((m, i) => {
-      const parte = p.montos.length > 1 ? ` ${i + 1}/${p.montos.length}` : '', rotular = () => { const h = hechas()[claveDe(p, i)]; b.className = h ? 'otro' : ''; b.textContent = h ? `Llenada${parte} a las ${h}` : `Llenar${parte}`; };
-      const b = hacer('', async () => { const r = await llenarTransferencia(p, m); if (!r.falta) { ultimoLlenado = Date.now(); anotar(claveDe(p, i)); rotular(); } return r; });
+      const parte = p.montos.length > 1 ? ` ${i + 1}/${p.montos.length}` : '', rotular = () => { const h = p.llenadas?.[i]; b.className = h ? 'otro' : ''; b.textContent = h ? `Llenada${parte} a las ${h}` : `Llenar${parte}`; };
+      const b = hacer('', () => llenarParte(p, i).finally(rotular), x => {
+        if (!p.llenadas?.[i]) return null;
+        x.textContent = `¿Llenar${parte} otra vez?`;
+        return `Ya la llenaste a las ${p.llenadas[i]}. Mira en «Consultar Transferencia» si se cargó antes de repetirla.`;
+      });
       rotular();
       return b;
     }), crear, aviso);

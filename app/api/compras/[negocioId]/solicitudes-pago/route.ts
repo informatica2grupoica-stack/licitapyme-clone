@@ -11,6 +11,7 @@ import { clienteDeHeader, negocioEsDeMiEmpresa } from '@/app/lib/tenant';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
+import { avisarEnRojo } from '@/app/lib/avisos-pago-rojo';
 import { anularSolicitud, crearSolicitudes, resumenSolicitudes, revisarParaMandar, type PedidoPago } from '@/app/lib/compras-solicitud-pago';
 
 export const runtime = 'nodejs';
@@ -70,6 +71,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     await crearSolicitudes(a.clienteId, a.id, pedidos, folio => Promise.all(archivosDe(folio).map(async f => ({
       url: await subirDocumentoR2(`compras/${a.codigo}/solicitudes-pago`, f.name, Buffer.from(await f.arrayBuffer()), f.type), nombre: f.name,
     }))), a.actor);
+    void avisarEnRojo(a.clienteId).catch(e => console.error('[solicitudes-pago][rojo]', String(e).slice(0, 200)));   // por detrás: si falla, la tarea programada lo avisa
     return NextResponse.json({ success: true, ...(await resumenSolicitudes(a.clienteId, a.id)) });
   } catch (error: any) {
     console.error('[compras/solicitudes-pago][POST]', String(error));

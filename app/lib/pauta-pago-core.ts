@@ -16,6 +16,8 @@ export interface Pauta {
   color: ColorPauta;
   /** Frases cortas, sin decir de dónde sale cada dato: es lo que ve quien no es administrador. */
   motivos: string[];
+  /** Los que dejan el pago en rojo. Lo que ya autorizó un administrador no está. */
+  rojos: string[];
   paso: PasoPauta;
   /** Quedó algo sin comprobar y nadie ha llamado. Solo avisa. */
   porComprobar: boolean;
@@ -34,6 +36,13 @@ export const FALTA_PASO: Record<Exclude<PasoPauta, null>, string> = {
 const INCOMPLETO = 'No se pudo revisar completo', SIN_PAGOS = 'Cuenta sin pagos anteriores', PRIMERA = 'Primera compra', SIN_OBUMA = 'No está en Obuma';
 /** Los que dicen algo propio. Los demás ya quedan dichos con `falta` (dueño, 30-dic-2026: sin detalles para quien paga). */
 export const motivosPropios = (motivos: string[]) => motivos.filter(m => ![INCOMPLETO, SIN_PAGOS, PRIMERA, SIN_OBUMA].includes(m));
+
+/** El final de la alerta de un pago en rojo. `subidoA` = el banco donde ya está, esperando al jefe. */
+export function textoRojo(p: Pick<Pauta, 'rojos' | 'paso'>, subidoA: string | null): string {
+  const motivos = p.rojos.map(m => m[0].toLowerCase() + m.slice(1)).join('; ');
+  if (subidoA) return `quedó en rojo: ${motivos}. Ya está subido a ${subidoA}: que el jefe no lo apruebe hasta revisarlo.`;
+  return p.paso === 'autorizar' ? `está en rojo, en revisión: ${motivos}. No se puede subir al banco hasta que un administrador lo autorice.` : `está en rojo: ${motivos}. No se puede subir al banco hasta corregirlo.`;
+}
 
 export function evaluarPauta(d: {
   riesgo: Riesgo; validacion: ValidacionCuenta | null; enObuma: boolean; /** Compras en Obuma, pagos en LICITANK y transferencias vistas en los bancos. */ compras: number; extranjero: boolean; cuenta: string | null;
@@ -54,5 +63,6 @@ export function evaluarPauta(d: {
   const confirmada = d.cuenta ? d.confirmadas.find(c => c.cuenta === cuentaPlana(d.cuenta!) && motivos.every(m => m === INCOMPLETO || c.motivos.includes(m))) ?? null : null;
   const paso: PasoPauta = bloqueos.length ? 'corregir' : nueva.length && !d.autorizada ? 'autorizar' : !d.cuenta ? 'cuenta' : null;
   const porComprobar = !paso && color !== 'verde' && !confirmada;
-  return { color, motivos, paso, porComprobar, falta: !porComprobar ? null : motivos.includes(SIN_PAGOS) ? 'Falta confirmar la cuenta' : 'Falta confirmar al proveedor', telefono: d.validacion?.telefono ?? null, correo: d.validacion?.correo ?? null, confirmada, autorizada: nueva.length ? d.autorizada : null };
+  const rojos = [...new Set([...bloqueos, ...(d.autorizada ? [] : nueva)])];
+  return { color, motivos, rojos, paso, porComprobar, falta: !porComprobar ? null : motivos.includes(SIN_PAGOS) ? 'Falta confirmar la cuenta' : 'Falta confirmar al proveedor', telefono: d.validacion?.telefono ?? null, correo: d.validacion?.correo ?? null, confirmada, autorizada: nueva.length ? d.autorizada : null };
 }

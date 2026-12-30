@@ -41,7 +41,7 @@ Para anticipos grandes: **carpeta tributaria**, **informe de deudas de la CMF** 
 
 ### Fuera, por ahora
 - **Morosidad comercial (Dicom y similares), protestos, socios y mallas societarias:** no encontramos una fuente gratuita y legal por RUT. Es lo que Sheriff sigue teniendo y nosotros no.
-- **Registro de Empresas y Sociedades:** es gratis, pero la descarga del archivo rechaza programas (protección antirrobots). El SII ya entrega la fecha de inicio.
+- **Registro de Empresas y Sociedades:** *corregido el 30-dic-2026:* sí se puede descargar, desde datos.gob.cl (ver «Lo que usa Sheriff»).
 - **Inhabilitados de ChileCompra:** su página dice «última actualización 19/03/2020».
 - **Dirección del Trabajo:** publica listados semestrales en PDF de condenas antisindicales. Aporta poco al riesgo de un pago.
 
@@ -73,6 +73,14 @@ Los avisos que ya existían (primera compra, sin factura, cuenta de otro RUT) si
 **Tener multas no es señal por sí solo:** Sodimac, Falabella y Cruz Verde tienen muchas. La lista de la DT sale de la dirección que usa su propia página, no de una API documentada: puede cambiar.
 
 No sirvieron: datos.gob.cl (nada útil por RUT), la página antigua de multas de la DT (responde «En construcción») y ChileCompra (no apareció un listado vigente de inhabilitados). El Poder Judicial y Dicom siguen fuera.
+
+## Lo que usa Sheriff y cómo llegar a cada fuente (investigado el 30-dic-2026, nada construido)
+- **Sheriff no saca todo de páginas públicas:** tiene un convenio con el SII (Resolución Ex. 25, 19-feb-2026) que le entrega cada mes archivos con socios que son empresas, régimen, si declara F29/F22, folios autorizados y direcciones. El SII lo firmó con Sheriff como distribuidora de información comercial (Ley 20.575). También vende su propia API (docs.thesheriff.cl), precio por cotización.
+- **Se puede automatizar gratis, probado:** Registro de Empresas y Sociedades en datos.gob.cl (CSV por año desde 2013, licencia Creative Commons; el de 2026 trae 202.820 constituciones al 30-nov con RUT, fecha, tipo, capital y comuna; **no** trae socios, administradores ni modificaciones); lista consolidada de la ONU (XML) y lista OFAC (CSV). Las dos listas no traen RUT chileno: se cruzan por nombre y una coincidencia la mira una persona.
+- **Rechazan programas o lo prohíben:** Diario Oficial (403; se consulta por fecha o CVE), Poder Judicial (sus condiciones prohíben el tratamiento masivo sin autorización), Google Noticias (robots.txt).
+- **Solo con el proveedor:** carpeta tributaria, informe de deudas CMF y REDEC (piden su consentimiento), F30 de la Dirección del Trabajo.
+- **Pagado:** morosidad y protestos (Boletín Comercial, Equifax, Sheriff); certificados del Conservador.
+- **Sin confirmar:** si la consulta de deuda previsional de la Superintendencia de Pensiones sirve por RUT de empresa; si la prórroga de la Ley 21.719 (Boletín 18.623-07) llegó a ser ley antes del 1-dic-2026.
 
 ## Falta
 1. **Producción** (con OK del dueño): deploy de app y scheduler, y la primera carga. Ocupa unos 260 MB en la base; no usa archivos temporales. La primera carga del SII tardó unos minutos en local.

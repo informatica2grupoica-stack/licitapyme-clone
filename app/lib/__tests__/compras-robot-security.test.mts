@@ -1,7 +1,7 @@
 // Reglas del robot que sube pagos a Banco Security. Correr: npx tsx --test app/lib/__tests__/compras-robot-security.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conciliar, enviaAAprobacion, opcionDeBanco, situacionRobot, tipoEnSecurity, type CargadaSecurity, type ParteRobot, type RobotSecurity } from '../compras-robot-security-core';
+import { conciliar, conciliarCerrado, deMasEnCerrado, dudaAbierta, enviaAAprobacion, opcionDeBanco, situacionRobot, tipoEnSecurity, type CargadaSecurity, type EnBanco, type ParteRobot, type RobotSecurity } from '../compras-robot-security-core';
 
 const parte = (monto: number, estado: ParteRobot['estado']): ParteRobot => ({ monto, estado, operacion: null });
 const robot = (estado: RobotSecurity['estado'], partes: ParteRobot[]): RobotSecurity => ({ estado, at: '2026-12-29 10:00:00', por: null, paso: '', error: null, partes });
@@ -45,6 +45,12 @@ test('lo que no se puede saber no se adivina', () => {
   assert.match(conciliar(pago(), [fila('1', '2026-12-29 10:00:00', 7_000_000, 'pago proveedor')]).duda!, /sin número de OC/);
   assert.equal(conciliar(pago(), [fila('1', '2026-12-29 10:00:00', 7_000_000, 'OC 14157 PR 41570')]).filas.length, 0, 'otro número parecido');
 });
+test('la duda nombra todas las transferencias; si aparece otra, hay que mirarla de nuevo', () => {
+  const una = conciliar(pago(), [fila('8', '2026-12-29 10:00:00', 100, 'pago')]).duda!, dos = conciliar(pago(), [fila('9', '2026-12-29 11:00:00', 200, 'abono'), fila('8', '2026-12-29 10:00:00', 100, 'pago')]).duda!;
+  assert.match(dos, /2 transferencias .*N° 8\).*N° 9\)/);
+  const mirada = { texto: una, porNombre: 'Ana', at: '2026-12-30 10:00:00' };
+  assert.equal(dudaAbierta({ duda: una }, null), una); assert.equal(dudaAbierta({ duda: una }, mirada), null); assert.equal(dudaAbierta({ duda: dos }, mirada), dos); assert.equal(dudaAbierta({ duda: null }, null), null);
+});
 test('banco y tipo de cuenta: el que no se reconoce no se adivina', () => {
   const lista = ['Seleccione', 'Banco Security', 'Banco BCI/MACHBANK', 'Banco Chile-Edwards-Citi', 'Banco del Desarrollo', 'Banco Estado', 'Banco Itau Chile', 'Scotiabank', 'Tenpo Bank', 'Tenpo Prepago'];
   const de = (b: string) => { const i = opcionDeBanco(b, lista); return i == null ? null : lista[i]; };
@@ -55,4 +61,40 @@ test('banco y tipo de cuenta: el que no se reconoce no se adivina', () => {
   assert.equal(de('BANCO ITAÚ CHILE'), 'Banco Itau Chile');
   assert.equal(de('TENPO'), null);
   assert.deepEqual(['Cuenta Corriente', 'Cuenta RUT', 'Chequera'].map(tipoEnSecurity), ['20', '40', null]);
+});
+
+// ── Pago ya cerrado con algo esperando firma (caso real: OC 4172, 29-dic-2026) ──
+const f4172 = (numero: string, fecha: string, monto: number, estado: CargadaSecurity['estado'] = 'PAGADA') => fila(numero, fecha, monto, 'OC 4172 PR 224', estado);
+const vieja4172 = f4172('22852025', '2026-12-24 00:12:54', 5_000_000, 'PENDIENTE');
+const pagadas4172 = [f4172('22871496', '2026-12-29 15:07:00', 7_000_000), f4172('22871945', '2026-12-29 15:47:02', 7_000_000), f4172('22871953', '2026-12-29 15:47:36', 7_000_000), f4172('22871967', '2026-12-29 15:48:17', 1_259_989)];
+const visto4172: EnBanco = { at: '2026-12-29 23:45:17', falta: 0, sobra: 5_000_000, duda: null, filas: [vieja4172, ...pagadas4172] };
+const cerrado = (x: Partial<Parameters<typeof conciliarCerrado>[0]> = {}) => ({ folio: '4172', ruts: ['76370741-5'], cubierto: 22_259_989, createdAt: '2026-12-29 11:37:00', ajenas: new Set<string>(), antes: visto4172, ...x });
+const deMas = (e: ReturnType<typeof conciliarCerrado>) => { const d = deMasEnCerrado(e && { at: '', ...e }); return [d.esperando, d.salio]; };
+
+test('cerrado: lo que sigue esperando firma se avisa, también con lo visto antes de cerrarlo', () => {
+  assert.deepEqual([deMasEnCerrado(visto4172).esperando, deMasEnCerrado(visto4172).salio], [5_000_000, 0]);
+  assert.deepEqual(deMas(conciliarCerrado(cerrado(), [vieja4172, ...pagadas4172])), [5_000_000, 0]);
+});
+test('cerrado: si la eliminan se apaga; si después aparece pagada, avisa que salió de más', () => {
+  const sin = conciliarCerrado(cerrado(), pagadas4172)!;
+  assert.deepEqual(deMas(sin), [0, 0]);
+  const pagada = conciliarCerrado(cerrado({ antes: { at: '', ...sin } }), [...pagadas4172, f4172('99', '2026-12-31 10:00:00', 5_000_000)])!;
+  assert.deepEqual(deMas(pagada), [0, 5_000_000]);
+  assert.deepEqual(deMas(conciliarCerrado(cerrado({ antes: { at: '', ...pagada } }), [])), [0, 5_000_000], 'no se olvida cuando el banco deja de mostrarla');
+});
+test('cerrado: si la firman no se apaga, dice que salió', () => {
+  assert.deepEqual(deMas(conciliarCerrado(cerrado(), [{ ...vieja4172, estado: 'PAGADA' }, ...pagadas4172])), [0, 5_000_000]);
+});
+test('cerrado: lo que esperaba y se pagó bien no es de más', () => {
+  const antes: EnBanco = { ...visto4172, sobra: 0, filas: pagadas4172.map(f => ({ ...f, estado: 'PENDIENTE' as const })) };
+  assert.deepEqual([deMasEnCerrado(antes).esperando, deMasEnCerrado(antes).salio], [0, 0]);
+  assert.equal(conciliarCerrado(cerrado({ antes }), pagadas4172), null);
+});
+test('cerrado: no cuenta lo de otro pago, otra OC ni otro proveedor; sí una cargada después', () => {
+  assert.equal(conciliarCerrado(cerrado({ antes: null, ajenas: new Set(['22852025']) }), [vieja4172]), null);
+  assert.equal(conciliarCerrado(cerrado({ antes: null }), [fila('7', '2026-12-30 10:00:00', 1_000, 'OC 4173'), fila('8', '2026-12-30 10:00:00', 1_000, 'OC 4172', 'PENDIENTE', '76.499.944-4')]), null);
+  assert.deepEqual(deMas(conciliarCerrado(cerrado({ antes: null }), [f4172('9', '2026-12-30 10:00:00', 7_000_000, 'PENDIENTE')])), [7_000_000, 0]);
+});
+test('cerrado: el otro pago de la misma OC, ya pagado, no se toma como de más', () => {
+  assert.deepEqual(deMas(conciliarCerrado(cerrado({ cubierto: 44_519_978 }), [...pagadas4172, f4172('50', '2026-12-30 10:00:00', 22_259_989)])), [0, 0]);
 });

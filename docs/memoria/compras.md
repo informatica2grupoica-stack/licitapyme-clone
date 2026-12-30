@@ -6,6 +6,19 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/compras.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-30 · Alerta de pago en rojo, y empresa de menos de 1 año en rojo «En revisión» (sin commit ni desplegar, sin migración)
+
+**Regla (dueño, «entre más alertas mejor»):** un pago en rojo se avisa siempre. Rojo = quiebra, término de giro, no puede facturar, cuenta de otro RUT, u otra cuenta en la cotización sin pago previo. La empresa de menos de 1 año pasa de amarillo a **rojo, «En revisión»**; un administrador la sigue autorizando con motivo.
+- `avisos-pago-rojo.ts`: avisa al mandar el pago y cada 20 minutos (cron `compras-asignacion`, de 8 a 21 h), por si se pone rojo después. También los ya subidos: «que el jefe no lo apruebe hasta revisarlo».
+- Llega a los administradores, a quien paga, a quien lo subió y a quien lo mandó, por campana, ventanita, teléfono, correo y WhatsApp. Una vez por motivo y cuenta (`revision_json.avisoRojo`).
+- `pauta-pago-core.ts`: `rojos` = solo lo que lo deja en rojo; `textoRojo` = la frase del aviso.
+- **Verificado:** pruebas; los 8 pagos abiertos reales con la escritura bloqueada (hoy ninguno en rojo) y los mismos con otro RUT simulado. **Sin ver:** la pantalla con sesión real, ni un aviso enviado de verdad.
+
+## 2026-12-30 · Pagos por hacer agrupado por licitación y proyecto, con su avance (sin commit ni desplegar, sin migración)
+**Pedido del dueño:** ver la licitación, su proyecto, el avance de lo pagado y la lista de pagos de esa licitación. Cada licitación es una sección: código con enlace, proyecto de Obuma (`compras_reparto_administrativo.carpeta_proyecto_id`), % pagado y barra (pagado · en el banco sin realizar · por revisar · sin mandar a pago). «Ver órdenes y pagos» abre todas sus OC con cada pago hecho. Debajo van sus pagos, por estado, como antes.
+**Cómo se calcula:** `avance-pagos-core.ts` con `estadoPagoOc` (la regla de siempre), sobre TODAS las OC de la licitación, no solo lo de esta pantalla. Con IVA. Las cuatro partes suman lo que se debe; lo pagado de más, lo pagado en órdenes que no cuentan y las OC sin total se avisan aparte. Los filtros cambian los pagos que se ven, no el avance. Una licitación aparece solo si tiene algún pago en la pestaña.
+**Verificado:** 6 pruebas nuevas; cifras cruzadas con la base del VPS (727202-72-LP26: $70.544.963 de $115.070.246, 61 %); visto con esos datos a 1366 y 800 (claro) y 375 (oscuro) en una página temporal. **Pendiente:** verlo con sesión real y que el dueño lo apruebe. Multiempresa: parte de las solicitudes del cliente, sin datos escritos en el código.
+
 ## 2026-12-30 · Pagos por hacer: el pago se lee por etapas (sin commit ni desplegar, sin migración)
 
 **Pedido del dueño:** ver el pago por etapa en vez de tres bloques que repetían la misma transferencia.
@@ -46,7 +59,7 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 **Regla (dueño):** rojo = no pasa · amarillo = le falta algo · verde = todo comprobado y listo para subir. Decir en pocas palabras qué falta, sin detalles. Sigue vigente que lo amarillo NO bloquea.
 - «Listos para subir» trae solo verdes; lo amarillo va en «Les falta algo» («Falta confirmar la cuenta», «Falta el correo del proveedor», «Falta elegir el banco»). El color va en el texto y en un punto más grande, también en el título del grupo.
 - `pauta-pago-core.ts`: `falta` es la frase corta; `motivosPropios` deja fuera los genéricos (primera compra, cuenta sin pagos, no está en Obuma, revisión incompleta). Quien no es admin ve solo los propios, p. ej. «Antes se le pagó a otra cuenta…»; el admin los ve todos. La extensión dice lo mismo.
-- Al anotar con quién se habló, el pago pasa a verde. No pasar las pruebas ahora es rojo (antes negro). Falta autorizar o falta la cuenta: amarillo.
+- Al anotar con quién se habló, el pago pasa a verde. No pasar las pruebas ahora es rojo (antes negro). Falta la cuenta: amarillo. Falta autorizar: rojo, «En revisión» (cambiado el mismo día).
 - **Visto** en local con pagos reales a 1366, 800 y 375 px, y en oscuro; perfil no admin, confirmado y rojo simulados en el navegador, sin guardar.
 
 ## Decisiones vigentes del dueño
@@ -326,6 +339,7 @@ No se puede mientras el robot carga. A extranjeros no se les ofrece. La lista ce
   - **Quién ve las fuentes:** solo `rol = admin` (Alexis y Asesor). El contador recibe frases cortas; se quitan en el servidor (`sinFuentes`, `resumirRiesgo`), también en «Revisar un RUT» y en la extensión. Desde el 2026-12-30 (local) quien no es admin tampoco ve qué se revisó: si está bien, solo «No aparecen problemas legales» en verde suave (`ResultadoRiesgo`); si hay algo malo o sin revisar, lo ve en frases cortas.
   - **Cuentas de Obuma:** el cron `obuma-espejo` las copia a las fichas cada día (`copiarCuentasDeObuma`; a lo más 1 consulta, y solo si algo cambió). Que calce con Obuma no la deja en verde.
 - **Carolina González sin pagos (decisión del dueño, 2026-12-29; aplicado en la base real el 2026-12-30, después del despliegue):** pasa de admin a perfil normal con todo habilitado menos pagos; él la ajusta después. Casilla nueva `compras_sin_pagos`: no manda a pago, no busca pagos en el banco, no ve «Pagos por hacer» ni Conciliación (esta última por `compras_administracion` apagado). En una licitación sigue viendo cuánto se ha pagado de cada OC.
+  - **Ajuste 2026-12-30 (OK del dueño, aplicado en producción a las 16:05):** no veía todo porque quedó marcado «Encerrar en Compras» junto con «Auditor de Compras». Decidido: **como un admin, sin pagos**, y sigue como «usuario». Encierro apagado; Radar, Dashboard de administrador y Corregir viabilidad encendidos; ve a todos los perfiles; cuenta en las métricas; «Subir pagos al banco» y «Administración» apagados. Respaldo: `scripts/scratch/perfil-12-prod-1798657519988.json`. Sin ver con su sesión. «Órdenes de compra» ahora sale en el menú de todo «usuario» de Compras, con la misma regla de la página (`AppLayout.tsx`, OK del dueño; sin commit ni desplegar, sin ver en pantalla).
   - **Sus WhatsApp no cambian** (es la jefa de los asistentes): van por `avisos_admin`, que antes el código de WhatsApp no miraba. Por eso **primero se despliega y después se cambia el perfil**: `node scripts/perfil-sin-pagos.mjs --usuario=12 --produccion` (simula; con `--aplicar` guarda y deja respaldo).
   - Deja de recibir en la campana: fallas de automatizaciones, errores reportados y tickets de soporte. Con `admin_usuarios` podría volver a darse los pagos: avisado al dueño.
 - **«Revisar Security»** (botón en «Pagos por hacer»): solo mira y actualiza todos los pagos abiertos; el que está completo en el banco pasa solo a «En el banco», con el nombre de quien lo cargó.

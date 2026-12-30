@@ -1,5 +1,5 @@
 // app/api/compras/pagos-por-hacer/route.ts
-// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | elegirCuenta | cuenta | completar | confirmada | verificar | autorizar | robot | revisarBanco | subir | leerBanco | revisado | registrar | devolver | pagado.
+// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | elegirCuenta | cuenta | completar | confirmada | verificar | autorizar | robot | revisarBanco | subir | revisado | duda | registrar | devolver | pagado.
 // Solo administradores y quien tenga `compras_pagar`. No paga: el jefe realiza el pago en su banco (robot = lo deja en Security esperando aprobación).
 import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
@@ -8,12 +8,11 @@ import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { revisarSecurity, revisionSecurity, subirConRobot } from '@/app/lib/compras-robot-security';
-import { leerBanco } from '@/app/lib/banco-movimientos';
-import { completarDatosDePago, contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, elegirCuenta, guardarCuenta, autorizar, confirmarLlamada, marcarVerificado, listarPorHacer, marcarPagado, puedePagar, registrarDelBanco, registrarSolos, declararRevisado, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+import { aclararDuda, completarDatosDePago, contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, elegirCuenta, guardarCuenta, autorizar, confirmarLlamada, marcarVerificado, listarPorHacer, marcarPagado, paraActor, puedePagar, registrarDelBanco, declararRevisado, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 120; // leer Security tarda ~25 s
+export const maxDuration = 120;
 
 async function acceso(request: NextRequest) {
   const userId = parseInt(request.headers.get('x-user-id') ?? '', 10), clienteId = clienteDeHeader(request);
@@ -22,7 +21,7 @@ async function acceso(request: NextRequest) {
     return { error: NextResponse.json({ error: 'No tienes permiso para ver los pagos por hacer. Pídeselo a un administrador.' }, { status: 403 }) };
   const admin = request.headers.get('x-user-rol') === 'admin';
   // De dónde sale cada dato del proveedor lo ven solo los administradores.
-  const lista = async () => { const pagos = await listarPorHacer(clienteId); return admin ? pagos : sinFuentes(pagos); };
+  const lista = async () => { const pagos = paraActor(await listarPorHacer(clienteId), userId); return admin ? pagos : sinFuentes(pagos); };
   return { clienteId, admin, lista, actor: { id: userId, nombre: request.headers.get('x-user-nombre') } };
 }
 
@@ -52,7 +51,7 @@ export async function POST(request: NextRequest) {
     for (const f of files) { const e = errorDeArchivoSubido(f); if (e) return NextResponse.json({ error: e }, { status: 400 }); }
     const subir = () => Promise.all(files.map(async f => ({ url: await subirDocumentoR2(`compras/pagos-por-hacer/${a.clienteId}`, f.name, Buffer.from(await f.arrayBuffer()), f.type), nombre: f.name })));
     const accion = form.get('accion');
-    if (accion === 'banco') await elegirBanco(a.clienteId, ids, form.get('banco'));
+    if (accion === 'banco') await elegirBanco(a.clienteId, ids, form.get('banco'), a.actor);
     else if (accion === 'elegirCuenta') await elegirCuenta(a.clienteId, ids[0] ?? 0, String(form.get('numero') ?? ''), a.actor);
     else if (accion === 'cuenta') {
       const c = (k: string) => String(form.get(k) ?? '');
@@ -67,8 +66,8 @@ export async function POST(request: NextRequest) {
     else if (accion === 'robot') await subirConRobot(a.clienteId, ids[0] ?? 0, parsearMontoCL(String(form.get('monto') ?? '')), String(form.get('correo') ?? ''), a.actor);   // sigue en segundo plano
     else if (accion === 'revisarBanco') await revisarSecurity(a.clienteId, a.actor);
     else if (accion === 'subir') await subirAlBanco(a.clienteId, ids, texto, subir, files.length > 0, a.actor);
-    else if (accion === 'leerBanco') { await leerBanco(a.clienteId, a.actor.id, true); await registrarSolos(a.clienteId, a.actor); }
     else if (accion === 'revisado') await declararRevisado(a.clienteId, ids[0] ?? 0, a.actor);
+    else if (accion === 'duda') await aclararDuda(a.clienteId, ids[0] ?? 0, String(form.get('visto') ?? ''), a.actor);
     else if (accion === 'registrar') await registrarDelBanco(a.clienteId, ids[0] ?? 0, a.actor);
     else if (accion === 'devolver') await devolver(a.clienteId, ids, texto, a.actor);
     else if (accion === 'pagado') await marcarPagado(a.clienteId, ids[0] ?? 0, { monto: parsearMontoCL(String(form.get('monto') ?? '')), fecha: String(form.get('fecha') ?? ''), texto }, subir, files.length > 0, a.actor);

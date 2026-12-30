@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chocaConManual, lecturaVigente, numerosDeOperacion, sinAparecer, sinRegistrar, textoSinAparecer, verEnBanco, yaSalio, seRegistraSolo, type VistoEnBanco as Visto } from '../pago-en-banco-core';
+import { chocaConManual, lecturaVigente, numerosDeOperacion, sinAparecer, sinRegistrar, textoReserva, textoSinAparecer, verEnBanco, verReserva, yaSalio, seRegistraSolo, type Reserva, type VistoEnBanco as Visto } from '../pago-en-banco-core';
 import { descripcionTransferencia, type MovimientoBanco } from '../banco-match-core';
 
 const RUT = '76.086.428-5';
@@ -53,6 +53,21 @@ test('la lectura del banco vale 1 hora, y vale la más nueva de las dos', () => 
   assert.equal(lecturaVigente('2026-12-30 10:00:00', '2026-12-30 09:00'), 0); assert.equal(lecturaVigente('2026-12-30 10:00:00', null, undefined), 0);
   assert.equal(lecturaVigente('2026-12-30 10:00:00', '2026-12-29 09:59', '2026-12-30 09:50:00'), 50);
   assert.equal(lecturaVigente('2026-12-30 10:00:00', '2026-12-30 12:00'), 0);   // una hora futura no abre nada
+});
+test('quien llena un pago lo toma 20 minutos; después los demás tienen que leer el banco', () => {
+  const r: Reserva = { por: 7, porNombre: 'Ana', banco: 'security', at: '2026-12-30 10:05:30', partes: [{ i: 0, monto: 7_000_000, at: '2026-12-30 10:00:00' }, { i: 1, monto: 100, at: '2026-12-30 10:05:30' }] };
+  const v = verReserva(r, 'security', '2026-12-30 10:25:00', null)!;
+  assert.equal(v.paraOtros, 'cargando'); assert.equal(v.hasta, '10:25'); assert.match(textoReserva(v), /Lo está cargando Ana desde las 10:05\. .*10:25/);
+  const d = verReserva(r, 'security', '2026-12-30 10:26:00', null)!;
+  assert.equal(d.paraOtros, 'leer'); assert.match(textoReserva(d), /no se sabe si quedó cargado/);
+  assert.equal(verReserva(r, 'security', '2026-12-30 10:40:00', '2026-12-30 10:20')!.paraOtros, 'leer', 'leído antes de que terminara de cargarlo: no basta');
+  assert.equal(verReserva(r, 'security', '2026-12-30 10:40:00', '2026-12-30 10:26'), null, 'leído después: libre');
+  assert.equal(verReserva(r, 'bancoestado', '2026-12-30 10:06:00', null), null, 'es de otro banco'); assert.equal(verReserva(null, 'security', '2026-12-30 10:06:00', null), null);
+});
+test('lo que se llenó antes de la última lectura ya no se marca como llenado', () => {
+  const r: Reserva = { por: 7, porNombre: null, banco: 'security', at: '2026-12-30 10:05:30', partes: [{ i: 0, monto: 7, at: '2026-12-30 10:00:00' }, { i: 1, monto: 8, at: '2026-12-30 10:05:30' }] };
+  assert.deepEqual(verReserva(r, 'security', '2026-12-30 10:06:00', '2026-12-30 10:03')!.partes.map(x => x.i), [1]);
+  assert.equal(verReserva({ ...r, partes: [] }, 'security', '2026-12-30 11:00:00', null), null);
 });
 test('subido hace 1 día y sin verse: solo dice que no aparece si el banco se leyó después', () => {
   assert.equal(sinAparecer('2026-12-29 10:01', '2026-12-30 10:00:00', '2026-12-30 09:59'), null);

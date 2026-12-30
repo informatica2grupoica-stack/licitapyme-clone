@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { motivosPropios, evaluarPauta, type Confirmada } from '../pauta-pago-core';
+import { motivosPropios, evaluarPauta, textoRojo, type Confirmada } from '../pauta-pago-core';
 import type { Punto, Riesgo } from '../proveedor-riesgo-core';
 import type { ValidacionCuenta } from '../validar-cuenta-core';
 
@@ -27,6 +27,17 @@ test('menos de 1 año: autoriza un administrador y se puede subir', () => {
   const r = ver({ ...nueva, autorizada, confirmadas: [llamada(['Empresa de menos de 1 año'])] });
   assert.equal(r.paso, null); assert.equal(r.color, 'negro');
   assert.equal(ver({ riesgo: riesgo({ graves: [p('Empresa de menos de 1 año', true), p('Empresa cerrada')] }), autorizada }).paso, 'corregir');
+});
+test('alerta: dice solo lo que deja el pago en rojo', () => {
+  const nueva = { riesgo: riesgo({ graves: [p('Empresa de menos de 1 año', true)] }), compras: 0 };
+  assert.deepEqual(ver({ compras: 0 }).rojos, []);
+  assert.deepEqual(ver(nueva).rojos, ['Empresa de menos de 1 año']);
+  assert.match(textoRojo(ver(nueva), null), /en revisión: empresa de menos de 1 año\. .*administrador lo autorice/);
+  assert.deepEqual(ver({ ...nueva, autorizada }).rojos, [], 'autorizado: ya no se avisa');
+  const mala = ver({ ...nueva, validacion: cuenta('rojo', 'La cuenta es de otro RUT') });
+  assert.deepEqual(mala.rojos, ['La cuenta es de otro RUT', 'Empresa de menos de 1 año']);
+  assert.match(textoRojo(mala, null), /la cuenta es de otro RUT; empresa de menos de 1 año\. .*hasta corregirlo/);
+  assert.match(textoRojo(mala, 'Security'), /Ya está subido a Security: que el jefe no lo apruebe/);
 });
 test('amarillo: avisa qué falta comprobar, pero no frena el pago', () => {
   for (const x of [{ enObuma: false }, { compras: 0 }, { validacion: cuenta('amarillo') }, { riesgo: riesgo({ sinRevisar: [p('Factura sin revisar')] }) }]) {

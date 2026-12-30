@@ -21,7 +21,12 @@ export interface CargadaSecurity { numero: string; fecha: string; monto: number;
   /** A dónde fue. */ cuenta: string; nombre: string; bancoDestino: string; tipoCuenta: string }
 export type FilaEnBanco = Pick<CargadaSecurity, 'numero' | 'fecha' | 'monto' | 'estado' | 'creadaPor'>;
 /** Lo último que se vio en el banco de un pago. falta = por cargar; sobra = cargado de más; duda = no se puede saber solo. */
-export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobra: number; duda: string | null; /** Dónde se vio; sin dato = Security. */ banco?: 'bancoestado' }
+export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobra: number; duda: string | null; /** Dónde se vio; sin dato = Security. */ banco?: 'bancoestado';
+  /** Solo en un pago ya cerrado (`conciliarCerrado`): lo más que se vio de sobra, y cuánto de eso terminó saliendo. */ sobro?: number; pagadoDeMas?: number }
+
+/** Alguien miró la duda en el banco y dijo que no es de este pago. Vale para ese texto: si el banco muestra otra cosa, se pregunta de nuevo. */
+export interface DudaRevisada { texto: string; porNombre: string | null; at: string }
+export const dudaAbierta = (e: Pick<EnBanco, 'duda'> | null, r: DudaRevisada | null): string | null => e?.duda && e.duda !== r?.texto ? e.duda : null;
 
 export const rutPlano = (t: string) => t.replace(/[^0-9k]/gi, '').replace(/^0+/, '').toUpperCase();
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
@@ -39,13 +44,37 @@ export function conciliar(p: { folio: string; ruts: string[]; monto: number; pag
   const vistas = [...nuevas];
   for (const c of pagadas) if (!vistas.includes(c) && total(vistas) < sinRegistrar) vistas.push(c);
   const falta = p.monto - p.pagado - sinRegistrar - total(pendientes);
-  const sinOc = delProveedor.find(c => c.estado === 'PENDIENTE' && !/\bO\.?\s?C\b/i.test(c.referencia));
+  const sinOc = delProveedor.filter(c => c.estado === 'PENDIENTE' && !/\bO\.?\s?C\b/i.test(c.referencia));
   return {
     filas: [...pendientes, ...vistas].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(({ numero, fecha, monto, estado, creadaPor }) => ({ numero, fecha, monto, estado, creadaPor })),
     falta: Math.max(0, falta), sobra: Math.max(0, -falta),
-    duda: p.otroSinNumero && pendientes.length ? 'Hay otro pago abierto de la misma OC y no se puede saber a cuál corresponden las transferencias del banco.'
-      : sinOc ? `En el banco hay una transferencia de ${pesos(sinOc.monto)} a este proveedor sin número de OC (N° ${sinOc.numero}).` : null,
+    // Dice cuáles son: si aparece otra, el texto cambia y hay que revisarla de nuevo (`dudaRevisada`).
+    duda: [
+      ...(p.otroSinNumero && pendientes.length ? [`Hay otro pago abierto de la misma OC y no se puede saber a cuál corresponden las transferencias del banco (N° ${pendientes.map(c => c.numero).sort().join(', ')}).`] : []),
+      ...(sinOc.length === 1 ? [`En el banco hay una transferencia de ${pesos(sinOc[0].monto)} a este proveedor sin número de OC (N° ${sinOc[0].numero}).`]
+        : sinOc.length ? [`En el banco hay ${sinOc.length} transferencias a este proveedor sin número de OC: ${[...sinOc].sort((a, b) => a.numero.localeCompare(b.numero)).map(c => `${pesos(c.monto)} (N° ${c.numero})`).join(', ')}.`] : []),
+    ].join(' ') || null,
   };
+}
+
+/** Un pago ya cerrado: solo importa si en el banco queda algo de esa OC esperando firma, o si lo que sobraba se alcanzó a pagar. null = nada que anotar.
+ *  `cubierto` = lo que esta OC tenía que pagar: este pago y los otros ya pagados sin N° de operación. */
+export function conciliarCerrado(p: { folio: string; ruts: string[]; cubierto: number; createdAt: string; ajenas: Set<string>; antes: EnBanco | null }, cargadas: CargadaSecurity[]): Omit<EnBanco, 'at' | 'banco'> | null {
+  const ruts = new Set(p.ruts.map(rutPlano).filter(Boolean)), folio = new RegExp(`(^|\\D)0*${p.folio.replace(/\D/g, '')}(\\D|$)`), vistas = new Set(p.antes?.filas.map(f => f.numero).filter(Boolean));
+  const suyas = cargadas.filter(c => !p.ajenas.has(c.numero) && (vistas.has(c.numero) || (ruts.has(rutPlano(c.rut)) && folio.test(c.referencia)))), total = (l: { monto: number }[]) => l.reduce((s, c) => s + c.monto, 0);
+  const pendientes = suyas.filter(c => c.estado === 'PENDIENTE'), pagadas = suyas.filter(c => c.estado === 'PAGADA' && (vistas.has(c.numero) || c.fecha >= p.createdAt));
+  const sobra = total(pendientes), sobro = Math.max(p.antes?.sobro ?? 0, p.antes?.sobra ?? 0, sobra);
+  if (!sobro) return null;
+  return {
+    filas: [...pendientes, ...pagadas].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(({ numero, fecha, monto, estado, creadaPor }) => ({ numero, fecha, monto, estado, creadaPor })),
+    falta: 0, sobra, duda: null, sobro, pagadoDeMas: Math.max(p.antes?.pagadoDeMas ?? 0, Math.min(sobro, Math.max(0, total(pagadas) - p.cubierto))),
+  };
+}
+/** Lo que un pago ya cerrado tiene de más en el banco. `esperando` se puede eliminar todavía; `salio` ya se pagó. */
+export function deMasEnCerrado(e: EnBanco | null): { esperando: number; salio: number; filas: FilaEnBanco[] } {
+  const filas = (e?.filas ?? []).filter(f => f.estado === 'PENDIENTE');
+  // Lo visto antes de cerrarlo trae también las que después se pagaron bien: por eso manda lo que sobraba.
+  return { esperando: Math.min(e?.sobra ?? 0, filas.reduce((s, f) => s + f.monto, 0)), salio: e?.pagadoDeMas ?? 0, filas };
 }
 
 // El mismo banco se llama distinto en Licitank y en la lista de Security. El que no está aquí, o calza con más de uno, no se adivina.

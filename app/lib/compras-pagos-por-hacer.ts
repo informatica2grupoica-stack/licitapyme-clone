@@ -20,12 +20,13 @@ import { datosDeRevision } from '@/app/lib/revision-pago';
 import { cuentasEnObuma, cuentasPagadas, evidenciasDe, pagosEnBancos } from '@/app/lib/validar-cuenta';
 import { rutPlanoProveedor as plano } from '@/app/lib/compras-proveedores-validar';
 import { confirmarPropuesta, hayRobotSecurity, ultimaLectura } from '@/app/lib/banco-movimientos';
-import { avisoParecidas, lecturaVigente, HORAS_SIN_VER, minutosEntre, numerosDeOperacion, sinAparecer, sinRegistrar, textoSinAparecer, verEnBanco, yaSalio, type VistoEnBanco, seRegistraSolo } from '@/app/lib/pago-en-banco-core';
-import { conCandadoOc, lecturasDeBancos, movimientosDePagos, numeroYaPagado, numeroYaSubido, transferenciasLibres } from '@/app/lib/pago-en-banco';
+import { avisoParecidas, lecturaVigente, HORAS_SIN_VER, minutosEntre, numerosDeOperacion, sinAparecer, sinRegistrar, textoReserva, textoSinAparecer, verEnBanco, verReserva, yaSalio, type Reserva, type ReservaVista, type VistoEnBanco, seRegistraSolo } from '@/app/lib/pago-en-banco-core';
+import { conCandadoCarga, conCandadoOc, lecturasDeBancos, movimientosDePagos, numeroYaPagado, numeroYaSubido, transferenciasLibres } from '@/app/lib/pago-en-banco';
 import type { MovimientoBanco } from '@/app/lib/banco-match-core';
-import { situacionRobot, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
+import { dudaAbierta, situacionRobot, type DudaRevisada, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
 import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import type { Riesgo } from '@/app/lib/proveedor-riesgo-core';
+import { avanceDePagos, type AvancePagos } from '@/app/lib/avance-pagos-core';
 
 export interface Actor { id: number; nombre: string | null }
 export const TEXTO_MINIMO = 3;
@@ -40,7 +41,10 @@ export async function puedePagar(userId: number, rol: string | null): Promise<bo
 export interface CuentaElegida { cuenta: string; porNombre: string | null; at: string }
 export interface CuentaParaElegir { numero: string; banco: string | null; tipo: string | null; deFicha: boolean; /** Última transferencia a esa cuenta; null = nunca. */ pagada: { banco: string; fecha: string } | null }
 export interface PagoPorHacer extends SolicitudPago {
-  negocioId: number; codigo: string; licitacion: string | null; proveedorRut: string | null; asunto: string;
+  negocioId: number; codigo: string; licitacion: string | null; /** N° del proyecto de Obuma vinculado en Compras. */ proyecto: string | null;
+  /** Cuánto se ha pagado de todas las órdenes de su licitación. */
+  avance: AvancePagos;
+  proveedorRut: string | null; asunto: string;
   /** Solo en las abiertas: cómo está hoy la OC y su proveedor. */
   oc: { total: number | null; pagado: number; facturas: string[]; avisos: string[]; /** Total de la orden completa y sus facturas vigentes. */ totalOc: number | null; vigentes: { id: string; folio: string; total: number | null; fecha: string | null }[] } | null;
   proveedor: RevisionProveedor | null;
@@ -74,10 +78,14 @@ export interface PagoPorHacer extends SolicitudPago {
   robot: RobotSecurity | null; robotSituacion: ReturnType<typeof situacionRobot>;
   /** Lo último que se vio de este pago en Security (cargado a mano o por el robot). */
   enBanco: EnBanco | null;
+  /** Quién miró la duda de `enBanco` y dijo que no es de este pago (`dudaAbierta`). */
+  dudaRevisada: DudaRevisada | null;
+  /** Quién lo está llenando con la extensión, o lo llenó y no se sabe si quedó cargado. */
+  reserva: ReservaVista | null;
   /** Si se vio en los movimientos leídos del banco, y lo que ya salió sin registrar. null = devuelto. */
   visto: VistoEnBanco | null;
-  /** Para subirlo a mano hay que haber leído su banco hace poco. `vence` = hasta cuándo vale (ms; 0 = hay que leer). `aMano` = no se puede leer: vale que alguien declare que lo revisó. Solo por revisar y con banco. */
-  lectura: { vence: number; aMano: boolean; revisadoPor: string | null } | null;
+  /** Para subirlo a mano hay que haber leído su banco hace poco, con lo que espera aprobación. `ultima` = cuándo se leyó así. `vence` = hasta cuándo vale (ms; 0 = hay que leer). `aMano` = no se puede leer: vale que alguien declare que lo revisó. Solo por revisar y con banco. */
+  lectura: { vence: number; ultima: string | null; aMano: boolean; revisadoPor: string | null } | null;
   /** Subido hace 1 día o más y sin verse pagado. */
   sinAparecer: { dias: number; leido: boolean } | null;
   /** ¿La cuenta es de ese proveedor? null = sin cuenta, extranjero o ya cerrado. */
@@ -86,22 +94,22 @@ export interface PagoPorHacer extends SolicitudPago {
   hayRobot: boolean;
 }
 
-interface Fila { id: number; negocioId: number; codigo: string; licitacion: string | null; rut: string | null; revision: string | null }
+interface Fila { id: number; negocioId: number; codigo: string; licitacion: string | null; proyecto: string | null; rut: string | null; revision: string | null }
 async function filasDe(clienteId: number, donde: string, valores: unknown[]): Promise<Fila[]> {
   const [rows] = await pool.query(
-    `SELECT s.id, s.negocio_id AS negocioId, s.proveedor_rut AS rut, s.revision_json AS revision, n.licitacion_codigo AS codigo, n.licitacion_nombre AS licitacion
-       FROM compras_solicitud_pago s JOIN negocios n ON n.id = s.negocio_id AND n.cliente_id = s.cliente_id
+    `SELECT s.id, s.negocio_id AS negocioId, s.proveedor_rut AS rut, s.revision_json AS revision, n.licitacion_codigo AS codigo, n.licitacion_nombre AS licitacion, r.carpeta_proyecto_id AS proyecto
+       FROM compras_solicitud_pago s JOIN negocios n ON n.id = s.negocio_id AND n.cliente_id = s.cliente_id LEFT JOIN compras_reparto_administrativo r ON r.negocio_id = n.id
       WHERE s.cliente_id = ? AND ${donde} ORDER BY s.id`, [clienteId, ...valores]) as any;
   return rows as Fila[];
 }
 
 /** Arma las solicitudes de un negocio con su OC y proveedor al día. */
-interface Bancos { libres: MovimientoBanco[]; leidos: Map<string, string>; /** La última lectura de Security no resultó. */ fallo: boolean }
+interface Bancos { libres: MovimientoBanco[]; leidos: Map<string, string>; conPendientes: Map<string, string>; /** La última lectura de Security no resultó. */ fallo: boolean }
 interface Revisado { banco: string; porNombre: string | null; at: string }
 async function armarNegocio(clienteId: number, negocioId: number, filas: Fila[], bancos: Bancos): Promise<PagoPorHacer[]> {
   const [ctx, pagos, crudas] = await Promise.all([leerContexto(negocioId), listarPagosOc(negocioId), listarSolicitudes(clienteId, negocioId)]);
   const todas = conPagado(crudas, pagos);
-  const folios = [...new Set(todas.map(s => s.ocFolio))];
+  const folios = [...new Set(todas.map(s => s.ocFolio))], avance = avanceDePagos(ctx.ocs, pagos, todas, ctx.comoGasto);
   const [refs] = await pool.query('SELECT folio, referencia FROM obuma_compras WHERE licitacion_codigo = ? AND folio IN (?)', [filas[0].codigo, folios]) as any;
   const referencia = new Map((refs as any[]).map(r => [String(r.folio), r.referencia as string | null]));
   const enlazados = await movimientosDePagos(clienteId, pagos.filter(x => folios.includes(x.ocFolio)).map(x => x.id));
@@ -121,9 +129,10 @@ async function armarNegocio(clienteId: number, negocioId: number, filas: Fila[],
         leido: s.banco ? bancos.leidos.get(s.banco) ?? null : [...bancos.leidos.values()].sort()[0] ?? null });
     };
     const ahora = ahoraChileSQL(), rev = (revision?.revisadoEnBanco ?? null) as Revisado | null, revisado = rev && rev.banco === s.banco && lecturaVigente(ahora, rev.at) ? rev : null;
-    const lectura = s.estado === 'POR_REVISAR' && s.banco ? { vence: Math.round(lecturaVigente(ahora, bancos.leidos.get(s.banco), revisado?.at) * 60_000), aMano: s.banco !== 'security' || !hayRobotSecurity(clienteId) || bancos.fallo, revisadoPor: revisado?.porNombre ?? null } : null;
+    const ultima = (s.banco && bancos.conPendientes.get(s.banco)) || null;
+    const lectura = s.estado === 'POR_REVISAR' && s.banco ? { vence: Math.round(lecturaVigente(ahora, ultima, revisado?.at) * 60_000), ultima, aMano: s.banco !== 'security' || !hayRobotSecurity(clienteId) || bancos.fallo, revisadoPor: revisado?.porNombre ?? null } : null;
     if (lectura?.vence) lectura.vence += Date.now();
-    const base = { ...s, lectura, sinAparecer: s.estado === 'SUBIDO' ? sinAparecer(s.subidoAt, ahora, s.banco ? bancos.leidos.get(s.banco) ?? null : null) : null, visto: s.estado === 'DEVUELTO' ? null : visto([f.rut], null), negocioId, codigo: f.codigo, licitacion: f.licitacion, proveedorRut: f.rut, asunto: asuntoDePago(s.ocFolio, referencia.get(s.ocFolio)), proveedorId: null, riesgo: null, pauta: null, revision: null, pagosHechos: { cantidad: 0, monto: 0 }, enBancos: null, pagadoAntes: null, nuevaEn: [], cuentas: [], cuentaElegida: (revision?.cuentaElegida ?? null) as CuentaElegida | null, avisoCuenta: null, cuentaEscritaPor: (revision?.cuentaEscritaPor ?? null) as string | null,
+    const base = { ...s, lectura, dudaRevisada: (revision?.dudaRevisada ?? null) as DudaRevisada | null, reserva: s.estado === 'POR_REVISAR' ? verReserva(revision?.tomado as Reserva | undefined, s.banco, ahora, [ultima, revisado?.at].filter(x => x != null).sort().at(-1) ?? null) : null, sinAparecer: s.estado === 'SUBIDO' ? sinAparecer(s.subidoAt, ahora, s.banco ? bancos.leidos.get(s.banco) ?? null : null) : null, visto: s.estado === 'DEVUELTO' ? null : visto([f.rut], null), negocioId, codigo: f.codigo, licitacion: f.licitacion, proyecto: f.proyecto || null, avance, proveedorRut: f.rut, asunto: asuntoDePago(s.ocFolio, referencia.get(s.ocFolio)), proveedorId: null, riesgo: null, pauta: null, revision: null, pagosHechos: { cantidad: 0, monto: 0 }, enBancos: null, pagadoAntes: null, nuevaEn: [], cuentas: [], cuentaElegida: (revision?.cuentaElegida ?? null) as CuentaElegida | null, avisoCuenta: null, cuentaEscritaPor: (revision?.cuentaEscritaPor ?? null) as string | null,
       robot: (revision?.robot ?? null) as RobotSecurity | null, robotSituacion: situacionRobot(revision?.robot ?? null, ahoraChileSQL()), enBanco: (revision?.enBanco ?? null) as EnBanco | null, hayRobot: hayRobotSecurity(clienteId), validacion: null };
     if (!abierta) { out.push({ ...base, oc: null, proveedor: null, problema: null }); continue; }
     if (!oc) { out.push({ ...base, oc: null, proveedor: revision, problema: 'La orden ya no está en la licitación o quedó anulada.' }); continue; }
@@ -166,10 +175,10 @@ export const sinFuentes = (pagos: PagoPorHacer[]): PagoPorHacer[] => pagos.map(p
 async function armar(clienteId: number, filas: Fila[]): Promise<PagoPorHacer[]> {
   const grupos = [...new Set(filas.map(f => f.negocioId))], out: PagoPorHacer[] = [];
   if (!filas.length) return out;
-  const [libres, leidos, ult] = await Promise.all([transferenciasLibres(clienteId), lecturasDeBancos(clienteId), ultimaLectura(clienteId)]);
+  const [libres, { leidos, conPendientes }, ult] = await Promise.all([transferenciasLibres(clienteId), lecturasDeBancos(clienteId), ultimaLectura(clienteId)]);
   const fallo = ult?.estado === 'ERROR' || (ult?.estado === 'EN_CURSO' && minutosEntre(ult.inicio, ahoraChileSQL()) > 5);
   for (let i = 0; i < grupos.length; i += 4)   // de a 4 licitaciones, para no acaparar conexiones
-    out.push(...(await Promise.all(grupos.slice(i, i + 4).map(n => armarNegocio(clienteId, n, filas.filter(f => f.negocioId === n), { libres, leidos, fallo })))).flat());
+    out.push(...(await Promise.all(grupos.slice(i, i + 4).map(n => armarNegocio(clienteId, n, filas.filter(f => f.negocioId === n), { libres, leidos, conPendientes, fallo })))).flat());
   const abiertas = out.filter(p => p.riesgo && p.proveedor);
   const conCuenta = out.filter(p => (p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO') && p.proveedor?.rut && p.proveedor.banco && !p.proveedor.extranjero), ruts = conCuenta.map(p => p.proveedor!.rut!);
   const [bancos, evidencias, pagadas, obuma, anotado, facturas] = await Promise.all([pagosEnBancos(clienteId, abiertas.filter(p => !p.proveedor!.extranjero).map(p => p.proveedor!.rut ?? '')), evidenciasDe(clienteId, ruts), cuentasPagadas(clienteId, [...ruts, ...abiertas.filter(p => !p.proveedor!.extranjero).map(p => p.proveedor!.rut ?? '')]), cuentasEnObuma(ruts), anotadoDe(clienteId, abiertas), datosDeRevision(clienteId, abiertas.filter(p => !p.proveedor!.extranjero).map(p => p.proveedor!.rut ?? ''))]);
@@ -230,24 +239,62 @@ export async function listarPorHacer(clienteId: number): Promise<PagoPorHacer[]>
     [ahoraChileSQL(), ahoraChileSQL()]));
 }
 
-/** Lo que la extensión muestra dentro del banco: solo lo que hay que escribir en la transferencia, de los pagos por revisar de ESE banco. */
+/** Lo que ve una persona: si el pago lo está llenando otra, o lo llenó y no se sabe si quedó, para ella el banco está sin leer. */
+export const paraActor = (pagos: PagoPorHacer[], actorId: number): PagoPorHacer[] => pagos.map(p => !p.reserva ? p
+  : p.reserva.por === actorId ? { ...p, reserva: { ...p.reserva, mia: true } } : { ...p, lectura: p.lectura && { ...p.lectura, vence: 0 } });
+
 /** Cuántos están en el banco esperando que el jefe los apruebe: mientras haya, la extensión vuelve a mirar. */
 export async function esperandoEn(clienteId: number, banco: BancoPago): Promise<number> {
   const [[r]] = await pool.query("SELECT COUNT(*) AS n FROM compras_solicitud_pago WHERE cliente_id = ? AND banco = ? AND estado = 'SUBIDO'", [clienteId, banco]) as any;
   return Number(r.n);
 }
 
-export async function porSubirEn(clienteId: number, banco: BancoPago) {
-  const pagos = await armar(clienteId, await filasDe(clienteId, "s.estado = 'POR_REVISAR' AND s.banco = ?", [banco]));
+const LEER_PRIMERO: Record<BancoPago, string> = {
+  bancoestado: 'Primero aprieta «Buscar pagos» en este cuadro, para comprobar que no esté pagado ni esperando aprobación, y después «Actualizar lista».',
+  security: 'Primero lee Security en LICITANK, Pagos por hacer, para comprobar que no esté pagado ni esperando aprobación, y después aprieta «Actualizar lista».',
+};
+/** Los pagos por revisar de ESE banco que la extensión puede ofrecer a esa persona. */
+async function ofrecidos(clienteId: number, banco: BancoPago, actorId: number): Promise<PagoPorHacer[]> {
+  const pagos = paraActor(await armar(clienteId, await filasDe(clienteId, "s.estado = 'POR_REVISAR' AND s.banco = ?", [banco])), actorId);
   // Si el proveedor o su cuenta no pasan las pruebas no se ofrece. Lo que tomó el robot o ya se vio en Security no se ofrece en la extensión: se cargaría dos veces.
-  return pagos.filter(p => !p.problema && p.pauta?.paso !== 'corregir' && p.robotSituacion === 'libre' && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && (!p.enBanco?.filas.length || (banco === 'bancoestado' && p.enBanco.banco === 'bancoestado' && p.enBanco.falta > 0)) && !p.visto?.porRegistrar.length).map(p => {
-    const falta = p.pauta?.paso, leer = !falta && !p.lectura?.vence, b = falta || leer ? null : p.proveedor?.banco;   // la cuenta aparece recién cuando no falta nada y el banco se leyó hace poco
+  return pagos.filter(p => !p.problema && p.pauta?.paso !== 'corregir' && p.robotSituacion === 'libre' && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && (!p.enBanco?.filas.length || (banco === 'bancoestado' && p.enBanco.banco === 'bancoestado' && p.enBanco.falta > 0)) && !p.visto?.porRegistrar.length);
+}
+/** Lo que la extensión muestra dentro del banco: solo lo que hay que escribir en la transferencia. */
+function paraLlenar(p: PagoPorHacer, banco: BancoPago) {
+    // La cuenta aparece recién cuando no falta nada, el banco se leyó hace poco, no hay una duda sin mirar y no lo está llenando otra persona. `leer` = no se entrega; el primer aviso dice por qué.
+    const falta = p.pauta?.paso, duda = dudaAbierta(p.enBanco, p.dudaRevisada), ajena = p.reserva && !p.reserva.mia ? p.reserva : null, leer = !falta && (!p.lectura?.vence || !!duda), b = falta || leer ? null : p.proveedor?.banco;
+    const montos = tramosEnBanco(p.enBanco?.filas.length ? Math.min(p.enBanco.falta, p.monto - p.pagado) : p.monto - p.pagado, banco, p.nuevaEn.includes(banco));
+    const frenos = [...(ajena ? [textoReserva(ajena)] : []), ...(leer && !p.lectura?.vence && ajena?.paraOtros !== 'cargando' ? [LEER_PRIMERO[banco]] : []), ...(duda ? [`${duda} Revísalo en LICITANK, Pagos por hacer.`] : [])];
     return {
       id: p.id, proveedor: p.proveedorNombre ?? 'Proveedor sin nombre', ocFolio: p.ocFolio, codigo: p.codigo, asunto: p.asunto,
       titular: b?.titular || p.proveedorNombre, rut: b?.rutTitular || p.proveedor?.rut || p.proveedorRut,
       banco: b ? [b.banco, b.tipo].filter(Boolean).join(' · ') || null : null, cuenta: b?.numero ?? null, correo: b?.correo ?? null,
-      leer, montos: tramosEnBanco(p.enBanco?.filas.length ? Math.min(p.enBanco.falta, p.monto - p.pagado) : p.monto - p.pagado, banco, p.nuevaEn.includes(banco)), avisos: [...(leer ? [banco === 'bancoestado' ? 'Primero aprieta «Buscar pagos» en este cuadro, para comprobar que no esté pagado, y después «Actualizar lista».' : 'Primero lee Security en LICITANK, Pagos por hacer, para comprobar que no esté pagado, y después aprieta «Actualizar lista».'] : []), ...[avisoPrimera(p.monto - p.pagado, banco, p.nuevaEn.includes(banco)), avisoParecidas(p.visto?.parecidas ?? [])].filter(x => x != null), ...(falta ? [`En LICITANK, Pagos por hacer: ${FALTA_PASO[falta]}`] : []), ...(p.pauta?.falta ? [`${p.pauta.falta}. Si no contesta, puedes subirlo igual.`] : []), ...motivosPropios(p.pauta?.motivos ?? []), ...(p.avisoCuenta ? [p.avisoCuenta] : []), ...(p.revision?.pendientes ?? []).map(a => `Falta revisar: ${a.texto}`), ...(p.oc?.avisos ?? []).filter(t => t !== SIN_FACTURA)],
+      leer, montos, /** A qué hora llenó esta persona cada monto. */ llenadas: montos.map((m, i) => p.reserva?.mia ? p.reserva.partes.find(x => x.i === i && x.monto === m)?.at.slice(11, 16) ?? null : null),
+      avisos: [...frenos, ...[avisoPrimera(p.monto - p.pagado, banco, p.nuevaEn.includes(banco)), avisoParecidas(p.visto?.parecidas ?? [])].filter(x => x != null), ...(falta ? [`En LICITANK, Pagos por hacer: ${FALTA_PASO[falta]}`] : []), ...(p.pauta?.falta ? [`${p.pauta.falta}. Si no contesta, puedes subirlo igual.`] : []), ...motivosPropios(p.pauta?.motivos ?? []), ...(p.avisoCuenta ? [p.avisoCuenta] : []), ...(p.revision?.pendientes ?? []).map(a => `Falta revisar: ${a.texto}`), ...(p.oc?.avisos ?? []).filter(t => t !== SIN_FACTURA)],
     };
+}
+export const porSubirEn = async (clienteId: number, banco: BancoPago, actorId: number) => (await ofrecidos(clienteId, banco, actorId)).map(p => paraLlenar(p, banco));
+
+const anotarTomado = (clienteId: number, id: number, r: Reserva | null) => cambiar(clienteId, [id], ['POR_REVISAR'],
+  r ? "revision_json = JSON_SET(COALESCE(revision_json, '{}'), '$.tomado', CAST(? AS JSON))" : "revision_json = JSON_REMOVE(revision_json, '$.tomado')", r ? [JSON.stringify(r)] : []);
+/** Antes de llenar una transferencia con la extensión: queda a nombre de esa persona y nadie más la carga. Se vuelve a mirar todo: la lista que tiene en pantalla puede ser vieja. */
+export async function tomarPago(clienteId: number, id: number, banco: BancoPago, i: number, monto: number, actor: Actor): Promise<string> {
+  return conCandadoCarga(clienteId, async () => {
+    const p = (await ofrecidos(clienteId, banco, actor.id)).find(x => x.id === id), q = p && paraLlenar(p, banco), at = ahoraChileSQL();
+    if (!q) throw new Error('Este pago ya no está por subir a este banco. Actualiza la lista.');
+    if (!q.cuenta) throw new Error(`No se llenó. ${q.avisos[0] ?? 'Falta la cuenta del proveedor.'}`);
+    if (q.montos[i] !== monto) throw new Error('Lo que falta de este pago cambió. No se llenó: actualiza la lista.');
+    await anotarTomado(clienteId, id, { por: actor.id, porNombre: actor.nombre, banco, at, partes: [...(p!.reserva?.mia ? p!.reserva.partes.filter(x => x.i !== i) : []), { i, monto, at }] });
+    return at.slice(11, 16);
+  });
+}
+/** No se alcanzó a llenar: esa parte vuelve a quedar libre. */
+export async function soltarPago(clienteId: number, id: number, i: number, actor: Actor): Promise<void> {
+  await conCandadoCarga(clienteId, async () => {
+    const r = (await elegidas(clienteId, [id]))[0].reserva;
+    if (!r || r.por !== actor.id) return;
+    const partes = r.partes.filter(x => x.i !== i);
+    await anotarTomado(clienteId, id, partes.length ? { por: r.por, porNombre: r.porNombre, banco: r.banco, at: r.at, partes } : null);
   });
 }
 
@@ -297,8 +344,18 @@ export async function declararRevisado(clienteId: number, id: number, actor: Act
   if (!p.lectura) throw new Error(`OC ${p.ocFolio}: ya no está por revisar o no tiene banco. Actualiza la lista.`);
   if (!p.lectura.aMano) throw new Error('Lee Security primero. Solo si esa lectura falla puedes declarar que lo revisaste.');
   sinDuplicar(p);
+  sinOtraPersona(p, actor);
   const hecha: Revisado = { banco: p.banco!, porNombre: actor.nombre, at: ahoraChileSQL() };
   await cambiar(clienteId, [id], ['POR_REVISAR'], "revision_json = JSON_SET(COALESCE(revision_json, '{}'), '$.revisadoEnBanco', CAST(? AS JSON))", [JSON.stringify(hecha)]);
+}
+
+/** La duda que dejó la lectura del banco: alguien la miró allá y no es de este pago. `visto` = la que tenía en pantalla. */
+export async function aclararDuda(clienteId: number, id: number, visto: string, actor: Actor): Promise<void> {
+  const [p] = await elegidas(clienteId, [id]), duda = dudaAbierta(p.enBanco, p.dudaRevisada);
+  if (!duda) throw new Error(`OC ${p.ocFolio}: ya no tiene nada que aclarar. Actualiza la lista.`);
+  if (duda !== visto) throw new Error(`OC ${p.ocFolio}: el banco muestra otra cosa ahora. Actualiza la lista y revísalo de nuevo.`);
+  const hecha: DudaRevisada = { texto: duda, porNombre: actor.nombre, at: ahoraChileSQL() };
+  await cambiar(clienteId, [id], ['POR_REVISAR', 'SUBIDO'], "revision_json = JSON_SET(COALESCE(revision_json, '{}'), '$.dudaRevisada', CAST(? AS JSON))", [JSON.stringify(hecha)]);
 }
 
 /** Tarea programada: avisa UNA vez por cada pago subido hace 1 día o más que sigue sin verse pagado. Si se devuelve y se sube de nuevo, vuelve a contar. */
@@ -325,6 +382,11 @@ function sinRobot(pagos: PagoPorHacer[]) {
   for (const p of pagos) if (p.robotSituacion === 'en_curso') throw new Error(`OC ${p.ocFolio}: el robot lo está cargando en Security. Espera a que termine.`);
 }
 
+/** Ni otra persona, mientras alguien lo está llenando con la extensión. */
+export function sinOtraPersona(p: PagoPorHacer, actor: Actor) {
+  if (p.reserva?.paraOtros === 'cargando' && p.reserva.por !== actor.id) throw new Error(`OC ${p.ocFolio}: ${textoReserva(p.reserva)}`);
+}
+
 /** Cambia todas o ninguna: si otra persona ya movió una, no se toca nada. */
 async function cambiar(clienteId: number, ids: number[], desde: string[], set: string, valores: unknown[]) {
   const con = await pool.getConnection();
@@ -337,12 +399,16 @@ async function cambiar(clienteId: number, ids: number[], desde: string[], set: s
 }
 
 /** Quien revisa decide desde qué banco se paga. Ya subido no se cambia: hay que devolverlo. */
-export async function elegirBanco(clienteId: number, ids: number[], banco: unknown): Promise<void> {
+export async function elegirBanco(clienteId: number, ids: number[], banco: unknown, actor: Actor): Promise<void> {
   const b = bancoPago(banco);
   if (!b) throw new Error('Elige el banco: Security o BancoEstado.');
   const pagos = await elegidas(clienteId, ids);
   sinRobot(pagos);
   for (const p of pagos) if (p.banco !== b.id && p.robot?.partes.some(x => x.estado !== 'PENDIENTE')) throw new Error(`OC ${p.ocFolio}: el robot ya envió una parte por Security. Termínalo en ese banco.`);
+  for (const p of pagos) if (p.banco !== b.id && p.reserva) {   // si quedó cargado en el banco anterior, se pagaría en los dos
+    sinOtraPersona(p, actor);
+    if (p.reserva.por !== actor.id || p.reserva.partes.length) throw new Error(`OC ${p.ocFolio}: se llenó en ${bancoPago(p.banco)?.banco} a las ${p.reserva.at.slice(11, 16)} y no se sabe si quedó cargado. Lee ese banco antes de cambiarlo.`);
+  }
   await cambiar(clienteId, ids, ['POR_REVISAR'], 'banco = ?', [b.id]);
 }
 
@@ -351,6 +417,7 @@ export async function elegirCuenta(clienteId: number, id: number, numero: string
   const [p] = await elegidas(clienteId, [id]), c = p.cuentas.find(x => cuentaPlana(x.numero) === cuentaPlana(numero));
   if (!c) throw new Error('Solo se puede elegir una cuenta a la que ya le hemos transferido. Actualiza la lista.');
   sinRobot([p]);
+  sinOtraPersona(p, actor);
   if (p.robot?.partes.some(x => x.estado !== 'PENDIENTE') || p.enBanco?.filas.length) throw new Error(`OC ${p.ocFolio}: ya hay una transferencia cargada en el banco. Para usar otra cuenta, rechaza el pago.`);
   const elegida: CuentaElegida = { cuenta: cuentaPlana(c.numero), porNombre: actor.nombre, at: ahoraChileSQL() };
   await cambiar(clienteId, [id], ['POR_REVISAR'], c.deFicha ? "revision_json = JSON_REMOVE(revision_json, '$.cuentaElegida')" : "revision_json = JSON_SET(COALESCE(revision_json, '{}'), '$.cuentaElegida', CAST(? AS JSON))", c.deFicha ? [] : [JSON.stringify(elegida)]);
@@ -452,6 +519,7 @@ export async function devolver(clienteId: number, ids: number[], motivo: string,
   if (m.length > 500) throw new Error('El motivo es muy largo (máximo 500 letras).');
   const pagos = await elegidas(clienteId, ids);
   sinRobot(pagos);
+  for (const p of pagos) sinOtraPersona(p, actor);
   for (const p of pagos) if (p.pagado > 0) throw new Error(`OC ${p.ocFolio}: ya se pagó ${plata(p.pagado)} de esta solicitud, no se puede rechazar.`);
   await cambiar(clienteId, ids, ['POR_REVISAR', 'SUBIDO'], "estado = 'DEVUELTO', motivo = ?, resuelto_por = ?, resuelto_por_nombre = ?, resuelto_at = ?", [m, actor.id, actor.nombre, ahoraChileSQL()]);
   for (const p of pagos) await avisarPago(clienteId, { paso: 'devuelto', personas: [p.creadoPor], negocioId: p.negocioId, folios: [p.ocFolio], mensaje: `${actor.nombre ?? 'Alguien'} rechazó el pago de la OC ${p.ocFolio} (${p.codigo}): ${m}`, url: `/compras/${p.negocioId}?fase=compra` }, actor);

@@ -333,7 +333,7 @@ const limpio = (t: string) => t.replace(/^\s*×?\s*(Transferencias en Línea)?\s
 
 export interface DestinoTransferencia { nombre: string; rut: string; cuenta: string; banco: string; tipo: string; correo: string; comentario: string }
 /** De quiénes interesa ver las transferencias. Las pendientes se miran todas; las pagadas, solo las de estas cuentas o RUT. */
-export interface BuscarCargadas { cuentas: string[]; ruts: string[]; /** Cuentas que ya están en el historial. Si viene, se lee además un pago de cada cuenta que falte. */ conocidas?: Set<string> }
+export interface BuscarCargadas { cuentas: string[]; ruts: string[]; /** Operaciones que hay que leer aunque ya estén pagadas y sean de otra cuenta. */ numeros?: string[]; /** Cuentas que ya están en el historial. Si viene, se lee además un pago de cada cuenta que falte. */ conocidas?: Set<string> }
 const HISTORIAL_POR_VEZ = 60;   // cada detalle demora: la primera vez puede quedar para la siguiente
 const DIAS_CARGADAS = 175, DIAS_PAGADAS = 60;   // el banco deja consultar hasta 6 meses
 
@@ -379,7 +379,7 @@ async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecur
   };
   const filasPend = leidas.filter(r => r.estado === 'PENDIENTE'), pendientes = await detalles(filasPend), ruts = new Set(b.ruts.map(rutPlano));
   const cuentas = new Set([...b.cuentas.map(c => soloNumeros(c).replace(/^0+/, '')), ...filasPend.filter((_, i) => ruts.has(rutPlano(pendientes[i].rut))).map(r => r.cuenta)]);
-  const pagadas = leidas.filter(r => r.estado === 'PAGADA' && cuentas.has(r.cuenta)), recientes = pagadas.filter(r => r.fecha >= corte);
+  const pagadas = leidas.filter(r => r.estado === 'PAGADA' && (cuentas.has(r.cuenta) || b.numeros?.includes(r.numero))), recientes = pagadas.filter(r => r.fecha >= corte);
   // De una cuenta sin pagos recientes, el último que haya: prueba que la cuenta es de ese RUT. La lista viene de la más nueva a la más vieja.
   const antiguas = pagadas.filter((r, i) => !recientes.some(x => x.cuenta === r.cuenta) && pagadas.findIndex(x => x.cuenta === r.cuenta) === i);
   const out = [...pendientes, ...await detalles([...recientes, ...antiguas])];

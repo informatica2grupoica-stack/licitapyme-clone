@@ -1,5 +1,29 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-30 — Evitar pagos dobles: lectura con pendientes, reserva al llenar y dudas a la vista; extensión 0.16.0 (en código, sin commit ni desplegar)
+**Pedido del dueño:** mejorar cómo se evita duplicar en Security y BancoEstado. De 6 huecos eligió corregir los 3 primeros; «el resto después».
+- **1. Lectura con pendientes:** solo habilita copiar y «Llenar» una lectura que vio también lo que espera aprobación. Se marca en `banco_lectura.periodo` con « · con pendientes» (`CON_PENDIENTES`, sin migración). La pone «Revisar Security», y BancoEstado si llegó «En Autorización» y quedó anotado en todos los pagos. La lectura sola (11, 15 y 18 h) sigue trayendo lo pagado, pero ya no habilita. El botón «Leer Security» de un pago ahora hace lo mismo que «Revisar Security»; si falla, queda la lectura con ERROR y se puede declarar «no está hecho ni esperando aprobación».
+- **2. Reserva:** antes de llenar, la extensión pide el pago a Licitank (`PUT por-subir`, `tomarPago`, queda en `revision_json.tomado`). Por 20 min (`RESERVA_MIN`) nadie más lo llena, copia, rechaza, cambia de banco o de cuenta, ni parte el robot. Después, los demás tienen que leer el banco de nuevo. Si no hay respuesta de Licitank, **no llena**. Si no alcanzó a llenar, se suelta. La hora de cada parte llenada viene del servidor (ya no de `localStorage`), y repetir pregunta también en BancoEstado. Usa el mismo candado que el robot (`candadoCarga`). «Marcar subido» sí lo puede hacer otra persona.
+- **3. Duda:** con `enBanco.duda` (transferencia pendiente sin OC, o a otra cuenta) no se entrega la cuenta ni en la extensión ni en la pantalla. Se aclara en «Pagos por hacer»: «Lo miré en el banco y no es de este pago», con nombre (`revision_json.dudaRevisada`). Vale para ese texto; si aparece otra transferencia, pregunta de nuevo. El robot se detiene igual.
+- **Límite conocido:** los botones «Copiar» no reservan el pago.
+- **Al publicar:** primero Licitank y después recargar la extensión. La 0.16.0 con Licitank sin actualizar no llena; la 0.15.0 con Licitank actualizado llena sin reservar.
+- **Verificado:** rutas reales en la base local, con dos personas a la vez (`_prueba-reserva.mts`, correr con `_loc.sh`); extensión en los dos bancos simulados (`_prueba-be.mjs`, `_prueba-sec.mjs`, `ext-auto.mjs`); pantalla con casos inventados; batería completa y tipos. **Sin probar en los bancos reales**, ni «Revisar Security» con el robot.
+
+**Pendiente (el dueño los dejó para después):**
+4. **OC mal escrita:** mismo RUT y monto con otro número de OC no frena ni avisa (`conciliar`, `verEnBanco`). Pagada sin OC: el robot no se detiene.
+5. **Entre bancos:** `enBanco` guarda un solo banco; cargado en los dos no se detecta, y solo se exige leer el banco elegido.
+6. **Robot cortado justo al enviar:** se puede reintentar al tiro; si el banco aún no la lista, la carga otra vez.
+Propuesto y sin decidir: alerta diaria de posibles dobles (mismo RUT y monto en pocos días, en los dos bancos). 
+**Medido en producción (30-dic-2026, solo lectura, `scripts/scratch/_dobles-oc.mjs`):** 1.030 transferencias del año. Desde el 8-may (antes no hay OC en `obuma_compras` para comparar), de 248 OC con transferencias solo 3 pasan de su total:
+- **1126922-51-LE25, OC 4016, Juan Carlos Salinas: probable doble de $238.000.** El 3-nov salieron dos: «F-76» (factura anulada en Obuma, sin registrar) y «OC4016F79». Falta que alguien lo confirme con el proveedor.
+- 1471-8-LE26, OC 3844, Patricio Sutto: $114.750 de más que la factura 208516 (una sola transferencia, no es doble).
+- 2448-79-LE26, OC 3917, Servicio de Grúas: $11.447 de más (una sola transferencia).
+- Antes del 8-may, por mirar a mano: factura 403 de Soc. de Transp. y Mov. de Tierra ($107.100, 4 y 12-mar), Khipu 227105 ($122.550, 23 y 26-mar) y Banker Capital OC 3477 ($2.915.500, 28 y 29-ene; puede ser 50 % y 50 %).
+- Unas 600 transferencias no dicen una OC reconocible (muchas son traspasos internos o anteriores a mayo): ahí un doble no se detecta así.
+- **Desde que se paga por Licitank (29-dic-2026, 16 solicitudes, 15 transferencias; `scripts/scratch/_dobles-licitank.mjs`): ningún doble salido.** Riesgo abierto: 1278-28-LE26, OC 4172, Hormibal Maule: la OC ya salió completa ($44.519.978) y en Security seguía PENDIENTE la N° 22852025 por $5.000.000 (creada el 24-dic, antes de Licitank; vista el 29-dic 23:45). Si se firma, es doble: hay que rechazarla en el banco.
+- **Corregido (30-dic-2026, sin publicar):** un pago ya cerrado con algo de su OC esperando firma sale en rojo en «Cerrados» («Pagado, pero quedan $X esperando firma»). Antes salía en verde y «Revisar Security» dejaba de mirarlo. Ahora `vigilarCerrados` (`compras-robot-security.ts`) lo revisa en cada lectura de Security y de BancoEstado, 30 días: si la eliminan se apaga sola; si la firman dice «Pagado de más». `conciliarCerrado` guarda `sobro` para no olvidarlo si el banco deja de mostrarla. Con otro pago abierto de la misma OC no avisa en el cerrado: lo que espera es de ese. Falta probarlo en los bancos reales.
+- Los pares iguales de $7.000.000 y $5.000.000 son casi siempre un pago partido por el tope del banco, no dobles: una alerta por «mismo RUT y monto» tiene que comparar con el total de la OC.
+
 ## 2026-12-30 — «Pagos por hacer» se pone al día sola al leer el banco (en código, sin commit ni desplegar)
 **Qué pasaba:** a las 12:55 la extensión marcó subidas las OC 4184, 4185 y 4190, pero el dueño seguía viendo 7 por revisar: la notificación no se manda a quien hizo la lectura, y su lista abierta no se refrescaba.
 **Cambio:** las rutas de la extensión (`bancoestado` y `por-subir`) y el cron de Security, si cerró algo, publican `publicarCambio('pagos')`; `use-realtime.ts` entrega ese nombre en `que` y `/compras/pagos` recarga solo con ese. Los demás cambios no recargan la lista (armarla hace muchas consultas).

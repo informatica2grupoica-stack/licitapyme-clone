@@ -475,6 +475,8 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (esExterno) return i.href === '/negocios' || i.href === '/mis-reportes' || i.href === '/soporte'; // externo: "Mis licitaciones" + sus reportes y su soporte
       if (!i.adminOnly || usuario?.rol === 'admin') return true;
       if (i.href === '/ordenes-compra' && veOrdenesComoCliente(usuario?.clienteId, usuario?.permisos)) return true;
+      // Misma regla que la página: quien trabaja en Compras (o lo mira) la abre, así que también la ve en el menú.
+      if (i.href === '/ordenes-compra' && (usuario?.permisos?.compras || usuario?.permisos?.compras_todo || usuario?.permisos?.compras_ver || usuario?.permisos?.compras_auditor)) return true;
       const permisoNav = PERMISO_DE_NAV[i.href];
       if (permisoNav && usuario?.permisos?.[permisoNav]) return true;
       if (i.href === '/radar' && usuario?.permisos?.acceso_radar) return true;

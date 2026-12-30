@@ -18,7 +18,7 @@ import { listarPagosOc, ocsConFacturas, registrarPagoOc, quitarPagoOc } from '@/
 import { partirMovimiento, juntarPartes, totalSiEsParte } from '@/app/lib/banco-partes';
 import { errorDeReparto, tipoDeParte, sugerirReparto, type OcParaRepartir, type ParteReparto } from '@/app/lib/banco-reparto-core';
 import { conCandadoOc } from '@/app/lib/pago-en-banco';
-import { chocaConManual } from '@/app/lib/pago-en-banco-core';
+import { chocaConManual, CON_PENDIENTES } from '@/app/lib/pago-en-banco-core';
 import { anotarCuentas } from '@/app/lib/validar-cuenta';
 import type { TransferenciaRecibida, CompraRecibida } from '@/app/lib/banco-estado-recibir-core';
 
@@ -105,10 +105,17 @@ export async function securityNoDejoEntrar(clienteId: number): Promise<boolean> 
   const [rows] = await pool.query('SELECT estado, error_tipo AS tipo FROM banco_lectura WHERE cliente_id = ? AND banco = ? ORDER BY id DESC LIMIT 1', [clienteId, BANCO]) as any;
   return rows[0]?.estado === 'ERROR' && ['no_entro', 'desafio'].includes(rows[0].tipo);
 }
-/** Guarda una cartola que se leyó dentro de otra sesión del robot («Revisar Security»): vale como una lectura más. */
+/** Guarda la cartola que leyó «Revisar Security», que además vio y anotó lo que espera aprobación. */
 export async function guardarLecturaSecurity(clienteId: number, usuarioId: number, inicio: string, lec: LecturaTransferencias): Promise<void> {
   const nuevos = await guardarSecurity(clienteId, lec.transferencias);
-  await pool.query("INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, inicio, fin, periodo, leidos, nuevos) VALUES (?,?,'OK',?,?,?,?,?,?)", [clienteId, BANCO, usuarioId, inicio, ahoraChileSQL(), lec.periodo.slice(0, 80), lec.transferencias.length, nuevos]);
+  await pool.query("INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, inicio, fin, periodo, leidos, nuevos) VALUES (?,?,'OK',?,?,?,?,?,?)", [clienteId, BANCO, usuarioId, inicio, ahoraChileSQL(), lec.periodo.slice(0, 80 - CON_PENDIENTES.length) + CON_PENDIENTES, lec.transferencias.length, nuevos]);
+}
+/** «Revisar Security» no resultó: queda como lectura fallida, y así se puede declarar que alguien lo miró. El ingreso rechazado ya lo anota `usarRobotSecurity`. */
+export async function anotarRevisionFallida(clienteId: number, usuarioId: number, inicio: string, e: unknown): Promise<void> {
+  const tipo = e instanceof ErrorBanco ? e.tipo : 'otro';
+  if (tipo === 'no_entro' || tipo === 'desafio') return;
+  await pool.query("INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, error_tipo, error_texto, inicio, fin) VALUES (?,?,'ERROR',?,?,?,?,?)",
+    [clienteId, BANCO, usuarioId, tipo, (e instanceof ErrorBanco ? e.message : 'No se pudo leer el banco.').slice(0, 300), inicio, ahoraChileSQL()]);
 }
 
 /** ¿Se puede entrar ahora a subir pagos? Mismas protecciones que la lectura: una sesión a la vez y sin insistir después de una falla. */
@@ -149,7 +156,7 @@ export async function guardarSecurity(clienteId: number, filas: TransferenciaSec
 }
 
 /** Guarda lo que mandó la extensión (repetidas se ignoran) y deja registro de cuándo llegó. */
-export async function guardarBancoEstado(clienteId: number, usuarioId: number, filas: TransferenciaRecibida[], compras: CompraRecibida[] = []): Promise<{ nuevas: number }> {
+export async function guardarBancoEstado(clienteId: number, usuarioId: number, filas: TransferenciaRecibida[], compras: CompraRecibida[] = []): Promise<{ nuevas: number; lecturaId: number }> {
   const ahora = ahoraChileSQL();
   let nuevas = 0;
   for (const t of filas) {
@@ -166,10 +173,13 @@ export async function guardarBancoEstado(clienteId: number, usuarioId: number, f
   }
   await anotarCuentas(clienteId, 'bancoestado', filas.map(t => ({ ...t, bancoDestino: t.banco })));
   const fechas = [...filas, ...compras].map(t => t.fecha).sort();
-  await pool.query(`INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, periodo, leidos, nuevos, inicio, fin) VALUES (?,'bancoestado','OK',?,?,?,?,?,?)`,
-    [clienteId, usuarioId, `${filas.length ? '' : 'Solo compras: '}${fechas[0]} a ${fechas[fechas.length - 1]}`, filas.length + compras.length, nuevas, ahora, ahora]);
-  return { nuevas };
+  const [ins] = await pool.query(`INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, periodo, leidos, nuevos, inicio, fin) VALUES (?,'bancoestado','OK',?,?,?,?,?,?)`,
+    [clienteId, usuarioId, `${filas.length ? '' : 'Solo compras: '}${fechas[0]} a ${fechas[fechas.length - 1]}`, filas.length + compras.length, nuevas, ahora, ahora]) as any;
+  return { nuevas, lecturaId: Number(ins.insertId) };
 }
+/** Lo que espera aprobación también llegó y ya quedó anotado en cada pago: recién ahí la lectura sirve para cargar. */
+export const lecturaConPendientes = (clienteId: number, lecturaId: number) =>
+  pool.query('UPDATE banco_lectura SET periodo = CONCAT(LEFT(COALESCE(periodo, \'\'), ?), ?) WHERE id = ? AND cliente_id = ?', [80 - CON_PENDIENTES.length, CON_PENDIENTES, lecturaId, clienteId]);
 
 async function clienteDeNegocio(negocioId: number): Promise<number> {
   const [rows] = await pool.query(`SELECT COALESCE(cliente_id, 1) AS c FROM negocios WHERE id = ? LIMIT 1`, [negocioId]) as any;

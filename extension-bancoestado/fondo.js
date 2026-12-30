@@ -5,12 +5,12 @@ const DIRECCIONES = ['https://licitank.cl', 'https://www.licitank.cl'];
 let buena = null;
 const nombre = base => base.replace('https://', '');
 
-const llamar = async (cuerpo, ruta = RUTA) => {
+const llamar = async (cuerpo, ruta = RUTA, metodo = cuerpo ? 'POST' : 'GET') => {
   const orden = buena ? [buena, ...DIRECCIONES.filter(d => d !== buena)] : DIRECCIONES;
   const intentos = [];
   for (const base of orden) {
     try {
-      const r = await fetch(base + ruta, { method: cuerpo ? 'POST' : 'GET', cache: 'no-store', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-licitank-extension': '1' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
+      const r = await fetch(base + ruta, { method: metodo, cache: 'no-store', credentials: 'include', headers: { 'Content-Type': 'application/json', 'x-licitank-extension': '1' }, body: cuerpo ? JSON.stringify(cuerpo) : undefined });
       // Sin sesión en esa dirección: 401 o un redirect a la página de bienvenida/login.
       if (r.status === 401 || r.redirected) { intentos.push(`${nombre(base)}: sin sesión`); continue; }
       buena = base;
@@ -87,6 +87,13 @@ chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
   if (Number.isInteger(mensaje?.marcarSubido)) {
     llamar({ id: mensaje.marcarSubido, banco: mensaje.banco }, RUTA + '/por-subir').then(r => responder(r.ok && r.d.success ? { ok: true } : { ok: false,
       error: r.status === 401 ? 'Inicia sesión en Licitank en este Chrome.' : r.status === 0 ? 'No pude conectar con Licitank.' : r.status === 405 ? 'Licitank todavía no está actualizado: márcalo en Pagos por hacer.' : r.d.error || `Licitank respondió con error ${r.status}.` }));
+    return true;
+  }
+  // Antes de «Llenar»: el pago queda a nombre de esta persona, para que nadie más lo cargue. «soltar» = no se alcanzó a llenar.
+  if (Number.isInteger(mensaje?.tomar) || Number.isInteger(mensaje?.soltar)) {
+    const { tomar, soltar, banco, i, monto } = mensaje;
+    llamar({ id: tomar ?? soltar, banco, i, monto, ...(tomar ? {} : { soltar: true }) }, RUTA + '/por-subir', 'PUT').then(r => responder(r.ok && r.d.success ? { ok: true, hora: r.d.hora } : { ok: false,
+      error: r.status === 401 ? 'No se llenó: inicia sesión en Licitank en este Chrome.' : r.status === 0 ? 'No se llenó: no pude conectar con Licitank para comprobar que nadie más lo esté cargando.' : r.status === 405 ? 'No se llenó: Licitank todavía no está actualizado.' : r.d.error || `No se llenó: Licitank respondió con error ${r.status}.` }));
     return true;
   }
   const cuerpo = mensaje?.probar ? {} : { transferencias: mensaje?.transferencias ?? [], compras: mensaje?.compras ?? [], ...(Array.isArray(mensaje?.pendientes) ? { pendientes: mensaje.pendientes } : {}) };

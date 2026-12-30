@@ -84,6 +84,26 @@ export const minutosEntre = (desde: string, hasta: string) => (Date.parse(hasta.
 export function lecturaVigente(ahora: string, ...cuando: (string | null | undefined)[]): number {
   return Math.max(0, ...cuando.filter(x => x != null).map(x => { const m = minutosEntre(x, ahora); return m < 0 ? 0 : LECTURA_VIGENTE_MIN - m; }));
 }
+/** Va en `banco_lectura.periodo`: esa lectura vio también lo cargado que espera aprobación. Sin eso no sirve para decidir si se puede cargar. */
+export const CON_PENDIENTES = ' · con pendientes';
+
+/** Quién está llenando un pago con la extensión, y qué partes. Mientras tanto nadie más lo carga; después, hay que leer el banco de nuevo. */
+export const RESERVA_MIN = 20;
+export interface Reserva { por: number; porNombre: string | null; banco: string; at: string; partes: { i: number; monto: number; at: string }[] }
+export interface ReservaVista extends Reserva { /** cargando = nadie más lo toca · leer = pudo quedar cargado: los demás tienen que leer el banco. */ paraOtros: 'cargando' | 'leer'; /** Hora en que se libera. */ hasta: string; mia: boolean }
+/** `leido` = la última vez que se vio ese banco completo. null = no hay nada que cuidar. */
+export function verReserva(r: Reserva | null | undefined, banco: string | null, ahora: string, leido: string | null): ReservaVista | null {
+  if (!r || r.banco !== banco) return null;
+  const cargando = minutosEntre(r.at, ahora) < RESERVA_MIN;
+  if (!cargando && (!r.partes.length || (leido && minutosEntre(r.at, leido) >= RESERVA_MIN))) return null;
+  // Lo llenado antes de esa lectura ya se sabe si quedó en el banco.
+  return { ...r, partes: r.partes.filter(p => !leido || minutosEntre(p.at, leido) < 0), paraOtros: cargando ? 'cargando' : 'leer', mia: false,
+    hasta: new Date(Date.parse(r.at.replace(' ', 'T') + 'Z') + RESERVA_MIN * 60_000).toISOString().slice(11, 16) };
+}
+export const textoReserva = (r: ReservaVista): string => r.paraOtros === 'cargando'
+  ? `Lo está cargando ${r.porNombre ?? 'otra persona'} desde las ${r.at.slice(11, 16)}. Si no lo termina, se libera a las ${r.hasta}.`
+  : `${r.porNombre ?? 'Otra persona'} lo llenó a las ${r.at.slice(11, 16)} y no se sabe si quedó cargado.`;
+
 /** Pago subido hace 1 día o más que sigue sin verse pagado. `leido` = el banco se leyó después de cumplir el día: recién ahí se puede decir que no aparece. */
 export function sinAparecer(subidoAt: string | null, ahora: string, leido: string | null): { dias: number; leido: boolean } | null {
   const horas = subidoAt ? minutosEntre(subidoAt, ahora) / 60 : 0;

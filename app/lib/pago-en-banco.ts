@@ -2,7 +2,7 @@
 // Lo que hay en la base para saber si un pago se vio en el banco y para no duplicarlo (reglas en pago-en-banco-core.ts). Solo lee. Todo por cliente_id.
 import pool from '@/app/lib/db';
 import { PREFIJO_DEBITO, type MovimientoBanco } from '@/app/lib/banco-match-core';
-import { numerosDeOperacion } from '@/app/lib/pago-en-banco-core';
+import { CON_PENDIENTES, numerosDeOperacion } from '@/app/lib/pago-en-banco-core';
 
 const CAMPOS = "m.id, DATE_FORMAT(m.fecha, '%Y-%m-%d') AS fecha, m.descripcion, m.cargo, m.documento, m.banco";
 const aMov = (r: any): MovimientoBanco => ({ id: Number(r.id), fecha: r.fecha, descripcion: r.descripcion, cargo: Number(r.cargo), documento: r.documento, banco: r.banco });
@@ -24,10 +24,26 @@ export async function movimientosDePagos(clienteId: number, pagoIds: number[]): 
   for (const r of rows as any[]) out.set(Number(r.pagoId), [...(out.get(Number(r.pagoId)) ?? []), aMov(r)]);
   return out;
 }
-/** Hasta cuándo se ha leído cada banco. Una pasada que solo trajo compras con débito no cuenta: no muestra las transferencias. */
-export async function lecturasDeBancos(clienteId: number): Promise<Map<string, string>> {
-  const [rows] = await pool.query(`SELECT banco, DATE_FORMAT(MAX(inicio), '%Y-%m-%d %H:%i') AS al FROM banco_lectura WHERE cliente_id = ? AND estado = 'OK' AND COALESCE(periodo, '') NOT LIKE 'Solo compras%' GROUP BY banco`, [clienteId]) as any;
-  return new Map((rows as any[]).map(r => [String(r.banco), String(r.al)]));
+/** Hasta cuándo se ha leído cada banco. Una pasada que solo trajo compras con débito no cuenta: no muestra las transferencias.
+ *  `conPendientes` = la última que vio además lo que espera aprobación. */
+export async function lecturasDeBancos(clienteId: number): Promise<{ leidos: Map<string, string>; conPendientes: Map<string, string> }> {
+  const [rows] = await pool.query(`SELECT banco, DATE_FORMAT(MAX(inicio), '%Y-%m-%d %H:%i') AS al, DATE_FORMAT(MAX(IF(periodo LIKE ?, inicio, NULL)), '%Y-%m-%d %H:%i') AS pend
+      FROM banco_lectura WHERE cliente_id = ? AND estado = 'OK' AND COALESCE(periodo, '') NOT LIKE 'Solo compras%' GROUP BY banco`, [`%${CON_PENDIENTES}`, clienteId]) as any;
+  const de = (campo: string) => new Map((rows as any[]).filter(r => r[campo]).map(r => [String(r.banco), String(r[campo])]));
+  return { leidos: de('al'), conPendientes: de('pend') };
+}
+/** Cargar un pago (robot) y tomarlo para llenarlo (extensión) van de a uno por empresa: así ninguno parte sin ver al otro. */
+export const candadoCarga = (clienteId: number) => `robot-security:${clienteId}`;
+export async function conCandadoCarga<T>(clienteId: number, hacer: () => Promise<T>): Promise<T> {
+  const con = await pool.getConnection();
+  try {
+    const [[l]] = await con.query('SELECT GET_LOCK(?, 10) AS ok', [candadoCarga(clienteId)]) as any;
+    if (!Number(l?.ok)) throw new Error('Otra persona está empezando a cargar un pago. Intenta de nuevo.');
+    return await hacer();
+  } finally {
+    await con.query('SELECT RELEASE_LOCK(?)', [candadoCarga(clienteId)]).catch(() => {});
+    con.release();
+  }
 }
 
 /** ¿Alguno de esos N° de operación ya está en otro pago subido? Devuelve el aviso, o null. */

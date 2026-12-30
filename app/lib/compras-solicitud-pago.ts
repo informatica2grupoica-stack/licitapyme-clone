@@ -302,7 +302,7 @@ export async function anularSolicitud(clienteId: number, negocioId: number, id: 
  *  A quien hizo la acción no se le avisa. Mismo freno que compras-avisos.ts: en local, o con COMPRAS_AVISOS_SOLO_YO=1, llega solo a quien la hizo.
  *  Devuelve a quiénes les llegó. Nunca frena la acción. */
 export async function avisarPago(
-  clienteId: number, a: { paso: 'mandado' | 'subido' | 'devuelto' | 'sinver'; pagan?: boolean; personas?: number[]; negocioId: number; folios: string[]; mensaje: string; url: string },
+  clienteId: number, a: { paso: 'mandado' | 'subido' | 'devuelto' | 'sinver' | 'rojo'; pagan?: boolean; personas?: number[]; negocioId: number; folios: string[]; mensaje: string; url: string },
   actor: { id: number; nombre: string | null },
 ): Promise<number[]> {
   try {

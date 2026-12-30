@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Licitank – Pagos BancoEstado y Security",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Con la sesión que tú abriste, recorre BancoEstado Empresas y guarda en Licitank las transferencias y las compras con débito. En Banco Security llena la transferencia; nunca la confirma.",
   "permissions": [
     "storage"
