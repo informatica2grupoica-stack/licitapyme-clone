@@ -1,5 +1,6 @@
 // app/lib/compras-robot-security-core.ts
 // Reglas puras del robot que sube pagos a Banco Security (docs/memoria/compras.md). Sin BD ni navegador.
+
 /** PENDIENTE = no se ha enviado · ENVIANDO = se apretó «Enviar a aprobación» y no se alcanzó a ver el comprobante · ENVIADA = el banco mostró el comprobante. */
 export interface ParteRobot { monto: number; estado: 'PENDIENTE' | 'ENVIANDO' | 'ENVIADA'; operacion: string | null }
 export interface RobotSecurity { estado: 'EN_CURSO' | 'DETENIDO' | 'LISTO'; at: string; por: string | null; paso: string; error: string | null; partes: ParteRobot[] }
@@ -16,7 +17,8 @@ export function situacionRobot(r: RobotSecurity | null, ahora: string): 'libre' 
 }
 
 /** Una transferencia que Security muestra en «Estado de transferencias». PENDIENTE = cargada, espera que la paguen. */
-export interface CargadaSecurity { numero: string; fecha: string; monto: number; estado: 'PENDIENTE' | 'PAGADA'; rut: string; referencia: string; creadaPor: string }
+export interface CargadaSecurity { numero: string; fecha: string; monto: number; estado: 'PENDIENTE' | 'PAGADA'; rut: string; referencia: string; creadaPor: string;
+  /** A dónde fue. */ cuenta: string; nombre: string; bancoDestino: string; tipoCuenta: string }
 export type FilaEnBanco = Pick<CargadaSecurity, 'numero' | 'fecha' | 'monto' | 'estado' | 'creadaPor'>;
 /** Lo último que se vio en el banco de un pago. falta = por cargar; sobra = cargado de más; duda = no se puede saber solo. */
 export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobra: number; duda: string | null }

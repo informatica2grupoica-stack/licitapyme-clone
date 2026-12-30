@@ -143,7 +143,7 @@ export async function procesarOcCancelada(negocioId: number): Promise<boolean> {
   if (pasada) {
     const ids = new Set<number>(await encargadosComprasDe(negocioId));
     for (const u of await personasDeEmpresa(Number(f.cliente_id))) {
-      if (u.rol === 'admin' || equipoDe(u.area) === 'compras') ids.add(Number(u.id));
+      if (u.rol === 'admin' || u.avisosAdmin || equipoDe(u.area) === 'compras') ids.add(Number(u.id));
     }
     destinoIds = [...ids];
   }

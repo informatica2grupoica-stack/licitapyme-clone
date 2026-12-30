@@ -6,6 +6,7 @@ import { Modal } from '@/app/components/ui/Modal';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { Banner } from '@/app/components/ui/Banner';
 import { Estado } from '@/app/components/ui/kit/Tarjeta';
+import { useSession } from '@/app/lib/session-context';
 import { rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
 import { FUENTES, type ColorRiesgo, type Punto, type Riesgo } from '@/app/lib/proveedor-riesgo-core';
 
@@ -49,6 +50,7 @@ export function RevisarRutModal({ inicial, onCerrar }: { inicial: string; onCerr
   const [riesgo, setRiesgo] = useState<Riesgo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
+  const esAdmin = useSession().usuario?.rol === 'admin';
 
   const revisar = useCallback(async (r: string) => {
     setRiesgo(null);
@@ -63,7 +65,7 @@ export function RevisarRutModal({ inicial, onCerrar }: { inicial: string; onCerr
   useEffect(() => { if (inicial) void revisar(inicial); }, [inicial, revisar]);
 
   return (
-    <Modal open onClose={onCerrar} title="Revisar un RUT" subtitle="Quiebras, término de giro y factura electrónica, según el Boletín Concursal y el SII."
+    <Modal open onClose={onCerrar} title="Revisar un RUT" subtitle="Quiebras, término de giro, factura electrónica y antigüedad."
       footer={<Boton variante="fantasma" onClick={onCerrar}>Cerrar</Boton>}>
       <form onSubmit={e => { e.preventDefault(); void revisar(rut); }} className="flex items-end gap-2">
         <label className="flex-1 text-[13px] font-medium text-tinta dark:text-slate-100">RUT del proveedor
@@ -75,7 +77,7 @@ export function RevisarRutModal({ inicial, onCerrar }: { inicial: string; onCerr
       {error && <div className="mt-4"><Banner variante="error">{error}</Banner></div>}
       {riesgo && (
         <div className="mt-5" data-testid="revisar-rut-resultado" aria-live="polite">
-          <ResultadoRiesgo riesgo={riesgo} />
+          <ResultadoRiesgo riesgo={riesgo} confirmar={esAdmin} />
           <p className="mt-4 text-xs text-tinta-2 dark:text-slate-400">No incluye deudas comerciales (Dicom) ni juicios.</p>
         </div>
       )}

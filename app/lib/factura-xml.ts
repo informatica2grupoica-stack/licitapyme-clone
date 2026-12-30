@@ -5,7 +5,7 @@
 export interface FacturaLinea { n: number; codigo: string | null; descripcion: string; cantidad: number | null; precio: number | null; monto: number | null }
 export interface FacturaLeida {
   tipoDte: string; tipoNombre: string; folio: string; fechaEmision: string | null; fechaVenc: string | null;
-  emisor: { rut: string; razonSocial: string; giro: string | null; direccion: string | null };
+  emisor: { rut: string; razonSocial: string; giro: string | null; direccion: string | null; telefono: string | null; correo: string | null };
   receptor: { rut: string; razonSocial: string; giro: string | null; direccion: string | null };
   lineas: FacturaLinea[];
   totales: { neto: number | null; exento: number | null; tasaIva: number | null; iva: number | null; total: number | null };
@@ -44,7 +44,7 @@ export function parsearFacturaXml(xml: string): FacturaLeida | null {
   return {
     tipoDte, tipoNombre: TIPOS[tipoDte] ?? `Documento tributario ${tipoDte}`, folio,
     fechaEmision: tag(id, 'FchEmis'), fechaVenc: tag(id, 'FchVenc'),
-    emisor: { rut: tag(emi, 'RUTEmisor') ?? '', razonSocial: tag(emi, 'RznSoc') ?? '', giro: tag(emi, 'GiroEmis'), direccion: unir(tag(emi, 'DirOrigen'), tag(emi, 'CmnaOrigen'), tag(emi, 'CiudadOrigen')) },
+    emisor: { rut: tag(emi, 'RUTEmisor') ?? '', razonSocial: tag(emi, 'RznSoc') ?? '', giro: tag(emi, 'GiroEmis'), direccion: unir(tag(emi, 'DirOrigen'), tag(emi, 'CmnaOrigen'), tag(emi, 'CiudadOrigen')), telefono: tag(emi, 'Telefono') || null, correo: tag(emi, 'CorreoEmisor') || null },
     receptor: { rut: tag(rec, 'RUTRecep') ?? '', razonSocial: tag(rec, 'RznSocRecep') ?? '', giro: tag(rec, 'GiroRecep'), direccion: unir(tag(rec, 'DirRecep'), tag(rec, 'CmnaRecep'), tag(rec, 'CiudadRecep')) },
     lineas,
     totales: { neto: num(tag(tot, 'MntNeto')), exento: num(tag(tot, 'MntExe')), tasaIva: num(tag(tot, 'TasaIVA')), iva: num(tag(tot, 'IVA')), total: num(tag(tot, 'MntTotal')) },

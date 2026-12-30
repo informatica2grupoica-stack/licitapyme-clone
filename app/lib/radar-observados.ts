@@ -138,7 +138,7 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
         [propios.map(c => [clienteId, c, orgDe.get(c)!])]);
       if (!faltan.length) continue;
       const [admins] = await pool.query(
-        `SELECT id FROM usuarios WHERE cliente_id = ? AND activo = TRUE AND rol = 'admin'`, [clienteId]) as any[];
+        `SELECT id FROM usuarios WHERE cliente_id = ? AND activo = TRUE AND (rol = 'admin' OR JSON_UNQUOTE(JSON_EXTRACT(permisos, '$.avisos_admin')) = 'true')`, [clienteId]) as any[];
       const filas = (admins as Array<{ id: number }>).flatMap(u => faltan.map(c => {
         const base = abiertas.get(c)!;
         const lic = detalle.get(c) ?? base.lic;
@@ -164,7 +164,7 @@ export async function capturarObservados(abiertasMP: Licitacion[], { maxMs = 15_
          VALUES ?`, [filas]);
       stats.nuevas += faltan.length;
       // Un solo aviso por captura (campana y teléfono) a los admin de la empresa. Sin código de licitación: aún no es un negocio.
-      const [adm] = await pool.query(`SELECT id, nombre FROM usuarios WHERE cliente_id = ? AND rol = 'admin' AND activo = 1`, [clienteId]) as any[];
+      const [adm] = await pool.query(`SELECT id, nombre FROM usuarios WHERE cliente_id = ? AND (rol = 'admin' OR JSON_UNQUOTE(JSON_EXTRACT(permisos, '$.avisos_admin')) = 'true') AND activo = 1`, [clienteId]) as any[];
       const { registrarEvento } = await import('@/app/lib/historial');
       for (const u of adm as Array<{ id: number; nombre: string }>) {
         await registrarEvento({ tipo: 'RADAR_OBSERVADAS', usuarioId: u.id, usuarioNombre: u.nombre,

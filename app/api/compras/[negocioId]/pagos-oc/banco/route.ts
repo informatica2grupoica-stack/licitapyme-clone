@@ -5,6 +5,7 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
+import { sinPagos } from '@/app/lib/api-auth';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { clienteActual } from '@/app/lib/medidor-cliente';
 import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta, movimientoDeNegocio, completarPagosAntiguos, transferenciasParaRepartir, repartirTransferencia } from '@/app/lib/banco-movimientos';
@@ -25,6 +26,7 @@ async function acceso(request: NextRequest, negocioId: string) {
   if (!asignacion) return { error: NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 }) };
   if (!(await puedeOperarReparto(userId, request.headers.get('x-user-rol'), asignacion.asignadoA, asignacion.coencargados)))
     return { error: NextResponse.json({ error: 'Sin acceso.' }, { status: 403 }) };
+  if (await sinPagos(userId, request.headers.get('x-user-rol'))) return { error: NextResponse.json({ error: 'Tu perfil no trabaja con pagos.' }, { status: 403 }) };
   // Al repartir se tocan órdenes de otras licitaciones: la persona tiene que poder operar cada una.
   const puede = async (otro: number) => {
     const suya = await obtenerAsignacion(otro);

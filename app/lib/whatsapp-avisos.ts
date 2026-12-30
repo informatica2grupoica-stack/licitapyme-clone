@@ -79,7 +79,7 @@ export async function encolarAvisoWhatsapp(ev: EventoAviso): Promise<number> {
     // Candidatos = equipo activo de la empresa; quién recibe cada alerta lo decide avisos-reglas.ts y cada perfil
     // además tiene que tener el aviso activado (ver elegirDestinatarios).
     const [rows] = await pool.query(
-      `SELECT id, nombre, rol, area, activo, telefono FROM usuarios WHERE cliente_id = ? AND activo = TRUE`,
+      `SELECT id, nombre, rol, area, activo, telefono, COALESCE(JSON_UNQUOTE(JSON_EXTRACT(permisos, '$.avisos_admin')) = 'true', 0) AS avisosAdmin FROM usuarios WHERE cliente_id = ? AND activo = TRUE`,
       [ev.clienteId],
     ) as any[];
     let candidatos = rows as Destinatario[];

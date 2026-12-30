@@ -127,20 +127,35 @@
         decir('Hoy ya llenaste todas las partes de este pago. Mira en la cartola si se cargaron.', true);
       });
     }
+    if (p.cuenta) {
+      const n = p.montos.length, total = `$${p.montos.reduce((s, m) => s + m, 0).toLocaleString('es-CL')}`;
+      caja.append(boton('otro', 'Ya quedó en el banco', async b => {
+        if (ocupado) return;
+        if (!b.dataset.seguro) {
+          b.dataset.seguro = '1'; b.className = ''; b.textContent = 'Sí, marcar subido';
+          const faltan = partes.filter(x => !hechas()[x.clave]).length;
+          return decir(`${n > 1 ? `¿El banco ya recibió las ${n} transferencias, por ${total}?` : `¿El banco ya recibió la transferencia de ${total}?`}${n > 1 && faltan ? ` Con «Llenar» te ${faltan === 1 ? 'falta 1' : `faltan ${faltan}`}.` : ''} Se le avisa a quien aprueba.`, true);
+        }
+        b.disabled = true; b.textContent = 'Marcando…';
+        const r = await pedir({ marcarSubido: p.id, banco: 'security' });
+        if (r.ok) { siguiente.delete(p.id); return cargar(`${p.proveedor}, OC ${p.ocFolio}: quedó marcado como subido.`); }
+        delete b.dataset.seguro; b.disabled = false; b.className = 'otro'; b.textContent = 'Ya quedó en el banco'; decir(r.error, true);
+      }));
+    }
     caja.append(resultado, ...p.avisos.map(a => el('div', 'aviso', a)));
     return caja;
   };
 
-  const cargar = async () => {
-    const r = await pedir({ porSubir: 'security' });
+  const cargar = async listo => {
+    const r = await pedir({ porSubir: 'security' }), bien = listo ? [el('p', null, listo)] : [];
     const refrescar = boton('otro', 'Actualizar lista', b => { b.textContent = 'Actualizando…'; cargar(); });
-    if (!r.ok) return zona.replaceChildren(el('p', 'aviso', r.error), refrescar);
-    if (!r.pagos.length) return zona.replaceChildren(el('p', 'nota', 'No hay pagos por subir a Security.'), refrescar);
-    const lista = el('div', 'lista'), pie = el('p', 'nota'), marcar = el('a', null, 'Marcar subido en LICITANK');
+    if (!r.ok) return zona.replaceChildren(...bien, el('p', 'aviso', r.error), refrescar);
+    if (!r.pagos.length) return zona.replaceChildren(...bien, el('p', 'nota', 'No hay pagos por subir a Security.'), refrescar);
+    const lista = el('div', 'lista'), pie = el('p', 'nota'), abrir = el('a', null, 'Ver Pagos por hacer en LICITANK');
     lista.append(...r.pagos.map(pintarPago));
-    marcar.href = `${r.direccion}/compras/pagos`; marcar.target = '_blank'; marcar.rel = 'noopener';
-    pie.append('Cuando cargues todas las partes: ', marcar);
-    zona.replaceChildren(lista, pie, refrescar);
+    abrir.href = `${r.direccion}/compras/pagos`; abrir.target = '_blank'; abrir.rel = 'noopener';
+    pie.append(abrir);
+    zona.replaceChildren(...bien, lista, pie, refrescar);
   };
 
   /** Llegó desde el botón «Llenar en Security» de Licitank: espera el formulario y llena ese pago. */

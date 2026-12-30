@@ -9,7 +9,9 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { ErrorBanco, subirTransferencias, verCargadas } from '@/app/lib/banco-security';
 import { revisarRobotSecurity, usarRobotSecurity } from '@/app/lib/banco-movimientos';
 import { bancoPago, correoValido, tramosDe } from '@/app/lib/compras-solicitud-pago-core';
+import { anotarCuentasPagadas, cuentasConocidas } from '@/app/lib/validar-cuenta';
 import { avisarPago, guardarCorreoPagos } from '@/app/lib/compras-solicitud-pago';
+import { FALTA_PASO } from '@/app/lib/pauta-pago-core';
 import { elegidas, listarPorHacer, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import { conciliar, situacionRobot, type CargadaSecurity, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
 
@@ -51,9 +53,9 @@ export async function subirConRobot(clienteId: number, id: number, monto: number
     if (!Number(l?.ok)) throw new Error('El robot está ocupado. Intenta de nuevo.');
     [p] = await elegidas(clienteId, [id]);
     // Ya «En el banco» también se puede, si «Revisar Security» vio que falta una parte.
-    if (p.banco !== 'security' || !(p.estado === 'POR_REVISAR' || (p.estado === 'SUBIDO' && p.enBanco?.falta))) throw new Error('Este pago ya no está por subir a Security. Actualiza la lista.');
+    if (p.banco !== 'security' || !(p.estado === 'POR_REVISAR' || (p.estado === 'SUBIDO' && p.enBanco?.filas.length && p.enBanco.falta))) throw new Error('Este pago ya no está por subir a Security. Actualiza la lista.');
     if (p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema}`);
-    if (p.faltaRevisar) throw new Error(`OC ${p.ocFolio}: primero revisa al proveedor.`);
+    if (p.pauta?.paso) throw new Error(`OC ${p.ocFolio}: ${FALTA_PASO[p.pauta.paso]}`);
     if (!p.proveedor?.banco?.numero || p.proveedor.extranjero) throw new Error(`OC ${p.ocFolio}: falta la cuenta bancaria del proveedor.`);
     if (monto != null && !(Number.isInteger(monto) && monto > 0 && monto <= p.monto - p.pagado)) throw new Error(`Escribe un monto entre $1 y ${plata(p.monto - p.pagado)}.`);
     if (situacionRobot(p.robot, ahoraChileSQL()) === 'en_curso') throw new Error('El robot ya está cargando este pago.');
@@ -75,6 +77,7 @@ export async function subirConRobot(clienteId: number, id: number, monto: number
         { nombre: b.titular || p.proveedorNombre || '', rut: b.rutTitular || p.proveedor!.rut || '', cuenta: b.numero ?? '', banco: b.banco ?? '', tipo: b.tipo ?? '', correo, comentario: p.asunto },
         buscarDe([p]), {
           decidir: async cargadas => {
+            await anotarCuentasPagadas(clienteId, cargadas);
             visto = await comparar(clienteId, p, cargadas);
             await guardarEnBanco(clienteId, id, visto);
             const enviadas = r.partes.filter(x => x.estado === 'ENVIADA'), suma = (l: { monto: number }[]) => l.reduce((s, x) => s + x.monto, 0);
@@ -159,7 +162,9 @@ export async function revisarSecurity(clienteId: number, actor: Actor, args: str
   revisiones.set(clienteId, { estado: 'EN_CURSO', texto: '' });
   const correr = async () => {
     try {
-      const cargadas = await usarRobotSecurity(clienteId, actor.id, o => verCargadas(o, buscarDe(antes)), args);
+      const conocidas = await cuentasConocidas(clienteId);
+      const cargadas = await usarRobotSecurity(clienteId, actor.id, o => verCargadas(o, { ...buscarDe(antes), ...(conocidas ? { conocidas } : {}) }), args);
+      const guardadas = await anotarCuentasPagadas(clienteId, cargadas);
       let encontrados = 0, conAviso = 0, completos = 0;
       for (const p of await abiertos()) {   // de nuevo: alguien pudo mover uno mientras el robot miraba
         const e = await comparar(clienteId, p, cargadas);
@@ -172,7 +177,7 @@ export async function revisarSecurity(clienteId: number, actor: Actor, args: str
         await subirAlBanco(clienteId, [p.id], `Encontrado en Security. N° ${numeros(e)}`.slice(0, 500), async () => [], false, { id: actor.id, nombre: quienes ? `${quienes}, directo en el banco`.slice(0, 160) : actor.nombre })
           .then(() => { completos++; }, () => {});   // p. ej. falta revisar al proveedor: queda a la vista igual
       }
-      revisiones.set(clienteId, { estado: 'LISTA', texto: `${encontrados} ${encontrados === 1 ? 'pago tiene' : 'pagos tienen'} transferencias en Security${completos ? `; ${completos} ${completos === 1 ? 'pasó' : 'pasaron'} a «En el banco»` : ''}${conAviso ? `; ${conAviso} con algo que revisar` : ''}.` });
+      revisiones.set(clienteId, { estado: 'LISTA', texto: `${encontrados} ${encontrados === 1 ? 'pago tiene' : 'pagos tienen'} transferencias en Security${completos ? `; ${completos} ${completos === 1 ? 'pasó' : 'pasaron'} a «En el banco»` : ''}${conAviso ? `; ${conAviso} con algo que revisar` : ''}.${guardadas ? ` ${guardadas} ${guardadas === 1 ? 'cuenta nueva' : 'cuentas nuevas'} en el historial.` : ''}` });
     } catch (e) {
       if (!(e instanceof ErrorBanco)) console.error('[revisar-security]', String((e as Error)?.message ?? e).slice(0, 300));
       revisiones.set(clienteId, { estado: 'ERROR', texto: textoDeFalla(e) });

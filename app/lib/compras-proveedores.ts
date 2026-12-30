@@ -442,6 +442,23 @@ export async function registrarProveedorCreadoEnObuma(
  *  secuenciales contra Bluehost, varios minutos). Ahora se precarga el catálogo local completo UNA
  *  vez (1 SELECT), el cruce con Obuma se hace en memoria, y las escrituras van en lotes paralelos
  *  (`connectionLimit` del pool ya limita cuántas conexiones simultáneas soporta Bluehost). */
+/** Cada día, después de actualizar la copia de Obuma: pasa a las fichas las cuentas bancarias que cambiaron allá. No toca la cuenta escrita en LICITANK.
+ *  Usa la copia (obuma_registro); a lo más 1 consulta a Obuma, por el nombre de los bancos, y solo si algo cambió. Compras es solo de Grupo ICA. */
+export async function copiarCuentasDeObuma(clienteId: number): Promise<number> {
+  const campo = (k: string) => `NULLIF(NULLIF(TRIM(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.raw_json, '$.${k}')), '')), ''), '0')`;
+  const [rows] = await pool.query(
+    `SELECT * FROM (SELECT p.id, p.obuma_numero_cuenta AS antes, p.obuma_banco_id AS bancoAntes, p.obuma_tipo_cuenta AS tipoAntes,
+            ${campo('proveedor_nro_cuenta')} AS numero, ${campo('proveedor_banco_cuenta')} AS banco, ${campo('proveedor_tipo_cuenta')} AS tipo
+       FROM obuma_registro r JOIN compras_proveedor p ON p.obuma_proveedor_id = r.obuma_id WHERE r.cliente_id = ? AND r.entidad = 'proveedor') x`, [clienteId]) as any;
+  const igual = (a: unknown, b: unknown) => String(a ?? '') === String(b ?? '');
+  const cambios = (rows as any[]).filter(x => x.numero !== 'null' && !(igual(x.antes, x.numero) && igual(x.bancoAntes, x.banco) && igual(x.tipoAntes, x.tipo)));
+  if (!cambios.length) return 0;
+  const bancos = await mapaBancosObuma();   // sin el nombre del banco no se cambia nada: se reintenta mañana
+  for (const x of cambios) await actualizarProveedor(x.id, {
+    obumaTieneCuentaBancaria: !!(x.banco || x.numero), obumaNumeroCuenta: x.numero, obumaBancoId: x.banco, obumaBanco: x.banco ? bancos.get(String(x.banco)) ?? null : null, obumaTipoCuenta: x.tipo });
+  return cambios.length;
+}
+
 const LOTE_ESCRITURA_SYNC = 6; // deja margen bajo el límite del pool para otras consultas concurrentes
 
 export async function sincronizarProveedoresObuma(

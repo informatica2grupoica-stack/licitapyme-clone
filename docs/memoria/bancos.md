@@ -1,5 +1,11 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-29 — Extensión 0.11.0: «Ya quedó en el banco» — en código, sin commit ni desplegar
+**Pedido del dueño:** que el pago cargado quede marcado como subido y salga de la extensión. Cada pago (BancoEstado y Security) trae «Ya quedó en el banco» → «Sí, marcar subido»: `POST /api/compras/banco/bancoestado/por-subir` { id, banco } usa la misma `subirAlBanco` de «Pagos por hacer» (mismas validaciones y avisos) y el pago sale de la lista. Si fue un error, se devuelve desde «En el banco».
+**Regla:** lo marca la persona; «Llenar» NO lo marca, porque después de llenar todavía puede no enviarse. En BancoEstado las partes llenadas hoy quedan con su hora, como en Security.
+**Necesita** Licitank desplegado y la extensión recargada (0.11.0). Probado con bancos simulados y la base local; sin probar en los bancos reales.
+**Pendiente:** marcarlo solo. Falta ver la pantalla que muestra BancoEstado cuando la transferencia quedó cargada (paso 3), para reconocerla sin adivinar.
+
 ## 2026-12-29 — Extensión 0.8.1: «Llenar» en BancoEstado — 0.8.0 en producción; 0.8.1 en código, sin commit
 **Decisión del dueño (cambia la regla del 2026-12-28 (6)):** la extensión SÍ escribe los datos en el banco, un pago a la vez y solo cuando la persona aprieta «Llenar». **Sigue prohibido:** apretar «Continuar» o el «Aceptar» del aviso, confirmar, firmar y escribir claves.
 **«Llenar»** (Transferencias → Preparar): vacía lo del pago anterior, busca el RUT en «Todos los beneficiarios» y elige solo si calzan RUT **y** N° de cuenta (sin ceros a la izquierda); comprueba que el banco lo tomó y recién ahí pone monto, concepto (OC y PR, 20 letras; pedido del dueño) y mensaje. Un botón por tramo de 5 MM. Si algo no calza, no pone el monto.

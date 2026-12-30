@@ -158,6 +158,7 @@ La más nueva manda. Si una contradice «Decisiones vigentes» o una entrada de 
 - **Multiempresa:** general, sin datos de empresa en el código; lo que se llena depende de la ficha de cada empresa.
 
 ## 2026-12-24 — «Generar con Claude» solo para administradores y se quitó el conector MCP (sin commit ni desplegar)
+- **Cambio 2026-12-29:** ahora manda la casilla `anexos_claude` (los administradores la tienen siempre), porque Carolina González deja de ser admin y los sigue generando. El costo en dólares lo ve solo un admin.
 - **Decidido (dueño):** los anexos con la API de Claude los generan solo Carolina González y los administradores. Carolina González ya es `admin` (usuario 12), así que la regla en el servidor es `rol === 'admin'`. «Generar anexo» (sin Claude) sigue con el permiso `anexos` para todos, y los borradores los ve y edita quien tenga ese permiso.
 - **Quitado:** `/api/mcp`, `/api/perfil/claude`, claves personales, «Abrir en Claude», «Pedir anexos al administrador» y las herramientas que solo usaba el conector (listar_licitaciones, historial_resultados, paquete_postulacion, guardar_regla, olvidar_regla, pedidos). Reemplaza las entradas del conector y de los pedidos de más abajo. Las tablas `claude_conexion` y `claude_pedido` siguen en la base, sin uso.
 - **Consecuencia:** las reglas de `claude_notas` se siguen aplicando, pero ya no hay pantalla ni herramienta para agregarlas o borrarlas.

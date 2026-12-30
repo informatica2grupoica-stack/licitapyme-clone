@@ -6,6 +6,7 @@
 import { igualSecreto } from '@/app/lib/cron-secret';
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/app/lib/db';
+import { copiarCuentasDeObuma } from '@/app/lib/compras-proveedores';
 import { ENTIDADES_OBUMA, sincronizarEntidadObuma } from '@/app/lib/obuma-espejo';
 
 export const runtime = 'nodejs';
@@ -37,6 +38,8 @@ export async function POST(req: NextRequest) {
     resultados.push(r);
     if (r.error) break; // si Obuma falla o corta por límite, se reintenta en la próxima corrida
   }
+  if (resultados.some(r => r.entidad === 'proveedor' && !r.error))
+    await copiarCuentasDeObuma(1).then(n => console.log(`[cron/obuma-espejo] cuentas de proveedores cambiadas: ${n}`), e => console.error('[cron/obuma-espejo] cuentas de proveedores', String(e).slice(0, 200)));
   console.log(`[cron/obuma-espejo] ${resultados.map(r => `${r.entidad}:${r.filasLocal}/${r.totalObuma ?? '?'}`).join(' ')} en ${Date.now() - t0}ms`);
   return NextResponse.json({ success: !resultados.some(r => r.error), resultados, duracionMs: Date.now() - t0 });
 }

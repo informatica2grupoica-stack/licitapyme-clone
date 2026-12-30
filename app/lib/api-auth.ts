@@ -203,6 +203,8 @@ export async function puedeChatearLicitacion(req: NextRequest, codigo: string): 
 //                       alguien que NO es el encargado de compras/entrega del negocio.
 //   compras_pagar     → (28-dic-2026, pedido del dueño) revisar las OC mandadas a pago, subirlas al banco, devolverlas y registrar pagos a mano
 //                       («Pagos por hacer»). Todo admin puede; a un no-admin (el contador) se le marca en Editar permisos.
+//   compras_sin_pagos → (29-dic-2026, pedido del dueño) restricción: opera Compras, pero no manda a pago ni busca pagos en el banco, aunque tenga compras_todo.
+//   anexos_claude     → (29-dic-2026) generar anexos con Claude; antes era solo del rol admin.
 //   compras_bodega    → perfil "bodega" de §2.2, mismo momento. ADITIVO: abre solo la verificación
 //                       física de la entrega (§16.4, "hoy la ejecuta el propio encargado de
 //                       compras; cuando exista bodeguero, él dará el visto bueno").
@@ -244,7 +246,7 @@ export async function puedeChatearLicitacion(req: NextRequest, codigo: string): 
 //   chat_global        → (20-oct-2026) chat IA sobre TODAS las licitaciones (rankings, competencia, búsqueda por contenido).
 //   anexos             → (05-oct-2026, pedido explícito) generar, separar y rellenar anexos (el creador de
 //                       anexos era admin-only "mientras se decidía quiénes más lo usaban").
-export type Permiso = 'ver_otros_negocios' | 'acceso_radar' | 'comentar_viabilidad' | 'exportar' | 'alertas_anexos' | 'aprobar_comercial' | 'entrega_proyectos' | 'viabilidad_automatica' | 'repartir_puente' | 'compras' | 'compras_administracion' | 'compras_pagar' | 'compras_bodega' | 'compras_todo' | 'solo_compras' | 'compras_ver' | 'compras_auditor' | 'costeo_editor' | 'costeo_ver' | 'auditor_tecnico' | 'auditor_compra' | 'auditor_aprobar' | 'anexos' | 'reglas_ia' | 'costeo_exportar' | 'costeo_agregar_fila' | 'costeo_agregar_gasto' | 'costeo_agregar_adicional' | 'costeo_editar_postulado' | 'chat_licitacion' | 'chat_global'
+export type Permiso = 'ver_otros_negocios' | 'acceso_radar' | 'comentar_viabilidad' | 'exportar' | 'alertas_anexos' | 'aprobar_comercial' | 'entrega_proyectos' | 'viabilidad_automatica' | 'repartir_puente' | 'compras' | 'compras_administracion' | 'compras_pagar' | 'compras_sin_pagos' | 'anexos_claude' | 'compras_bodega' | 'compras_todo' | 'solo_compras' | 'compras_ver' | 'compras_auditor' | 'costeo_editor' | 'costeo_ver' | 'auditor_tecnico' | 'auditor_compra' | 'auditor_aprobar' | 'anexos' | 'reglas_ia' | 'costeo_exportar' | 'costeo_agregar_fila' | 'costeo_agregar_gasto' | 'costeo_agregar_adicional' | 'costeo_editar_postulado' | 'chat_licitacion' | 'chat_global'
   // Administración (23-nov-2026, pedido del dueño): lo que antes hacía solo el rol admin, ahora con casilla propia. Admin = todos; un perfil «usuario» los recibe uno a uno.
   | 'admin_usuarios' | 'admin_etiquetas' | 'admin_palabras_clave' | 'ver_descartadas' | 'analisis_licitacion' | 'dashboard_admin' | 'memoria_experiencia' | 'buscador_precios' | 'enriquecer_radar' | 'reasignar_negocios' | 'aprobar_linea_tecnica' | 'anexos_feedback' | 'config_empresa' | 'soporte_tecnico' | 'avisos_admin' | 'leer_portal_mp' | 'editar_otros_negocios' | 'retroceder_pipeline' | 'buscador_licitaciones' | 'ver_analizadas' | 'ver_historial';
 export type Permisos = Partial<Record<Permiso, boolean>>;
@@ -259,6 +261,8 @@ const PERMISOS_ADMIN: Record<Permiso, boolean> = {
   admin_usuarios: true, admin_etiquetas: true, admin_palabras_clave: true, ver_descartadas: true, analisis_licitacion: true, dashboard_admin: true, memoria_experiencia: true, buscador_precios: true, enriquecer_radar: true, reasignar_negocios: true, aprobar_linea_tecnica: true, anexos_feedback: true, config_empresa: true, soporte_tecnico: true, avisos_admin: true, leer_portal_mp: true, editar_otros_negocios: true, retroceder_pipeline: true, buscador_licitaciones: true, ver_analizadas: true, ver_historial: true, // 23-nov-2026: administración con casilla propia (ver el comentario de arriba).
   chat_licitacion: true, chat_global: true, // 20-oct-2026: burbuja de chat IA (de la licitación / general). Admin siempre; el resto desde Editar permisos.
   reglas_ia: false,    // 07-oct-2026 (P12, spec v4.0): "solo CA" crea/ve las reglas aprendidas. NO se hereda por ser admin: se otorga desde /admin/usuarios (Asesor + superusuario).
+  compras_sin_pagos: false, // restricción, no privilegio.
+  anexos_claude: true,
   solo_compras: false, // restricción, no privilegio: un admin nunca queda encerrado en Compras.
   compras_todo: true,  // 30-sep-2026 (pedido explícito): TODO admin ve y opera el módulo de Compras completo. Revierte el "solo asesor y yo" del 10-sep.
 };
@@ -282,6 +286,11 @@ export async function permisosCrudosDeUsuario(userId: number): Promise<Permisos>
   } catch {
     return {}; // columna aún no existe (migración pendiente) → sin permisos extra
   }
+}
+
+/** «Sin pagos (restricción)»: opera Compras, pero no ve ni manda pagos. Un admin nunca queda restringido. */
+export async function sinPagos(userId: number, rol: string | null): Promise<boolean> {
+  return rol !== 'admin' && !!(await permisosCrudosDeUsuario(userId)).compras_sin_pagos;
 }
 
 /** Lee los permisos efectivos de un usuario por id+rol. Admin → todos, incluido `compras_todo`

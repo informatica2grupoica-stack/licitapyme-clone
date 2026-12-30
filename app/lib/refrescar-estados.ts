@@ -416,7 +416,7 @@ export async function notificarCambioFechaCierre(codigo: string, fechaAnterior: 
   const licNombre = negs[0]?.licitacion_nombre || codigo;
   // Multi-cliente: solo los admin de la(s) empresa(s) que trabajan esta licitación.
   const [arows] = await pool.query(
-    `SELECT id, nombre, email, cliente_id FROM usuarios WHERE rol = 'admin' AND activo = TRUE`,
+    `SELECT id, nombre, email, cliente_id FROM usuarios WHERE (rol = 'admin' OR JSON_UNQUOTE(JSON_EXTRACT(permisos, '$.avisos_admin')) = 'true') AND activo = TRUE`,
   ) as any[];
   const empresasDeLaLicitacion = new Set(negs.map(n => Number(n.cliente_id ?? 1)));
   const admins = (arows as Array<{ id: number; nombre: string | null; email: string | null; cliente_id: number }>)

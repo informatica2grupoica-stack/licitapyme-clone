@@ -83,6 +83,12 @@ chrome.runtime.onMessage.addListener((mensaje, remitente, responder) => {
       security && r.ok && r.d.banco !== 'security' ? { ok: false, error: 'Licitank todavía no está actualizado para Security.' } : r.ok && r.d.success ? { ok: true, pagos: r.d.pagos, direccion: buena } : { ok: false, estado: r.status, error: r.status === 401 ? 'Inicia sesión en Licitank en este Chrome para ver los pagos por subir.' : r.status === 0 ? 'No pude conectar con Licitank.' : r.d.error || `Licitank respondió con error ${r.status}.` }));
     return true;
   }
+  // «Ya quedó en el banco»: la persona lo confirma y Licitank lo pasa a «En el banco». 405 = Licitank sin actualizar.
+  if (Number.isInteger(mensaje?.marcarSubido)) {
+    llamar({ id: mensaje.marcarSubido, banco: mensaje.banco }, RUTA + '/por-subir').then(r => responder(r.ok && r.d.success ? { ok: true } : { ok: false,
+      error: r.status === 401 ? 'Inicia sesión en Licitank en este Chrome.' : r.status === 0 ? 'No pude conectar con Licitank.' : r.status === 405 ? 'Licitank todavía no está actualizado: márcalo en Pagos por hacer.' : r.d.error || `Licitank respondió con error ${r.status}.` }));
+    return true;
+  }
   const cuerpo = mensaje?.probar ? {} : { transferencias: mensaje?.transferencias ?? [], compras: mensaje?.compras ?? [] };
   llamar(cuerpo)
     .then(r => {

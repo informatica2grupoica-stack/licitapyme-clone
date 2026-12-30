@@ -1,7 +1,8 @@
 // app/api/negocios/[id]/anexos-claude/route.ts
 // GET → lo que muestra Pre-postulación sobre los anexos hechos con Claude: código, borradores y la última corrida.
-// POST → genera los anexos en el servidor con la API (migration-228). Solo administradores (decisión del dueño, 2026-12-24).
+// POST → genera los anexos en el servidor con la API (migration-228). Solo administradores y quien tenga la casilla `anexos_claude` (decisión del dueño, 2026-12-24).
 import { NextRequest, NextResponse, after } from 'next/server';
+import { tienePermiso } from '@/app/lib/api-auth';
 import { entrar, error, type Ctx } from '@/app/lib/anexos-claude-entrar';
 import { borradoresDeClaude } from '@/app/lib/anexos-claude';
 import { imagenesParaFirmar } from '@/app/lib/empresa-firmas';
@@ -21,12 +22,13 @@ async function generacionPara(e: { usuario: { rol: string }; clienteId: number; 
 export async function GET(req: NextRequest, ctx: Ctx) {
   const e = await entrar(req, ctx);
   if (e instanceof NextResponse) return e;
+  const genera = await tienePermiso(req, 'anexos_claude');
   return NextResponse.json({
-    codigo: e.codigo, tieneEmpresa: e.tieneEmpresa, esAdmin: e.usuario.rol === 'admin',
+    codigo: e.codigo, tieneEmpresa: e.tieneEmpresa, esAdmin: genera,
     borradores: await borradoresDeClaude(e.codigo),
     generacion: await generacionPara(e), hayApi: hayLlave(),
     // Las imágenes solo las usa quien genera.
-    ...(e.usuario.rol === 'admin' && e.empresaId ? await imagenesParaFirmar(e.empresaId) : { firmas: [], timbre: null }),
+    ...(genera && e.empresaId ? await imagenesParaFirmar(e.empresaId) : { firmas: [], timbre: null }),
   });
 }
 
@@ -34,7 +36,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 export async function POST(req: NextRequest, ctx: Ctx) {
   const e = await entrar(req, ctx);
   if (e instanceof NextResponse) return e;
-  if (e.usuario.rol !== 'admin') return error('Solo un administrador puede generar anexos con Claude.', 403);
+  if (!(await tienePermiso(req, 'anexos_claude'))) return error('No tienes permiso para generar anexos con Claude.', 403);
   if (!e.empresaId) return error('Elige primero la empresa que postula.', 400);
   if (!hayLlave()) return error('Falta configurar ANTHROPIC_API_KEY en el servidor.', 503);
   const body = await req.json().catch(() => ({}));

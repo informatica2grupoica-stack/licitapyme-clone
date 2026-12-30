@@ -24,7 +24,7 @@ export async function avisarCambioDeCantidad(
     metadata: { negocio_id: negocio.id, cambios },
   });
   const [admins] = await pool.query(
-    `SELECT id, nombre FROM usuarios WHERE rol = 'admin' AND activo = TRUE AND cliente_id = ? AND id <> ?`,
+    `SELECT id, nombre FROM usuarios WHERE (rol = 'admin' OR JSON_UNQUOTE(JSON_EXTRACT(permisos, '$.avisos_admin')) = 'true') AND activo = TRUE AND cliente_id = ? AND id <> ?`,
     [negocio.cliente_id, actor.id]) as any;
   for (const a of admins as Array<{ id: number; nombre: string }>) {
     await registrarEvento({

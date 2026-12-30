@@ -546,7 +546,7 @@ export async function GET(request: NextRequest) {
            FROM alertas_licitaciones a
            JOIN usuarios u ON u.id = a.usuario_id AND u.activo = TRUE
            WHERE a.created_at >= (NOW() - INTERVAL ? SECOND)
-             AND u.rol = 'admin'
+             AND (u.rol = 'admin' OR JSON_UNQUOTE(JSON_EXTRACT(u.permisos, '$.avisos_admin')) = 'true')
            ORDER BY a.usuario_id, a.created_at DESC`,
           [cutoffSeg],
         ) as any[];

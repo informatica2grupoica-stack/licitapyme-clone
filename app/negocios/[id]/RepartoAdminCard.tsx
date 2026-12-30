@@ -30,6 +30,7 @@ import { ElegirExtranjero } from './ElegirExtranjero';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
 import { CompraAsistida, type PasoCompra } from './CompraAsistida';
+import { useSession } from '@/app/lib/session-context';
 import { idsPorDefecto, repiteOcDeObuma } from '@/app/lib/compras-oc-revision-core';
 import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type CotizacionDeItem, type MargenProyecto } from '@/app/lib/compras-oc-cotizacion-core';
 import { IconClipboardList as ClipboardList, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconFileText as FileText, IconBolt as Zap, IconTruck as Truck, IconPaperclip as Paperclip, IconX as X } from '@tabler/icons-react';
@@ -157,7 +158,8 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // Pagos por OC con comprobante (pedido del dueño, 21-oct-2026) y las OC de Obuma con su factura.
   const [pagosOc, setPagosOc] = useState<PagoOc[]>([]);
   const [ocsObuma, setOcsObuma] = useState<OcObuma[]>([]);
-  const aPago = useMandarAPago(negocioId, puedeOperar && parte !== 'hitos'); // «Mandar a pago» (MandarAPago.tsx)
+  const veBanco = !useSession().usuario?.permisos?.compras_sin_pagos;
+  const aPago = useMandarAPago(negocioId, puedeOperar && veBanco && parte !== 'hitos'); // «Mandar a pago» (MandarAPago.tsx)
   const [comoGasto, setComoGasto] = useState<string[]>([]);
   const [pagoAbierto, setPagoAbierto] = useState<string | null>(null); // folio de la OC
   const [ocDocAbierta, setOcDocAbierta] = useState<string | null>(null); // folio de la OC de Obuma que se ve como documento
@@ -818,7 +820,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
         <span className="flex-1 min-w-[220px]"><b className="text-zinc-800">Aún no se pueden emitir órdenes de compra.</b> Primero el jefe de ventas debe aprobar la compra y el margen.</span>
         <button type="button" onClick={() => irAFase('aprobacion')} className="text-[12.5px] font-semibold text-teal-700 hover:text-teal-900">Ir a Aprobación y SKU →</button>
       </div>
-      {puedeOperar && sinTarjeta.length > 0 && <BuscarPagosBanco negocioId={Number(negocioId)} />}
+      {puedeOperar && veBanco && sinTarjeta.length > 0 && <BuscarPagosBanco negocioId={Number(negocioId)} />}
       {bloqueSinTarjeta}
       {aPago.barra}
       </div>
@@ -836,7 +838,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
       {parte === 'oc' && proveedoresOC.length === 0 && (
         <p className="text-[12.5px] text-zinc-500 bg-zinc-50 border border-zinc-200 rounded-xl px-4 py-3">Todavía no hay una forma de comprar elegida: las órdenes de compra salen del escenario elegido en «Costeo y auditoría».</p>
       )}
-      {parte !== 'hitos' && puedeOperar && ocsObuma.length > 0 && <BuscarPagosBanco negocioId={Number(negocioId)} />}
+      {parte !== 'hitos' && puedeOperar && veBanco && ocsObuma.length > 0 && <BuscarPagosBanco negocioId={Number(negocioId)} />}
       {parte !== 'hitos' && proveedoresOC.length > 0 && <SelectorAgrupar id="ordenes" valor={agrupar} onCambio={v => { setAgrupar(v); setSeleccion({}); setOcAbierta(null); }} />}
       {parte !== 'hitos' && proveedoresOC.length > 0 && (
         <div className="bg-white rounded-xl border border-zinc-200 overflow-hidden">

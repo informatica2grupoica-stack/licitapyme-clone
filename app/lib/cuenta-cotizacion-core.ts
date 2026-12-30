@@ -33,6 +33,12 @@ const numeroDe = (texto?: string): string | null => {
   return /^\d{4,20}$/.test(n) && !/^0+$/.test(n) ? n : null;
 };
 
+/** Todas las cuentas que traen las cotizaciones de ESE RUT, de la más nueva a la más vieja. */
+export const cuentasEscritas = (rut: string, lecturas: LecturaConCuenta[]) => lecturas.filter(l => rutPlanoProveedor(l.rut) === rutPlanoProveedor(rut)).flatMap(l => {
+  const numero = numeroDe(l.transferencia.numero_cuenta), t = l.transferencia.rut_titular;
+  return numero ? [{ numero, rutTitular: t && rutProveedorValido(t) ? t.trim() : null, documento: l.documento, url: l.url, fecha: l.fecha }] : [];
+});
+
 /** La cuenta de la cotización más nueva de ESE RUT (`lecturas` viene de la más nueva a la más vieja); null si ninguna sirve. */
 export function proponerCuenta(rut: string, nombre: string | null, lecturas: LecturaConCuenta[]): CuentaPropuesta | null {
   const suyas = lecturas.filter(l => rutPlanoProveedor(l.rut) === rutPlanoProveedor(rut))

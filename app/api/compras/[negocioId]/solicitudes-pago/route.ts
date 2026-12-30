@@ -4,6 +4,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
+import { sinPagos } from '@/app/lib/api-auth';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { clienteDeHeader, negocioEsDeMiEmpresa } from '@/app/lib/tenant';
@@ -26,6 +27,7 @@ async function acceso(request: NextRequest, negocioId: string) {
   if (!asignacion) return { error: NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 }) };
   if (!(await puedeOperarReparto(userId, rol, asignacion.asignadoA, asignacion.coencargados)))
     return { error: NextResponse.json({ error: 'Sin acceso.' }, { status: 403 }) };
+  if (await sinPagos(userId, rol)) return { error: NextResponse.json({ error: 'Tu perfil no trabaja con pagos.' }, { status: 403 }) };
   return { id, clienteId, codigo: asignacion.licitacionCodigo, actor: { id: userId, nombre: request.headers.get('x-user-nombre'), admin: rol === 'admin' } };
 }
 

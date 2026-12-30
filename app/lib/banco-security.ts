@@ -328,8 +328,9 @@ const limpio = (t: string) => t.replace(/^\s*×?\s*(Transferencias en Línea)?\s
 
 export interface DestinoTransferencia { nombre: string; rut: string; cuenta: string; banco: string; tipo: string; correo: string; comentario: string }
 /** De quiénes interesa ver las transferencias. Las pendientes se miran todas; las pagadas, solo las de estas cuentas o RUT. */
-export interface BuscarCargadas { cuentas: string[]; ruts: string[] }
-const DIAS_CARGADAS = 150, DIAS_PAGADAS = 60;   // el banco deja consultar hasta 6 meses
+export interface BuscarCargadas { cuentas: string[]; ruts: string[]; /** Cuentas que ya están en el historial. Si viene, se lee además un pago de cada cuenta que falte. */ conocidas?: Set<string> }
+const HISTORIAL_POR_VEZ = 60;   // cada detalle demora: la primera vez puede quedar para la siguiente
+const DIAS_CARGADAS = 175, DIAS_PAGADAS = 60;   // el banco deja consultar hasta 6 meses
 
 /** «Estado de transferencias»: lo que está cargado y espera pago, y lo ya pagado. Solo consulta. Si algo no calza, lanza error: nunca devuelve una lista a medias. */
 async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecurity[]> {
@@ -365,15 +366,25 @@ async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecur
       const d = await f.evaluate(urls => Promise.all(urls.map(async u => {
         const doc = new DOMParser().parseFromString(new TextDecoder(document.characterSet).decode(await (await fetch(u, { credentials: 'include' })).arrayBuffer()), 'text/html');
         const v = (t: string) => [...doc.querySelectorAll('tr')].find(r => !r.querySelector('table') && r.cells[0]?.textContent?.trim().startsWith(t))?.cells[1]?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-        return { rut: v('RUT destinatario'), referencia: v('Referencia'), creadaPor: v('Creada por'), monto: v('Monto a Transferir') };
+        return { rut: v('RUT destinatario'), referencia: v('Referencia'), creadaPor: v('Creada por'), monto: v('Monto a Transferir'), nombre: v('Nombre destinatario'), bancoDestino: v('Banco'), tipoCuenta: v('Tipo de Cuenta') };
       })), l.slice(i, i + 4).map(x => x.url));
-      d.forEach((x, k) => { const r = l[i + k]; if (!x.rut || montoCl(x.monto) !== r.monto) throw falla(); out.push({ numero: r.numero, fecha: r.fecha, monto: r.monto, estado: r.estado!, rut: x.rut, referencia: x.referencia, creadaPor: x.creadaPor }); });
+      d.forEach((x, k) => { const r = l[i + k]; if (!x.rut || montoCl(x.monto) !== r.monto) throw falla(); out.push({ numero: r.numero, fecha: r.fecha, monto: r.monto, estado: r.estado!, cuenta: r.cuenta, rut: x.rut, referencia: x.referencia, creadaPor: x.creadaPor, nombre: x.nombre, bancoDestino: x.bancoDestino, tipoCuenta: x.tipoCuenta }); });
     }
     return out;
   };
   const filasPend = leidas.filter(r => r.estado === 'PENDIENTE'), pendientes = await detalles(filasPend), ruts = new Set(b.ruts.map(rutPlano));
   const cuentas = new Set([...b.cuentas.map(c => soloNumeros(c).replace(/^0+/, '')), ...filasPend.filter((_, i) => ruts.has(rutPlano(pendientes[i].rut))).map(r => r.cuenta)]);
-  return [...pendientes, ...await detalles(leidas.filter(r => r.estado === 'PAGADA' && r.fecha >= corte && cuentas.has(r.cuenta)))];
+  const pagadas = leidas.filter(r => r.estado === 'PAGADA' && cuentas.has(r.cuenta)), recientes = pagadas.filter(r => r.fecha >= corte);
+  // De una cuenta sin pagos recientes, el último que haya: prueba que la cuenta es de ese RUT. La lista viene de la más nueva a la más vieja.
+  const antiguas = pagadas.filter((r, i) => !recientes.some(x => x.cuenta === r.cuenta) && pagadas.findIndex(x => x.cuenta === r.cuenta) === i);
+  const out = [...pendientes, ...await detalles([...recientes, ...antiguas])];
+  if (b.conocidas) {
+    const porCuenta = new Map(leidas.filter(r => r.estado === 'PAGADA' && r.cuenta && !cuentas.has(r.cuenta) && !b.conocidas!.has(r.cuenta)).reverse().map(r => [r.cuenta, r]));   // queda la más nueva
+    const faltan = [...porCuenta.values()].slice(0, HISTORIAL_POR_VEZ);
+    // Es solo historial: si un detalle no se puede leer, no se pierde la revisión.
+    for (let i = 0; i < faltan.length; i += 4) out.push(...await detalles(faltan.slice(i, i + 4)).catch(() => []));
+  }
+  return out;
 }
 
 /** Solo mira lo que hay cargado y pagado en el banco. */

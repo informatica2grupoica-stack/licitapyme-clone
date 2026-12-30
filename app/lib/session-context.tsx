@@ -30,6 +30,8 @@ export interface UsuarioSession {
     compras?: boolean;
     compras_administracion?: boolean;
     compras_pagar?: boolean;
+    compras_sin_pagos?: boolean;
+    anexos_claude?: boolean;
     compras_bodega?: boolean;
     // Único permiso que NO viene gratis con `rol==='admin'` (10-sep-2026) — ver api-auth.ts.
     compras_todo?: boolean;

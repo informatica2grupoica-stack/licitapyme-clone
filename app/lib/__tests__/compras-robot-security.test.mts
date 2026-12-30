@@ -17,7 +17,7 @@ test('una parte a medio enviar queda marcada hasta mirar el banco', () => {
   assert.equal(situacionRobot(robot('DETENIDO', [parte(1, 'PENDIENTE')]), '2026-12-29 10:00:01'), 'libre');
 });
 
-const fila = (numero: string, fecha: string, monto: number, referencia = 'OC 4157 PR 215', estado: CargadaSecurity['estado'] = 'PENDIENTE', rut = '76.370.741-5'): CargadaSecurity => ({ numero, fecha, monto, estado, rut, referencia, creadaPor: 'X' });
+const fila = (numero: string, fecha: string, monto: number, referencia = 'OC 4157 PR 215', estado: CargadaSecurity['estado'] = 'PENDIENTE', rut = '76.370.741-5'): CargadaSecurity => ({ numero, fecha, monto, estado, rut, referencia, creadaPor: 'X', cuenta: '1680863404', nombre: '', bancoDestino: '', tipoCuenta: '' });
 const pago = (x: Partial<Parameters<typeof conciliar>[0]> = {}) => ({ folio: '4157', ruts: ['76370741-5'], monto: 19_684_159, pagado: 0, ocPagado: 0, createdAt: '2026-12-29 09:00:00', ajenas: new Set<string>(), otroSinNumero: false, ...x });
 const del24 = [fila('1', '2026-12-24 10:18:20', 7_000_000), fila('2', '2026-12-24 10:18:42', 7_000_000), fila('3', '2026-12-24 10:19:16', 5_684_159)];
 

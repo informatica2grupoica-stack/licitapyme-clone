@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { evaluarPauta, type Confirmada } from '../pauta-pago-core';
+import type { Punto, Riesgo } from '../proveedor-riesgo-core';
+import type { ValidacionCuenta } from '../validar-cuenta-core';
+
+type D = Parameters<typeof evaluarPauta>[0];
+const p = (corto: string, nueva?: true): Punto => ({ texto: `${corto} (según el SII)`, corto, ...(nueva && { nueva }) });
+const riesgo = (x: Partial<Riesgo> = {}): Riesgo => ({ color: 'verde', graves: [], alertas: [], sinRevisar: [], bien: [], razonSocial: null, ...x });
+const cuenta = (color: 'rojo' | 'amarillo' | 'verde', corto = 'x'): ValidacionCuenta => ({ color, puntos: [{ color, texto: 'largo', corto }], contacto: null, telefono: '22 333 4444', correo: null, pagada: color === 'verde' });
+const base: D = { riesgo: riesgo(), validacion: cuenta('verde'), enObuma: true, compras: 3, extranjero: false, cuenta: '123-456', confirmadas: [], autorizada: null };
+const ver = (x: Partial<D> = {}) => evaluarPauta({ ...base, ...x });
+const llamada = (motivos: string[], c = '123456'): Confirmada => ({ por: 30, porNombre: 'Contador', at: '2026-12-29 10:00:00', con: 'Marcela', cuenta: c, motivos });
+const autorizada = { por: 1, porNombre: 'Admin', at: '2026-12-29 10:00:00', motivo: 'lo conocemos' };
+
+test('verde: antiguo, sin alertas, en Obuma y cuenta ya pagada', () => assert.deepEqual([ver().color, ver().paso, ver().motivos], ['verde', null, []]));
+test('negro: ni la llamada ni la autorización lo destraban', () => {
+  for (const x of [{ riesgo: riesgo({ graves: [p('Proveedor en quiebra')] }) }, { validacion: cuenta('rojo', 'La cuenta es de otro RUT') }]) {
+    const r = ver({ ...x, autorizada, confirmadas: [llamada(['Proveedor en quiebra', 'La cuenta es de otro RUT', 'Cuenta sin pagos anteriores'])] });
+    assert.equal(r.color, 'negro'); assert.equal(r.paso, 'corregir');
+  }
+});
+test('menos de 1 año: autoriza un administrador y después se llama', () => {
+  const nueva = { riesgo: riesgo({ graves: [p('Empresa de menos de 1 año', true)] }) };
+  assert.equal(ver(nueva).paso, 'autorizar');
+  assert.equal(ver({ ...nueva, autorizada }).paso, 'confirmar');
+  const r = ver({ ...nueva, autorizada, confirmadas: [llamada(['Empresa de menos de 1 año'])] });
+  assert.equal(r.paso, null); assert.equal(r.color, 'negro');
+  assert.equal(ver({ riesgo: riesgo({ graves: [p('Empresa de menos de 1 año', true), p('Empresa cerrada')] }), autorizada }).paso, 'corregir');
+});
+test('amarillo: fuera de Obuma, primera compra o cuenta sin pagos obligan a llamar', () => {
+  for (const x of [{ enObuma: false }, { compras: 0 }, { validacion: cuenta('amarillo') }, { riesgo: riesgo({ sinRevisar: [p('Factura sin revisar')] }) }]) {
+    assert.equal(ver(x).color, 'amarillo'); assert.equal(ver(x).paso, 'confirmar');
+  }
+  assert.equal(ver({ cuenta: null, validacion: null }).paso, 'cuenta');
+});
+test('la llamada vale para esa cuenta y mientras no aparezca algo nuevo', () => {
+  const x = { validacion: cuenta('amarillo'), confirmadas: [llamada(['Cuenta sin pagos anteriores'])] };
+  assert.equal(ver(x).paso, null);
+  assert.equal(ver({ ...x, cuenta: '999' }).paso, 'confirmar');
+  assert.equal(ver({ ...x, enObuma: false }).paso, 'confirmar');
+  assert.equal(ver({ ...x, riesgo: riesgo({ sinRevisar: [p('Factura sin revisar')] }) }).paso, null, 'una falla del momento no obliga a llamar otra vez');
+});
+test('lo que se muestra no dice la fuente', () => assert.doesNotMatch(JSON.stringify(ver({ riesgo: riesgo({ graves: [p('Proveedor en quiebra')] }) })), /SII/));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claseConcursal, evaluarRiesgo, FUENTES, revisionObligatoria, revisionVigente, type CausaConcursal, type ColorRiesgo, type DatosRiesgo } from '../proveedor-riesgo-core';
+import { claseConcursal, evaluarRiesgo, FUENTES, resumirRiesgo, type CausaConcursal, type DatosRiesgo } from '../proveedor-riesgo-core';
 import { leerAutorizacion } from '../proveedor-sii-dte';
 import { fechaIso, filasCsv, resumirCausas } from '../proveedor-riesgo-carga';
 
@@ -23,9 +23,9 @@ test('una demanda no es quiebra: la reciente avisa y la antigua no (Cencosud, 20
   assert.equal(ver({ causas: [causa({ clase: 'DEMANDA', ultima: '2026-10-01' })] }).color, 'amarillo');
   assert.equal(ver({ causas: [causa({ clase: 'DEMANDA', ultima: '2020-04-20' })] }).color, 'verde');
 });
-test('reorganización, empresa nueva, sin inicio o fuera de la nómina: amarillo', () => {
+test('reorganización, sin inicio o fuera de la nómina: amarillo', () => {
   assert.equal(ver({ causas: [causa({ clase: 'REORGANIZACION' })] }).color, 'amarillo');
-  for (const sii of [{ ...base.sii!, inicio: '2026-07-06' }, { ...base.sii!, inicio: null }, null]) assert.equal(ver({ sii }).color, 'amarillo');
+  for (const sii of [{ ...base.sii!, inicio: null }, null]) assert.equal(ver({ sii }).color, 'amarillo');
 });
 test('lo que no se pudo revisar nunca sale verde', () => {
   assert.equal(ver({ sii: null, alDia: { sii: null, concursal: null } }).color, 'gris');
@@ -37,22 +37,15 @@ test('una persona natural con quiebra sí sale en rojo', () => assert.equal(ver(
 test('extranjero: no hereda el término de giro que el SII le pone al RUT genérico', () => {
   assert.equal(ver({ sii: { razonSocial: 'EXTRANJEROS SIN RUT', inicio: null, terminoGiro: '2026-01-28' } }, '55.555.555-5').color, 'gris');
 });
-test('la revisión de quien paga vale hasta que el proveedor empeore', () => {
-  const hecha = (color: ColorRiesgo) => ({ por: 30, porNombre: 'Contador', at: '2026-12-28 10:00:00', color });
-  const sano = ver({}), malo = ver({ causas: [causa({})] });
-  assert.equal(revisionVigente(null, sano), false);
-  assert.equal(revisionVigente(hecha('verde'), sano), true);
-  assert.equal(revisionVigente(hecha('gris'), sano), true);
-  assert.equal(revisionVigente(hecha('verde'), malo), false);
-  assert.equal(revisionVigente(hecha('rojo'), malo), true);
+test('empresa de menos de 1 año: grave, y marcada para que un administrador la pueda autorizar', () => {
+  const r = ver({ sii: { ...base.sii!, inicio: '2026-07-06' } });
+  assert.equal(r.color, 'rojo'); assert.deepEqual(r.graves.map(p => p.nueva), [true]);
+  assert.equal(ver({ causas: [causa({})] }).graves[0].nueva, undefined);
 });
-test('revisar es obligatorio al proveedor nuevo; al de Obuma con pagos, solo si tiene algo grave', () => {
-  const falta = (enObuma: boolean, pagosHechos: number, color: ColorRiesgo) => revisionObligatoria({ enObuma, pagosHechos, color });
-  assert.equal(falta(true, 2, 'verde'), false);
-  assert.equal(falta(true, 2, 'gris'), false);
-  assert.equal(falta(true, 0, 'verde'), true);
-  assert.equal(falta(false, 2, 'verde'), true);
-  assert.equal(falta(true, 2, 'rojo'), true);
+test('el resumen no dice de dónde sale nada', () => {
+  const r = resumirRiesgo(ver({ causas: [causa({})] }));
+  assert.equal(r.color, 'rojo'); assert.deepEqual(r.graves, [{ texto: 'Proveedor en quiebra', corto: 'Proveedor en quiebra' }]);
+  assert.doesNotMatch(JSON.stringify(r), /SII|Bolet|Juzgado|C-1-2026|fuente/);
 });
 
 test('factura electrónica: empresa que no puede, rojo; persona, amarillo; sin respuesta del SII, gris', () => {

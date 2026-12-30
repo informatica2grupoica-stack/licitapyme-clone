@@ -34,6 +34,8 @@ interface Permisos {
   compras?: boolean;
   compras_administracion?: boolean;
   compras_pagar?: boolean;
+  compras_sin_pagos?: boolean;
+  anexos_claude?: boolean;
   compras_bodega?: boolean;
   compras_todo?: boolean;
   solo_compras?: boolean;
@@ -120,6 +122,7 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
   { key: 'auditor_compra',      label: 'Auditor de Compra', desc: 'Ve y trabaja la pestaña "Auditor · compra y técnico" (opciones, links, precios, cotizaciones), Pre-postulación y Postulación.', categoria: 'auditor' },
   { key: 'auditor_aprobar',     label: 'Aprobar en el Auditor',          desc: 'Aprueba, observa o rechaza puntos y opciones del Auditor. En Aprobaciones ve solo esas opciones, nada comercial ni de Compras.', categoria: 'auditor' },
   { key: 'anexos',              label: 'Anexos (generar, separar, rellenar)', desc: 'Usa el creador de anexos en Documentos: separar, rellenar uno o todos, firmar y vista previa. Gasta IA.', categoria: 'auditor' },
+  { key: 'anexos_claude',       label: 'Generar anexos con Claude',      desc: 'Botón «Generar con Claude» en Pre-postulación: hace los anexos en el servidor y permite elegir firma y timbre. Gasta IA.', categoria: 'auditor' },
   // ── Acceso y visibilidad ──
   { key: 'ver_otros_negocios',  label: 'Ver licitaciones de otros perfiles', desc: 'Sin esto solo ve las suyas y las sin asignar; no puede abrir (ni auditar) las asignadas a otro.', categoria: 'acceso' },
   { key: 'acceso_radar',        label: 'Radar',                          desc: 'Entra al Radar de licitaciones.', categoria: 'acceso' },
@@ -140,6 +143,7 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
   { key: 'compras',             label: 'Encargado de Compras',           desc: 'Entra al pool de asignación de negocios ganados y opera todo el negocio.', categoria: 'compras' },
   { key: 'compras_administracion', label: 'Administración (pagos/facturación)', desc: 'Solo el Proceso Administrativo: OC emitida, pago, anticipo, factura, carpeta y fondos.', categoria: 'compras' },
   { key: 'compras_pagar',       label: 'Subir pagos al banco',           desc: '«Pagos por hacer»: revisa las órdenes mandadas a pago, las sube al banco o las devuelve, y registra pagos a mano. Todo admin ya puede.', categoria: 'compras' },
+  { key: 'compras_sin_pagos',   label: 'Sin pagos (restricción)',        desc: 'Opera Compras, pero no puede mandar a pago ni buscar pagos en el banco. Para que tampoco vea la Conciliación, deja sin marcar «Administración».', categoria: 'compras' },
   { key: 'compras_bodega',      label: 'Bodega',                         desc: 'Solo la verificación física de la entrega.', categoria: 'compras' },
   // ÚNICO permiso que se muestra también a un admin (ver el comentario largo en app/lib/api-auth.ts).
   { key: 'compras_todo',        label: 'Todo el módulo de Compras',      desc: 'Ve y opera Compras completo (si no, solo los negocios donde es encargado). Todo admin ya lo tiene.', categoria: 'compras' },
@@ -174,7 +178,7 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
 
 /** Permisos que "Activar todo" del grupo enciende/apaga (deja fuera las restricciones). */
 const clavesDeGrupo = (cat: CategoriaPermiso) =>
-  CATALOGO_PERMISOS.filter(p => p.categoria === cat && p.key !== 'solo_compras' && p.key !== 'compras_auditor' && p.key !== 'fuera_de_metricas').map(p => p.key);
+  CATALOGO_PERMISOS.filter(p => p.categoria === cat && p.key !== 'solo_compras' && p.key !== 'compras_sin_pagos' && p.key !== 'compras_auditor' && p.key !== 'fuera_de_metricas').map(p => p.key);
 
 const CLAVE_COMPRAS_TODO: keyof Permisos = 'compras_todo';
 

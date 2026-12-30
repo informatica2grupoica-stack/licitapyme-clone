@@ -16,6 +16,7 @@ import { CamposCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta
 import { BANCOS_PAGO, bancoPago, correoValido, PRIMERA_TRANSFERENCIA_SECURITY, tramosDe, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
+import { useSession } from '@/app/lib/session-context';
 import { ResultadoRiesgo } from '@/app/compras/proveedores/RevisarRutModal';
 
 export type Vista = 'POR_REVISAR' | 'SUBIDO' | 'CERRADOS';
@@ -40,7 +41,7 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
   const de = (v: Vista) => v === 'CERRADOS' ? pagos.filter(p => p.estado === 'PAGADO' || p.estado === 'DEVUELTO').reverse() : pagos.filter(p => p.estado === v);
   const deVista = de(vista), delBanco = (f: typeof filtro) => f === 'todos' ? deVista : deVista.filter(p => f === 'sin' ? !p.banco : p.banco === f);
   const lista = vista === 'CERRADOS' ? deVista : delBanco(filtro), elegidos = vista === 'POR_REVISAR' ? lista.filter(p => marcados.includes(p.id)) : [];
-  const listosParaSubir = elegidos.length > 0 && elegidos.every(p => !p.faltaRevisar && p.banco && p.banco === elegidos[0].banco);
+  const listosParaSubir = elegidos.length > 0 && elegidos.every(p => !p.pauta?.paso && p.banco && p.banco === elegidos[0].banco);
 
   const mandar = async (campos: Record<string, string>, falla: string) => {
     setCambiando(true);
@@ -104,7 +105,7 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
 
       <div className="space-y-3 pb-24">
         {lista.map(p => (
-          <TarjetaPago key={p.id} p={p} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={(monto, correo) => mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onRevisado={() => mandar({ accion: 'revisado', ids: String(p.id), visto: p.riesgo?.color ?? '' }, 'No se pudo guardar la revisión')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
+          <TarjetaPago key={p.id} p={p} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={(monto, correo) => mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onAnotar={(accion, texto) => mandar({ accion, ids: String(p.id), texto, visto: p.proveedor?.banco?.numero ?? '' }, 'No se pudo guardar')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
             onElegir={v => setMarcados(m => v ? [...m, p.id] : m.filter(x => x !== p.id))} onAccion={tipo => setAccion({ tipo, pagos: [p] })} onCuenta={() => setCuentaDe(p)} />
         ))}
       </div>
@@ -143,26 +144,27 @@ function EnSecurity({ e, id }: { e: NonNullable<PagoPorHacer['enBanco']>; id: nu
   );
 }
 
-function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegido, onElegir, onAccion, onCuenta }: {
-  p: PagoPorHacer; ocupado: boolean; onRobot: (monto: string, correo: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onRevisado: () => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
+function TarjetaPago({ p, ocupado, onRobot, onBanco, onAnotar, elegible, elegido, onElegir, onAccion, onCuenta }: {
+  p: PagoPorHacer; ocupado: boolean; onRobot: (monto: string, correo: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
 }) {
   const prov = p.proveedor, abierta = p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO', toast = useToast();
-  const llenable = p.estado === 'POR_REVISAR' && p.banco === 'security' && !!prov?.banco && !p.faltaRevisar && !p.problema;
-  const [subiendo, setSubiendo] = useState(false), resto = p.estado === 'SUBIDO' && !p.enBanco?.sobra && porCargar(p) > 0 && !!p.enBanco,
-    conRobot = (llenable || (resto && p.banco === 'security' && !!prov?.banco && !p.faltaRevisar && !p.problema)) && p.hayRobot && !prov?.extranjero, enCurso = p.robotSituacion === 'en_curso', dudoso = p.robotSituacion === 'dudoso';
+  const listo = !p.pauta?.paso;
+  const llenable = p.estado === 'POR_REVISAR' && p.banco === 'security' && !!prov?.banco && listo && !p.problema;
+  const [subiendo, setSubiendo] = useState(false), resto = p.estado === 'SUBIDO' && !p.enBanco?.sobra && porCargar(p) > 0 && !!p.enBanco?.filas.length,
+    conRobot = (llenable || (resto && p.banco === 'security' && !!prov?.banco && listo && !p.problema)) && p.hayRobot && !prov?.extranjero, enCurso = p.robotSituacion === 'en_curso', dudoso = p.robotSituacion === 'dudoso';
   // La extensión abre Security con la sesión de la persona y llena el formulario; nunca lo envía.
   const llenarEnSecurity = () => {
     if (!document.documentElement.dataset.extensionBancos) return toast.error('Falta la extensión', 'Instala o actualiza la extensión de bancos de LICITANK en este Chrome y recarga la página.');
     window.postMessage({ licitankLlenarSecurity: p.id }, window.location.origin);
     toast.info('Abriendo Security', 'Ingresa con tu clave si te la pide. Si no avanza solo, entra a «Transferir en línea a terceros».');
   };
+  const deLaOc = !abierta ? [] : [...(p.oc?.facturas.length ? [{ color: '#059669', texto: `Factura N° ${p.oc.facturas.join(', ')}` }] : []), ...(p.oc?.avisos ?? []).map(texto => ({ color: '#d97706', texto }))];
   const revision: { color: string; texto: string }[] = !prov || !abierta ? [] : [
     ...(prov.bloqueo ? [] : [{ color: '#059669', texto: prov.extranjero ? 'Proveedor extranjero' : 'RUT válido' }]),
     ...(prov.enObuma ? [{ color: '#059669', texto: 'Existe en Obuma' }] : []),
     ...(prov.compras.cantidad ? [{ color: '#059669', texto: `${prov.compras.cantidad} ${prov.compras.cantidad === 1 ? 'compra anterior' : 'compras anteriores'} por ${clp(prov.compras.monto)}, la última el ${fecha(prov.compras.ultima)}` }] : []),
     ...(p.pagosHechos.cantidad ? [{ color: '#059669', texto: `Ya le hicimos ${p.pagosHechos.cantidad} ${p.pagosHechos.cantidad === 1 ? 'pago' : 'pagos'} por ${clp(p.pagosHechos.monto)}` }] : []),
-    ...(p.oc?.facturas.length ? [{ color: '#059669', texto: `Factura N° ${p.oc.facturas.join(', ')}` }] : []),
-    ...[...prov.porConfirmar, ...prov.avisos.filter(a => !p.pagosHechos.cantidad || !a.startsWith('Primera compra')), ...(p.oc?.avisos ?? [])].map(texto => ({ color: '#d97706', texto })),
+    ...[...prov.porConfirmar, ...prov.avisos.filter(a => !p.pagosHechos.cantidad || !a.startsWith('Primera compra')), ...(p.cuentaEscritaPor ? [`La cuenta la escribió ${p.cuentaEscritaPor} al mandar este pago.`] : [])].map(texto => ({ color: '#d97706', texto })),
   ];
   return (
     <Tarjeta>
@@ -187,11 +189,11 @@ function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegi
         <p className="mt-2 text-[13px] text-tinta dark:text-slate-200"><span className="text-tinta-2 dark:text-slate-400">{p.creadoPorNombre ?? 'Alguien'}, {fecha(p.createdAt)}:</span> {p.razon} <Adjuntos lista={p.adjuntos} /></p>
 
         {p.problema && <div className="mt-3"><Banner variante="error">{p.problema}</Banner></div>}
-        {revision.length > 0 && <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] [&_span]:whitespace-normal">{revision.map(r => <li key={r.texto}><Estado color={r.color}>{r.texto}</Estado></li>)}</ul>}
+        {deLaOc.length > 0 && <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] [&_span]:whitespace-normal">{deLaOc.map(r => <li key={r.texto}><Estado color={r.color}>{r.texto}</Estado></li>)}</ul>}
 
-        {abierta && !p.problema && p.riesgo && <RevisionDelProveedor p={p} ocupado={ocupado} onRevisado={onRevisado} />}
+        {abierta && !p.problema && p.pauta && <PautaDelPago p={p} extra={revision} ocupado={ocupado} onAnotar={onAnotar} onCuenta={onCuenta} />}
 
-        {p.estado === 'POR_REVISAR' && !p.problema && !p.faltaRevisar && (
+        {p.estado === 'POR_REVISAR' && !p.problema && listo && (
           <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200" role="group" aria-label={`Banco para pagar la OC ${p.ocFolio}`}>
             Pagar desde
             <Pestanas<string> id={`banco-${p.id}`} valor={p.banco ?? ''} onCambio={v => { if (!ocupado && v !== p.banco) onBanco(v as BancoPago); }} opciones={BANCOS_PAGO.map(b => ({ valor: b.id, etiqueta: b.banco }))} />
@@ -199,7 +201,7 @@ function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegi
           </div>
         )}
 
-        {abierta && !p.problema && (!p.faltaRevisar || p.estado === 'SUBIDO') && <DatosBanco p={p} tope={bancoPago(p.banco)?.tope ?? Infinity} onCuenta={onCuenta} />}
+        {abierta && !p.problema && (listo || (p.estado === 'SUBIDO' && prov?.banco)) && <DatosBanco p={p} tope={bancoPago(p.banco)?.tope ?? Infinity} />}
 
         {p.subidoAt && p.estado !== 'DEVUELTO' && (
           <p className="mt-3 text-[13px] text-tinta dark:text-slate-200"><Estado color={p.estado === 'PAGADO' ? '#059669' : '#0f766e'}>{p.estado === 'PAGADO' ? 'Pagado' : `Subido a ${bancoPago(p.banco)?.banco ?? 'el banco'}, falta que el jefe lo realice`}</Estado>
@@ -225,7 +227,7 @@ function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegi
             {p.estado === 'SUBIDO' && <Link href={`/compras/${p.negocioId}?fase=compra`} className={`mr-auto text-[13px] ${ENLACE}`}>Buscar pagos en la licitación</Link>}
             {p.pagado === 0 && <Boton variante="fantasma" tamano="sm" onClick={() => onAccion('devolver')} data-testid={`devolver-${p.id}`}>Devolver</Boton>}
             {p.estado === 'POR_REVISAR'
-              ? <><Boton variante={llenable ? 'secundario' : 'primario'} tamano="sm" disabled={!!p.problema || p.faltaRevisar || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
+              ? <><Boton variante={llenable ? 'secundario' : 'primario'} tamano="sm" disabled={!!p.problema || !listo || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
                 {llenable && (!conRobot || p.robot?.error) && !dudoso && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && !p.enBanco?.filas.length && <Boton variante={conRobot ? 'secundario' : 'primario'} tamano="sm" onClick={llenarEnSecurity} data-testid={`llenar-${p.id}`}>Llenar en Security</Boton>}
                 </>
               : <Boton variante="secundario" tamano="sm" disabled={!!p.problema} onClick={() => onAccion('pagado')} data-testid={`pagado-${p.id}`}>Marcar pagado</Boton>}
@@ -237,32 +239,54 @@ function TarjetaPago({ p, ocupado, onRobot, onBanco, onRevisado, elegible, elegi
   );
 }
 
-/** Mirar al proveedor. Si es nuevo (o tiene algo grave) es obligatorio: los datos para transferir aparecen recién cuando lo marca como revisado. */
-function RevisionDelProveedor({ p, ocupado, onRevisado }: { p: PagoPorHacer; ocupado: boolean; onRevisado: () => void }) {
-  const rut = p.proveedor?.rut ?? p.proveedorRut, banco = p.proveedor?.banco;
-  const cuenta = !banco ? 'Falta la cuenta: pídela y comprueba que esté a nombre del mismo RUT.'
-    : !banco.rutTitular ? 'La ficha no dice de qué RUT es la cuenta: comprueba que sea del proveedor.'
-    : `La cuenta guardada figura a nombre del RUT ${banco.rutTitular}: comprueba que sea el de la factura.`;
+const TITULO_PAUTA = {
+  negro: { color: '#0f172a', texto: 'No pasa las pruebas' },
+  amarillo: { color: '#d97706', texto: 'Falta confirmar al proveedor' },
+  verde: { color: '#059669', texto: 'Pasa las pruebas' },
+};
+/** El resultado del proveedor y su cuenta, y lo que falta para subir el pago. De dónde sale cada dato llega solo a los administradores (`p.riesgo`). */
+function PautaDelPago({ p, extra, ocupado, onAnotar, onCuenta }: {
+  p: PagoPorHacer; extra: { color: string; texto: string }[]; ocupado: boolean; onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => void; onCuenta: () => void;
+}) {
+  const a = p.pauta!, b = p.proveedor?.banco, admin = useSession().usuario?.rol === 'admin', [texto, setTexto] = useState('');
+  const t = a.color === 'amarillo' && !a.paso ? { color: '#059669', texto: 'Proveedor confirmado' } : a.autorizada ? { color: '#d97706', texto: 'Autorizado por un administrador' } : TITULO_PAUTA[a.color];
+  const anotar = a.paso === 'confirmar' ? { accion: 'confirmada' as const, rotulo: 'Con quién hablaste', ejemplo: 'Ej: Marcela, de cobranzas', boton: 'Confirmó la cuenta', minimo: 3 }
+    : a.paso === 'autorizar' && admin ? { accion: 'autorizar' as const, rotulo: 'Por qué lo autorizas', ejemplo: 'Ej: conocemos al dueño, ya entregó', boton: 'Autorizar el pago', minimo: 5 } : null;
+  const medios = [a.telefono && `al ${a.telefono}`, a.correo && `o escríbele a ${a.correo}`].filter(Boolean).join(' ');
   return (
-    <div className="mt-3 border-t border-linea pt-3 dark:border-slate-800" data-testid={`revision-${p.id}`}>
-      <ResultadoRiesgo riesgo={p.riesgo!} confirmar={p.faltaRevisar} cuenta={cuenta} />
-      {p.estado === 'POR_REVISAR' && !p.revisado && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-tinta dark:text-slate-200">
-          <span className={p.faltaRevisar ? 'font-medium' : 'text-tinta-2 dark:text-slate-400'}>{!p.faltaRevisar ? 'Ya le hemos pagado: revisarlo es opcional.' : p.riesgo!.color === 'rojo' ? 'Tiene algo grave: revísalo antes de pagar.' : 'Proveedor nuevo: revísalo antes de pagar.'}</span>
-          {rut && !p.proveedor?.extranjero && <>
-            <Copiar valor={rut} />
-            <a href="https://oficinajudicialvirtual.pjud.cl/" target="_blank" rel="noopener noreferrer" className={ENLACE}>Ver juicios</a>
-          </>}
-          <Boton variante={p.faltaRevisar ? 'primario' : 'secundario'} tamano="sm" className="ml-auto" disabled={ocupado} onClick={onRevisado} data-testid={`revisado-${p.id}`}>{p.riesgo!.color === 'rojo' ? 'Lo revisé, pagar igual' : 'Revisé al proveedor'}</Boton>
-        </div>
+    <div className="mt-3 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200" data-testid={`pauta-${p.id}`}>
+      <p className="text-[15px] font-semibold text-tinta dark:text-slate-50"><span aria-hidden style={{ backgroundColor: t.color }} className="mr-2 inline-block h-2 w-2 rounded-full align-middle dark:ring-1 dark:ring-slate-400" />{t.texto}</p>
+      {a.motivos.length > 0 && <p className="mt-1" data-testid={`motivos-${p.id}`}>{a.motivos.join(' · ')}</p>}
+      {a.paso === 'corregir' && <p className="mt-2 text-tinta-2 dark:text-slate-400">No se puede subir. Si el problema es la cuenta, pregúntale al proveedor cuál es la correcta y corrígela en <Link href="/compras/proveedores" className={ENLACE}>Proveedores</Link>. Si es el proveedor, devuelve el pago.</p>}
+      {a.paso === 'autorizar' && !admin && <p className="mt-2 text-tinta-2 dark:text-slate-400">Falta que un administrador lo autorice.</p>}
+      {a.paso === 'cuenta' && <Boton variante="secundario" tamano="sm" className="mt-2" onClick={onCuenta} data-testid={`cuenta-${p.id}`}>Ingresar cuenta</Boton>}
+      {a.paso === 'confirmar' && <p className="mt-2 break-words">{medios ? `Llama ${medios}` : 'Llama al proveedor (busca su teléfono en su sitio web, no en el mensaje donde llegó la cuenta)'} y confirma esta cuenta: <b className="font-semibold tabular-nums">{b?.numero}</b>{[b?.banco, b?.tipo].filter(Boolean).map(x => `, ${x}`).join('')}.</p>}
+      {anotar && (
+        <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={e => { e.preventDefault(); onAnotar(anotar.accion, texto); }}>
+          <label className="min-w-0 flex-1 basis-56 font-medium">{anotar.rotulo}
+            <input value={texto} maxLength={anotar.accion === 'autorizar' ? 500 : 120} placeholder={anotar.ejemplo} onChange={e => setTexto(e.target.value)} data-testid={`anotar-texto-${p.id}`} className={`${CAMPO} h-9`} /></label>
+          <Boton variante="primario" type="submit" disabled={ocupado || texto.trim().length < anotar.minimo} data-testid={`anotar-${p.id}`}>{anotar.boton}</Boton>
+        </form>
       )}
-      {p.revisado && <p className="mt-2 text-xs text-tinta-2 dark:text-slate-400">Proveedor revisado por {p.revisado.porNombre ?? '—'} el {fecha(p.revisado.at)}.</p>}
+      {a.autorizada && <p className="mt-2 break-words text-xs text-tinta-2 dark:text-slate-400">Lo autorizó {a.autorizada.porNombre ?? '—'} el {fecha(a.autorizada.at)}: {a.autorizada.motivo}</p>}
+      {a.color !== 'verde' && a.confirmada && <p className="mt-2 break-words text-xs text-tinta-2 dark:text-slate-400">{a.confirmada.porNombre ?? '—'} confirmó la cuenta el {fecha(a.confirmada.at)}. Habló con {a.confirmada.con}.</p>}
+      {p.riesgo && (
+        <details className="mt-3" data-testid={`fuentes-${p.id}`}>
+          <summary className={`cursor-pointer rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 ${ENLACE}`}>De dónde sale</summary>
+          <div className="mt-3 space-y-3">
+            <ul className="flex flex-wrap gap-x-5 gap-y-1.5 [&_span]:whitespace-normal">{extra.map(r => <li key={r.texto}><Estado color={r.color}>{r.texto}</Estado></li>)}</ul>
+            <ResultadoRiesgo riesgo={p.riesgo} confirmar={false} />
+            {p.proveedor?.rut && !p.proveedor.extranjero && <p className="flex flex-wrap items-center gap-x-4 gap-y-2"><Copiar valor={p.proveedor.rut} /><a href="https://oficinajudicialvirtual.pjud.cl/" target="_blank" rel="noopener noreferrer" className={ENLACE}>Ver juicios</a></p>}
+            {p.validacion && <ValidarCuenta v={p.validacion} id={p.id} />}
+          </div>
+        </details>
+      )}
     </div>
   );
 }
 
 /** Lo que hay que escribir en el banco, cada dato con su botón de copiar y en el orden en que lo pide Security (Transferir en línea a terceros). */
-function DatosBanco({ p, tope, onCuenta }: { p: PagoPorHacer; tope: number; onCuenta: () => void }) {
+function DatosBanco({ p, tope }: { p: PagoPorHacer; tope: number }) {
   const b = p.proveedor?.banco, tramos = tramosDe(falta(p), tope);
   const rut = b?.rutTitular || p.proveedor?.rut || p.proveedorRut;
   return (
@@ -272,17 +296,31 @@ function DatosBanco({ p, tope, onCuenta }: { p: PagoPorHacer; tope: number; onCu
           <Copiar valor={String(falta(p))} texto={clp(falta(p))} />
           {tramos.length > 1 && <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px] font-normal"><span className="text-tinta-2 dark:text-slate-400">Si el banco no lo acepta junto, en {tramos.length}:</span>{tramos.map((t, i) => <Copiar key={i} valor={String(t)} texto={clp(t)} />)}</span>}
         </Dato></div>
-        {b ? <>
+        {b && <>
           <Dato rotulo="Nombre"><Copiar valor={b.titular || p.proveedorNombre || ''} /></Dato>
           <Dato rotulo="RUT"><Copiar valor={rut ?? ''} /></Dato>
           <Dato rotulo="N° de cuenta"><Copiar valor={b.numero.replace(/[\s.-]/g, '')} /></Dato>
           <Dato rotulo="Banco"><span className="whitespace-normal">{b.banco || 'Sin banco: pídelo'}</span></Dato>
           <Dato rotulo="Tipo de cuenta">{b.tipo || 'Sin tipo: pídelo'}</Dato>
           {b.correo && <Dato rotulo="E-mail"><Copiar valor={b.correo} /></Dato>}
-        </> : <div className="col-span-2 text-[13px] text-tinta dark:text-slate-200"><p>Falta la cuenta bancaria de este proveedor.</p><Boton variante="secundario" tamano="sm" className="mt-2" onClick={onCuenta} data-testid={`cuenta-${p.id}`}>Ingresar cuenta</Boton></div>}
+        </>}
         <Dato rotulo="Comentario o asunto"><Copiar valor={p.asunto} /></Dato>
       </dl>
-      {b && p.cuentaEscritaPor && <p className="mt-3 text-[13px] text-tinta dark:text-slate-200"><Estado color="#d97706">Cuenta nueva: la escribió {p.cuentaEscritaPor} al mandar este pago. Confírmala con el proveedor antes de subirlo.</Estado></p>}
+    </div>
+  );
+}
+
+const COLOR_CUENTA = { verde: '#059669', amarillo: '#d97706', rojo: '#dc2626' };
+/** ¿La cuenta es de ese proveedor? El cruce con la OC, el SII, su factura, sus cotizaciones y lo ya pagado en Security. */
+function ValidarCuenta({ v, id }: { v: NonNullable<PagoPorHacer['validacion']>; id: number }) {
+  return (
+    <div className="mt-3 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200 [&_span]:whitespace-normal" data-testid={`validacion-${id}`}>
+      <p className="text-sm font-semibold"><Estado color={COLOR_CUENTA[v.color]}>{v.color === 'verde' ? 'Cuenta comprobada' : v.color === 'amarillo' ? 'Cuenta por confirmar' : 'La cuenta no calza: no se puede subir el pago'}</Estado></p>
+      <ul className="mt-2 space-y-1.5">{v.puntos.map(x => (
+        <li key={x.texto}><Estado color={COLOR_CUENTA[x.color]}>{x.texto}</Estado>{x.url && <> <a href={x.url} target="_blank" rel="noopener noreferrer" className={ENLACE}>Ver cotización</a></>}</li>
+      ))}</ul>
+      {v.contacto && <p className="mt-2 break-words text-tinta-2 dark:text-slate-400">{v.contacto}</p>}
+      {v.color === 'rojo' && <p className="mt-2">Pregúntale al proveedor cuál es la correcta y corrígela en <Link href="/compras/proveedores" className={ENLACE}>Proveedores</Link>.{!v.pagada && ' Si ya le han pagado a esta por Security, aprieta «Revisar Security» para comprobarlo.'}</p>}
     </div>
   );
 }
