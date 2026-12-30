@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useToast } from '@/app/components/ui/toast';
 import { Boton } from '@/app/components/ui/kit/Boton';
 import { comercioDe } from '@/app/lib/banco-match-core';
+import { soloMiraPagos, useSession } from '@/app/lib/session-context';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 import { RepartirTransferencia } from './RepartirTransferencia';
 
@@ -37,7 +38,7 @@ async function llamar(negocioId: number, cuerpo?: object) {
 }
 
 export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
-  const toast = useToast();
+  const toast = useToast(), soloVer = soloMiraPagos(useSession().usuario);
   const [lectura, setLectura] = useState<Lectura | null>(null);
   const [propuestas, setPropuestas] = useState<Propuesta[]>([]);
   const [sinCuadrar, setSinCuadrar] = useState<number | null>(null);
@@ -85,16 +86,16 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
             <span className="text-[15px] font-semibold tracking-tight text-tinta dark:text-slate-50">Pagos desde el banco</span>
           </p>
           <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">
-            Cruza las transferencias y las compras con débito con las órdenes, partiendo por la OC escrita en el asunto. Nada se registra hasta que confirmes.
+            Cruza las transferencias y las compras con débito con las órdenes, partiendo por la OC escrita en el asunto. {soloVer ? 'Lo que calza espera que alguien lo confirme.' : 'Nada se registra hasta que confirmes.'}
             {cuando && lectura?.estado === 'OK' && <> Última lectura de Security: {cuando}{lectura.periodo ? ` · ${lectura.periodo}` : ''}.</>}
             {bancoEstado?.fin ? <> BancoEstado: actualizado el {fecha(bancoEstado.fin)} a las {bancoEstado.fin.slice(11, 16)}.</> : <> BancoEstado: todavía no se han enviado movimientos desde la extensión.</>}
           </p>
         </div>
-        <RepartirTransferencia negocioId={negocioId} disabled={!!ocupado} onListo={() => { void cargar(); window.dispatchEvent(new Event('compras-pagos-oc')); }} />
+        {!soloVer && <><RepartirTransferencia negocioId={negocioId} disabled={!!ocupado} onListo={() => { void cargar(); window.dispatchEvent(new Event('compras-pagos-oc')); }} />
         {puedeForzar && <Boton tamano="sm" disabled={!!ocupado || minDesde! < 10} onClick={() => buscar(true)} title={minDesde! < 10 ? `Disponible en ${10 - minDesde!} min (se espera entre lecturas para cuidar la cuenta del banco)` : 'Entra al banco ahora para traer los pagos más nuevos'}>Leer de nuevo ahora</Boton>}
         <Boton variante="primario" tamano="sm" disabled={!!ocupado} onClick={() => buscar(false)} icono={ocupado === 'buscar' ? <Loader2 size={13} className="animate-spin" /> : undefined}>
           {ocupado === 'buscar' ? 'Leyendo el banco… (~30 s)' : 'Buscar pagos'}
-        </Boton>
+        </Boton></>}
       </div>
       {aviso && <p className="mt-2 text-xs text-red-700">{aviso}</p>}
       {propuestas.length > 0 && (
@@ -120,7 +121,7 @@ export function BuscarPagosBanco({ negocioId }: { negocioId: number }) {
                     </ul>
                   )}
                 </div>
-                <Boton tamano="sm" disabled={!!ocupado} onClick={() => confirmar(p)} icono={ocupado === p.ocFolio ? <Loader2 size={13} className="animate-spin" /> : undefined}>Confirmar pago</Boton>
+                {!soloVer && <Boton tamano="sm" disabled={!!ocupado} onClick={() => confirmar(p)} icono={ocupado === p.ocFolio ? <Loader2 size={13} className="animate-spin" /> : undefined}>Confirmar pago</Boton>}
               </div>
               <ul className="mt-2">
                 {p.movimientos.map((m, i) => {

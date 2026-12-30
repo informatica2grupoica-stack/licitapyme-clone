@@ -2,6 +2,8 @@
 
 Estado: etapas 1 y 2 hechas en local, sin desplegar; la unión con el banco de la etapa 3 quedó incluida en la 2 (28-dic-2026). Lo vigente está en `docs/memoria/compras.md`. Pedido del dueño: el asistente de compras manda a pago una o varias OC (completas o con abono); los administradores y John González (contador) aprueban, pagan en el banco y suben el respaldo. Se parte por la Etapa 1, y el dueño la prueba con su perfil de administrador.
 
+**Cambio del 30-dic-2026:** lo sube al banco el mismo asistente que lo manda (`compras_pagar_propios`); John deja de ser un paso. Manda lo escrito en `docs/memoria/compras.md`.
+
 ## Cómo está hoy (revisado en código y base, solo lectura)
 - Cada OC tiene «Registrar pago» (`app/negocios/[id]/RepartoAdminCard.tsx`): anota un pago **ya hecho**, con comprobante. No existe un paso previo de «hay que pagar esto».
 - La tarjeta de la OC está escrita dos veces en ese archivo: OC con tarjeta de proveedor, y `listaPagos` (OC propias y hechas directo en Obuma). El botón va en las dos.

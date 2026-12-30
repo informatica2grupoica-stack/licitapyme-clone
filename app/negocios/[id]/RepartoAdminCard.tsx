@@ -30,7 +30,7 @@ import { ElegirExtranjero } from './ElegirExtranjero';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
 import { CompraAsistida, type PasoCompra } from './CompraAsistida';
-import { useSession } from '@/app/lib/session-context';
+import { soloMiraPagos, useSession } from '@/app/lib/session-context';
 import { idsPorDefecto, repiteOcDeObuma } from '@/app/lib/compras-oc-revision-core';
 import { separarPorCotizacion, motivoNoEmitirPorCotizacion, type CotizacionDeItem, type MargenProyecto } from '@/app/lib/compras-oc-cotizacion-core';
 import { IconClipboardList as ClipboardList, IconLoader2 as Loader2, IconCircleCheck as CheckCircle2, IconFileText as FileText, IconBolt as Zap, IconTruck as Truck, IconPaperclip as Paperclip, IconX as X } from '@tabler/icons-react';
@@ -158,7 +158,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
   // Pagos por OC con comprobante (pedido del dueño, 21-oct-2026) y las OC de Obuma con su factura.
   const [pagosOc, setPagosOc] = useState<PagoOc[]>([]);
   const [ocsObuma, setOcsObuma] = useState<OcObuma[]>([]);
-  const veBanco = !useSession().usuario?.permisos?.compras_sin_pagos;
+  const { usuario } = useSession(), soloVePagos = soloMiraPagos(usuario), veBanco = soloVePagos || !usuario?.permisos?.compras_sin_pagos;
   const aPago = useMandarAPago(negocioId, puedeOperar && veBanco && parte !== 'hitos'); // «Mandar a pago» (MandarAPago.tsx)
   const [comoGasto, setComoGasto] = useState<string[]>([]);
   const [pagoAbierto, setPagoAbierto] = useState<string | null>(null); // folio de la OC
@@ -798,7 +798,7 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
           <FileText size={15} /> Órdenes hechas directo en Obuma
           <span className="ml-1 text-xs font-semibold tabular-nums text-slate-500">{sinTarjeta.length}</span>
         </p>
-        <p className="text-[12.5px] text-slate-500 mt-0.5">No están en la compra aprobada en Licitank. Aquí las mandas a pago.</p>
+        <p className="text-[12.5px] text-slate-500 mt-0.5">No están en la compra aprobada en Licitank.{!soloVePagos && ' Aquí las mandas a pago.'}</p>
       </div>
       <div className="p-3">{listaPagos(sinTarjeta, 'oc-pagos-obuma', true, oc => oc.proveedorNombre || 'Proveedor sin nombre')}</div>
     </div>

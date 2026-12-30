@@ -390,8 +390,10 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
     return suscribirRealtime(ev => { if (ev.tipo === 'cambio') cargar(); });
   }, [puedeAprobar]);
 
-  // Badge de «Pagos por hacer»: los que esperan revisión. Solo quien puede subirlos al banco.
-  const puedePagar = (usuario?.rol === 'admin' || !!usuario?.permisos?.compras_pagar) && tieneModulo(usuario, 'compras');
+  // Badge de «Pagos por hacer»: los que faltan por subir. Solo quien puede subirlos al banco; quien sube los suyos cuenta los suyos.
+  const subePagos = !!usuario?.permisos?.compras_pagar || (!!usuario?.permisos?.compras_pagar_propios && !usuario.permisos.compras_sin_pagos);
+  const vePagos = !!usuario?.permisos?.compras_pagos_ver;   // solo lectura: sin el número de los que faltan por subir
+  const puedePagar = subePagos && tieneModulo(usuario, 'compras');
   const [totalPagos, setTotalPagos] = useState(0);
   useEffect(() => {
     if (!puedePagar) return;
@@ -469,10 +471,12 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (i.href === '/equipo') return usuario?.rol === 'admin' && usuario.clienteId != null && usuario.clienteId !== 1;
       if (i.href === '/mi-empresa') return usuario?.rol === 'admin' && usuario.clienteId != null && usuario.clienteId !== 1;
       if (i.href === '/reglas-ia') return !!usuario?.permisos?.reglas_ia && !soloCompras && !esExterno;   // solo CA, aunque sea admin
-      if (soloCompras && i.href === '/compras/pagos') return !!usuario?.permisos?.compras_pagar;
-      if (soloCompras && i.href === '/compras/conciliacion') return !!usuario?.permisos?.compras_administracion;
+      if (soloCompras && i.href === '/compras/pagos') return subePagos || vePagos;
+      if (soloCompras && i.href === '/compras/conciliacion') return !!usuario?.permisos?.compras_administracion || vePagos;
       if (soloCompras) return HREFS_SOLO_COMPRAS.includes(i.href);
       if (esExterno) return i.href === '/negocios' || i.href === '/mis-reportes' || i.href === '/soporte'; // externo: "Mis licitaciones" + sus reportes y su soporte
+      // «Sin pagos» vale también para un admin (30-dic-2026).
+      if (usuario?.permisos?.compras_sin_pagos && (i.href === '/compras/pagos' || i.href === '/compras/conciliacion')) return vePagos;
       if (!i.adminOnly || usuario?.rol === 'admin') return true;
       if (i.href === '/ordenes-compra' && veOrdenesComoCliente(usuario?.clienteId, usuario?.permisos)) return true;
       // Misma regla que la página: quien trabaja en Compras (o lo mira) la abre, así que también la ve en el menú.
@@ -491,8 +495,8 @@ function Sidebar({ mobileOpen, onCloseMobile }: { mobileOpen: boolean; onCloseMo
       if (i.href === '/compras/proyectos' && puedeVerCompras) return true;
       if (i.href === '/compras/oc-comercial-mp' && puedeVerCompras) return true;
       if (i.href === '/compras/facturas-recibidas' && puedeVerCompras) return true;
-      if (i.href === '/compras/pagos' && usuario?.permisos?.compras_pagar) return true;
-      if (i.href === '/compras/conciliacion' && usuario?.permisos?.compras_administracion) return true;
+      if (i.href === '/compras/pagos' && (subePagos || vePagos)) return true;
+      if (i.href === '/compras/conciliacion' && (usuario?.permisos?.compras_administracion || vePagos)) return true;
       return false;
     }),
   })).map(group => ({

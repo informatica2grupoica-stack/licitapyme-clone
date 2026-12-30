@@ -5,7 +5,7 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
-import { sinPagos } from '@/app/lib/api-auth';
+import { sinPagos, soloVePagos } from '@/app/lib/api-auth';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { clienteActual } from '@/app/lib/medidor-cliente';
 import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta, movimientoDeNegocio, completarPagosAntiguos, transferenciasParaRepartir, repartirTransferencia } from '@/app/lib/banco-movimientos';
@@ -18,7 +18,8 @@ export const maxDuration = 120; // el robot tarda ~25 s
 
 type Params = { params: Promise<{ negocioId: string }> };
 
-async function acceso(request: NextRequest, negocioId: string) {
+/** `mira`: solo lee. Es lo único que puede un perfil de solo lectura en pagos (`soloVePagos`). */
+async function acceso(request: NextRequest, negocioId: string, mira = false) {
   const userId = request.headers.get('x-user-id') ? parseInt(request.headers.get('x-user-id')!) : null;
   if (!userId) return { error: NextResponse.json({ error: 'No autenticado' }, { status: 401 }) };
   const id = parseInt(negocioId);
@@ -27,7 +28,8 @@ async function acceso(request: NextRequest, negocioId: string) {
   if (!asignacion) return { error: NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 }) };
   if (!(await puedeOperarReparto(userId, request.headers.get('x-user-rol'), asignacion.asignadoA, asignacion.coencargados)))
     return { error: NextResponse.json({ error: 'Sin acceso.' }, { status: 403 }) };
-  if (await sinPagos(userId, request.headers.get('x-user-rol'))) return { error: NextResponse.json({ error: 'Tu perfil no trabaja con pagos.' }, { status: 403 }) };
+  if (await soloVePagos(userId, request.headers.get('x-user-rol'))) { if (!mira) return { error: NextResponse.json({ error: 'Tu perfil ve los pagos en solo lectura.' }, { status: 403 }) }; }
+  else if (await sinPagos(userId)) return { error: NextResponse.json({ error: 'Tu perfil no trabaja con pagos.' }, { status: 403 }) };
   // Al repartir se tocan órdenes de otras licitaciones: la persona tiene que poder operar cada una.
   const puede = async (otro: number) => {
     const suya = await obtenerAsignacion(otro);
@@ -38,7 +40,7 @@ async function acceso(request: NextRequest, negocioId: string) {
 
 export async function GET(request: NextRequest, { params }: Params) {
   try {
-    const a = await acceso(request, (await params).negocioId);
+    const a = await acceso(request, (await params).negocioId, true);
     if ('error' in a) return a.error;
     const movimientoId = Number(request.nextUrl.searchParams.get('movimiento'));
     if (movimientoId) {

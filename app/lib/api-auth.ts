@@ -203,6 +203,9 @@ export async function puedeChatearLicitacion(req: NextRequest, codigo: string): 
 //                       alguien que NO es el encargado de compras/entrega del negocio.
 //   compras_pagar     → (28-dic-2026, pedido del dueño) revisar las OC mandadas a pago, subirlas al banco, devolverlas y registrar pagos a mano
 //                       («Pagos por hacer»). Todo admin puede; a un no-admin (el contador) se le marca en Editar permisos.
+//   compras_pagar_propios → (30-dic-2026, pedido del dueño: los pagos ya no pasan por el contador) subir al banco SOLO los pagos que esa persona mandó. No ve los de otros,
+//                       ni rechaza, ni registra o quita pagos a mano. `compras_pagar` manda sobre este. Ver `alcancePagos`.
+//   compras_pagos_ver → (30-dic-2026, pedido del dueño: perfil de Carla) ver «Pagos por hacer» (los de todos) y «Conciliación» SOLO LECTURA, y en cada licitación ve el estado de sus pagos sin mandar a pago, buscar en el banco ni confirmar. `compras_pagar` y `compras_pagar_propios` mandan sobre este. Ver `soloVePagos`.
 //   compras_sin_pagos → (29-dic-2026, pedido del dueño) restricción: opera Compras, pero no manda a pago ni busca pagos en el banco, aunque tenga compras_todo.
 //   anexos_claude     → (29-dic-2026) generar anexos con Claude; antes era solo del rol admin.
 //   compras_bodega    → perfil "bodega" de §2.2, mismo momento. ADITIVO: abre solo la verificación
@@ -246,14 +249,14 @@ export async function puedeChatearLicitacion(req: NextRequest, codigo: string): 
 //   chat_global        → (20-oct-2026) chat IA sobre TODAS las licitaciones (rankings, competencia, búsqueda por contenido).
 //   anexos             → (05-oct-2026, pedido explícito) generar, separar y rellenar anexos (el creador de
 //                       anexos era admin-only "mientras se decidía quiénes más lo usaban").
-export type Permiso = 'ver_otros_negocios' | 'acceso_radar' | 'comentar_viabilidad' | 'exportar' | 'alertas_anexos' | 'aprobar_comercial' | 'entrega_proyectos' | 'viabilidad_automatica' | 'repartir_puente' | 'compras' | 'compras_administracion' | 'compras_pagar' | 'compras_sin_pagos' | 'anexos_claude' | 'compras_bodega' | 'compras_todo' | 'solo_compras' | 'compras_ver' | 'compras_auditor' | 'costeo_editor' | 'costeo_ver' | 'auditor_tecnico' | 'auditor_compra' | 'auditor_aprobar' | 'anexos' | 'reglas_ia' | 'costeo_exportar' | 'costeo_agregar_fila' | 'costeo_agregar_gasto' | 'costeo_agregar_adicional' | 'costeo_editar_postulado' | 'chat_licitacion' | 'chat_global'
+export type Permiso = 'ver_otros_negocios' | 'acceso_radar' | 'comentar_viabilidad' | 'exportar' | 'alertas_anexos' | 'aprobar_comercial' | 'entrega_proyectos' | 'viabilidad_automatica' | 'repartir_puente' | 'compras' | 'compras_administracion' | 'compras_pagar' | 'compras_pagar_propios' | 'compras_pagos_ver' | 'compras_sin_pagos' | 'anexos_claude' | 'compras_bodega' | 'compras_todo' | 'solo_compras' | 'compras_ver' | 'compras_auditor' | 'costeo_editor' | 'costeo_ver' | 'auditor_tecnico' | 'auditor_compra' | 'auditor_aprobar' | 'anexos' | 'reglas_ia' | 'costeo_exportar' | 'costeo_agregar_fila' | 'costeo_agregar_gasto' | 'costeo_agregar_adicional' | 'costeo_editar_postulado' | 'chat_licitacion' | 'chat_global'
   // Administración (23-nov-2026, pedido del dueño): lo que antes hacía solo el rol admin, ahora con casilla propia. Admin = todos; un perfil «usuario» los recibe uno a uno.
   | 'admin_usuarios' | 'admin_etiquetas' | 'admin_palabras_clave' | 'ver_descartadas' | 'analisis_licitacion' | 'dashboard_admin' | 'memoria_experiencia' | 'buscador_precios' | 'enriquecer_radar' | 'reasignar_negocios' | 'aprobar_linea_tecnica' | 'anexos_feedback' | 'config_empresa' | 'soporte_tecnico' | 'avisos_admin' | 'leer_portal_mp' | 'editar_otros_negocios' | 'retroceder_pipeline' | 'buscador_licitaciones' | 'ver_analizadas' | 'ver_historial';
 export type Permisos = Partial<Record<Permiso, boolean>>;
 const PERMISOS_ADMIN: Record<Permiso, boolean> = {
   ver_otros_negocios: true, acceso_radar: true, comentar_viabilidad: true, exportar: true, alertas_anexos: true,
   aprobar_comercial: true, entrega_proyectos: true, viabilidad_automatica: true, repartir_puente: true, compras: true,
-  compras_administracion: true, compras_pagar: true, compras_bodega: true,
+  compras_administracion: true, compras_pagar: true, compras_pagar_propios: true, compras_bodega: true,
   compras_ver: true,
   compras_auditor: false, // perfil acotado (Auditor de Compras): no se hereda por ser admin; el admin ya tiene compras_todo.
   costeo_editor: true, costeo_ver: true, auditor_tecnico: true, auditor_compra: true, auditor_aprobar: true, anexos: true, costeo_exportar: true,
@@ -262,10 +265,14 @@ const PERMISOS_ADMIN: Record<Permiso, boolean> = {
   chat_licitacion: true, chat_global: true, // 20-oct-2026: burbuja de chat IA (de la licitación / general). Admin siempre; el resto desde Editar permisos.
   reglas_ia: false,    // 07-oct-2026 (P12, spec v4.0): "solo CA" crea/ve las reglas aprendidas. NO se hereda por ser admin: se otorga desde /admin/usuarios (Asesor + superusuario).
   compras_sin_pagos: false, // restricción, no privilegio.
+  compras_pagos_ver: false, // solo lectura: un admin ya ve y opera los pagos.
   anexos_claude: true,
   solo_compras: false, // restricción, no privilegio: un admin nunca queda encerrado en Compras.
   compras_todo: true,  // 30-sep-2026 (pedido explícito): TODO admin ve y opera el módulo de Compras completo. Revierte el "solo asesor y yo" del 10-sep.
 };
+
+/** Lo que pierde un admin con «Sin pagos» marcado. */
+const ADMIN_SIN_PAGOS: Permisos = { compras_sin_pagos: true, compras_pagar: false, compras_pagar_propios: false, compras_administracion: false };
 
 /** Permisos SIN el auto-otorgamiento de admin — lee lo que de verdad tiene guardado el usuario,
  *  sea admin o no. Úsalo cuando "ser admin" NO debe bastar por sí solo (hoy: todo el círculo de
@@ -288,15 +295,27 @@ export async function permisosCrudosDeUsuario(userId: number): Promise<Permisos>
   }
 }
 
-/** «Sin pagos (restricción)»: opera Compras, pero no ve ni manda pagos. Un admin nunca queda restringido. */
-export async function sinPagos(userId: number, rol: string | null): Promise<boolean> {
-  return rol !== 'admin' && !!(await permisosCrudosDeUsuario(userId)).compras_sin_pagos;
+/** «Sin pagos (restricción)»: no ve ni manda pagos. Vale también para un admin que la tenga marcada (dueño, 30-dic-2026). */
+export async function sinPagos(userId: number): Promise<boolean> {
+  return !!(await permisosCrudosDeUsuario(userId)).compras_sin_pagos;
+}
+
+/** Qué pagos puede subir al banco: todos (administradores y `compras_pagar`), solo los que mandó (`compras_pagar_propios`), o ninguno. */
+export async function alcancePagos(userId: number, rol: string | null): Promise<'todos' | 'propios' | null> {
+  const p = await permisosCrudosDeUsuario(userId);
+  if (p.compras_sin_pagos) return null;
+  return rol === 'admin' || p.compras_pagar ? 'todos' : p.compras_pagar_propios ? 'propios' : null;
+}
+
+/** Mira todo el ciclo del pago sin poder tocar nada (`compras_pagos_ver`), aunque tenga `compras_todo` o `compras_administracion`. Va aparte de `alcancePagos` para que ninguna ruta que sube pagos lo deje pasar. */
+export async function soloVePagos(userId: number, rol: string | null): Promise<boolean> {
+  return !(await alcancePagos(userId, rol)) && !!(await permisosDeUsuario(userId, rol)).compras_pagos_ver;
 }
 
 /** Lee los permisos efectivos de un usuario por id+rol. Admin → todos, incluido `compras_todo`
  *  (desde el 30-sep-2026 todo admin ve y opera el módulo de Compras completo). */
 export async function permisosDeUsuario(userId: number, rol?: string | null): Promise<Permisos> {
-  if (rol === 'admin') return aplicarModulosDeCliente(userId, rol, { ...PERMISOS_ADMIN });
+  if (rol === 'admin') return aplicarModulosDeCliente(userId, rol, { ...PERMISOS_ADMIN, ...(await sinPagos(userId) ? ADMIN_SIN_PAGOS : {}) });
   return permisosCrudosDeUsuario(userId);
 }
 

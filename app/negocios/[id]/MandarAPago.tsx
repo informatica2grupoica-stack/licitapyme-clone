@@ -4,6 +4,7 @@
 // revisión del proveedor. Solo PIDE el pago; el pago hecho se registra con «Registrar pago». Qué OC se puede mandar y cuánto lo decide el servidor.
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { createPortal } from 'react-dom';
 import { IconLoader2 as Loader2, IconPaperclip as Paperclip, IconSend as Send } from '@tabler/icons-react';
 import { Modal } from '@/app/components/ui/Modal';
@@ -13,7 +14,7 @@ import { Banner } from '@/app/components/ui/Banner';
 import { Esqueleto } from '@/app/components/ui/kit/Estructura';
 import { useToast } from '@/app/components/ui/toast';
 import { useConfirm } from '@/app/components/ui/confirm';
-import { useSession } from '@/app/lib/session-context';
+import { soloMiraPagos, subeSoloLosSuyos, useSession } from '@/app/lib/session-context';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { completarDatos, excedePrimerPago, PRIMER_PAGO, TOPES_PRIMERA, validarCuenta, validarSolicitud, type CuentaProveedor, type Disponible, type TipoSolicitud } from '@/app/lib/compras-solicitud-pago-core';
 import { CamposCuenta, ResumenCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta, titularDistinto } from '@/app/compras/pagos/CamposCuenta';
@@ -48,7 +49,9 @@ const CAMPO = 'mt-1 block w-full rounded-lg border border-linea bg-white px-3 te
 
 /** `activo`: solo quien puede operar la compra, y solo donde se ven las órdenes. */
 export function useMandarAPago(negocioId: number, activo: boolean) {
-  const toast = useToast(), confirmar = useConfirm(), { usuario } = useSession();
+  const toast = useToast(), confirmar = useConfirm(), { usuario } = useSession(), router = useRouter();
+  /** Sube al banco los pagos que manda: el botón dice «Pagar» y lo lleva a «Pagos por hacer». */
+  const propios = subeSoloLosSuyos(usuario), soloVer = soloMiraPagos(usuario), pedir = propios ? 'Pagar' : 'Mandar a pago';
   const [solicitudes, setSolicitudes] = useState<SolicitudPago[]>([]);
   const [ocs, setOcs] = useState<SaldoOc[]>([]);
   const [elegidas, setElegidas] = useState<string[]>([]);
@@ -64,7 +67,7 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
     return () => window.removeEventListener('compras-pagos-oc', cargar);
   }, [activo, cargar]);
 
-  const seMandan = ocs.filter(o => !o.motivo);
+  const seMandan = soloVer ? [] : ocs.filter(o => !o.motivo);
   const sePuede = (folio: string) => activo && seMandan.some(o => o.folio === folio);
   const marcadas = seMandan.filter(o => elegidas.includes(o.folio));
 
@@ -84,7 +87,7 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
       onChange={e => setElegidas(v => e.target.checked ? [...v, folio] : v.filter(x => x !== folio))} className="mr-1.5 h-3.5 w-3.5 align-[-2px] accent-teal-700" />
   );
   const boton = (folio: string) => sePuede(folio) && (
-    <Boton variante="primario" tamano="sm" onClick={() => setAbiertas([folio])} data-testid={`oc-mandar-pago-${folio}`}>{solicitudes.filter(s => s.ocFolio === folio).at(-1)?.estado === 'DEVUELTO' ? 'Mandar de nuevo' : 'Mandar a pago'}</Boton>
+    <Boton variante="primario" tamano="sm" onClick={() => setAbiertas([folio])} data-testid={`oc-mandar-pago-${folio}`}>{solicitudes.filter(s => s.ocFolio === folio).at(-1)?.estado === 'DEVUELTO' ? 'Mandar de nuevo' : pedir}</Boton>
   );
   const estado = (folio: string) => {
     const suyas = solicitudes.filter(s => s.ocFolio === folio);
@@ -94,16 +97,16 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
       <ul className="mt-2 space-y-1" data-testid={`oc-solicitudes-${folio}`}>
         {visibles.map(s => (
           <li key={s.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
-            <Punto color={ESTADO[s.estado]!.color}>{ESTADO[s.estado]!.texto}</Punto>
+            <Punto color={ESTADO[s.estado]!.color}>{s.estado === 'POR_REVISAR' && propios && s.creadoPor === usuario?.id ? 'Falta que lo subas al banco' : ESTADO[s.estado]!.texto}</Punto>
             <span>{s.tipo === 'ABONO' ? 'Abono' : 'Pago completo'}</span>
             <b className="tabular-nums text-slate-900 dark:text-slate-100">{clp(s.monto)}</b>
             {s.pagado > 0 && <span className="tabular-nums">realizado {clp(s.pagado)}, faltan {clp(s.monto - s.pagado)}</span>}
             <span>{fecha(s.createdAt)}{s.creadoPorNombre && ` · ${s.creadoPorNombre}`}</span>
             <span className="min-w-0 break-words text-slate-500 dark:text-slate-400">{s.motivo ? `Motivo: ${s.motivo}` : s.razon}</span>
             {s.adjuntos.map((a, i) => <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400"><Paperclip size={11} /> {a.nombre || 'adjunto'}</a>)}
-            {puedePagar && (s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO') &&
-              <Link href={s.estado === 'SUBIDO' ? '/compras/pagos?ver=subidos' : '/compras/pagos'} className="font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">{s.estado === 'SUBIDO' ? 'Ver en Pagos por hacer' : 'Revisar el pago'}</Link>}
-            {s.estado === 'POR_REVISAR' && (usuario?.rol === 'admin' || usuario?.id === s.creadoPor) &&
+            {(puedePagar || soloVer || (propios && s.creadoPor === usuario?.id)) && (s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO') &&
+              <Link href={s.estado === 'SUBIDO' ? '/compras/pagos?ver=subidos' : '/compras/pagos'} className="font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">{s.estado === 'SUBIDO' || soloVer ? 'Ver en Pagos por hacer' : propios ? 'Subir al banco' : 'Revisar el pago'}</Link>}
+            {!soloVer && s.estado === 'POR_REVISAR' && (usuario?.rol === 'admin' || usuario?.id === s.creadoPor) &&
               <button type="button" onClick={() => retirar(s)} className="ml-auto text-xs text-slate-500 hover:text-red-600">Retirar</button>}
           </li>
         ))}
@@ -115,17 +118,17 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
     <div className="fixed bottom-36 sm:bottom-4 left-1/2 z-40 flex w-[min(calc(100vw-2rem),36rem)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl border border-linea bg-white px-4 py-3 shadow-flotante dark:border-slate-700 dark:bg-slate-900" data-testid="barra-mandar-pago">
       <p className="mr-auto text-sm text-tinta dark:text-slate-100"><b className="font-semibold">{marcadas.length} {marcadas.length === 1 ? 'orden' : 'órdenes'}</b> · <span className="tabular-nums">{clp(marcadas.reduce((s, o) => s + (o.disponible ?? 0), 0))}</span> con IVA</p>
       <Boton variante="fantasma" tamano="sm" onClick={() => setElegidas([])}>Quitar selección</Boton>
-      <Boton variante="primario" tamano="sm" icono={<Send size={16} stroke={1.75} />} onClick={() => setAbiertas(marcadas.map(o => o.folio))}>Mandar a pago</Boton>
+      <Boton variante="primario" tamano="sm" icono={<Send size={16} stroke={1.75} />} onClick={() => setAbiertas(marcadas.map(o => o.folio))}>{pedir}</Boton>
     </div>, document.body,
   );
-  const modal = abiertas && <MandarAPagoModal url={url} folios={abiertas} onCerrar={() => { setAbiertas(null); void cargar(); }}
-    onListo={d => { poner(d); setAbiertas(null); setElegidas([]); }} />;
+  const modal = abiertas && <MandarAPagoModal url={url} propios={propios} folios={abiertas} onCerrar={() => { setAbiertas(null); void cargar(); }}
+    onListo={d => { poner(d); setAbiertas(null); setElegidas([]); if (propios) router.push('/compras/pagos'); }} />;
   /** Registrar o quitar pagos a mano: solo administradores y quien sube los pagos al banco. */
-  const puedePagar = activo && (usuario?.rol === 'admin' || !!usuario?.permisos?.compras_pagar);
+  const puedePagar = activo && !!usuario?.permisos?.compras_pagar;
   return { casilla, boton, estado, barra, modal, puedePagar };
 }
 
-function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; folios: string[]; onCerrar: () => void; onListo: (d: { solicitudes?: SolicitudPago[]; ocs?: SaldoOc[] }) => void }) {
+function MandarAPagoModal({ url, propios, folios, onCerrar, onListo }: { url: string; propios: boolean; folios: string[]; onCerrar: () => void; onListo: (d: { solicitudes?: SolicitudPago[]; ocs?: SaldoOc[] }) => void }) {
   const toast = useToast();
   const [ocs, setOcs] = useState<OcParaMandar[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -178,19 +181,19 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
       for (const o of ocs) for (const f of filas[o.folio].archivos) fd.append(`archivo:${o.folio}`, f);
       const r = await fetch(url, { method: 'POST', body: fd }), d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.error || 'Intenta de nuevo.');
-      toast.success('Mandado a pago', `${ocs.length === 1 ? `OC ${ocs[0].folio}` : `${ocs.length} órdenes`} · ${clp(total)}`);
+      toast.success(propios ? 'Listo, ahora súbelo al banco' : 'Mandado a pago', `${ocs.length === 1 ? `OC ${ocs[0].folio}` : `${ocs.length} órdenes`} · ${clp(total)}`);
       window.dispatchEvent(new Event('pagos-por-hacer'));   // el número del menú
       onListo(d);
     } catch (e: any) { toast.error('No se pudo mandar a pago', e.message); } finally { setEnviando(false); }
   };
 
   return (
-    <Modal open onClose={() => { if (!enviando) onCerrar(); }} title={folios.length === 1 ? `Mandar a pago la OC ${folios[0]}` : `Mandar ${folios.length} órdenes a pago`}
-      subtitle="El contador lo revisa y lo sube al banco. Montos con IVA."
+    <Modal open onClose={() => { if (!enviando) onCerrar(); }} title={folios.length === 1 ? `${propios ? 'Pagar' : 'Mandar a pago'} la OC ${folios[0]}` : propios ? `Pagar ${folios.length} órdenes` : `Mandar ${folios.length} órdenes a pago`}
+      subtitle={propios ? 'Después lo subes tú al banco, en «Pagos por hacer», y el jefe lo autoriza. Montos con IVA.' : 'Quien sube los pagos lo revisa y lo sube al banco. Montos con IVA.'}
       footer={<>
         {ocs && <span className="mr-auto text-sm text-tinta-2 dark:text-slate-300">Total <b className="tabular-nums text-tinta dark:text-slate-100">{clp(total)}</b></span>}
         <Boton variante="fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</Boton>
-        <Boton variante="primario" onClick={enviar} disabled={!ocs?.length || enviando || bloqueada} icono={enviando ? <Loader2 size={16} className="animate-spin" /> : undefined} data-testid="mandar-pago-enviar">{enviando ? 'Enviando…' : 'Mandar a pago'}</Boton>
+        <Boton variante="primario" onClick={enviar} disabled={!ocs?.length || enviando || bloqueada} icono={enviando ? <Loader2 size={16} className="animate-spin" /> : undefined} data-testid="mandar-pago-enviar">{enviando ? 'Enviando…' : propios ? 'Seguir al banco' : 'Mandar a pago'}</Boton>
       </>}>
       {error && <Banner variante="error" accion={{ label: 'Reintentar', onClick: leer }}>{error}</Banner>}
       {!ocs && !error && <div className="space-y-3"><Esqueleto className="h-16 rounded-lg" /><Esqueleto className="h-28 rounded-lg" /></div>}

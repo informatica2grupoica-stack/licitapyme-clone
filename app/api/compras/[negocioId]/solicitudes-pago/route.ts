@@ -4,7 +4,7 @@
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
-import { sinPagos } from '@/app/lib/api-auth';
+import { alcancePagos, sinPagos, soloVePagos } from '@/app/lib/api-auth';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { clienteDeHeader, negocioEsDeMiEmpresa } from '@/app/lib/tenant';
@@ -19,7 +19,8 @@ export const dynamic = 'force-dynamic';
 
 type Params = { params: Promise<{ negocioId: string }> };
 
-async function acceso(request: NextRequest, negocioId: string) {
+/** `mira`: solo lee. Es lo único que puede un perfil de solo lectura en pagos (`soloVePagos`). */
+async function acceso(request: NextRequest, negocioId: string, mira = false) {
   const userId = parseInt(request.headers.get('x-user-id') ?? ''), rol = request.headers.get('x-user-rol'), clienteId = clienteDeHeader(request);
   if (!userId || !clienteId) return { error: NextResponse.json({ error: 'No autenticado' }, { status: 401 }) };
   const id = parseInt(negocioId);
@@ -28,15 +29,15 @@ async function acceso(request: NextRequest, negocioId: string) {
   if (!asignacion) return { error: NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 }) };
   if (!(await puedeOperarReparto(userId, rol, asignacion.asignadoA, asignacion.coencargados)))
     return { error: NextResponse.json({ error: 'Sin acceso.' }, { status: 403 }) };
-  if (await sinPagos(userId, rol)) return { error: NextResponse.json({ error: 'Tu perfil no trabaja con pagos.' }, { status: 403 }) };
+  if (await soloVePagos(userId, rol)) { if (!mira) return { error: NextResponse.json({ error: 'Tu perfil ve los pagos en solo lectura.' }, { status: 403 }) }; }
+  else if (await sinPagos(userId)) return { error: NextResponse.json({ error: 'Tu perfil no trabaja con pagos.' }, { status: 403 }) };
   return { id, clienteId, codigo: asignacion.licitacionCodigo, actor: { id: userId, nombre: request.headers.get('x-user-nombre'), admin: rol === 'admin' } };
 }
 
 export async function GET(request: NextRequest, { params }: Params) {
   try {
-    const a = await acceso(request, (await params).negocioId);
+    const folios = request.nextUrl.searchParams.get('revisar')?.split(',').filter(Boolean), a = await acceso(request, (await params).negocioId, !folios?.length);
     if ('error' in a) return a.error;
-    const folios = request.nextUrl.searchParams.get('revisar')?.split(',').filter(Boolean);
     if (folios?.length) return NextResponse.json({ success: true, ocs: await revisarParaMandar(a.clienteId, a.id, folios, a.actor.admin) });
     return NextResponse.json({ success: true, ...(await resumenSolicitudes(a.clienteId, a.id)) });
   } catch (error) {
@@ -70,7 +71,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     }
     await crearSolicitudes(a.clienteId, a.id, pedidos, folio => Promise.all(archivosDe(folio).map(async f => ({
       url: await subirDocumentoR2(`compras/${a.codigo}/solicitudes-pago`, f.name, Buffer.from(await f.arrayBuffer()), f.type), nombre: f.name,
-    }))), a.actor);
+    }))), a.actor, (await alcancePagos(a.actor.id, request.headers.get('x-user-rol'))) === 'propios');
     void avisarEnRojo(a.clienteId).catch(e => console.error('[solicitudes-pago][rojo]', String(e).slice(0, 200)));   // por detrás: si falla, la tarea programada lo avisa
     return NextResponse.json({ success: true, ...(await resumenSolicitudes(a.clienteId, a.id)) });
   } catch (error: any) {

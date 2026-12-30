@@ -157,7 +157,7 @@ export async function revisarParaMandar(clienteId: number, negocioId: number, fo
  *  `subir` guarda los adjuntos de una OC y corre solo cuando todo lo demás está bien. */
 export async function crearSolicitudes(
   clienteId: number, negocioId: number, pedidos: PedidoPago[], subir: (folio: string) => Promise<AdjuntoPago[]>,
-  actor: { id: number; nombre: string | null },
+  actor: { id: number; nombre: string | null }, /** Lo sube la misma persona: nadie más tiene que hacer algo todavía. */ loSubeElMismo = false,
 ): Promise<void> {
   if (!pedidos.length) throw new Error('Elige al menos una orden de compra.');
   if (pedidos.length > MAX_OC_POR_ENVIO) throw new Error(`Máximo ${MAX_OC_POR_ENVIO} órdenes por envío.`);
@@ -244,6 +244,7 @@ export async function crearSolicitudes(
     await con.rollback().catch(() => {});
     throw e;
   } finally { con.release(); }
+  if (loSubeElMismo) return;
   const [[neg]] = await pool.query('SELECT licitacion_codigo AS codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
   const que = listas.length === 1 ? `la OC ${listas[0].folio} de ${listas[0].proveedor.nombre ?? 'proveedor'}` : `${listas.length} órdenes de compra`;
   await avisarPago(clienteId, {
@@ -289,16 +290,18 @@ export async function guardarCorreoPagos(prov: { id: number; nombre: string }, c
 }
 export const YA_TIENE_CUENTA = 'Este proveedor ya tiene una cuenta guardada. Actualiza la lista; si está mala, corrígela en Proveedores.';
 
+/** Nadie la llenó con la extensión, el robot no la tocó y no se vio cargada: si no, quedaría una transferencia en el banco sin su solicitud. */
+const SIN_CARGAR = ["$.tomado.partes", "$.robot.partes", "$.enBanco.filas"].map(k => ` AND COALESCE(JSON_LENGTH(revision_json, '${k}'), 0) = 0`).join('') + " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(revision_json, '$.robot.estado')), '') <> 'EN_CURSO'";
 /** La retira quien la pidió (o un administrador), mientras nadie la haya subido al banco. */
 export async function anularSolicitud(clienteId: number, negocioId: number, id: number, actor: { id: number; nombre: string | null; admin: boolean }): Promise<void> {
   const [r] = await pool.query(
     `UPDATE compras_solicitud_pago SET estado = 'ANULADO', resuelto_por = ?, resuelto_por_nombre = ?, resuelto_at = ?
-      WHERE id = ? AND cliente_id = ? AND negocio_id = ? AND estado = 'POR_REVISAR'${actor.admin ? '' : ' AND creado_por = ?'}`,
+      WHERE id = ? AND cliente_id = ? AND negocio_id = ? AND estado = 'POR_REVISAR'${SIN_CARGAR}${actor.admin ? '' : ' AND creado_por = ?'}`,
     [actor.id, actor.nombre, ahoraChileSQL(), id, clienteId, negocioId, ...(actor.admin ? [] : [actor.id])]) as any;
-  if (!r.affectedRows) throw new Error('No se puede retirar: ya la subieron al banco o la rechazaron, o la pidió otra persona.');
+  if (!r.affectedRows) throw new Error('No se puede retirar: ya se llenó o se subió al banco, la rechazaron, o la pidió otra persona. Si está en el banco, pídele a un administrador que la rechace.');
 }
 
-/** Aviso de un paso del pago: campana, ventanita en pantalla, teléfono, correo y WhatsApp. `pagan` = administradores y quien tenga `compras_pagar`; `personas` = ids sueltos.
+/** Aviso de un paso del pago: campana, ventanita en pantalla, teléfono, correo y WhatsApp. `pagan` = administradores y quien tenga `compras_pagar`, menos quien tenga «Sin pagos»; `personas` = ids sueltos.
  *  A quien hizo la acción no se le avisa. Mismo freno que compras-avisos.ts: en local, o con COMPRAS_AVISOS_SOLO_YO=1, llega solo a quien la hizo.
  *  Devuelve a quiénes les llegó. Nunca frena la acción. */
 export async function avisarPago(
@@ -308,7 +311,7 @@ export async function avisarPago(
   try {
     const soloYo = process.env.NODE_ENV !== 'production' || /^(1|true)$/i.test(process.env.COMPRAS_AVISOS_SOLO_YO || '');
     const [dest] = await pool.query(soloYo ? 'SELECT id, nombre FROM usuarios WHERE id = ?'
-      : `SELECT id, nombre FROM usuarios WHERE activo = 1 AND cliente_id = ? AND id <> ? AND (id IN (?)${a.pagan ? " OR rol = 'admin' OR JSON_EXTRACT(permisos, '$.compras_pagar') = TRUE" : ''})`,
+      : `SELECT id, nombre FROM usuarios WHERE activo = 1 AND cliente_id = ? AND id <> ? AND (id IN (?)${a.pagan ? " OR ((rol = 'admin' OR JSON_EXTRACT(permisos, '$.compras_pagar') = TRUE) AND COALESCE(JSON_EXTRACT(permisos, '$.compras_sin_pagos') = TRUE, FALSE) = FALSE)" : ''})`,
     soloYo ? [actor.id] : [clienteId, actor.id, a.personas?.length ? a.personas : [0]]) as any;
     const [[neg]] = await pool.query('SELECT licitacion_codigo, licitacion_nombre FROM negocios WHERE id = ? LIMIT 1', [a.negocioId]) as any;
     const mensaje = `${soloYo ? '[PRUEBA · solo para ti] ' : ''}${a.mensaje}`;

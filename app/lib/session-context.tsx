@@ -30,6 +30,9 @@ export interface UsuarioSession {
     compras?: boolean;
     compras_administracion?: boolean;
     compras_pagar?: boolean;
+    compras_pagar_propios?: boolean;
+    // «Pagos por hacer» y «Conciliación» en solo lectura.
+    compras_pagos_ver?: boolean;
     compras_sin_pagos?: boolean;
     anexos_claude?: boolean;
     compras_bodega?: boolean;
@@ -151,6 +154,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 export function useSession() {
   return useContext(SessionContext);
 }
+
+/** Sube al banco solo los pagos que mandó (`compras_pagar_propios`). El servidor lo decide igual: `alcancePagos`. */
+export const subeSoloLosSuyos = (u: UsuarioSession | null): boolean =>
+  !!u && u.rol !== 'admin' && !!u.permisos?.compras_pagar_propios && !u.permisos.compras_pagar && !u.permisos.compras_sin_pagos;
+
+/** Mira los pagos sin poder tocar nada: no sube los de todos ni los suyos. El servidor lo decide igual: `soloVePagos` de api-auth. */
+export const soloMiraPagos = (u: UsuarioSession | null): boolean =>
+  !!u?.permisos?.compras_pagos_ver && (!!u.permisos.compras_sin_pagos || !(u.rol === 'admin' || u.permisos.compras_pagar || u.permisos.compras_pagar_propios));
 
 /** ¿La empresa del usuario tiene este módulo activo? Si la sesión aún no trae módulos (sesión vieja), se asume que sí. */
 export function tieneModulo(usuario: UsuarioSession | null, modulo: string): boolean {

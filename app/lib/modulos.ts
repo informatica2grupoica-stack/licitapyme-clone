@@ -66,7 +66,7 @@ export const PERMISOS_DEL_MODULO: Record<Modulo, string[]> = {
   auditor:    ['auditor_tecnico', 'auditor_compra', 'auditor_aprobar', 'aprobar_comercial'],
   costeo:     ['costeo_editor', 'costeo_ver','costeo_exportar', 'costeo_agregar_fila', 'costeo_agregar_gasto', 'costeo_agregar_adicional', 'costeo_editar_postulado'],
   anexos:     ['anexos', 'anexos_claude'],
-  compras:    ['compras', 'compras_administracion', 'compras_pagar', 'compras_sin_pagos', 'compras_bodega', 'compras_todo', 'compras_ver', 'compras_auditor', 'solo_compras'],
+  compras:    ['compras', 'compras_administracion', 'compras_pagar', 'compras_pagar_propios', 'compras_pagos_ver', 'compras_sin_pagos', 'compras_bodega', 'compras_todo', 'compras_ver', 'compras_auditor', 'solo_compras'],
   entregas:   ['entrega_proyectos'],
   competencia: [],
 };

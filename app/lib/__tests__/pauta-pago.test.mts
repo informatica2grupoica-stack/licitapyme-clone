@@ -40,12 +40,22 @@ test('alerta: dice solo lo que deja el pago en rojo', () => {
   assert.match(textoRojo(mala, 'Security'), /Ya está subido a Security: que el jefe no lo apruebe/);
 });
 test('amarillo: avisa qué falta comprobar, pero no frena el pago', () => {
-  for (const x of [{ enObuma: false }, { compras: 0 }, { validacion: cuenta('amarillo') }, { riesgo: riesgo({ sinRevisar: [p('Factura sin revisar')] }) }]) {
+  for (const x of [{ enObuma: false }, { compras: 0 }, { riesgo: riesgo({ sinRevisar: [p('Factura sin revisar')] }) }]) {
     assert.equal(ver(x).color, 'amarillo'); assert.equal(ver(x).paso, null); assert.equal(ver(x).porComprobar, true);
   }
   assert.equal(ver({ cuenta: null, validacion: null }).paso, 'cuenta');
 });
-test('si antes se le pagó a otra cuenta, lo dice y no frena', () => { const r = ver({ validacion: cuenta('amarillo', 'Antes se le pagó a otra cuenta, terminada en 9955') }); assert.ok(r.motivos.includes('Antes se le pagó a otra cuenta, terminada en 9955')); assert.equal(r.paso, null); });
+test('si antes se le pagó a otra cuenta, lo dice y hay que corroborar esta', () => { const r = ver({ validacion: cuenta('amarillo', 'Antes se le pagó a otra cuenta, terminada en 9955') }); assert.ok(r.motivos.includes('Antes se le pagó a otra cuenta, terminada en 9955')); assert.equal(r.paso, 'corroborar'); });
+test('cuenta nueva: no se sube hasta que alguien la corrobora con un comentario', () => {
+  const x = { validacion: cuenta('amarillo') }, r = ver(x);
+  assert.deepEqual([r.paso, r.cuentaNueva, r.porComprobar, r.color, r.rojos], ['corroborar', true, true, 'amarillo', []]);
+  const hecha = ver({ ...x, confirmadas: [llamada(r.motivos)] });
+  assert.deepEqual([hecha.paso, hecha.cuentaNueva, hecha.falta], [null, true, null], 'corroborada: se sube, y sigue diciendo que es nueva');
+  assert.equal(ver({ ...x, cuenta: '999', confirmadas: [llamada(r.motivos)] }).paso, 'corroborar', 'vale solo para esa cuenta');
+  assert.equal(ver().cuentaNueva, false, 'ya se le pagó a esa cuenta');
+  assert.equal(ver({ ...x, riesgo: riesgo({ graves: [p('Empresa de menos de 1 año', true)] }) }).paso, 'autorizar', 'primero autoriza el administrador');
+  assert.deepEqual([ver({ validacion: null, extranjero: true }).paso, ver({ validacion: null, extranjero: true }).cuentaNueva], [null, false], 'extranjero: como antes');
+});
 test('la llamada vale para esa cuenta y mientras no aparezca algo nuevo', () => {
   const x = { validacion: cuenta('amarillo'), confirmadas: [llamada(['Cuenta sin pagos anteriores'])] };
   assert.equal(ver(x).porComprobar, false);
@@ -58,7 +68,7 @@ test('lo que se muestra no dice la fuente', () => assert.doesNotMatch(JSON.strin
 test('dice en pocas palabras qué falta, y nada cuando está todo comprobado', () => {
   assert.equal(ver().falta, null);
   const x = { validacion: cuenta('amarillo'), compras: 0 };
-  assert.equal(ver(x).falta, 'Falta confirmar la cuenta');
+  assert.equal(ver(x).falta, 'Cuenta nueva: falta corroborarla');
   assert.equal(ver({ ...x, confirmadas: [llamada(ver(x).motivos)] }).falta, null);
   assert.equal(ver({ enObuma: false }).falta, 'Falta confirmar al proveedor');
   assert.deepEqual(motivosPropios([...ver(x).motivos, 'Antes se le pagó a otra cuenta, terminada en 9955']).filter(m => m !== 'Cuenta por confirmar'), ['Antes se le pagó a otra cuenta, terminada en 9955']);

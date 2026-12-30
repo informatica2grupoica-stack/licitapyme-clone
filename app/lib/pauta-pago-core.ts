@@ -1,17 +1,20 @@
 // app/lib/pauta-pago-core.ts
 // PAUTA PARA SUBIR UN PAGO (dueño, 29-dic-2026): junta lo que se sabe del proveedor (proveedor-riesgo-core.ts) y de su cuenta (validar-cuenta-core.ts)
 // en un solo color; manda el peor. Negro = no se sube. Amarillo = se puede subir, y se muestra qué no se pudo comprobar.
-// Verde = todo comprobado. Llamar al proveedor es opcional y nunca frena (dueño, 30-dic-2026). Sin base de datos.
+// Verde = todo comprobado. Una cuenta a la que nunca se le ha pagado la corrobora quien sube el pago, y deja un comentario: sin él no se sube (dueño, 30-dic-2026).
+// Lo demás que falte confirmar nunca frena. Sin base de datos.
 // Una empresa de menos de 1 año también es negra, pero un administrador la puede autorizar escribiendo el motivo; los demás negros, nadie.
 import type { Riesgo } from './proveedor-riesgo-core';
 import { cuentaPlana, CUENTA_POR_CONFIRMAR, type ValidacionCuenta } from './validar-cuenta-core';
 
 export type ColorPauta = 'negro' | 'amarillo' | 'verde';
-/** Llamaron al proveedor y confirmó ESA cuenta. Sirve para sus próximos pagos mientras no cambie la cuenta ni aparezca algo nuevo. */
+/** Alguien corroboró ESA cuenta; `con` = con quién habló, o el comentario de respaldo. Sirve para sus próximos pagos mientras no cambie la cuenta ni aparezca algo nuevo. */
 export interface Confirmada { por: number; porNombre: string | null; at: string; con: string; cuenta: string; motivos: string[] }
 export interface Autorizada { por: number; porNombre: string | null; at: string; motivo: string }
 /** Lo que falta antes de subirlo; null = nada. */
-export type PasoPauta = 'corregir' | 'autorizar' | 'cuenta' | null;
+export type PasoPauta = 'corregir' | 'autorizar' | 'cuenta' | 'corroborar' | null;
+/** Lo mínimo que se escribe al corroborar una cuenta nueva. */
+export const COMENTARIO_MINIMO = 10;
 export interface Pauta {
   color: ColorPauta;
   /** Frases cortas, sin decir de dónde sale cada dato: es lo que ve quien no es administrador. */
@@ -19,7 +22,9 @@ export interface Pauta {
   /** Los que dejan el pago en rojo. Lo que ya autorizó un administrador no está. */
   rojos: string[];
   paso: PasoPauta;
-  /** Quedó algo sin comprobar y nadie ha llamado. Solo avisa. */
+  /** Nunca se ha visto un pago a esa cuenta. A un extranjero no se le transfiere así: no se sabe. */
+  cuentaNueva: boolean;
+  /** Quedó algo sin comprobar y nadie lo ha anotado. Frena solo con `corroborar`. */
   porComprobar: boolean;
   /** Con `porComprobar`: qué falta, en pocas palabras. */
   falta: string | null;
@@ -31,6 +36,7 @@ export const FALTA_PASO: Record<Exclude<PasoPauta, null>, string> = {
   corregir: 'el proveedor o su cuenta no pasan las pruebas. Mira el motivo en Pagos por hacer.',
   autorizar: 'es una empresa de menos de 1 año: falta que un administrador lo autorice.',
   cuenta: 'falta la cuenta bancaria del proveedor.',
+  corroborar: 'es una cuenta nueva: corrobórala con el proveedor y deja un comentario de cómo lo hiciste.',
 };
 /** Puede ser una falla del momento: no invalida la llamada ya hecha. */
 const INCOMPLETO = 'No se pudo revisar completo', SIN_PAGOS = 'Cuenta sin pagos anteriores', PRIMERA = 'Primera compra', SIN_OBUMA = 'No está en Obuma';
@@ -61,8 +67,9 @@ export function evaluarPauta(d: {
   const motivos = [...new Set([...bloqueos, ...nueva, ...dudas])];
   const color: ColorPauta = bloqueos.length || nueva.length ? 'negro' : dudas.length ? 'amarillo' : 'verde';
   const confirmada = d.cuenta ? d.confirmadas.find(c => c.cuenta === cuentaPlana(d.cuenta!) && motivos.every(m => m === INCOMPLETO || c.motivos.includes(m))) ?? null : null;
-  const paso: PasoPauta = bloqueos.length ? 'corregir' : nueva.length && !d.autorizada ? 'autorizar' : !d.cuenta ? 'cuenta' : null;
-  const porComprobar = !paso && color !== 'verde' && !confirmada;
+  const cuentaNueva = !!d.cuenta && !d.extranjero && motivos.includes(SIN_PAGOS);
+  const paso: PasoPauta = bloqueos.length ? 'corregir' : nueva.length && !d.autorizada ? 'autorizar' : !d.cuenta ? 'cuenta' : cuentaNueva && !confirmada ? 'corroborar' : null;
+  const porComprobar = (!paso || paso === 'corroborar') && color !== 'verde' && !confirmada;
   const rojos = [...new Set([...bloqueos, ...(d.autorizada ? [] : nueva)])];
-  return { color, motivos, rojos, paso, porComprobar, falta: !porComprobar ? null : motivos.includes(SIN_PAGOS) ? 'Falta confirmar la cuenta' : 'Falta confirmar al proveedor', telefono: d.validacion?.telefono ?? null, correo: d.validacion?.correo ?? null, confirmada, autorizada: nueva.length ? d.autorizada : null };
+  return { color, motivos, rojos, paso, cuentaNueva, porComprobar, falta: !porComprobar ? null : paso ? 'Cuenta nueva: falta corroborarla' : motivos.includes(SIN_PAGOS) ? 'Falta confirmar la cuenta' : 'Falta confirmar al proveedor', telefono: d.validacion?.telefono ?? null, correo: d.validacion?.correo ?? null, confirmada, autorizada: nueva.length ? d.autorizada : null };
 }

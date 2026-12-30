@@ -34,6 +34,8 @@ interface Permisos {
   compras?: boolean;
   compras_administracion?: boolean;
   compras_pagar?: boolean;
+  compras_pagar_propios?: boolean;
+  compras_pagos_ver?: boolean;
   compras_sin_pagos?: boolean;
   anexos_claude?: boolean;
   compras_bodega?: boolean;
@@ -142,8 +144,10 @@ const CATALOGO_PERMISOS: { key: keyof Permisos; label: string; desc: string; cat
   // ── Compras ──
   { key: 'compras',             label: 'Encargado de Compras',           desc: 'Entra al pool de asignación de negocios ganados y opera todo el negocio.', categoria: 'compras' },
   { key: 'compras_administracion', label: 'Administración (pagos/facturación)', desc: 'Solo el Proceso Administrativo: OC emitida, pago, anticipo, factura, carpeta y fondos.', categoria: 'compras' },
-  { key: 'compras_pagar',       label: 'Subir pagos al banco',           desc: '«Pagos por hacer»: revisa las órdenes mandadas a pago, las sube al banco o las devuelve, y registra pagos a mano. Todo admin ya puede.', categoria: 'compras' },
-  { key: 'compras_sin_pagos',   label: 'Sin pagos (restricción)',        desc: 'Opera Compras, pero no puede mandar a pago ni buscar pagos en el banco. Para que tampoco vea la Conciliación, deja sin marcar «Administración».', categoria: 'compras' },
+  { key: 'compras_pagar',       label: 'Subir los pagos de todos',       desc: '«Pagos por hacer» completo: sube al banco o rechaza los pagos de cualquier persona, y registra pagos a mano. Todo admin ya puede.', categoria: 'compras' },
+  { key: 'compras_pagar_propios', label: 'Subir sus propios pagos',      desc: 'Sube al banco los pagos que esa persona manda. No ve los de otros, ni registra pagos a mano.', categoria: 'compras' },
+  { key: 'compras_pagos_ver',   label: 'Ver pagos y conciliación (solo lectura)', desc: 'Ve todo el ciclo del pago («Pagos por hacer», «Conciliación» y los pagos de cada licitación) sin hacer nada: no manda a pago, no sube, no rechaza, no busca en el banco ni registra. Vale aunque tenga todo Compras. Si además sube pagos, manda ese permiso.', categoria: 'compras' },
+  { key: 'compras_sin_pagos',   label: 'Sin pagos (restricción)',        desc: 'Opera Compras, pero no puede mandar a pago, subir pagos ni buscarlos en el banco. Vale también para un administrador, que además deja de ver la Conciliación. A un usuario, quítale también «Administración».', categoria: 'compras' },
   { key: 'compras_bodega',      label: 'Bodega',                         desc: 'Solo la verificación física de la entrega.', categoria: 'compras' },
   // ÚNICO permiso que se muestra también a un admin (ver el comentario largo en app/lib/api-auth.ts).
   { key: 'compras_todo',        label: 'Todo el módulo de Compras',      desc: 'Ve y opera Compras completo (si no, solo los negocios donde es encargado). Todo admin ya lo tiene.', categoria: 'compras' },
@@ -265,13 +269,13 @@ function ModalPermisos({ usuario, equipo, onGuardado, onCerrar }: {
 
           {usuario.rol === 'admin' ? (
             <>
-              <p className="text-xs text-tinta-2 dark:text-slate-400">El resto de los permisos granulares no aplica: un admin ya los tiene todos implícitos. Las excepciones son Compras (ver arriba en el catálogo por qué) y «Recibe licitaciones» (quién aparece en el Puente).</p>
+              <p className="text-xs text-tinta-2 dark:text-slate-400">El resto de los permisos granulares no aplica: un admin ya los tiene todos implícitos. Las excepciones son Compras, «Recibe licitaciones» (quién aparece en el Puente) y «Sin pagos», que también le quita los pagos a un admin.</p>
               <div className="rounded-xl border border-linea dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 p-3">
                 <div className="flex items-center gap-1.5 mb-1 text-xs font-semibold text-tinta-2 dark:text-slate-400">
                   <Briefcase size={12} /> Flujo comercial
                 </div>
                 <div className="divide-y divide-linea dark:divide-slate-800">
-                  {CATALOGO_PERMISOS.filter(p => p.key === CLAVE_COMPRAS_TODO || p.key === 'recibe_licitaciones').map(p => (
+                  {CATALOGO_PERMISOS.filter(p => p.key === CLAVE_COMPRAS_TODO || p.key === 'recibe_licitaciones' || p.key === 'compras_sin_pagos').map(p => (
                     <div key={p.key} className="flex items-start justify-between gap-2 py-2.5">
                       <span className="min-w-0">
                         <span className="block text-[12.5px] font-medium text-tinta dark:text-slate-100 leading-snug">{p.label}</span>

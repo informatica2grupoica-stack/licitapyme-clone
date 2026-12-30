@@ -7,7 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { obtenerReparto, marcarHitoReparto, marcarHitoNoAplica, listarRespaldosHito, type HitoReparto } from '@/app/lib/compras-reparto';
 import { puedeOperarCompras, puedeVerCompras } from '@/app/api/compras/[negocioId]/route';
-import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
+import { permisosCrudosDeUsuario, soloVePagos } from '@/app/lib/api-auth';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
@@ -58,6 +58,7 @@ export async function GET(request: NextRequest, { params }: Params) {
 }
 
 const HITOS: HitoReparto[] = ['ocEmitida', 'pagoRegistrado', 'anticipoPagado', 'facturaCompraRegistrada', 'carpetaProyectoCreada', 'provisionFondos'];
+const DE_PAGO: HitoReparto[] = ['pagoRegistrado', 'anticipoPagado', 'provisionFondos'];
 
 async function __PATCH(request: NextRequest, { params }: Params) {
   const { id: userId, rol, nombre } = getUser(request);
@@ -103,6 +104,7 @@ async function __PATCH(request: NextRequest, { params }: Params) {
       carpetaProyectoId = body.carpetaProyectoId; provisionFondosMonto = body.provisionFondosMonto; cuentaOrigen = body.cuentaOrigen;
     }
     if (!HITOS.includes(hito)) return NextResponse.json({ error: 'Hito desconocido.' }, { status: 400 });
+    if (DE_PAGO.includes(hito) && await soloVePagos(userId, rol)) return NextResponse.json({ error: 'Tu perfil ve los pagos en solo lectura.' }, { status: 403 });
 
     if (noAplica) {
       await marcarHitoNoAplica(id, hito, nota || '', userId, nombre);
