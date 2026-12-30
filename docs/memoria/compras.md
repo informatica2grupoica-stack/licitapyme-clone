@@ -6,6 +6,17 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/compras.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-30 · Pagos por hacer: lista de licitaciones, pantalla por licitación y ventana por OC (sin commit ni desplegar, sin migración)
+
+**Decisión del dueño (aprobó la maqueta):** todo vive dentro de su licitación y **nada se despliega hacia abajo**. `/compras/pagos` = una tarjeta por licitación, 4 por línea (pedido del dueño; menos en paneles angostos); `?licitacion=<negocio>&ver=subir|proceso|pagado|sin` = su pantalla; cada OC abre una ventana. Se fueron las pestañas Por revisar / En el banco / Cerrados: ahora son los cuadros **Por subir, En proceso de pago, Pagado y Sin mandar a pago**.
+- **Regla (`cuadros-pago-core.ts`):** una orden sale en cada cuadro donde tiene plata, para que la lista sume el monto del cuadro. Pagada a medias sale en «Pagado» (en parte) y en «Sin mandar a pago». Un pago rechazado vuelve a «Sin mandar a pago», con su motivo. Quien ve solo sus pagos ve los de otros como «Lo mandó otra persona», sin abrirlos.
+- **Qué licitaciones salen (decisión del dueño):** solo las que tienen alguna OC mandada a pago desde LICITANK, no todas las que tienen OC (hoy 3 de 60). Las cerradas siguen 30 días (`DIAS_CERRADAS`).
+- **Lo que está en rojo se lee en la lista de licitaciones** (p. ej. pagado y con plata esperando firma), sin entrar.
+- Los avisos y los enlaces desde la orden abren la licitación y el cuadro que corresponde. Subido el último pago, pasa a «En proceso de pago».
+- Archivos: `AvanceLicitacion.tsx`, `VistaPagos.tsx`, `page.tsx`. No cambian datos, permisos ni validaciones.
+
+**Verificado:** pruebas (3.155); con datos reales de las 3 licitaciones en una página temporal, a 1366 y 800 (claro) y 375 (oscuro): cifras, ventanas encima de otras y Escape. **Sin ver:** con sesión real, el robot, y subir, rechazar o registrar de verdad.
+
 ## 2026-12-30 · Cada asistente sube al banco los pagos que manda; ya no pasan por John (sin commit ni desplegar, sin migración)
 
 **Decisión del dueño:** el asistente que manda el pago hace todo hasta dejarlo en el banco; el jefe lo sigue autorizando ahí. **Una cuenta nueva no necesita un administrador:** la corrobora el mismo asistente y deja un comentario de respaldo (mínimo 10 letras). Sin comentario no se sube, ni con el robot ni con la extensión.
@@ -18,7 +29,7 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - **Pendiente:** publicar; marcar el permiso en Usuarios a **Carolina Sepulveda y Maria Elena, solo ellas dos (decisión del dueño, 2026-12-30)**, y después quitarle a John «Subir los pagos de todos»; confirmar que cada asistente tenga usuario de BancoEstado que prepare y no autorice, y la extensión en su Chrome. Security usa el robot, con la cuenta del servidor.
 - **Multiempresa:** todo por `cliente_id` y por permiso, sin nombres en el código.
 
-## 2026-12-30 · Ver todo el ciclo del pago en solo lectura (sin commit ni desplegar, sin migración)
+## 2026-12-30 · Ver todo el ciclo del pago en solo lectura (en el commit 84f75e05, sin migración)
 **Decisión del dueño:** Carla Campos (Auditor de Compras) «no manda pagos, solo lectura: puede ver todo el ciclo pero no realizar acciones».
 **Regla:** casilla nueva `compras_pagos_ver`, «Ver pagos y conciliación (solo lectura)», en Usuarios → Permisos → Compras. Vale aunque tenga todo Compras y «Administración»; si además puede subir pagos, manda ese permiso.
 - **Ve:** «Pagos por hacer» (los de todos), Conciliación y, en cada licitación, el estado de lo mandado, los pagos hechos y lo que calza en el banco.
@@ -26,7 +37,8 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - El resto de su perfil (SKU, OC, logística, entrega, cierre) no cambia. No hay que encenderle «Sin pagos».
 - Quien solo mira ve la cuenta del proveedor sin haber leído el banco antes: ese freno es para quien paga.
 **Verificado:** pruebas; rutas reales en la base local con los permisos de Carla (todas las acciones rechazadas, ningún pago cambió; sin la casilla, todo sigue como antes): `scripts/scratch/_prueba-solo-ver.mts`; las dos pantallas con datos locales a 1366. **Sin ver:** su sesión real.
-**Pendiente:** desplegar y encenderle la casilla. Por «Todo el módulo de Compras» sigue pudiendo editar proveedores, también su cuenta bancaria: avisado al dueño, sin decidir.
+**Casilla encendida a Carla (31) en producción el 30-dic-2026**, a pedido del dueño; lo demás de su perfil igual (respaldo `scripts/scratch/perfil-31-prod-*.json`).
+**Decisión del dueño:** sigue pudiendo editar proveedores, también su cuenta bancaria («no, déjalo»). No volver a proponerlo.
 
 ## 2026-12-30 · Alerta de pago en rojo, y empresa de menos de 1 año en rojo «En revisión» (sin commit ni desplegar, sin migración)
 
@@ -37,7 +49,7 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - **Verificado:** pruebas; los 8 pagos abiertos reales con la escritura bloqueada (hoy ninguno en rojo) y los mismos con otro RUT simulado. **Sin ver:** la pantalla con sesión real, ni un aviso enviado de verdad.
 
 ## 2026-12-30 · Pagos por hacer agrupado por licitación y proyecto, con su avance (sin commit ni desplegar, sin migración)
-**Pedido del dueño:** ver la licitación, su proyecto, el avance de lo pagado y la lista de pagos de esa licitación. Cada licitación es una sección: código con enlace, proyecto de Obuma (`compras_reparto_administrativo.carpeta_proyecto_id`), % pagado y barra (pagado · en el banco sin realizar · por revisar · sin mandar a pago). «Ver órdenes y pagos» abre todas sus OC con cada pago hecho. Debajo van sus pagos, por estado, como antes.
+**Pedido del dueño:** ver la licitación, su proyecto, el avance de lo pagado y la lista de pagos de esa licitación. Cada licitación es una sección: código con enlace, proyecto de Obuma (`compras_reparto_administrativo.carpeta_proyecto_id`), % pagado y barra (pagado · en el banco sin realizar · por revisar · sin mandar a pago). «Ver órdenes y pagos» abre todas sus OC con cada pago hecho. (Reemplazado el mismo día: ya no se despliega, ver arriba.)
 **Cómo se calcula:** `avance-pagos-core.ts` con `estadoPagoOc` (la regla de siempre), sobre TODAS las OC de la licitación, no solo lo de esta pantalla. Con IVA. Las cuatro partes suman lo que se debe; lo pagado de más, lo pagado en órdenes que no cuentan y las OC sin total se avisan aparte. Los filtros cambian los pagos que se ven, no el avance. Una licitación aparece solo si tiene algún pago en la pestaña.
 **Verificado:** 6 pruebas nuevas; cifras cruzadas con la base del VPS (727202-72-LP26: $70.544.963 de $115.070.246, 61 %); visto con esos datos a 1366 y 800 (claro) y 375 (oscuro) en una página temporal. **Pendiente:** verlo con sesión real y que el dueño lo apruebe. Multiempresa: parte de las solicitudes del cliente, sin datos escritos en el código.
 

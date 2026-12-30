@@ -248,7 +248,7 @@ export async function crearSolicitudes(
   const [[neg]] = await pool.query('SELECT licitacion_codigo AS codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
   const que = listas.length === 1 ? `la OC ${listas[0].folio} de ${listas[0].proveedor.nombre ?? 'proveedor'}` : `${listas.length} órdenes de compra`;
   await avisarPago(clienteId, {
-    paso: 'mandado', pagan: true, negocioId, folios: listas.map(l => l.folio), url: '/compras/pagos',
+    paso: 'mandado', pagan: true, negocioId, folios: listas.map(l => l.folio), url: `/compras/pagos?licitacion=${negocioId}&ver=subir`,
     mensaje: `${actor.nombre ?? 'Alguien'} mandó a pago ${que} por $${listas.reduce((s, l) => s + l.monto, 0).toLocaleString('es-CL')} con IVA (${neg?.codigo ?? 'sin código'}).${cuentas.size ? ' Trae la cuenta bancaria que faltaba.' : ''}`,
   }, actor);
 }

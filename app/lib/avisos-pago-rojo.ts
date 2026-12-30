@@ -32,7 +32,7 @@ export async function avisarEnRojo(soloCliente?: number): Promise<number> {
     const mensaje = `OC ${p.ocFolio} de ${p.proveedorNombre ?? 'proveedor'} por $${(p.monto - p.pagado).toLocaleString('es-CL')} (${p.codigo}) ${textoRojo(p.pauta, p.estado === 'SUBIDO' ? bancoPago(p.banco)?.banco ?? 'el banco' : null)}`;
     const a = { paso: 'rojo' as const, negocioId: p.negocioId, folios: [p.ocFolio], mensaje }, sistema = { id: 0, nombre: null };
     const subidoPor = filas.find(f => f.id === p.id)?.subidoPor;
-    const yaSaben = await avisarPago(clienteId, { ...a, pagan: true, personas: subidoPor ? [subidoPor] : [], url: '/compras/pagos' }, sistema);
+    const yaSaben = await avisarPago(clienteId, { ...a, pagan: true, personas: subidoPor ? [subidoPor] : [], url: `/compras/pagos?licitacion=${p.negocioId}&ver=${p.estado === 'SUBIDO' ? 'proceso' : 'subir'}` }, sistema);
     if (!yaSaben.includes(p.creadoPor)) await avisarPago(clienteId, { ...a, personas: [p.creadoPor], url: `/compras/${p.negocioId}?fase=compra` }, sistema);   // quien lo mandó no entra a «Pagos por hacer»
     avisados++;
   }

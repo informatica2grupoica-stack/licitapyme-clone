@@ -375,7 +375,7 @@ export async function avisarSinAparecer(): Promise<number> {
     const [r] = await pool.query(`UPDATE compras_solicitud_pago SET revision_json = JSON_SET(COALESCE(revision_json, '{}'), '$.avisoSinVer', ${SUBIDO}) WHERE id = ? AND cliente_id = ? AND ${SIN_AVISAR}`, [f.id, f.clienteId, ahoraChileSQL()]) as any;
     if (!r.affectedRows) continue;   // primero se anota: si algo falla después, no se repite cada 20 minutos
     const salio = p.visto?.porRegistrar.length, banco = bancoPago(p.banco)?.banco ?? 'el banco', leido = p.visto?.leido;
-    await avisarPago(f.clienteId, { paso: 'sinver', pagan: true, personas: f.subidoPor ? [f.subidoPor] : [], negocioId: p.negocioId, folios: [p.ocFolio], url: '/compras/pagos?ver=subidos',
+    await avisarPago(f.clienteId, { paso: 'sinver', pagan: true, personas: f.subidoPor ? [f.subidoPor] : [], negocioId: p.negocioId, folios: [p.ocFolio], url: `/compras/pagos?licitacion=${p.negocioId}&ver=proceso`,
       mensaje: `OC ${p.ocFolio} de ${p.proveedorNombre ?? 'proveedor'} por ${plata(p.monto - p.pagado)} (${p.codigo}), ${banco}: ${salio ? 'el pago ya salió del banco y falta registrarlo.' : `${textoSinAparecer(p.sinAparecer, !!p.enBanco?.filas.some(x => x.estado === 'PENDIENTE')).toLowerCase()}. ${leido ? `Banco leído hasta el ${leido.slice(0, 10).split('-').reverse().join('-')} a las ${leido.slice(11)}. ` : ''}Revisen si falta cargarlo o si el jefe todavía no lo realiza.`}` }, { id: 0, nombre: null });
     avisados++;
   }
@@ -516,7 +516,7 @@ export async function subirAlBanco(clienteId: number, ids: number[], texto: stri
   const total = plata(pagos.reduce((s, p) => s + p.monto - p.pagado, 0));
   // Primero a quienes pagan y al jefe; después, a quien pidió cada pago y todavía no se enteró.
   const yaSaben = await avisarPago(clienteId, {
-    paso: 'subido', pagan: true, negocioId: pagos[0].negocioId, folios: pagos.map(p => p.ocFolio), url: '/compras/pagos?ver=subidos',
+    paso: 'subido', pagan: true, negocioId: pagos[0].negocioId, folios: pagos.map(p => p.ocFolio), url: pagos.every(p => p.negocioId === pagos[0].negocioId) ? `/compras/pagos?licitacion=${pagos[0].negocioId}&ver=proceso` : '/compras/pagos',
     mensaje: `${pagos.length === 1 ? `Hay un pago por ${total} esperando en ${banco}: OC ${pagos[0].ocFolio} de ${pagos[0].proveedorNombre ?? 'proveedor'} (${pagos[0].codigo})`
       : `Hay ${pagos.length} pagos por ${total} esperando en ${banco}`}. Lo${pagos.length === 1 ? '' : 's'} subió ${actor.nombre ?? 'alguien'}.${pagos.length === 1 ? paraElJefe(pagos[0]) : pagos.some(paraElJefe) ? ` Ojo, revisa antes: ${pagos.filter(paraElJefe).map(p => `OC ${p.ocFolio}${p.pauta?.cuentaNueva ? ' (cuenta nueva)' : ''}`).join(', ')}.` : ''}`,
   }, actor);

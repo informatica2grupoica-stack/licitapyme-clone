@@ -1,10 +1,10 @@
 'use client';
 
-// Lista de «Pagos por hacer»: tres vistas (por revisar, subidos al banco, cerrados), datos para copiar al banco y las tres acciones.
-import { useEffect, useState } from 'react';
+// «Pagos por hacer»: la lista de licitaciones, la pantalla de cada una (por subir, en proceso, pagado, sin mandar) y la ventana de cada pago, con los datos para copiar al banco y las tres acciones.
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { createPortal } from 'react-dom';
-import { IconCheck as Check, IconChevronDown as Chevron, IconCopy as Copy, IconLoader2 as Loader2, IconPaperclip as Paperclip, IconSearch as Search, IconX as X } from '@tabler/icons-react';
+import { IconCheck as Check, IconChevronRight as Chevron, IconCopy as Copy, IconLoader2 as Loader2, IconPaperclip as Paperclip, IconSearch as Search, IconX as X } from '@tabler/icons-react';
 import { Modal } from '@/app/components/ui/Modal';
 import { Banner } from '@/app/components/ui/Banner';
 import { useToast } from '@/app/components/ui/toast';
@@ -13,10 +13,12 @@ import { Select } from '@/app/components/ui/Select';
 import { Pestanas } from '@/app/components/ui/kit/Pestanas';
 import { Esqueleto, Vacio } from '@/app/components/ui/kit/Estructura';
 import { Dato, Estado, Tarjeta } from '@/app/components/ui/kit/Tarjeta';
-import { AvanceLicitacion } from '@/app/compras/pagos/AvanceLicitacion';
+import { CabeceraLicitacion, TarjetaLicitacion, ListaOrdenes, VentanaOrden, type Problema } from '@/app/compras/pagos/AvanceLicitacion';
 import { CamposCuenta, ResumenCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta } from '@/app/compras/pagos/CamposCuenta';
 import { avisoPrimera, BANCOS_PAGO, bancoPago, completarDatos, correoValido, tramosDe, tramosEnBanco, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
-import { coincidePago } from '@/app/lib/buscar-pagos-core';
+import { coincideOrden, coincidePago } from '@/app/lib/buscar-pagos-core';
+import { cuadroInicial, cuadrosDePago, cuantosEn, type Cuadro } from '@/app/lib/cuadros-pago-core';
+import type { OrdenConAvance } from '@/app/lib/avance-pagos-core';
 import { cuentaPlana, NOMBRE_BANCO_PAGO } from '@/app/lib/validar-cuenta-core';
 import { avisoParecidas, textoReserva, textoSinAparecer } from '@/app/lib/pago-en-banco-core';
 import { deMasEnCerrado, dudaAbierta, type EnBanco } from '@/app/lib/compras-robot-security-core';
@@ -27,7 +29,6 @@ import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
 import { soloMiraPagos, subeSoloLosSuyos, useSession } from '@/app/lib/session-context';
 import { ResultadoRiesgo } from '@/app/compras/proveedores/RevisarRutModal';
 
-export type Vista = 'POR_REVISAR' | 'SUBIDO' | 'CERRADOS';
 const leido = (p: PagoPorHacer) => !!p.lectura && p.lectura.vence > Date.now();
 const dudaDe = (p: PagoPorHacer) => dudaAbierta(p.enBanco, p.dudaRevisada);
 /** Hay que leer el banco, o aclarar lo que mostró, antes de mostrar lo que se copia en él (o todavía no se elige cuál). Si lo está llenando otra persona, el servidor lo manda sin leer. */
@@ -105,33 +106,54 @@ const ESTADOS: { value: string; label: string; si: (p: PagoPorHacer) => boolean 
   { value: 'revisar', label: 'Falta revisar la factura', si: p => !!p.revision?.pendientes.length },
   { value: 'datos', label: 'Faltan datos de la cuenta', si: p => !!sinDato(p) },
   { value: 'factura', label: 'Todavía sin factura', si: p => !!p.oc && !p.oc.facturas.length },
-  { value: 'pagados', label: 'Pagados', si: p => p.estado === 'PAGADO' }, { value: 'devueltos', label: 'Rechazados', si: p => p.estado === 'DEVUELTO' },
 ];
 const ORDENES = [{ value: 'antiguos', label: 'Más antiguos' }, { value: 'recientes', label: 'Más nuevos' }, { value: 'monto', label: 'Mayor monto' }, { value: 'proveedor', label: 'Proveedor A-Z' }];
 const ordenar = (l: PagoPorHacer[], orden: string) => [...l].sort((a, b) => orden === 'recientes' ? b.id - a.id : orden === 'monto' ? falta(b) - falta(a) || b.monto - a.monto
   : orden === 'proveedor' ? (a.proveedorNombre ?? '').localeCompare(b.proveedorNombre ?? '', 'es') || a.id - b.id : a.id - b.id);
-const VISTAS: { valor: Vista; etiqueta: string }[] = [{ valor: 'POR_REVISAR', etiqueta: 'Por revisar' }, { valor: 'SUBIDO', etiqueta: 'En el banco' }, { valor: 'CERRADOS', etiqueta: 'Cerrados' }];
+/** Lo que está mal y no puede esperar a que alguien abra el pago: sale en la lista de licitaciones y en su pantalla. Un pago rechazado no es un problema: vuelve a «Sin mandar a pago». */
+const problemasDe = (l: PagoPorHacer[]): Problema[] => l.filter(p => p.estado !== 'DEVUELTO').map(p => ({ folio: p.ocFolio, s: situacion(p) })).filter(x => x.s.color === ROJO).map(x => ({ folio: x.folio, texto: x.s.texto }));
+const MOVER = (id: number, cuadro: Cuadro) => window.history.replaceState(null, '', `/compras/pagos?licitacion=${id}&ver=${cuadro}`);
 
-export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]; inicial: Vista; onCambio: (p: PagoPorHacer[]) => void }) {
-  const [vista, setVista] = useState<Vista>(inicial);
+export function VistaPagos({ pagos, licitacion, ver, onCambio }: { pagos: PagoPorHacer[]; /** El negocio abierto; null = la lista. */ licitacion: number | null; ver: Cuadro | null; onCambio: (p: PagoPorHacer[]) => void }) {
   const [marcados, setMarcados] = useState<number[]>([]);
   const [accion, setAccion] = useState<Accion | null>(null);
   const [cuentaDe, setCuentaDe] = useState<PagoPorHacer | null>(null);
   const [filtro, setFiltro] = useState<'todos' | 'sin' | BancoPago>('todos');
-  const [cambiando, setCambiando] = useState(false), [abiertos, setAbiertos] = useState<number[]>([]);
-  const [busca, setBusca] = useState(''), [estado, setEstado] = useState('todos'), [orden, setOrden] = useState(inicial === 'CERRADOS' ? 'recientes' : 'antiguos');
+  const [cambiando, setCambiando] = useState(false);
+  /** La ventana abierta: un pago mandado o una orden. */
+  const [ventana, setVentana] = useState<{ pago: number } | { orden: string } | null>(null);
+  const [busca, setBusca] = useState(''), [estado, setEstado] = useState('todos'), [orden, setOrden] = useState('antiguos');
   const toast = useToast(), propios = subeSoloLosSuyos(useSession().usuario), soloVer = useSoloVer();
-  // La búsqueda vale para las tres pestañas (sus números dicen dónde está lo que se busca); banco y estado, solo para la que se mira.
-  const encontrados = pagos.filter(p => coincidePago(p, busca)), en = (l: PagoPorHacer[], v: Vista) => l.filter(p => v === 'CERRADOS' ? p.estado === 'PAGADO' || p.estado === 'DEVUELTO' : p.estado === v);
-  const de = (v: Vista) => en(encontrados, v);
-  const deVista = de(vista), total = en(pagos, vista).length, delBanco = (f: typeof filtro) => f === 'todos' ? deVista : deVista.filter(p => f === 'sin' ? !p.banco : p.banco === f);
+  const limpiar = () => { setFiltro('todos'); setEstado('todos'); setMarcados([]); setVentana(null); };
+  // Al pasar a otra licitación (también con «atrás» del navegador) no queda nada elegido ni abierto de la anterior. La búsqueda sí sigue.
+  const [antes, setAntes] = useState(licitacion);
+  if (antes !== licitacion) { setAntes(licitacion); limpiar(); }
+
+  const suyos = pagos.filter(p => p.negocioId === licitacion), l = suyos[0] ?? null, todos = l && cuadrosDePago(l.avance, suyos);
+  const cuadro = ver ?? (todos ? cuadroInicial(cuantosEn(todos)) : 'subir');
+  const verCuadro = (c: Cuadro) => { if (!l || c === cuadro) return; limpiar(); MOVER(l.negocioId, c); };
+  // Lo que calza con la búsqueda, en los cuatro cuadros (sus números dicen dónde está lo que se busca). Banco y estado, solo para los pagos que se miran.
+  const siOrden = (o: OrdenConAvance) => !l || !busca.trim() || coincideOrden(o, l, busca) || suyos.some(p => p.ocFolio === o.folio && coincidePago(p, busca)), siPago = (p: PagoPorHacer) => coincidePago(p, busca);
+  const c = todos && { subir: todos.subir.filter(siPago), proceso: todos.proceso.filter(siPago), subirAjenas: todos.subirAjenas.filter(siOrden), procesoAjenas: todos.procesoAjenas.filter(siOrden), completas: todos.completas.filter(siOrden), enParte: todos.enParte.filter(siOrden), sin: todos.sin.filter(siOrden) };
+  const deVista = c && (cuadro === 'subir' || cuadro === 'proceso') ? c[cuadro] : [], delBanco = (f: typeof filtro) => f === 'todos' ? deVista : deVista.filter(p => f === 'sin' ? !p.banco : p.banco === f);
   const estados = ESTADOS.map(e => ({ value: e.value, label: e.label, count: delBanco(filtro).filter(e.si).length })).filter(e => e.count || e.value === estado);
   const siEstado = ESTADOS.find(e => e.value === estado)?.si, filtrando = !!busca.trim() || filtro !== 'todos' || estado !== 'todos';
   const quitarFiltros = () => { setBusca(''); setFiltro('todos'); setEstado('todos'); };
-  const verVista = (v: Vista) => { if (v === vista) return; setVista(v); setFiltro('todos'); setEstado('todos'); setOrden(v === 'CERRADOS' ? 'recientes' : 'antiguos'); setMarcados([]); };
-  const lista = ordenar(siEstado ? delBanco(filtro).filter(siEstado) : delBanco(filtro), orden), elegidos = vista === 'POR_REVISAR' ? lista.filter(p => marcados.includes(p.id)) : [];
-  const todosAbiertos = lista.length > 0 && lista.every(p => abiertos.includes(p.id));
+  const lista = ordenar(siEstado ? delBanco(filtro).filter(siEstado) : delBanco(filtro), orden), elegidos = cuadro === 'subir' ? lista.filter(p => marcados.includes(p.id)) : [];
+  // Las órdenes no tienen banco ni estado: con esos filtros puestos solo se ven los pagos.
+  const ordenes = !c || filtro !== 'todos' || estado !== 'todos' ? [] : cuadro === 'subir' ? c.subirAjenas : cuadro === 'proceso' ? c.procesoAjenas : cuadro === 'sin' ? c.sin : [...c.completas, ...c.enParte];
+  const total = todos ? cuantosEn(todos)[cuadro] : 0, seVen = lista.length + ordenes.length;
   const listosParaSubir = elegidos.length > 0 && elegidos.every(p => !p.pauta?.paso && !p.visto?.porRegistrar.length && p.banco && p.banco === elegidos[0].banco);
+  const abierto = ventana && 'pago' in ventana ? suyos.find(p => p.id === ventana.pago) : null, abierta = ventana && 'orden' in ventana ? l?.avance.ordenes.find(o => o.folio === ventana.orden) : null;
+  // Con otra ventana encima, Escape cierra solo la de encima.
+  const cerrar = useCallback(() => { if (document.querySelectorAll('[role="dialog"][aria-modal="true"]').length < 2) setVentana(null); }, []);
+  /** Los pagos ya cerrados de una orden, del más nuevo al más antiguo. */
+  const cerradosDe = (folio: string) => suyos.filter(p => p.ocFolio === folio && (p.estado === 'PAGADO' || p.estado === 'DEVUELTO')).sort((a, b) => b.id - a.id);
+  /** En «Pagado», cómo se vio cada pago en el banco; en «Sin mandar a pago», por qué se rechazó el último. */
+  const nota = (o: OrdenConAvance) => {
+    const l = cerradosDe(o.folio), ver = cuadro === 'pagado' ? l.filter(p => p.estado === 'PAGADO') : l[0]?.estado === 'DEVUELTO' ? [l[0]] : [];
+    return ver.map(p => { const s = situacion(p); return <span key={p.id} className={LETRA[s.color] ?? ''}><Estado color={s.color}>{s.texto}</Estado></span>; });
+  };
 
   const mandar = async (campos: Record<string, string>, falla: string) => {
     setCambiando(true);
@@ -166,66 +188,88 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
   const revisarBanco = async () => { if (await mandar({ accion: 'revisarBanco' }, 'No se pudo revisar Security')) setMirando(true); };
   const elegirBanco = (ids: number[], banco: BancoPago) => mandar({ accion: 'banco', ids: ids.join(','), banco }, 'No se pudo elegir el banco');
 
+  const botonSecurity = !soloVer && pagos.some(p => p.hayRobot) && (
+    <Boton variante="secundario" tamano="sm" disabled={mirando || cambiando || cargando} onClick={revisarBanco} data-testid="revisar-security">{mirando ? <><Loader2 size={16} className="animate-spin" />Mirando Security…</> : 'Revisar Security'}</Boton>
+  );
+  const buscador = (
+    <div className="relative min-w-0 flex-1 basis-full @3xl:basis-60">
+      <Search size={16} stroke={1.75} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <input value={busca} onChange={e => setBusca(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setBusca(''); }} placeholder={l ? 'Buscar proveedor, OC, monto' : 'Buscar licitación, proveedor, OC, monto'} aria-label="Buscar en los pagos" autoComplete="off" data-testid="buscar-pagos" className={`${CAMPO} !mt-0 h-9 pl-9 pr-9`} />
+      {busca && <button type="button" onClick={() => setBusca('')} aria-label="Borrar la búsqueda" className="absolute right-1 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-tinta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:hover:text-slate-100"><X size={16} stroke={1.75} /></button>}
+    </div>
+  );
+
+  if (licitacion == null) {
+    const licitaciones = [...new Set(pagos.map(p => p.negocioId))].map(id => { const suyos = pagos.filter(p => p.negocioId === id); return { p: suyos[0], suyos, cuadros: cuadrosDePago(suyos[0].avance, suyos) }; });
+    const peso = (x: typeof licitaciones[number]) => cuantosEn(x.cuadros).subir ? 0 : cuantosEn(x.cuadros).proceso ? 1 : 2;
+    const seMuestran = licitaciones.filter(x => !busca.trim() || x.suyos.some(siPago) || x.p.avance.ordenes.some(o => coincideOrden(o, x.p, busca))).sort((a, b) => peso(a) - peso(b));   // primero las que tienen algo por subir
+    if (!pagos.length) return <Vacio titulo="No hay pagos por hacer" texto={propios ? 'Aquí quedan los que mandas con «Pagar» desde cada orden de compra, hasta que se pagan.' : 'Aquí llega cada licitación cuando los asistentes mandan una orden de compra con «Mandar a pago».'} />;
+    return (
+      <>
+        <div className="mb-4 flex flex-wrap items-center gap-3" role="search">{buscador}{botonSecurity}</div>
+        {seMuestran.length ? <ul className="grid grid-cols-1 gap-4 pb-24 @xl:grid-cols-2 @3xl:grid-cols-3 @5xl:grid-cols-4" data-testid="licitaciones">
+          {seMuestran.map(x => <TarjetaLicitacion key={x.p.negocioId} p={x.p} cuadros={x.cuadros} problemas={problemasDe(x.suyos)} />)}
+        </ul> : <Vacio titulo="Ninguna licitación calza con lo que buscas" texto="Revisa cómo está escrito." accion={<Boton variante="secundario" tamano="sm" onClick={() => setBusca('')}>Quitar la búsqueda</Boton>} />}
+      </>
+    );
+  }
+  if (!l || !c) return <Vacio titulo="Esta licitación no tiene pagos por hacer" texto="Nadie ha mandado a pago una de sus órdenes, o ya se cerraron hace más de un mes." accion={<Link href="/compras/pagos" className={`text-[13px] ${ENLACE}`}>Ver todas las licitaciones</Link>} />;
+
+  const cuentas = cuantosEn(c), problemas = problemasDe(suyos), abrirOrden = (orden: string) => setVentana({ orden });
+  const grupos = GRUPOS.map(g => ({ ...g, pagos: lista.filter(p => situacion(p).grupo === g.id) })).filter(g => g.pagos.length);
+  const deTarjeta = (p: PagoPorHacer) => ({
+    p, ocupado: cambiando || p.robotSituacion === 'en_curso', mirando, elegible: !soloVer && cuadro === 'subir' && lista.length > 1 && !p.problema, elegido: marcados.includes(p.id),
+    onAbrir: () => setVentana({ pago: p.id }), onCerrar: cerrar, onElegir: (v: boolean) => setMarcados(m => v ? [...m, p.id] : m.filter(x => x !== p.id)),
+    onRobot: (monto: string, correo: string) => mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'El robot no partió'), onBanco: (b: BancoPago) => { void elegirBanco([p.id], b); },
+    onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => { void mandar({ accion, ids: String(p.id), texto, visto: p.proveedor?.banco?.numero ?? '' }, 'No se pudo guardar'); },
+    onVerificar: () => { void mandar({ accion: 'verificar', ids: String(p.id), avisos: (p.revision?.pendientes ?? []).map(a => a.id).join(',') }, 'No se pudo guardar'); },
+    onElegirCuenta: (numero: string) => { void mandar({ accion: 'elegirCuenta', ids: String(p.id), numero }, 'No se pudo cambiar la cuenta'); },
+    onAccion: (tipo: Accion['tipo']) => setAccion({ tipo, pagos: [p] }), onCuenta: () => setCuentaDe(p), onRegistrar: () => { void mandar({ accion: 'registrar', ids: String(p.id) }, 'No se pudo registrar el pago'); },
+    onLeer: (accion: Parameters<OnLeer>[0]) => accion === 'leerBanco' ? revisarBanco() : mandar({ accion, ids: String(p.id), ...(accion === 'duda' ? { visto: dudaDe(p) ?? '' } : {}) }, 'No se guardó'),
+  });
+
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <Pestanas<Vista> id="pagos-por-hacer" valor={vista} onCambio={verVista} opciones={VISTAS.map(v => ({ ...v, contador: de(v.valor).length }))} />
-        <div className="flex items-center gap-2">
-        {lista.length > 1 && <Boton variante="fantasma" tamano="sm" onClick={() => setAbiertos(todosAbiertos ? [] : lista.map(p => p.id))} data-testid="abrir-todos">{todosAbiertos ? 'Cerrar todos' : 'Abrir todos'}</Boton>}
-        {!soloVer && vista !== 'CERRADOS' && pagos.some(p => p.hayRobot) && (
-          <Boton variante="secundario" tamano="sm" disabled={mirando || cambiando || cargando} onClick={revisarBanco} data-testid="revisar-security">{mirando ? <><Loader2 size={16} className="animate-spin" />Mirando Security…</> : 'Revisar Security'}</Boton>
-        )}
-        </div>
-      </div>
-      <div className="mb-4 flex flex-wrap items-center gap-3" role="search">
-        <div className="relative min-w-0 flex-1 basis-full @3xl:basis-60">
-          <Search size={16} stroke={1.75} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input value={busca} onChange={e => setBusca(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') setBusca(''); }} placeholder="Buscar proveedor, OC, monto" aria-label="Buscar en los pagos" autoComplete="off" data-testid="buscar-pagos" className={`${CAMPO} !mt-0 h-9 pl-9 pr-9`} />
-          {busca && <button type="button" onClick={() => setBusca('')} aria-label="Borrar la búsqueda" className="absolute right-1 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-tinta focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:hover:text-slate-100"><X size={16} stroke={1.75} /></button>}
-        </div>
-        {(deVista.length > 0 || filtro !== 'todos') && (
+      <CabeceraLicitacion p={l} cuadro={cuadro} cuentas={cuentas} acciones={botonSecurity} onCuadro={verCuadro} />
+      {problemas.length > 0 && <ul className="mt-3 space-y-0.5 text-[13px] font-medium text-urgente" role="alert">{problemas.map(x => <li key={x.folio + x.texto}>OC {x.folio}: {x.texto}</li>)}</ul>}
+      <div className="mb-4 mt-5 flex flex-wrap items-center gap-3" role="search">
+        {buscador}
+        {(deVista.length > 1 || filtro !== 'todos' || estado !== 'todos') && <>
           <div className="max-w-full overflow-x-auto [&_button]:whitespace-nowrap @max-3xl:[&_button]:px-2"><Pestanas<typeof filtro> id="filtro-banco" valor={filtro} onCambio={v => { setFiltro(v); setEstado('todos'); setMarcados([]); }} opciones={[
             { valor: 'todos', etiqueta: 'Todos', contador: deVista.length },
             ...BANCOS_PAGO.map(b => ({ valor: b.id, etiqueta: b.banco, contador: delBanco(b.id).length })),
             ...(delBanco('sin').length || filtro === 'sin' ? [{ valor: 'sin' as const, etiqueta: 'Sin banco', contador: delBanco('sin').length }] : [])]} /></div>
-        )}
-        <Select value={estado} onChange={v => { setEstado(v); setMarcados([]); }} options={[{ value: 'todos', label: 'Todos los estados' }, ...estados]} minWidth={260} className="min-w-0 flex-1 basis-40 @3xl:w-48 @3xl:flex-none" buttonClassName="h-9 w-full" />
-        <Select value={orden} onChange={setOrden} options={ORDENES} minWidth={180} className="min-w-0 flex-1 basis-32 @3xl:w-40 @3xl:flex-none" buttonClassName="h-9 w-full" />
+          <Select value={estado} onChange={v => { setEstado(v); setMarcados([]); }} options={[{ value: 'todos', label: 'Todos los estados' }, ...estados]} minWidth={260} className="min-w-0 flex-1 basis-40 @3xl:w-48 @3xl:flex-none" buttonClassName="h-9 w-full" />
+          <Select value={orden} onChange={setOrden} options={ORDENES} minWidth={180} className="min-w-0 flex-1 basis-32 @3xl:w-40 @3xl:flex-none" buttonClassName="h-9 w-full" />
+        </>}
       </div>
-
       {filtrando && (
         <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-tinta-2 dark:text-slate-400" role="status" data-testid="resultado-filtro">
-          <span>Se {lista.length === 1 ? 'muestra' : 'muestran'} <b className="font-semibold tabular-nums text-tinta dark:text-slate-100">{lista.length} de {total}</b></span>
-          {busca.trim() && VISTAS.filter(v => v.valor !== vista && de(v.valor).length).map(v => <button key={v.valor} type="button" onClick={() => verVista(v.valor)} className={ENLACE}>{de(v.valor).length} en «{v.etiqueta}»</button>)}
+          <span>Se {seVen === 1 ? 'muestra' : 'muestran'} <b className="font-semibold tabular-nums text-tinta dark:text-slate-100">{seVen} de {total}</b></span>
           <button type="button" onClick={quitarFiltros} className={ENLACE} data-testid="quitar-filtros">Quitar filtros</button>
         </div>
       )}
-      {vista === 'SUBIDO' && lista.length > 0 && (
-        <p className="mb-4 text-sm text-tinta dark:text-slate-100" data-testid="resumen-subidos">
-          <b className="font-semibold tabular-nums">{cuantos(lista.length)} por {clp(suma(lista))}</b> {lista.length === 1 ? 'espera' : 'esperan'} en {filtro === 'todos' ? BANCOS_PAGO.filter(b => lista.some(p => p.banco === b.id)).map(b => `${b.banco} (${clp(suma(lista.filter(p => p.banco === b.id)))})`).join(' y ') : bancoPago(filtro)?.banco}. Compara proveedor y monto antes de realizarlos.
-        </p>
-      )}
-      {lista.length === 0 && total > 0 && <Vacio titulo="Ningún pago calza con lo que buscas" texto={busca.trim() ? 'Revisa cómo está escrito, o búscalo en las otras pestañas.' : 'Prueba con otro banco u otro estado.'} accion={<Boton variante="secundario" tamano="sm" onClick={quitarFiltros}>Quitar filtros</Boton>} />}
-      {total === 0 && <Vacio titulo={vista === 'POR_REVISAR' ? 'No hay pagos por revisar' : vista === 'SUBIDO' ? 'No hay pagos esperando en el banco' : 'Sin pagos cerrados en el último mes'}
-        texto={vista === 'POR_REVISAR' ? propios ? 'Aquí quedan los que mandas con «Pagar» desde cada orden de compra, hasta que los subes al banco.' : 'Aquí llega lo que los asistentes mandan con «Mandar a pago» desde cada orden de compra.' : vista === 'SUBIDO' ? 'Cuando marques un pago como subido, queda aquí hasta que el jefe lo realice.' : 'Los pagos realizados y los rechazados quedan aquí por 30 días.'} />}
+      {seVen === 0 && (total > 0 ? <Vacio titulo="Nada calza con lo que buscas" texto={busca.trim() ? 'Revisa cómo está escrito, o mira los números de los otros cuadros.' : 'Prueba con otro banco u otro estado.'} accion={<Boton variante="secundario" tamano="sm" onClick={quitarFiltros}>Quitar filtros</Boton>} />
+        : <Vacio titulo={{ subir: 'No hay pagos por subir', proceso: 'No hay pagos en proceso', pagado: 'Todavía no se paga ninguna orden', sin: 'No queda ninguna orden sin mandar a pago' }[cuadro]}
+          texto={{ subir: propios ? 'Aquí quedan los que mandas con «Pagar» desde cada orden de compra, hasta que los subes al banco.' : 'Aquí llega lo que los asistentes mandan con «Mandar a pago» desde cada orden de compra.', proceso: 'Cuando marques un pago como subido, queda aquí hasta que el jefe lo realice.', pagado: 'Aparecen aquí cuando su pago se ve en el banco o se registra con respaldo.', sin: 'Todas sus órdenes ya se mandaron o se pagaron.' }[cuadro]} />)}
 
-      {/* Una licitación (con su proyecto) por sección, en el orden elegido; dentro, sus pagos por lo que falta hacer. */}
-      <div className="space-y-10 pb-24">{[...new Map(lista.map(p => [p.negocioId, p])).values()].map(l => (
-      <section key={l.negocioId} aria-label={`Licitación ${l.codigo}`}>
-        <AvanceLicitacion p={l} />
-        <div className="mt-4 space-y-2">
-        {GRUPOS.map(g => ({ ...g, pagos: lista.filter(p => p.negocioId === l.negocioId && situacion(p).grupo === g.id) })).filter(g => g.pagos.length).flatMap(g => [
-          ...(g.titulo ? [<h3 key={g.id} className="flex items-baseline justify-between gap-4 px-1 pt-4 text-[15px] font-semibold tracking-tight text-tinta first:pt-0 dark:text-slate-50" data-testid={`grupo-${g.id}`}>
+      <div className="space-y-6 pb-24">
+        {grupos.length > 0 && <div className="space-y-2">{grupos.flatMap(g => [
+          ...(grupos.length > 1 ? [<h2 key={g.id} className="flex items-baseline justify-between gap-4 px-1 pt-4 text-[15px] font-semibold tracking-tight text-tinta first:pt-0 dark:text-slate-50" data-testid={`grupo-${g.id}`}>
             <span>{g.color && <span aria-hidden style={{ backgroundColor: g.color }} className="mr-2 inline-block h-2.5 w-2.5 rounded-full" />}{g.titulo} <span className="ml-1 text-xs tabular-nums text-tinta-2 dark:text-slate-400">{g.pagos.length}</span></span>
-            <span className="text-[13px] tabular-nums text-tinta-2 dark:text-slate-400">{clp(suma(g.pagos))}</span></h3>] : []),
-          ...g.pagos.map(p => (
-          <TarjetaPago key={p.id} p={p} abierto={abiertos.includes(p.id)} onAbrir={() => setAbiertos(l => l.includes(p.id) ? l.filter(x => x !== p.id) : [...l, p.id])} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={(monto, correo) => mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onAnotar={(accion, texto) => mandar({ accion, ids: String(p.id), texto, visto: p.proveedor?.banco?.numero ?? '' }, 'No se pudo guardar')} onVerificar={() => mandar({ accion: 'verificar', ids: String(p.id), avisos: (p.revision?.pendientes ?? []).map(a => a.id).join(',') }, 'No se pudo guardar')} onElegirCuenta={numero => mandar({ accion: 'elegirCuenta', ids: String(p.id), numero }, 'No se pudo cambiar la cuenta')} elegible={!soloVer && vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
-            onElegir={v => setMarcados(m => v ? [...m, p.id] : m.filter(x => x !== p.id))} onAccion={tipo => setAccion({ tipo, pagos: [p] })} onCuenta={() => setCuentaDe(p)} onRegistrar={() => mandar({ accion: 'registrar', ids: String(p.id) }, 'No se pudo registrar el pago')} mirando={mirando} onLeer={accion => accion === 'leerBanco' ? revisarBanco() : mandar({ accion, ids: String(p.id), ...(accion === 'duda' ? { visto: dudaDe(p) ?? '' } : {}) }, 'No se guardó')} />
-          ))])}
-        </div>
-      </section>))}
+            <span className="text-[13px] tabular-nums text-tinta-2 dark:text-slate-400">{clp(suma(g.pagos))}</span></h2>] : []),
+          ...g.pagos.map(p => <TarjetaPago key={p.id} {...deTarjeta(p)} abierto={false} />)])}
+        </div>}
+        {cuadro === 'pagado' ? <><ListaOrdenes titulo="Pagadas completas" ordenes={c.completas} cuadro={cuadro} nota={nota} onAbrir={abrirOrden} /><ListaOrdenes titulo="Pagadas en parte" ordenes={c.enParte} cuadro={cuadro} nota={nota} onAbrir={abrirOrden} /></>
+          : <ListaOrdenes ordenes={ordenes} cuadro={cuadro} nota={nota} onAbrir={abrirOrden} />}
       </div>
 
+      {abierto && <TarjetaPago key={`ventana-${abierto.id}`} {...deTarjeta(abierto)} abierto />}
+      {abierta && <VentanaOrden l={l} o={abierta} onCerrar={cerrar}>{cerradosDe(abierta.folio).map(p => (
+        <div key={p.id} className="mt-4 border-t border-linea pt-3 dark:border-slate-800">
+          <p><span className="text-tinta-2 dark:text-slate-400">{p.creadoPorNombre ?? 'Alguien'} lo mandó a pago el {fecha(p.createdAt)}:</span> {p.razon} <Adjuntos lista={p.adjuntos} /></p>
+          <Etapas p={p} />
+        </div>))}</VentanaOrden>}
       {elegidos.length > 0 && !accion && createPortal(
         <div className="fixed bottom-36 left-1/2 z-40 flex w-[min(calc(100vw-2rem),38rem)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl border border-linea bg-white px-4 py-3 shadow-flotante sm:bottom-4 dark:border-slate-700 dark:bg-slate-900" data-testid="barra-pagos">
           <p className="mr-auto text-sm text-tinta dark:text-slate-100"><b className="font-semibold">{cuantos(elegidos.length)}</b> · <span className="tabular-nums">{clp(suma(elegidos))}</span></p>
@@ -235,7 +279,11 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
         </div>, document.body)}
       {cuentaDe && !cuentaDe.proveedor?.banco && <CuentaModal p={cuentaDe} onCerrar={() => setCuentaDe(null)} onListo={l => { onCambio(l); setCuentaDe(null); }} />}
       {cuentaDe?.proveedor?.banco && <CompletarModal p={cuentaDe} onCerrar={() => setCuentaDe(null)} onListo={l => { onCambio(l); setCuentaDe(null); }} />}
-      {accion && <AccionModal {...accion} onCerrar={() => setAccion(null)} onListo={l => { onCambio(l); setAccion(null); setMarcados([]); }} />}
+      {accion && <AccionModal {...accion} onCerrar={() => setAccion(null)} onListo={nuevos => {
+        onCambio(nuevos); setAccion(null); setMarcados([]); setVentana(null);
+        // Subido el último, se sigue en «En proceso de pago», que es donde quedó.
+        if (accion.tipo === 'subir' && !nuevos.some(p => p.negocioId === l.negocioId && p.estado === 'POR_REVISAR')) MOVER(l.negocioId, 'proceso');
+      }} />}
     </>
   );
 }
@@ -246,9 +294,9 @@ const COLOR_BANCO: Record<BancoPago, string> = { security: '#6a2e92', bancoestad
 const FONDO: Record<string, string> = { [VERDE]: '#10b981', [AMBAR]: '#f97316', [ROJO]: '#ef4444', [TEAL]: '#14b8a6' };
 /** El estado va difuminado a la derecha. El banco elegido, difuminado al fondo y a la izquierda del renglón: su color y su logo. Al cambiar de banco, uno se funde con el otro.
  *  El logo va en su propio espacio, sin texto encima; en pantallas angostas queda solo el color. */
-function FondoBanco({ banco, color, casilla, abierto }: { banco: BancoPago | null; color: string; casilla: boolean; abierto: boolean }) {
+function FondoBanco({ banco, color, casilla }: { banco: BancoPago | null; color: string; casilla: boolean }) {
   return (
-    <span aria-hidden className={`pointer-events-none absolute -inset-x-4 -top-3.5 -z-10 overflow-hidden ${abierto ? '-bottom-3 rounded-t-xl' : '-bottom-3.5 rounded-xl'}`}>
+    <span aria-hidden className="pointer-events-none absolute -inset-x-4 -inset-y-3.5 -z-10 overflow-hidden rounded-xl">
       {BANCOS_PAGO.map(b => (
         <span key={b.id} className={`absolute inset-0 transition-opacity duration-300 motion-reduce:transition-none ${b.id === banco ? 'opacity-100' : 'opacity-0'}`}>
           <span className="absolute inset-y-0 left-0 w-64 opacity-20 [mask-image:linear-gradient(to_right,black,transparent)] dark:opacity-40" style={{ backgroundColor: COLOR_BANCO[b.id] }} />
@@ -260,8 +308,9 @@ function FondoBanco({ banco, color, casilla, abierto }: { banco: BancoPago | nul
   );
 }
 
-function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar, onVerificar, onElegirCuenta, elegible, elegido, onElegir, onAccion, onCuenta, onRegistrar, mirando, onLeer }: {
-  p: PagoPorHacer; /** El robot está leyendo Security. */ mirando: boolean; onVerificar: () => void; onRegistrar: () => void; onLeer: OnLeer; abierto: boolean; onAbrir: () => void; ocupado: boolean; onRobot: (monto: string, correo: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => void; onElegirCuenta: (numero: string) => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
+/** Un pago mandado. En la lista es un renglón; con `abierto`, la ventana con todo lo suyo. */
+function TarjetaPago({ p, abierto, onAbrir, onCerrar, ocupado, onRobot, onBanco, onAnotar, onVerificar, onElegirCuenta, elegible, elegido, onElegir, onAccion, onCuenta, onRegistrar, mirando, onLeer }: {
+  p: PagoPorHacer; /** El robot está leyendo Security. */ mirando: boolean; onVerificar: () => void; onRegistrar: () => void; onLeer: OnLeer; abierto: boolean; onAbrir: () => void; onCerrar: () => void; ocupado: boolean; onRobot: (monto: string, correo: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => void; onElegirCuenta: (numero: string) => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
 }) {
   const prov = p.proveedor, abierta = p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO', toast = useToast(), propios = subeSoloLosSuyos(useSession().usuario), soloVer = useSoloVer();
   const salio = !!p.visto?.porRegistrar.length, listo = !p.pauta?.paso, s = situacion(p);
@@ -284,37 +333,58 @@ function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar,
     ...(p.pagosHechos.cantidad ? [{ color: '#059669', texto: `Ya le hicimos ${p.pagosHechos.cantidad} ${p.pagosHechos.cantidad === 1 ? 'pago' : 'pagos'} por ${clp(p.pagosHechos.monto)}` }] : []),
     ...[...prov.porConfirmar, ...prov.avisos.filter(a => !p.pagosHechos.cantidad || !a.startsWith('Primera compra')), ...(p.cuentaEscritaPor ? [`La cuenta la escribió ${p.cuentaEscritaPor} al mandar este pago.`] : [])].map(texto => ({ color: '#d97706', texto })),
   ];
-  return (
+  if (!abierto) return (
     <Tarjeta>
-      {subiendo && <SubirSecurityModal p={p} onCerrar={() => setSubiendo(false)} onSubir={onRobot} />}
       <div data-testid={`pago-${p.id}`}>
-        {/* Todo el renglón abre y cierra el pago; la casilla y el enlace quedan por encima. */}
+        {/* Todo el renglón abre la ventana del pago; la casilla queda por encima. */}
         <div className="relative isolate flex items-start gap-3">
-          <FondoBanco banco={bancoPago(p.banco)?.id ?? null} color={s.color} casilla={elegible} abierto={abierto} />
+          <FondoBanco banco={bancoPago(p.banco)?.id ?? null} color={s.color} casilla={elegible} />
           {elegible && <input type="checkbox" checked={elegido} onChange={e => onElegir(e.target.checked)} aria-label={`Elegir el pago de la OC ${p.ocFolio}`} data-testid={`elegir-${p.id}`} className="relative z-10 mt-1 h-4 w-4 flex-shrink-0 accent-teal-700" />}
           <span className="hidden w-32 flex-shrink-0 pt-0.5 text-[13px] text-tinta-2 @4xl:block dark:text-slate-400">{!p.banco && 'Sin banco'}</span>
           <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,16rem)_9.5rem] @6xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_9.5rem]">
             <div className="min-w-0">
-              <h4 className="text-[15px] font-semibold text-tinta dark:text-slate-50">
-                <button type="button" onClick={onAbrir} aria-expanded={abierto} data-testid={`abrir-${p.id}`} className="break-words text-left after:absolute after:-inset-x-4 after:-inset-y-3.5 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-marca/60">{p.proveedorNombre || 'Proveedor sin nombre'}</button>
-              </h4>
+              <h3 className="text-[15px] font-semibold text-tinta dark:text-slate-50">
+                <button type="button" onClick={onAbrir} aria-haspopup="dialog" data-testid={`abrir-${p.id}`} className="break-words text-left after:absolute after:-inset-x-4 after:-inset-y-3.5 after:rounded-xl focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-marca/60">{p.proveedorNombre || 'Proveedor sin nombre'}</button>
+              </h3>
               <p className="mt-0.5 text-xs text-tinta-2 dark:text-slate-400">OC {p.ocFolio}{!!p.oc?.facturas.length && ` · Factura ${p.oc.facturas.join(', ')}`}</p>
             </div>
             <p className="hidden min-w-0 text-[13px] text-tinta @6xl:block dark:text-slate-100"><span className="line-clamp-2 break-words">{p.razon}</span><span className="mt-0.5 block text-xs text-tinta-2 dark:text-slate-400">{p.creadoPorNombre ?? 'Alguien'}, {fecha(p.createdAt)}</span></p>
             <div className="order-last col-span-2 min-w-0 text-[13px] text-tinta @2xl:order-none @2xl:col-span-1 dark:text-slate-100" data-testid={`situacion-${p.id}`}>
               <span className={`font-semibold [&_span]:whitespace-normal [&_span[aria-hidden]]:h-2.5 [&_span[aria-hidden]]:w-2.5 ${LETRA[s.color] ?? ''}`}><Estado color={s.color}>{s.texto}</Estado></span>
-              {!abierto && detalle.length > 0 && <p className="mt-0.5 break-words text-xs text-tinta-2 dark:text-slate-400">{detalle.join(' · ')}</p>}
+              {detalle.length > 0 && <p className="mt-0.5 break-words text-xs text-tinta-2 dark:text-slate-400">{detalle.join(' · ')}</p>}
             </div>
             <div className="text-right">
               <p className="text-lg font-semibold leading-6 tabular-nums text-tinta dark:text-slate-50">{clp(abierta ? falta(p) : p.monto)}</p>
               <p className="text-xs text-tinta-2 dark:text-slate-400">{p.tipo === 'ABONO' ? 'Abono' : 'Pago completo'}</p>
             </div>
           </div>
-          <Chevron size={16} stroke={1.75} aria-hidden className={`mt-1 flex-shrink-0 text-slate-400 transition-transform duration-150 motion-reduce:transition-none ${abierto ? 'rotate-180' : ''}`} />
+          <Chevron size={16} stroke={1.75} aria-hidden className="mt-1 flex-shrink-0 text-slate-400" />
         </div>
-
+      </div>
+    </Tarjeta>
+  );
+  const acciones = abierta && !enCurso && !soloVer && (
+      <div className="flex w-full flex-wrap items-center justify-end gap-2">
+        {(p.estado === 'SUBIDO' || propios) && <Link href={`/compras/${p.negocioId}?fase=compra`} className={`mr-auto text-[13px] ${ENLACE}`}>{p.estado === 'SUBIDO' ? 'Buscar pagos en la licitación' : 'Retirarlo desde la orden'}</Link>}
+        {p.pagado === 0 && !propios && <Boton variante="fantasma" tamano="sm" onClick={() => onAccion('devolver')} data-testid={`devolver-${p.id}`}>Rechazar</Boton>}
+        {p.estado === 'POR_REVISAR'
+          ? listo && !salio && <><Boton variante={llenable || faltaLeer(p) ? 'secundario' : 'primario'} tamano="sm" disabled={!!p.problema || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
+            {llenable && !faltaLeer(p) && (!conRobot || p.robot?.error) && !dudoso && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && !p.enBanco?.filas.length && <Boton variante={conRobot ? 'secundario' : 'primario'} tamano="sm" onClick={llenarEnSecurity} data-testid={`llenar-${p.id}`}>Llenar en Security</Boton>}
+            </>
+          : !salio && !propios && <Boton variante="secundario" tamano="sm" disabled={!!p.problema} onClick={() => onAccion('pagado')} data-testid={`pagado-${p.id}`}>Marcar pagado</Boton>}
+        {salio && p.visto?.registrable && <Boton variante="primario" tamano="sm" disabled={ocupado || !!p.problema} onClick={onRegistrar} data-testid={`registrar-${p.id}`}>Registrar pago</Boton>}
+        {conRobot && <Boton variante="primario" tamano="sm" disabled={ocupado} onClick={() => setSubiendo(true)} data-testid={`robot-subir-${p.id}`}>{p.robot?.error || dudoso ? 'Reintentar en Security' : p.enBanco?.filas.length && p.enBanco.falta ? 'Subir el resto' : 'Subir a Security'}</Boton>}
+      </div>
+  );
+  return (
+    <>
+    <Modal open onClose={onCerrar} size="xl" title={`OC ${p.ocFolio} · ${p.proveedorNombre || 'Proveedor sin nombre'}`} subtitle={[p.codigo, p.proyecto && `Proyecto ${p.proyecto}`, p.oc?.facturas.length && `Factura ${p.oc.facturas.join(', ')}`].filter(Boolean).join(' · ')} footer={acciones}>
+      <div className="@container/pagina" data-testid={`ventana-pago-${p.id}`}>
+        <div className="flex items-start justify-between gap-6">
+          <p className={`min-w-0 text-[13px] font-semibold [&_span]:whitespace-normal [&_span[aria-hidden]]:h-2.5 [&_span[aria-hidden]]:w-2.5 ${LETRA[s.color] ?? ''}`}><Estado color={s.color}>{s.texto}</Estado></p>
+          <p className="flex-shrink-0 text-right text-lg font-semibold leading-6 tabular-nums text-tinta dark:text-slate-50">{clp(falta(p))}<span className="block text-xs font-normal leading-5 text-tinta-2 dark:text-slate-400">{p.tipo === 'ABONO' ? 'Abono' : 'Pago completo'}</span></p>
+        </div>
         {/* En monitores anchos, dos columnas: a la izquierda qué se paga y a quién; a la derecha, lo que va al banco. */}
-        {abierto && <>
         <div className="mt-3 border-t border-linea pt-3 @6xl:flex @6xl:gap-8 dark:border-slate-800">
         <div className="@container min-w-0 flex-1">
         <p className="text-xs text-tinta-2 dark:text-slate-400">{p.licitacion}{p.oc?.total != null && <span className="block tabular-nums">Total de la OC {clp(p.oc.total)}{!!p.oc.pagado && `, ya pagado ${clp(p.oc.pagado)}`}</span>}</p>
@@ -350,22 +420,10 @@ function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar,
         </div>
         </div>
 
-        {abierta && !enCurso && !soloVer && (
-          <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-linea pt-3 dark:border-slate-800">
-            {(p.estado === 'SUBIDO' || propios) && <Link href={`/compras/${p.negocioId}?fase=compra`} className={`mr-auto text-[13px] ${ENLACE}`}>{p.estado === 'SUBIDO' ? 'Buscar pagos en la licitación' : 'Retirarlo desde la orden'}</Link>}
-            {p.pagado === 0 && !propios && <Boton variante="fantasma" tamano="sm" onClick={() => onAccion('devolver')} data-testid={`devolver-${p.id}`}>Rechazar</Boton>}
-            {p.estado === 'POR_REVISAR'
-              ? listo && !salio && <><Boton variante={llenable || faltaLeer(p) ? 'secundario' : 'primario'} tamano="sm" disabled={!!p.problema || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
-                {llenable && !faltaLeer(p) && (!conRobot || p.robot?.error) && !dudoso && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && !p.enBanco?.filas.length && <Boton variante={conRobot ? 'secundario' : 'primario'} tamano="sm" onClick={llenarEnSecurity} data-testid={`llenar-${p.id}`}>Llenar en Security</Boton>}
-                </>
-              : !salio && !propios && <Boton variante="secundario" tamano="sm" disabled={!!p.problema} onClick={() => onAccion('pagado')} data-testid={`pagado-${p.id}`}>Marcar pagado</Boton>}
-            {salio && p.visto?.registrable && <Boton variante="primario" tamano="sm" disabled={ocupado || !!p.problema} onClick={onRegistrar} data-testid={`registrar-${p.id}`}>Registrar pago</Boton>}
-            {conRobot && <Boton variante="primario" tamano="sm" disabled={ocupado} onClick={() => setSubiendo(true)} data-testid={`robot-subir-${p.id}`}>{p.robot?.error || dudoso ? 'Reintentar en Security' : p.enBanco?.filas.length && p.enBanco.falta ? 'Subir el resto' : 'Subir a Security'}</Boton>}
-          </div>
-        )}
-        </>}
       </div>
-    </Tarjeta>
+    </Modal>
+    {subiendo && <SubirSecurityModal p={p} onCerrar={() => setSubiendo(false)} onSubir={onRobot} />}
+    </>
   );
 }
 

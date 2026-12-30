@@ -10,10 +10,12 @@ import { Encabezado, TarjetaCargando } from '@/app/components/ui/kit/Estructura'
 import { suscribirRealtime } from '@/app/lib/use-realtime';
 import { soloMiraPagos, subeSoloLosSuyos, useSession } from '@/app/lib/session-context';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
-import { VistaPagos, type Vista } from './VistaPagos';
+import { esCuadro } from '@/app/lib/cuadros-pago-core';
+import { VistaPagos } from './VistaPagos';
 
 function Pagina() {
-  const inicial: Vista = useSearchParams().get('ver') === 'subidos' ? 'SUBIDO' : 'POR_REVISAR';
+  // ?licitacion=<negocio>&ver=<cuadro>: cada licitación tiene su enlace. Sin eso, la lista.
+  const params = useSearchParams(), licitacion = Number(params.get('licitacion')) || null, ver = params.get('ver');
   const { usuario } = useSession(), propios = subeSoloLosSuyos(usuario), soloVer = soloMiraPagos(usuario);
   const [pagos, setPagos] = useState<PagoPorHacer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,10 +31,10 @@ function Pagina() {
   }, [leer]);
   return (
     <div className="@container/pagina w-full px-4 py-4 @3xl:px-8 @3xl:py-6">
-      <Encabezado titulo="Pagos por hacer" descripcion={soloVer ? 'Los pagos que mandó el equipo y en qué va cada uno. Tu perfil es de solo lectura. Montos con IVA.' : `${propios ? 'Los pagos que mandaste. ' : ''}Revisa cada orden, sube el pago al banco y márcalo aquí. El jefe lo realiza en su cuenta. Montos con IVA.`} />
+      {!licitacion && <Encabezado titulo="Pagos por hacer" descripcion={soloVer ? 'Los pagos que mandó el equipo y en qué va cada uno. Tu perfil es de solo lectura. Montos con IVA.' : `${propios ? 'Los pagos que mandaste. ' : ''}Abre una licitación, sube el pago de cada orden al banco y márcalo aquí. El jefe lo realiza en su cuenta. Montos con IVA.`} />}
       {error && <Banner variante="error" accion={{ label: 'Reintentar', onClick: leer }}>{error}</Banner>}
       {!pagos && !error && <div className="space-y-3">{Array.from({ length: 3 }).map((_, i) => <TarjetaCargando key={i} />)}</div>}
-      {pagos && <VistaPagos pagos={pagos} inicial={inicial} onCambio={l => { setPagos(l); window.dispatchEvent(new Event('pagos-por-hacer')); }} />}
+      {pagos && <VistaPagos pagos={pagos} licitacion={licitacion} ver={esCuadro(ver) ? ver : null} onCambio={l => { setPagos(l); window.dispatchEvent(new Event('pagos-por-hacer')); }} />}
     </div>
   );
 }

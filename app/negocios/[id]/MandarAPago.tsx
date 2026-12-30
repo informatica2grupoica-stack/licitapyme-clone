@@ -105,7 +105,7 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
             <span className="min-w-0 break-words text-slate-500 dark:text-slate-400">{s.motivo ? `Motivo: ${s.motivo}` : s.razon}</span>
             {s.adjuntos.map((a, i) => <a key={i} href={a.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400"><Paperclip size={11} /> {a.nombre || 'adjunto'}</a>)}
             {(puedePagar || soloVer || (propios && s.creadoPor === usuario?.id)) && (s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO') &&
-              <Link href={s.estado === 'SUBIDO' ? '/compras/pagos?ver=subidos' : '/compras/pagos'} className="font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">{s.estado === 'SUBIDO' || soloVer ? 'Ver en Pagos por hacer' : propios ? 'Subir al banco' : 'Revisar el pago'}</Link>}
+              <Link href={`/compras/pagos?licitacion=${negocioId}&ver=${s.estado === 'SUBIDO' ? 'proceso' : 'subir'}`} className="font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">{s.estado === 'SUBIDO' || soloVer ? 'Ver en Pagos por hacer' : propios ? 'Subir al banco' : 'Revisar el pago'}</Link>}
             {!soloVer && s.estado === 'POR_REVISAR' && (usuario?.rol === 'admin' || usuario?.id === s.creadoPor) &&
               <button type="button" onClick={() => retirar(s)} className="ml-auto text-xs text-slate-500 hover:text-red-600">Retirar</button>}
           </li>
@@ -122,7 +122,7 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
     </div>, document.body,
   );
   const modal = abiertas && <MandarAPagoModal url={url} propios={propios} folios={abiertas} onCerrar={() => { setAbiertas(null); void cargar(); }}
-    onListo={d => { poner(d); setAbiertas(null); setElegidas([]); if (propios) router.push('/compras/pagos'); }} />;
+    onListo={d => { poner(d); setAbiertas(null); setElegidas([]); if (propios) router.push(`/compras/pagos?licitacion=${negocioId}&ver=subir`); }} />;
   /** Registrar o quitar pagos a mano: solo administradores y quien sube los pagos al banco. */
   const puedePagar = activo && !!usuario?.permisos?.compras_pagar;
   return { casilla, boton, estado, barra, modal, puedePagar };

@@ -146,12 +146,12 @@ export async function subirConRobot(clienteId: number, id: number, monto: number
           const suma = ` · Resto por el robot. N° ${nuevos.join(', ')}`;
           await pool.query("UPDATE compras_solicitud_pago SET subido_texto = ? WHERE id = ? AND cliente_id = ? AND estado = 'SUBIDO'", [(antes.slice(0, Math.max(0, 500 - suma.length)) + suma).slice(0, 500), id, clienteId]);
         }
-        if (faltan.length) await avisarPago(clienteId, { paso: 'subido', pagan: true, personas: [p.creadoPor], negocioId: p.negocioId, folios: [p.ocFolio], url: '/compras/pagos?ver=subidos',
+        if (faltan.length) await avisarPago(clienteId, { paso: 'subido', pagan: true, personas: [p.creadoPor], negocioId: p.negocioId, folios: [p.ocFolio], url: `/compras/pagos?licitacion=${p.negocioId}&ver=proceso`,
           mensaje: `Hay ${plata(faltan.reduce((s, x) => s + x.monto, 0))} más esperando en Security: OC ${p.ocFolio} de ${p.proveedorNombre ?? 'proveedor'} (${p.codigo}). ${quedaran ? `Falta cargar ${plata(quedaran)}.` : 'Con eso queda todo cargado.'}` }, actor);
         return;
       }
       if (quedaran) {   // cargó solo una parte: sigue en «Por revisar», pero quien paga ya tiene algo esperando
-        await avisarPago(clienteId, { paso: 'subido', pagan: true, negocioId: p.negocioId, folios: [p.ocFolio], url: '/compras/pagos',
+        await avisarPago(clienteId, { paso: 'subido', pagan: true, negocioId: p.negocioId, folios: [p.ocFolio], url: `/compras/pagos?licitacion=${p.negocioId}&ver=subir`,
           mensaje: `Hay ${plata(faltan.reduce((s, x) => s + x.monto, 0))} esperando en Security: OC ${p.ocFolio} de ${p.proveedorNombre ?? 'proveedor'} (${p.codigo}). Es una parte: falta cargar ${plata(quedaran)}.` }, actor);
         return;
       }
