@@ -11,12 +11,15 @@ import { createHash } from 'node:crypto';
 import pool from '@/app/lib/db';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { resolverChromium } from '@/app/lib/mp-descarga-browser';
-import { leerTransferencias, ErrorBanco, type OpcionesSecurity, type TransferenciaSecurity } from '@/app/lib/banco-security';
+import { leerTransferencias, ErrorBanco, type LecturaTransferencias, type OpcionesSecurity, type TransferenciaSecurity } from '@/app/lib/banco-security';
 import { proponerPagos, soloRut, descripcionTransferencia, descripcionCompra, comercioDe, PREFIJO_DEBITO, destinatario, parecido, foliosDelAsunto, type MovimientoBanco, type Propuesta } from '@/app/lib/banco-match-core';
 import { estadoPagoOc } from '@/app/lib/compras-pagos-oc-core';
 import { listarPagosOc, ocsConFacturas, registrarPagoOc, quitarPagoOc } from '@/app/lib/compras-pagos-oc';
 import { partirMovimiento, juntarPartes, totalSiEsParte } from '@/app/lib/banco-partes';
 import { errorDeReparto, tipoDeParte, sugerirReparto, type OcParaRepartir, type ParteReparto } from '@/app/lib/banco-reparto-core';
+import { conCandadoOc } from '@/app/lib/pago-en-banco';
+import { chocaConManual } from '@/app/lib/pago-en-banco-core';
+import { anotarCuentas } from '@/app/lib/validar-cuenta';
 import type { TransferenciaRecibida, CompraRecibida } from '@/app/lib/banco-estado-recibir-core';
 
 const BANCO = 'security';
@@ -95,6 +98,18 @@ export async function leerBanco(clienteId: number, usuarioId: number | null, for
 }
 
 export const hayRobotSecurity = (clienteId: number) => !!credenciales(clienteId);
+export const clientesConSecurity = () => [CLIENTE_ICA].filter(hayRobotSecurity);
+export const robotSecurityOcupado = () => leyendo;
+/** La última vez el banco rechazó el ingreso (clave, bloqueo o «no soy un robot»): una tarea automática no debe insistir. */
+export async function securityNoDejoEntrar(clienteId: number): Promise<boolean> {
+  const [rows] = await pool.query('SELECT estado, error_tipo AS tipo FROM banco_lectura WHERE cliente_id = ? AND banco = ? ORDER BY id DESC LIMIT 1', [clienteId, BANCO]) as any;
+  return rows[0]?.estado === 'ERROR' && ['no_entro', 'desafio'].includes(rows[0].tipo);
+}
+/** Guarda una cartola que se leyó dentro de otra sesión del robot («Revisar Security»): vale como una lectura más. */
+export async function guardarLecturaSecurity(clienteId: number, usuarioId: number, inicio: string, lec: LecturaTransferencias): Promise<void> {
+  const nuevos = await guardarSecurity(clienteId, lec.transferencias);
+  await pool.query("INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, inicio, fin, periodo, leidos, nuevos) VALUES (?,?,'OK',?,?,?,?,?,?)", [clienteId, BANCO, usuarioId, inicio, ahoraChileSQL(), lec.periodo.slice(0, 80), lec.transferencias.length, nuevos]);
+}
 
 /** ¿Se puede entrar ahora a subir pagos? Mismas protecciones que la lectura: una sesión a la vez y sin insistir después de una falla. */
 export async function revisarRobotSecurity(clienteId: number): Promise<void> {
@@ -129,6 +144,7 @@ export async function guardarSecurity(clienteId: number, filas: TransferenciaSec
       [clienteId, BANCO, createHash('sha1').update(`tef|${t.numero}`).digest('hex'), t.fecha, descripcionTransferencia(t).slice(0, 300), t.numero.slice(0, 40), t.monto, ahoraChileSQL()]) as any;
     nuevos += Number(r.affectedRows) || 0;
   }
+  await anotarCuentas(clienteId, BANCO, filas.map(t => ({ ...t, cuenta: t.cuenta ?? '', bancoDestino: t.banco, tipoCuenta: '' })));
   return nuevos;
 }
 
@@ -148,9 +164,10 @@ export async function guardarBancoEstado(clienteId: number, usuarioId: number, f
       [clienteId, createHash('sha1').update(`deb|${c.numero}|${c.fecha}|${c.monto}`).digest('hex'), c.fecha, descripcionCompra(c.comercio).slice(0, 300), c.numero, c.monto, ahora]) as any;
     nuevas += Number(r.affectedRows) || 0;
   }
+  await anotarCuentas(clienteId, 'bancoestado', filas.map(t => ({ ...t, bancoDestino: t.banco })));
   const fechas = [...filas, ...compras].map(t => t.fecha).sort();
   await pool.query(`INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, periodo, leidos, nuevos, inicio, fin) VALUES (?,'bancoestado','OK',?,?,?,?,?,?)`,
-    [clienteId, usuarioId, `${fechas[0]} a ${fechas[fechas.length - 1]}`, filas.length + compras.length, nuevas, ahora, ahora]);
+    [clienteId, usuarioId, `${filas.length ? '' : 'Solo compras: '}${fechas[0]} a ${fechas[fechas.length - 1]}`, filas.length + compras.length, nuevas, ahora, ahora]);
   return { nuevas };
 }
 
@@ -231,11 +248,18 @@ export async function movimientoDeNegocio(negocioId: number, id: number) {
 }
 
 export async function confirmarPropuesta(negocioId: number, ocFolio: string, movimientoIds: number[], actorId: number, actorNombre: string | null): Promise<number> {
+  return conCandadoOc([{ negocioId, folio: ocFolio }], () => confirmarConCandado(negocioId, ocFolio, movimientoIds, actorId, actorNombre));
+}
+async function confirmarConCandado(negocioId: number, ocFolio: string, movimientoIds: number[], actorId: number, actorNombre: string | null): Promise<number> {
   const { propuestas } = await propuestasDeNegocio(negocioId);
   const p = propuestas.find(x => x.ocFolio === ocFolio);
   const mismos = p && p.movimientos.length === movimientoIds.length && p.movimientos.every(m => movimientoIds.includes(m.id));
   if (!p || !mismos) throw new Error('Esa propuesta ya no es válida (cambió el banco o alguien registró un pago). Vuelve a buscar los pagos.');
   const clienteId = await clienteDeNegocio(negocioId);
+  const [oc, pagos] = await Promise.all([ocsConFacturas(negocioId).then(l => l.find(o => o.folio === ocFolio)), listarPagosOc(negocioId).then(l => l.filter(x => x.ocFolio === ocFolio))]);
+  const [conBanco] = pagos.length ? await pool.query('SELECT pago_id FROM banco_movimiento WHERE cliente_id = ? AND pago_id IN (?)', [clienteId, pagos.map(x => x.id)]) as any : [[]];
+  const est = estadoPagoOc(pagos, oc), choca = chocaConManual(pagos.filter(x => !(conBanco as any[]).some(m => Number(m.pago_id) === x.id)), p.monto, est.pagado, Math.max(oc?.total ?? 0, est.debido ?? 0), p.movimientos.length > 1);
+  if (choca) throw new Error(choca);
   let creados = 0;
   for (let i = 0; i < p.movimientos.length; i++) {
     const m = p.movimientos[i];
@@ -296,6 +320,9 @@ export async function transferenciasParaRepartir(negocioId: number, puede: (nego
 
 /** Reparte una transferencia entre varias órdenes: la divide y registra un pago por parte. Si algo falla, todo vuelve a como estaba. */
 export async function repartirTransferencia(negocioId: number, movimientoId: number, partes: ParteReparto[], puede: (negocioId: number) => Promise<boolean>, actorId: number, actorNombre: string | null): Promise<number> {
+  return conCandadoOc(partes.map(p => ({ negocioId: p.negocioId, folio: p.ocFolio })), () => repartirConCandado(negocioId, movimientoId, partes, puede, actorId, actorNombre));
+}
+async function repartirConCandado(negocioId: number, movimientoId: number, partes: ParteReparto[], puede: (negocioId: number) => Promise<boolean>, actorId: number, actorNombre: string | null): Promise<number> {
   const clienteId = await clienteDeNegocio(negocioId);
   const m = (await transferenciasParaRepartir(negocioId, puede)).find(x => x.id === movimientoId);   // se recalcula: no se confía en el navegador
   if (!m) throw new Error('Esa transferencia ya no está disponible para repartir. Vuelve a abrir la lista.');

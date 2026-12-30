@@ -22,6 +22,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { asignacionAutomaticaFallback, avisarAceptacionOcPorVencer, engancharOrdenesCompraPendientes } from '@/app/lib/compras';
 import { sincronizarOrdenesCompra } from '@/app/lib/ordenes-compra';
 import { licitacionesEnComprasSinActa, traerActaAutomatico } from '@/app/lib/acta-adjudicacion';
+import { avisarSinAparecer } from '@/app/lib/compras-pagos-por-hacer';
 import { barrerOcCanceladas } from '@/app/lib/compras-oc-cancelada';
 
 export const runtime = 'nodejs';
@@ -80,6 +81,14 @@ export async function GET(req: NextRequest) {
       console.warn('[cron/compras-asignacion] aviso de OC por vencer falló:', String(e).slice(0, 150));
     }
 
+    // Pagos subidos hace 1 día o más que no aparecen en el banco: un solo aviso por cada uno.
+    let sinAparecer = 0;
+    try {
+      sinAparecer = await avisarSinAparecer();
+    } catch (e: any) {
+      console.warn('[cron/compras-asignacion] aviso de pagos sin ver en el banco falló:', String(e).slice(0, 150));
+    }
+
     // El acta de evaluación (y el contacto de la licitación que trae, ver acta-adjudicacion.ts)
     // antes solo llegaba si un admin la pedía a mano en "Resultado". Se trae sola acá, de a pocas
     // por corrida — el cron vuelve a pasar en 15-30 min. Requiere IP chilena (igual que la OC de
@@ -101,7 +110,7 @@ export async function GET(req: NextRequest) {
       console.warn('[cron/compras-asignacion] búsqueda de actas pendientes falló:', String(e).slice(0, 150));
     }
 
-    return NextResponse.json({ success: true, ...r, oc, canceladas, aceptacion, acta, duracionMs: Date.now() - t0 });
+    return NextResponse.json({ success: true, ...r, oc, canceladas, aceptacion, sinAparecer, acta, duracionMs: Date.now() - t0 });
   } catch (e: any) {
     return NextResponse.json({ success: false, error: e.message }, { status: 500 });
   }

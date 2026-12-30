@@ -15,9 +15,11 @@ import { useToast } from '@/app/components/ui/toast';
 import { useConfirm } from '@/app/components/ui/confirm';
 import { useSession } from '@/app/lib/session-context';
 import { parsearMontoCL } from '@/app/lib/numeros';
-import { validarCuenta, validarSolicitud, type CuentaProveedor, type Disponible, type TipoSolicitud } from '@/app/lib/compras-solicitud-pago-core';
-import { CamposCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta, titularDistinto } from '@/app/compras/pagos/CamposCuenta';
+import { completarDatos, excedePrimerPago, PRIMER_PAGO, TOPES_PRIMERA, validarCuenta, validarSolicitud, type CuentaProveedor, type Disponible, type TipoSolicitud } from '@/app/lib/compras-solicitud-pago-core';
+import { CamposCuenta, ResumenCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARAR, OrigenCuenta, titularDistinto } from '@/app/compras/pagos/CamposCuenta';
 import type { OcParaMandar, SolicitudPago } from '@/app/lib/compras-solicitud-pago';
+import { NOMBRE_BANCO_PAGO } from '@/app/lib/validar-cuenta-core';
+import { ResultadoRiesgo } from '@/app/compras/proveedores/RevisarRutModal';
 
 type SaldoOc = Disponible & { folio: string };
 interface Fila { tipo: TipoSolicitud; monto: string; razon: string; archivos: File[]; confirmado: boolean; cuenta: CuentaProveedor; cuentaRevisada: boolean }
@@ -33,6 +35,14 @@ const ESTADO: Partial<Record<SolicitudPago['estado'], { color: string; texto: st
   POR_REVISAR: { color: '#d97706', texto: 'Mandada a pago, por revisar' },
   SUBIDO: { color: '#0f766e', texto: 'Subida al banco, falta que el jefe la realice' },
   DEVUELTO: { color: '#dc2626', texto: 'Devuelta' },
+};
+/** La cuenta que ya tiene el proveedor, lista para completarla en el formulario. */
+const guardadaDe = ({ proveedor: { banco: b } }: OcParaMandar): CuentaProveedor | null =>
+  b && { banco: b.banco ?? '', tipo: b.tipo ?? '', numero: b.numero, titular: b.titular ?? '', rutTitular: b.rutTitular ?? '', correo: b.correo ?? '' };
+/** Lo más que puede ir ahora a un proveedor nuevo; null = no tiene tope, o la orden cabe entera. */
+const topeDe = (o: OcParaMandar) => {
+  const queda = o.conocido?.primerPago ? Math.max(0, PRIMER_PAGO - o.conocido.primerPago.pedido) : null;
+  return queda != null && (o.disponible == null || o.disponible > queda) ? queda : null;
 };
 const CAMPO = 'mt-1 block w-full rounded-lg border border-linea bg-white px-3 text-sm text-tinta outline-none focus:ring-2 focus:ring-marca/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
 
@@ -129,7 +139,7 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
       .then(({ ok, d }) => {
         if (!ok || !d.success) throw new Error(d.error || 'No se pudo revisar.');
         setError(null); setOcs(d.ocs);
-        setFilas(Object.fromEntries((d.ocs as OcParaMandar[]).map(o => [o.folio, { tipo: o.disponible == null ? 'ABONO' : 'COMPLETO', monto: '', razon: '', archivos: [], confirmado: false, cuenta: o.cuentaPropuesta?.cuenta ?? cuentaVacia(o.proveedor.nombre, o.proveedor.rut ?? ''), cuentaRevisada: false } satisfies Fila])));
+        setFilas(Object.fromEntries((d.ocs as OcParaMandar[]).map(o => [o.folio, { tipo: o.disponible == null || topeDe(o) != null ? 'ABONO' : 'COMPLETO', monto: topeDe(o)?.toLocaleString('es-CL') ?? '', razon: '', archivos: [], confirmado: false, cuenta: guardadaDe(o) ?? o.cuentaPropuesta?.cuenta ?? cuentaVacia(o.proveedor.nombre, o.proveedor.rut ?? ''), cuentaRevisada: false } satisfies Fila])));
       }).catch(e => setError(e.message || 'No se pudo revisar.'));
   }, [url, lista]);
   useEffect(() => { leer(); }, [leer]);
@@ -139,12 +149,20 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
   const sinCuenta = (o: OcParaMandar) => !o.proveedor.banco && !o.proveedor.extranjero && !o.proveedor.bloqueo && !o.motivo;
   const primeraDe = (o: OcParaMandar) => (ocs ?? []).find(x => sinCuenta(x) && x.proveedor.rut === o.proveedor.rut) ?? o;
   const pideCuenta = (o: OcParaMandar) => sinCuenta(o) && primeraDe(o) === o;
+  // Con cuenta guardada se revisa completa, con su correo; también una sola vez por proveedor.
+  const conCuenta = (o: OcParaMandar) => !!o.proveedor.banco && !o.proveedor.extranjero && !o.proveedor.bloqueo && !o.motivo;
+  const primeraConCuenta = (o: OcParaMandar) => (ocs ?? []).find(x => conCuenta(x) && x.proveedor.rut === o.proveedor.rut) ?? o;
+  const revisaCuenta = (o: OcParaMandar) => conCuenta(o) && primeraConCuenta(o) === o;
   const otroTitular = (o: OcParaMandar) => pideCuenta(o) && titularDistinto(filas[o.folio].cuenta, o.proveedor.rut ?? '');
   const revisar = (o: OcParaMandar) => {
     const f = filas[o.folio], v = validarSolicitud({ tipo: f.tipo, monto: parsearMontoCL(f.monto), razon: f.razon }, o);
+    // El tope del primer pago suma todas las órdenes de ese proveedor en este envío.
+    const suma = (ocs ?? []).filter(x => x.proveedor.rut === o.proveedor.rut).reduce((s, x) => s + (filas[x.folio].tipo === 'COMPLETO' ? x.disponible ?? 0 : parsearMontoCL(filas[x.folio].monto) ?? 0), 0);
+    const primero = o.conocido?.primerPago ? excedePrimerPago(suma, o.conocido.primerPago.pedido) : null;
     const sinConfirmar = (o.proveedor.porConfirmar.length > 0 || otroTitular(o)) && !f.confirmado;
-    const errorCuenta = pideCuenta(o) ? validarCuenta(f.cuenta).error ?? (o.cuentaPropuesta && !f.cuentaRevisada ? FALTA_COMPARAR : null) : null;
-    return { monto: v.monto ?? null, error: o.proveedor.bloqueo ? null : v.error ?? null, errorCuenta, sinConfirmar, ok: !v.error && !errorCuenta && !o.proveedor.bloqueo && !sinConfirmar };
+    const errorCuenta = pideCuenta(o) ? validarCuenta(f.cuenta).error ?? (o.cuentaPropuesta && !f.cuentaRevisada ? FALTA_COMPARAR : null)
+      : revisaCuenta(o) ? completarDatos(o.proveedor.banco!, f.cuenta).error ?? null : null;
+    return { monto: v.monto ?? null, error: o.proveedor.bloqueo ? null : v.error ?? primero, primero, errorCuenta, sinConfirmar, ok: !v.error && !primero && !errorCuenta && !o.proveedor.bloqueo && !sinConfirmar };
   };
   const total = (ocs ?? []).reduce((s, o) => s + (filas[o.folio]?.tipo === 'COMPLETO' ? o.disponible ?? 0 : parsearMontoCL(filas[o.folio]?.monto) ?? 0), 0);
   const bloqueada = (ocs ?? []).some(o => o.proveedor.bloqueo || o.motivo);
@@ -156,7 +174,7 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
     setEnviando(true);
     try {
       const fd = new FormData();
-      fd.set('pedidos', JSON.stringify(ocs.map(o => ({ ocFolio: o.folio, tipo: filas[o.folio].tipo, monto: filas[o.folio].monto, razon: filas[o.folio].razon, proveedorConfirmado: filas[o.folio].confirmado, cuenta: pideCuenta(o) ? filas[o.folio].cuenta : null }))));
+      fd.set('pedidos', JSON.stringify(ocs.map(o => ({ ocFolio: o.folio, tipo: filas[o.folio].tipo, monto: filas[o.folio].monto, razon: filas[o.folio].razon, proveedorConfirmado: filas[o.folio].confirmado, cuenta: pideCuenta(o) || revisaCuenta(o) ? filas[o.folio].cuenta : null }))));
       for (const o of ocs) for (const f of filas[o.folio].archivos) fd.append(`archivo:${o.folio}`, f);
       const r = await fetch(url, { method: 'POST', body: fd }), d = await r.json();
       if (!r.ok || !d.success) throw new Error(d.error || 'Intenta de nuevo.');
@@ -192,9 +210,22 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
                 {!p.bloqueo && <li><Punto color="#059669">{p.extranjero ? 'Proveedor extranjero' : 'RUT válido'}</Punto></li>}
                 {p.enObuma && <li><Punto color="#059669">Existe en Obuma</Punto></li>}
                 {p.compras.cantidad > 0 && <li><Punto color="#059669">{p.compras.cantidad} {p.compras.cantidad === 1 ? 'compra anterior' : 'compras anteriores'} por {clp(p.compras.monto)}, la última el {fecha(p.compras.ultima)}</Punto></li>}
-                {p.banco && <li><Punto color="#059669">{[p.banco.banco, p.banco.tipo, `N° ${p.banco.numero}`].filter(Boolean).join(' · ')}</Punto></li>}
-                {[...p.avisos, ...o.avisosOc].map(a => <li key={a}><Punto color="#d97706">{a}</Punto></li>)}
+                {p.banco && !conCuenta(o) && <li><Punto color="#059669">{[p.banco.banco, p.banco.tipo, `N° ${p.banco.numero}`].filter(Boolean).join(' · ')}</Punto></li>}
+                {o.conocido && !o.conocido.nuevo && <li><Punto color="#059669">Ya le hemos comprado o pagado antes</Punto></li>}
+                {o.conocido?.nuevo && <li><Punto color="#d97706">Proveedor nuevo: primera compra</Punto></li>}
+                {o.conocido?.enBancos && <li><Punto color="#059669">{o.conocido.enBancos.cantidad} {o.conocido.enBancos.cantidad === 1 ? 'transferencia' : 'transferencias'} por {o.conocido.enBancos.bancos.map(b => NOMBRE_BANCO_PAGO[b] ?? b).join(' y ')}, la última el {fecha(o.conocido.enBancos.ultima)}</Punto></li>}
+                {o.conocido?.pagadoAntes && <li><Punto color="#059669">Última transferencia por {NOMBRE_BANCO_PAGO[o.conocido.pagadoAntes.banco] ?? o.conocido.pagadoAntes.banco}, el {fecha(o.conocido.pagadoAntes.fecha)}</Punto></li>}
+                {[...p.avisos.filter(a => !o.conocido || !a.startsWith('Primera compra')), ...o.avisosOc].map(a => <li key={a}><Punto color="#d97706">{a}</Punto></li>)}
               </ul>
+              {o.riesgo && !p.extranjero && !p.bloqueo && (
+                <div className="border-t border-linea pt-3 dark:border-slate-800" data-testid={`mandar-pago-riesgo-${o.folio}`}>
+                  <ResultadoRiesgo riesgo={o.riesgo} confirmar={false} />
+                  {o.riesgo.graves.some(g => !g.nueva) ? <p className="mt-2 text-[13px] text-urgente">Así no se va a poder subir al banco. Háblalo con un administrador antes de mandarlo.</p>
+                    : o.riesgo.graves.length > 0 && <p className="mt-2 text-[13px] text-alerta">Un administrador tendrá que autorizar este pago.</p>}
+                </div>
+              )}
+              {revisaCuenta(o) && <ResumenCuenta guardada={p.banco!} nombre={p.nombre} rut={p.rut} c={f.cuenta} error={intento ? r.errorCuenta : null} onCambio={cuenta => cambiar(o.folio, { cuenta })} />}
+              {conCuenta(o) && !revisaCuenta(o) && <p className="text-xs text-tinta-2 dark:text-slate-400">Se paga a la misma cuenta que revisas en la OC {primeraConCuenta(o).folio}: es el mismo proveedor.</p>}
               {pideCuenta(o) && (
                 <div className="border-t border-linea pt-3 dark:border-slate-800" data-testid={`mandar-pago-cuenta-${o.folio}`}>
                   <h4 className="text-[13px] font-semibold text-tinta dark:text-slate-100">Cuenta bancaria del proveedor</h4>
@@ -215,9 +246,9 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
               )}
 
               {o.motivo ? <Punto color="#dc2626">{o.motivo}</Punto> : !p.bloqueo && <>
-                <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+                <div className="flex flex-wrap items-end gap-x-6 gap-y-3 border-t border-linea pt-4 dark:border-slate-800">
                   <Pestanas<TipoSolicitud> id={`pago-${o.folio}`} valor={f.tipo} onCambio={tipo => cambiar(o.folio, { tipo })}
-                    opciones={[...(o.disponible == null ? [] : [{ valor: 'COMPLETO' as const, etiqueta: 'Pago completo' }]), { valor: 'ABONO' as const, etiqueta: 'Abono' }]} />
+                    opciones={[...(o.disponible == null || topeDe(o) != null ? [] : [{ valor: 'COMPLETO' as const, etiqueta: 'Pago completo' }]), { valor: 'ABONO' as const, etiqueta: 'Abono' }]} />
                   {f.tipo === 'COMPLETO'
                     ? <p className="text-lg font-semibold tabular-nums text-tinta dark:text-slate-50">{clp(o.disponible)}</p>
                     : <label className="w-48 text-[13px] font-medium text-tinta dark:text-slate-100">Monto del abono
@@ -228,6 +259,7 @@ function MandarAPagoModal({ url, folios, onCerrar, onListo }: { url: string; fol
                     {o.debido == null ? 'Obuma no trae el total de esta OC.' : <>Total {clp(o.debido)}{o.pagado > 0 && ` · pagado ${clp(o.pagado)}`}{o.pedido > 0 && ` · ya mandado ${clp(o.pedido)}`}{f.tipo === 'ABONO' && ` · falta ${clp(o.disponible)}`}</>}
                   </p>
                 </div>
+                {topeDe(o) != null && <p className="text-[13px] text-alerta" data-testid={`mandar-pago-primera-${o.folio}`}>{r.primero ?? `Primera compra: el primer pago va hasta ${TOPES_PRIMERA}, según el banco que elija quien lo sube. El resto se manda cuando ese pago esté hecho.`}</p>}
                 <label className="block text-[13px] font-medium text-tinta dark:text-slate-100">Razón del pago
                   <textarea value={f.razon} onChange={e => cambiar(o.folio, { razon: e.target.value })} rows={2} maxLength={500} data-testid={`mandar-pago-razon-${o.folio}`}
                     placeholder="Ej: el proveedor pide el pago antes de despachar" className={`${CAMPO} py-2`} />

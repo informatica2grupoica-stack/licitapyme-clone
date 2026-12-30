@@ -12,6 +12,22 @@
       nombre: String(x.nombreDestino ?? '').trim(),
       rut: `${x.rutDestino ?? ''}${x.dvDestino ?? ''}`.replace(/^0+/, ''),
       banco: String(x.nombreBancoDestino ?? '').trim(),
+      cuenta: String(x.numCuentaDestino ?? '').trim(),
+      tipoCuenta: String(x.tipoCuentaDestino ?? '').trim(),
+      concepto: String(x.etiqueta || x.mensaje || '').trim(),
+    }));
+  };
+
+  // «En Autorización»: lo cargado que espera aprobación. La misma dirección entrega antes las opciones del buscador (no es lista): esa se ignora.
+  const leerPendientes = d => {
+    const filas = d?.payload;
+    if (!Array.isArray(filas)) return undefined;
+    return filas.map(x => ({
+      numero: String(x.idSvxNumerico ?? ''),
+      monto: Math.round(Number(x.monto) || 0),
+      nombre: String(x.nombreDestino ?? '').trim(),
+      rut: `${x.rutDestino ?? ''}${x.dvDestino ?? ''}`.replace(/^0+/, ''),
+      cuenta: String(x.numCuentaDestino ?? '').trim(),
       concepto: String(x.etiqueta || x.mensaje || '').trim(),
     }));
   };
@@ -47,6 +63,7 @@
 
   const RUTAS = [
     [/\/consultas\/enviadas/, 'transferencias', leerTransferencias],
+    [/\/consultas\/pendientes/, 'pendientes', leerPendientes],
     [/cartolas-linea.*\/cartola(\?|$)/, 'linea', leerCartola],
     [/\/detalle-cartola(\?|$)/, 'cartola', leerCartola],
   ];
@@ -57,6 +74,7 @@
     if (!ruta) return;
     let filas = null;
     try { filas = ruta[2](JSON.parse(texto)); } catch { /* respuesta que no se entiende: se avisa con filas = null */ }
+    if (filas === undefined) return;
     let destino = window;
     try { if (window.top.location.origin === location.origin) destino = window.top; } catch { /* otro origen: se queda en el marco */ }
     destino.postMessage({ licitank: 'banco', tipo: ruta[1], filas }, location.origin);

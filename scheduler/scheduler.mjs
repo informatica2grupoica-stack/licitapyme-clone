@@ -76,11 +76,11 @@ async function llamar(path, body = {}, timeoutMs = TIMEOUT_MS) {
 
 // Fallas seguidas por job. Antes un job caído solo escribía en el log y nadie se enteraba (OP-003).
 const fallasSeguidas = new Map();
-async function registrarResultado(nombre, ok) {
+async function registrarResultado(nombre, ok, avisarDesde = FALLAS_PARA_AVISAR) {
   if (ok) { fallasSeguidas.delete(nombre); return; }
   const n = (fallasSeguidas.get(nombre) || 0) + 1;
   fallasSeguidas.set(nombre, n);
-  if (n === FALLAS_PARA_AVISAR || (n > FALLAS_PARA_AVISAR && n % 24 === 0)) {
+  if (n === avisarDesde || (n > avisarDesde && n % 24 === 0)) {
     // Si la app está caída este aviso tampoco llega: queda el log. Con la app arriba, sale a la campana de los admin.
     const r = await llamar('/api/cron/aviso-fallo', { job: nombre, fallas: n, detalle: ultimoError }, 30_000);
     console.log(`[scheduler] 🔔 aviso de fallo «${nombre}» (${n} seguidas): ${r ? 'enviado' : 'no se pudo enviar'}`);
@@ -88,7 +88,7 @@ async function registrarResultado(nombre, ok) {
 }
 
 // Ejecuta un endpoint resumible en LOOP hasta completar o agotar `maxPasadas`.
-async function loop(nombre, path, { lote, maxPasadas = 30, body = {}, ignorarPausa = false } = {}) {
+async function loop(nombre, path, { lote, maxPasadas = 30, body = {}, ignorarPausa = false, avisarDesde } = {}) {
   if (PAUSADA && !ignorarPausa) { console.log(`[scheduler] ⏸ ${nombre} omitido (AUTOMATIZACION_PAUSADA)`); return; }
   console.log(`[scheduler] ▶ ${nombre} — ${ahora()}`);
   let pasada = 0;
@@ -101,7 +101,7 @@ async function loop(nombre, path, { lote, maxPasadas = 30, body = {}, ignorarPau
     console.log(`[scheduler]   ${nombre} pasada ${pasada}: ${JSON.stringify(res).slice(0, 200)}`);
     if (res.completado || pend === 0) break;
   }
-  await registrarResultado(nombre, !fallo);
+  await registrarResultado(nombre, !fallo, avisarDesde);
   console.log(`[scheduler] ✔ ${nombre} listo (${pasada} pasada/s) — ${ahora()}`);
 }
 
@@ -217,6 +217,9 @@ async function jobGuiasObuma() { await loop('guías Obuma', '/api/cron/guias-obu
 // para que el SLA de 3h no se sienta, sin ser tan frecuente como el aviso de resultados.
 async function jobComprasAsignacion() { await loop('compras asignación', '/api/cron/compras-asignacion', { maxPasadas: 1 }); }
 
+// Lee Banco Security y cierra los pagos que calzan justo. Un ingreso por horario, sin reintentos (no arriesgar el bloqueo de la cuenta); avisa a la primera falla.
+async function jobLeerSecurity() { await loop('leer Security', '/api/cron/leer-security', { maxPasadas: 1, avisarDesde: 1 }); }
+
 // Avisos por WhatsApp: reintenta los que quedaron pendientes (emisor desconectado o servicio caído). Barato: solo BD si no hay nada.
 // Retención de tablas que crecen sin límite (app/lib/purga.ts). Sin PURGA_ACTIVA=1 en el .env solo simula y deja el conteo en el log.
 async function jobPurga() { await loop('purga', '/api/cron/purga', { maxPasadas: 1 }); }
@@ -260,6 +263,7 @@ cron.schedule('20 8-20 * * 1-6', () => sinSolapar('guias-obuma', jobGuiasObuma),
 // cron.schedule('50 7 * * *',  jobObumaProyectos, opts);
 // CADA 20 MINUTOS: fallback de asignación de Compras (§3.3). Barato (sin llamadas externas, solo BD).
 cron.schedule('*/20 * * * *',   () => sinSolapar('compras-asignacion', jobComprasAsignacion), opts);
+cron.schedule('0 11,15,18 * * 1-5', () => sinSolapar('leer-security', jobLeerSecurity), opts); // 11:00, 15:00 y 18:00, lunes a viernes
 cron.schedule('20 3 * * *',     () => sinSolapar('purga', jobPurga), opts);  // 03:20 todos los días
 cron.schedule('40 4 * * *',     () => sinSolapar('riesgo-proveedores', jobRiesgoProveedores), opts); // 04:40 todos los días
 cron.schedule('*/5 * * * *',    () => sinSolapar('evaluar-empresas', jobEvaluarEmpresas), opts); // cada 5 min: cola de evaluación por RUT

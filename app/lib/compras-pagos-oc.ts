@@ -13,6 +13,8 @@ import { comprasObumaDeLicitacion, esOcDeGarantia } from '@/app/lib/obuma-compra
 import { efectoDeOcs } from '@/app/lib/compras-oc-sin-efecto';
 import { pagoSospechoso, NOTA_MINIMA } from '@/app/lib/compras-duplicados-core';
 import { juntarPartes } from '@/app/lib/banco-partes';
+import { clienteDe, movimientosDePagos, transferenciasLibres } from '@/app/lib/pago-en-banco';
+import { sinRegistrar, transferenciaVista, yaSalio } from '@/app/lib/pago-en-banco-core';
 
 export type TipoPagoOc = 'ANTICIPO' | 'PAGO_TOTAL' | 'SALDO';
 export const TIPOS_PAGO_OC: TipoPagoOc[] = ['ANTICIPO', 'PAGO_TOTAL', 'SALDO'];
@@ -131,6 +133,13 @@ export async function registrarPagoOc(
   // (comisión, diferencia de cambio, otro pago real…). No se bloquea: se exige que alguien lo confirme a propósito.
   const previos = (await listarPagosOc(negocioId)).filter(p => p.ocFolio === datos.ocFolio.trim());
   const est = estadoPagoOc(previos, oc);
+  // A mano no se anota lo que el banco ya mostró para esta orden: se confirma esa transferencia, y así queda con su respaldo y una sola vez.
+  if (!principal.url.startsWith('banco:') && est.debido != null && est.falta > 0) {
+    const clienteId = await clienteDe(negocioId), enlazados = await movimientosDePagos(clienteId, previos.map(p => p.id));
+    const { nuevas } = sinRegistrar(datos.ocFolio.trim(), await transferenciasLibres(clienteId), previos.filter(p => !enlazados.has(p.id)));
+    const aviso = yaSalio(nuevas.map(m => transferenciaVista(m, [oc?.proveedorRut ?? ''].filter(Boolean))).filter(t => !t.otroRut));
+    if (aviso) throw new Error(`OC ${datos.ocFolio.trim()}: ${aviso}`);
+  }
   const sospechoso = pagoSospechoso(previos, est.pagado, est.debido, { monto: datos.monto, fecha: datos.fecha }, TOLERANCIA_PAGO);
   if (sospechoso && (datos.nota?.trim().length ?? 0) < NOTA_MINIMA)
     throw new Error(`${sospechoso.texto} ¿Es un pago distinto? Escribe en la nota por qué (comisión, diferencia de cambio, otro pago real) y vuelve a guardar. Si fue un error, no lo registres de nuevo.`);

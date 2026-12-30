@@ -7,11 +7,12 @@ import { esRutGenericoExtranjero } from './rut-generico';
 
 export type TipoSolicitud = 'COMPLETO' | 'ABONO';
 /** Los avisos de un pago: mismo título en la ventanita, el correo y el WhatsApp. */
-export type PasoPago = 'mandado' | 'subido' | 'devuelto' | 'pagado';
+export type PasoPago = 'mandado' | 'subido' | 'devuelto' | 'pagado' | 'sinver';
 export const PASO_PAGO: Record<PasoPago, { titulo: string; boton: string; bien: boolean }> = {
   mandado: { titulo: 'Nuevo pago por subir al banco', boton: 'Revisar el pago', bien: true },
   subido: { titulo: 'Pago subido al banco', boton: 'Ver el pago', bien: true },
   devuelto: { titulo: 'Te devolvieron un pago', boton: 'Ir a corregir', bien: false },
+  sinver: { titulo: 'Pago subido que no aparece en el banco', boton: 'Ver el pago', bien: false },
   pagado: { titulo: 'Pago realizado', boton: 'Ver la orden', bien: true },
 };
 /** SUBIDO = está en el banco esperando que el jefe lo realice: todavía NO es un pago. */
@@ -22,8 +23,9 @@ export const TOLERANCIA_PAGO_SOLICITUD = TOLERANCIA_PAGO;
 export const RAZON_MINIMA = 5;
 export const RAZON_MAXIMA = 500;
 export const MAX_OC_POR_ENVIO = 30;
-/** Lo más que se ha transferido de una vez en cada banco (pagos may–dic 2026). Solo ordena los tramos: no bloquea nada. */
-export const BANCOS_PAGO = [{ id: 'security', banco: 'Security', tope: 7_000_000 }, { id: 'bancoestado', banco: 'BancoEstado', tope: 5_000_000 }] as const;
+/** `tope` = lo más que se ha transferido de una vez en cada banco (pagos may–dic 2026); solo ordena los tramos, no bloquea nada.
+ *  `primera` = lo más que el banco acepta en la primera transferencia a una cuenta nueva; el resto, 24 horas después (publicado por cada banco, visto el 29-dic-2026). */
+export const BANCOS_PAGO = [{ id: 'security', banco: 'Security', tope: 7_000_000, primera: 2_000_000 }, { id: 'bancoestado', banco: 'BancoEstado', tope: 5_000_000, primera: 1_000_000 }] as const;
 export type BancoPago = typeof BANCOS_PAGO[number]['id'];
 export const bancoPago = (id: unknown) => BANCOS_PAGO.find(b => b.id === id) ?? null;
 
@@ -120,6 +122,7 @@ export const BANCOS_CHILE = ['BANCO DE CHILE', 'BANCO DEL ESTADO DE CHILE', 'BAN
 export const TIPOS_CUENTA = ['Cuenta Corriente', 'Cuenta Vista', 'Cuenta RUT', 'Cuenta Ahorro'];
 
 export const correoValido = (t: string) => t.length <= 200 && /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/.test(t);
+const FALTA_CORREO = 'Escribe el correo del proveedor: el banco avisa ahí la transferencia.', CORREO_MALO = 'Escribe un solo correo válido.';
 export interface CuentaProveedor { banco: string; tipo: string; numero: string; titular: string; rutTitular: string; correo: string }
 /** Revisa la cuenta escrita a mano y la deja lista para guardar. */
 export function validarCuenta(c: CuentaProveedor, extranjero = false): { error: string; cuenta?: undefined } | { error?: undefined; cuenta: CuentaProveedor } {
@@ -130,8 +133,20 @@ export function validarCuenta(c: CuentaProveedor, extranjero = false): { error: 
   if (/^0+$/.test(t.numero)) return { error: 'El N° de cuenta no puede ser cero.' };
   if (t.titular.length < 3 || t.titular.length > 200) return { error: 'Escribe a nombre de quién está la cuenta.' };
   if (!extranjero && !rutProveedorValido(t.rutTitular)) return { error: 'El RUT del titular no es válido: revisa el número y el dígito verificador.' };
-  if (t.correo && !correoValido(t.correo)) return { error: 'El correo no parece válido.' };
+  if (!extranjero && !t.correo) return { error: FALTA_CORREO };
+  if (t.correo && !correoValido(t.correo)) return { error: CORREO_MALO };
   return { cuenta: { ...t, rutTitular: extranjero ? '' : t.rutTitular } };
+}
+
+/** La cuenta ya guardada, con lo que le faltaba. El banco y el tipo solo se completan si estaban vacíos; el correo se puede cambiar. `null` = no hay nada que guardar. */
+export function completarDatos(b: NonNullable<FichaProveedor['banco']>, c: Pick<CuentaProveedor, 'banco' | 'tipo' | 'correo'> | null):
+  { error: string; guardar?: undefined } | { error?: undefined; guardar: Pick<CuentaProveedor, 'banco' | 'tipo' | 'correo'> | null } {
+  const correo = (c?.correo ?? b.correo ?? '').trim(), banco = b.banco || (c?.banco ?? '').trim(), tipo = b.tipo || (c?.tipo ?? '').trim();
+  if (banco.length < 3 || banco.length > 150) return { error: 'Escribe el banco de la cuenta.' };
+  if (!b.tipo && !TIPOS_CUENTA.includes(tipo)) return { error: 'Elige el tipo de cuenta.' };
+  if (!correo) return { error: FALTA_CORREO };
+  if (!correoValido(correo)) return { error: CORREO_MALO };
+  return { guardar: correo === (b.correo ?? '').trim() && b.banco && b.tipo ? null : { banco, tipo, correo } };
 }
 
 export interface SolicitudParaCierre { id: number; estado: EstadoSolicitud; monto: number; createdAt: string; subidoAt: string | null }
@@ -139,7 +154,7 @@ export interface PagoParaCierre { id: number; monto: number; fecha: string; crea
 
 /** Cuánto de cada solicitud ya se pagó, repartiendo los pagos de SU OC. Se recalcula entero, así quitar un pago la vuelve a abrir.
  *  Solo cuentan pagos hechos y anotados después de pedirla: una transferencia vieja que se une tarde no la cierra. */
-export function repartirPagos(solicitudes: SolicitudParaCierre[], pagos: PagoParaCierre[]): Map<number, number> {
+export function repartirPagos(solicitudes: SolicitudParaCierre[], pagos: PagoParaCierre[], /** Avisa cuánto de cada pago le tocó a cada solicitud. */ usado?: (solicitudId: number, pagoId: number, monto: number) => void): Map<number, number> {
   const vivas = solicitudes.filter(s => s.estado !== 'DEVUELTO' && s.estado !== 'ANULADO')
     .sort((a, b) => Number(!a.subidoAt) - Number(!b.subidoAt) || a.id - b.id);   // primero las subidas al banco
   const cubierto = new Map(vivas.map(s => [s.id, 0]));
@@ -151,6 +166,7 @@ export function repartirPagos(solicitudes: SolicitudParaCierre[], pagos: PagoPar
     for (const s of justa ? [justa] : posibles) {
       const usa = Math.min(queda, falta(s));
       cubierto.set(s.id, cubierto.get(s.id)! + usa);
+      usado?.(s.id, p.id, usa);
       if ((queda -= usa) <= 0) break;
     }
   }
@@ -164,8 +180,26 @@ export function estadoSegunPagos(s: SolicitudParaCierre, pagado: number): Estado
   return s.subidoAt ? 'SUBIDO' : 'POR_REVISAR';
 }
 
-/** Lo más que Security acepta en la primera transferencia a una cuenta nueva; el resto, cuando esa ya se pagó y pasó el plazo del banco. */
-export const PRIMERA_TRANSFERENCIA_SECURITY = 2_000_000;
+/** Primer pago a un proveedor: a lo más lo que acepta el banco con el tope más alto (regla del dueño, 30-dic-2026). */
+export const PRIMER_PAGO = Math.max(...BANCOS_PAGO.map(b => b.primera));
+export const TOPES_PRIMERA = BANCOS_PAGO.map(b => `${plata(b.primera)} por ${b.banco}`).join(' o ');
+/** `pedido` = lo ya mandado a ese proveedor y sin pagar; `suma` = lo que se quiere mandar ahora en todas sus órdenes. null = se puede. */
+export function excedePrimerPago(suma: number, pedido: number): string | null {
+  const queda = Math.max(0, PRIMER_PAGO - pedido);
+  if (suma <= queda) return null;
+  return queda ? `Es la primera compra a este proveedor: el primer pago puede ser de hasta ${plata(queda)}${pedido ? ` (ya tiene ${plata(pedido)} mandados)` : ''}, sumando todas sus órdenes. El resto se manda cuando ese pago esté hecho.`
+    : `Es la primera compra a este proveedor y ya tiene mandado su primer pago (${plata(pedido)}). El resto se manda cuando ese pago esté hecho.`;
+}
+/** Las transferencias de un pago. A una cuenta nueva para ese banco, la primera va hasta su tope de cuenta nueva. */
+export function tramosEnBanco(monto: number, banco: BancoPago, nueva: boolean): number[] {
+  const b = bancoPago(banco)!;
+  return nueva && monto > b.primera ? [b.primera, ...tramosDe(monto - b.primera, b.tope)] : tramosDe(monto, b.tope);
+}
+/** El aviso para quien lo sube; null = no hay límite que aplicar. */
+export const avisoPrimera = (monto: number, banco: BancoPago, nueva: boolean): string | null => {
+  const b = bancoPago(banco)!;
+  return nueva && monto > b.primera ? `Cuenta nueva para ${b.banco}: la primera transferencia puede ser de hasta ${plata(b.primera)}. El resto, 24 horas después de esa.` : null;
+};
 
 /** Parte un monto en transferencias de hasta `tope`: 15.624.700 → 7.000.000 + 7.000.000 + 1.624.700. */
 export function tramosDe(monto: number, tope: number): number[] {

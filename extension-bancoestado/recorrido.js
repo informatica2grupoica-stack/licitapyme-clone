@@ -8,6 +8,9 @@
 
   const TOPE_PASO_MS = 120_000;
   const HORAS_ENTRE_PASADAS = 6;                     // sola, a lo más cada 6 horas
+  const MIN_ENTRE_REVISIONES = 60;                   // con pagos esperando aprobación: solo las transferencias, a lo más cada hora
+  const SEG_TRAS_LLENAR = 20;                        // después de «Llenar», al volver al Inicio: mira si quedó cargado
+  const MIN_QUIETO = 3;                              // y solo si la persona no está usando el banco
   const CLAVE = 'licitank-banco';
   const ID = 'licitank-banco';
   const ACCESOS = { transferencias: 'Consultar Transferencia', linea: 'Cartola en Línea Chequera Electrónica', historica: 'Cartola Histórica Chequera Electrónica', preparar: 'Preparar' };
@@ -118,8 +121,9 @@
   };
 
   // ---------- El recorrido ----------
+  // `rapida`: solo las transferencias, para ver si ya aprobaron un pago.
   // `anual`: carga de una sola vez desde enero, más pausada; un mes que el banco no entregue no bota lo demás.
-  const recorrer = async anual => {
+  const recorrer = async (anual, rapida) => {
     const m = memoria();
     const hoy = new Date();
     // Día a día: este mes y el anterior. Si nadie entró hace más tiempo, desde la última pasada completa (no quedan huecos).
@@ -143,6 +147,23 @@
       else avisos.push(`El banco no entregó las transferencias de ${enBanco(mes[0])} a ${enBanco(mes[1])}.`);
       await pausa(descanso);
     }
+
+    // Lo cargado que espera aprobación: con eso Licitank marca «subido» solo. Si no se puede leer, no se manda nada y Licitank no cambia.
+    decir('Transferencias por aprobar…');
+    try {
+      await pulsar('En Autorización');
+      await pausa(1500);
+      const b = await esperar(() => { const x = boton('Consultar'); return x && !x.disabled && x; }, 8000);
+      if (!b) throw new Error();
+      recibidas.length = 0;
+      tocar(b);
+      const r = await respuesta('pendientes');
+      if (!r?.filas) throw new Error();
+      pendiente.porAprobar = r.filas;
+    } catch { seguir(); avisos.push('No pude leer las transferencias por aprobar.'); }
+    await pausa(descanso);
+
+    if (rapida) return pulsar('Inicio');
 
     decir('Compras con débito recientes…');
     recibidas.length = 0;
@@ -195,29 +216,34 @@
   });
 
   let pendiente = null, corriendo = false;
-  const enviar = async (anual = false) => {
-    const { transferencias, compras, leidas, avisos } = pendiente;
+  const enviar = async (anual = false, rapida = false) => {
+    const { transferencias, compras, leidas, avisos, porAprobar } = pendiente;
     decir('Enviando a Licitank…');
-    let nuevas = 0;
-    for (let i = 0; i < Math.max(transferencias.length, compras.length); i += 2000) {
-      const r = await pedir({ transferencias: transferencias.slice(i, i + 2000), compras: compras.slice(i, i + 2000) });
-      if (!r.ok) return fallo('No se envió', [r.error], 'Volver a enviar', () => enviar(anual));
-      nuevas += r.nuevas;
+    let nuevas = 0, cerrados = 0, subidos = 0;
+    const total = Math.max(transferencias.length, compras.length);
+    for (let i = 0; i < total; i += 2000) {
+      const r = await pedir({ transferencias: transferencias.slice(i, i + 2000), compras: compras.slice(i, i + 2000), ...(i + 2000 >= total && porAprobar ? { pendientes: porAprobar } : {}) });
+      if (!r.ok) return fallo('No se envió', [r.error], 'Volver a enviar', () => enviar(anual, rapida));
+      nuevas += r.nuevas; cerrados += r.cerrados ?? 0; subidos += r.subidos ?? 0;
     }
     // Con algún aviso no se da por hecho el historial: la próxima pasada vuelve desde el principio lo que faltó.
     const m = memoria();
-    recordar({ ...m, cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length ? m.ultima : Date.now(), ...(anual && !avisos.length ? { anio: new Date().getFullYear() } : {}) });
+    recordar({ ...m, cartolas: [...new Set([...(m.cartolas ?? []), ...leidas])], ultima: avisos.length || rapida ? m.ultima : Date.now(), ...(avisos.length ? {} : { revisado: Date.now() }), ...(anual && !avisos.length ? { anio: new Date().getFullYear() } : {}) });
     pendiente = null;
-    terminar(`${anual && avisos.length ? 'Incompleto' : 'Listo'}: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, avisos, 'Buscar pagos', empezar, botonAnio());
+    cargarPagos().catch(() => {});   // con el banco recién leído, los pagos por subir ya muestran su cuenta
+    const cierre = [...(subidos ? [`${subidos === 1 ? '1 pago cargado quedó marcado' : `${subidos} pagos cargados quedaron marcados`} como subido en Licitank.`] : []), ...(cerrados ? [`${cerrados === 1 ? '1 pago aprobado quedó cerrado' : `${cerrados} pagos aprobados quedaron cerrados`} en Licitank.`] : [])];
+    terminar(rapida ? `Revisado: ${nuevas === 1 ? '1 transferencia nueva' : `${nuevas} transferencias nuevas`}` : `${anual && avisos.length ? 'Incompleto' : 'Listo'}: ${transferencias.length} transferencias y ${compras.length} compras con débito (${nuevas} nuevas)`, [...cierre, ...avisos], 'Buscar pagos', empezar, botonAnio());
   };
 
   // Se ofrece hasta que el año quede completo en este computador.
   const botonAnio = () => memoria().anio === new Date().getFullYear() ? undefined : ['Traer todo el año', () => empezar(true)];
 
-  const empezar = async (anual = false) => {
-    const otraVez = () => empezar(anual);
+  let ultimoIntento = 0;
+  const empezar = async (anual = false, rapida = false) => {
+    const otraVez = () => empezar(anual, rapida);
     if (corriendo || llenando) return;
     corriendo = true;
+    ultimoIntento = Date.now();
     detenido = null;
     boton_.hidden = true;
     try {
@@ -235,10 +261,10 @@
         return fallo('No empecé', [causa], 'Volver a intentar', otraVez, lineas);
       }
       pendiente = null;
-      await recorrer(anual);
+      await recorrer(anual, rapida);
       if (!pendiente.transferencias.length && !pendiente.compras.length)
         return fallo('No encontré movimientos', pendiente.avisos, 'Volver a intentar', otraVez);
-      await enviar(anual);
+      await enviar(anual, rapida);
     } catch (e) {
       if (anual && pendiente && (pendiente.transferencias.length || pendiente.compras.length)) {
         pendiente.avisos.unshift(`Me detuve antes de terminar: ${e.message} Guardé lo leído; puedes volver a intentarlo.`);
@@ -255,11 +281,14 @@
     if (corriendo && !detenido && Date.now() - pasoDesde > TOPE_PASO_MS) detenido = `El banco no respondió en ${Math.round(TOPE_PASO_MS / 1000)} segundos. Se quedó en: ${paso}`;
   }, 5000);
 
+  let ultimoToque = Date.now();
   let tocado = false;   // usó la página antes de que partiera: no se le cambia de pantalla
   // Si la persona toca la página mientras recorre, se detiene para no pelearle el mouse.
   for (const tipo of ['mousedown', 'keydown']) {
     const alTocar = e => {
-      if (!e.isTrusted || e.composedPath().some(n => n.id === ID)) return;
+      if (!e.isTrusted) return;
+      ultimoToque = Date.now();
+      if (e.composedPath().some(n => n.id === ID)) return;
       tocado = true;
       if (corriendo || llenando) detenido = 'Me detuve porque usaste la página.';
     };
@@ -434,7 +463,7 @@
     if (!await escribir('moneda', String(monto), (a, b) => a.replace(/\D/g, '') === b)) faltan.push('el monto');
     if (!await escribir('etiqueta', p.asunto.slice(0, 20).trim())) faltan.push('el concepto');   // el banco acepta 20
     if (!await escribir('mensaje', p.asunto)) faltan.push('el mensaje');
-    return { lineas: [faltan.length ? `No pude llenar ${faltan.join(' ni ')}: complétalo tú.` : 'Listo.', 'Revisa beneficiario, cuenta y monto, y aprieta «Continuar» tú. Cuando el banco lo reciba, aprieta «Ya quedó en el banco».'], mal: faltan.length > 0 };
+    return { lineas: [faltan.length ? `No pude llenar ${faltan.join(' ni ')}: complétalo tú.` : 'Listo.', 'Revisa beneficiario, cuenta y monto, y aprieta «Continuar» tú. Cuando el banco lo reciba, vuelve a «Inicio»: en unos segundos se marca solo en Licitank.'], mal: faltan.length > 0 };
   };
 
   /** Llena «Crear Beneficiario». La persona lee el aviso del banco, revisa y continúa. */
@@ -507,7 +536,7 @@
     const crear = hacer('Llenar nuevo beneficiario', () => llenarBeneficiario(p)); crear.hidden = true;
     zona.append(...p.montos.map((m, i) => {
       const parte = p.montos.length > 1 ? ` ${i + 1}/${p.montos.length}` : '', rotular = () => { const h = hechas()[claveDe(p, i)]; b.className = h ? 'otro' : ''; b.textContent = h ? `Llenada${parte} a las ${h}` : `Llenar${parte}`; };
-      const b = hacer('', async () => { const r = await llenarTransferencia(p, m); if (!r.falta) { anotar(claveDe(p, i)); rotular(); } return r; });
+      const b = hacer('', async () => { const r = await llenarTransferencia(p, m); if (!r.falta) { ultimoLlenado = Date.now(); anotar(claveDe(p, i)); rotular(); } return r; });
       rotular();
       return b;
     }), crear, aviso);
@@ -516,7 +545,8 @@
 
   // ---------- Pagos por subir ----------
   // Lo que «Pagos por hacer» mandó a este banco. Cada dato con su botón de copiar y, arriba, «Llenar».
-  let pagosCaja, abiertos = false;
+  let pagosCaja, abiertos = false, esperando = 0, porCargar = 0, ultimoLlenado = 0, cargando;
+  const tocaRevisar = () => esperando + porCargar > 0 && Date.now() - Math.max(memoria().ultima ?? 0, memoria().revisado ?? 0, ultimoIntento) > MIN_ENTRE_REVISIONES * 60_000;
   /** Copia por la vía normal y, si la página del banco la tiene bloqueada, por la antigua. */
   const alPortapapeles = async texto => {
     try { await navigator.clipboard.writeText(texto); return true; } catch { /* se intenta la otra */ }
@@ -542,6 +572,7 @@
   };
   const cargarPagos = async listo => {
     const r = await pedir({ porSubir: true });
+    if (r.ok) { esperando = r.esperando ?? 0; porCargar = r.pagos.length; }
     pagosCaja.replaceChildren();
     if (listo) { const bien = el('p', null, listo); bien.setAttribute('role', 'status'); pagosCaja.append(bien); }
     pagosCaja.hidden = !r.ok && (r.estado === 403 || r.estado === 404);
@@ -549,6 +580,7 @@
     const refrescar = el('button', 'otro', 'Actualizar lista'); refrescar.type = 'button';
     refrescar.onclick = e => { if (e.isTrusted) { refrescar.textContent = 'Actualizando…'; cargarPagos(); } };
     if (!r.ok) return pagosCaja.append(el('p', 'nota', r.error), refrescar);
+    if (esperando) pagosCaja.append(el('p', 'nota', `${esperando === 1 ? '1 pago espera' : `${esperando} pagos esperan`} aprobación. Al verse aprobado aquí, se cierra solo en Licitank.`));
     if (!r.pagos.length) return pagosCaja.append(el('p', 'nota', 'No hay pagos por subir a BancoEstado.'), refrescar);
     const lista = el('div', 'lista'), ver = el('button', null); ver.type = 'button';
     const pintar = () => { lista.hidden = !abiertos; ver.textContent = `${abiertos ? 'Ocultar' : 'Ver'} pagos por subir (${r.pagos.length})`; ver.setAttribute('aria-expanded', String(abiertos)); };
@@ -559,7 +591,7 @@
       caja.append(el('b', null, p.proveedor), el('div', 'nota', `OC ${p.ocFolio} · ${p.codigo}`));
       if (p.cuenta) caja.append(botonesLlenar(p));
       if (p.cuenta) caja.append(copiable('Titular', p.titular), copiable('RUT', p.rut), el('div', 'dato'), copiable('Cuenta', p.cuenta));
-      else caja.append(copiable('RUT', p.rut), el('div', 'aviso', 'Falta la cuenta bancaria: pídela y guárdala en Licitank → Proveedores.'));
+      else caja.append(copiable('RUT', p.rut), ...(p.leer ? [] : [el('div', 'aviso', 'Falta la cuenta bancaria: pídela y guárdala en Licitank → Proveedores.')]));
       if (p.cuenta) caja.querySelector('.dato:empty').append(el('span', 'nota', 'Su banco'), el('span', null, p.banco || 'Sin banco: pídelo'));
       p.montos.forEach((m, i) => caja.append(copiable(p.montos.length > 1 ? `Monto ${i + 1}/${p.montos.length}` : 'Monto', `$${m.toLocaleString('es-CL')}`, m)));
       caja.append(copiable('Asunto', p.asunto), ...p.avisos.map(a => el('div', 'aviso', a)));
@@ -596,7 +628,7 @@
     raiz.append(el('style', null, CSS), caja);
     if (sessionStorage.getItem(CLAVE + '-mini')) poner(true);
     document.body.append(anfitrion);
-    cargarPagos().catch(() => { pagosCaja.hidden = true; });   // aparte: si falla, el recorrido sigue igual
+    cargando = cargarPagos().catch(() => { pagosCaja.hidden = true; });   // aparte: si falla, el recorrido sigue igual
   };
 
   // La revisión del computador (ícono de la extensión) pregunta si la extensión está viva en esta pestaña.
@@ -614,17 +646,23 @@
     const reciente = ultima && Date.now() - ultima < HORAS_ENTRE_PASADAS * 3_600_000;
     const esperarBoton = titulo => terminar(titulo, [], 'Buscar pagos', empezar, botonAnio());
     esperarBoton(reciente ? `Actualizado el ${new Date(ultima).toLocaleString('es-CL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Pagos sin actualizar');
-    if (reciente) return;
     const enInicio = () => /\/home\/?$/.test(location.pathname) && porTexto('Inicio') && (porTexto(ACCESOS.transferencias) || porTexto('Transferencias'));
+    // Con el banco abierto y nadie usándolo, vuelve a mirar cada hora si ya aprobaron lo que espera. No aprieta nada para mantener la sesión: si el banco la cierra, se revisa al volver a entrar.
+    setInterval(() => {
+      if (corriendo || llenando || !enInicio()) return;
+      const quieto = Date.now() - ultimoToque, recienLlenado = ultimoLlenado > ultimoIntento;
+      if (recienLlenado ? quieto > SEG_TRAS_LLENAR * 1000 : !abiertos && quieto > MIN_QUIETO * 60_000 && tocaRevisar()) empezar(false, true);
+    }, 5_000);
+    if (reciente) { await cargando; if (!tocaRevisar()) return; }
     if (!await esperar(enInicio, 60_000) || tocado || corriendo) return;
     let cancelado = false;
     for (let s = 8; s > 0; s--) {
-      terminar(`Voy a actualizar los pagos en ${s} s`, [ultima ? 'Solo lo nuevo, cerca de un minuto.' : 'La primera vez en este computador tarda unos minutos.'], 'Buscar pagos', empezar, ['Ahora no', () => { cancelado = true; }]);
+      terminar(`Voy a actualizar los pagos en ${s} s`, [reciente ? 'Veo si ya aprobaron los pagos que esperan.' : ultima ? 'Solo lo nuevo, cerca de un minuto.' : 'La primera vez en este computador tarda unos minutos.'], 'Buscar pagos', empezar, ['Ahora no', () => { cancelado = true; }]);
       await pausa(1000);
       if (corriendo) return;
       if (cancelado || tocado) return esperarBoton('No actualicé');
     }
-    empezar();
+    empezar(false, !!reciente);
   };
   arrancar().catch(e => {
     // Algo inesperado: al menos queda a la vista y se avisa, en vez de no mostrar nada.

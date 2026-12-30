@@ -9,12 +9,16 @@ import { registrarEvento } from '@/app/lib/historial';
 import { avisarPagoFuera } from '@/app/lib/compras-pago-canales';
 import { cuentasEnCotizaciones } from '@/app/lib/cuenta-cotizacion';
 import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
+import { revisarRiesgoRut } from '@/app/lib/proveedor-riesgo';
+import { resumirRiesgo, type Riesgo } from '@/app/lib/proveedor-riesgo-core';
+import { cuentasPagadas, pagosEnBancos } from '@/app/lib/validar-cuenta';
+import type { PagosEnBanco } from '@/app/lib/validar-cuenta-core';
 import { listarPagosOc, ocsConFacturas, foliosComoGasto, type AdjuntoPago, type OcConFacturas } from '@/app/lib/compras-pagos-oc';
 import { crearProveedor, validarProveedorObuma } from '@/app/lib/compras-proveedores';
 import { rutPlanoProveedor, rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import {
-  disponibleParaPedir, validarCuenta, validarSolicitud, revisarProveedor, repartirPagos, MAX_OC_POR_ENVIO,
+  disponibleParaPedir, excedePrimerPago, validarCuenta, completarDatos, validarSolicitud, revisarProveedor, repartirPagos, MAX_OC_POR_ENVIO,
   type Disponible, type EstadoSolicitud, type FichaProveedor, type RevisionProveedor, type TipoSolicitud, bancoPago, type BancoPago, type CuentaProveedor,
 } from '@/app/lib/compras-solicitud-pago-core';
 
@@ -92,7 +96,33 @@ async function fichaDeOc(oc: OcConFacturas): Promise<FichaProveedor | null> {
   };
 }
 
-export interface OcParaMandar extends Disponible { folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor; /** Si no tiene cuenta guardada: la de una cotización ya leída, para que la persona la confirme. */ cuentaPropuesta?: CuentaPropuesta | null }
+/** Lo que ya se le pagó a un proveedor. A los extranjeros, que comparten RUT genérico, se los distingue por el nombre. */
+export async function pagosAlProveedor(clienteId: number, prov: RevisionProveedor): Promise<{ cantidad: number; monto: number }> {
+  if (!prov.rut) return { cantidad: 0, monto: 0 };
+  const [[r]] = await pool.query(
+    `SELECT COUNT(*) AS n, COALESCE(SUM(p.monto), 0) AS monto FROM compras_oc_pago p JOIN negocios n ON n.id = p.negocio_id
+      WHERE n.cliente_id = ? AND p.monto > 0 AND EXISTS (SELECT 1 FROM obuma_compras o WHERE o.folio = p.oc_folio
+        AND UPPER(REPLACE(REPLACE(o.proveedor_rut, '.', ''), '-', '')) = ?${prov.extranjero ? ' AND o.proveedor_razon_social = ?' : ''})`,
+    [clienteId, rutPlanoProveedor(prov.rut), ...(prov.extranjero ? [prov.nombre ?? ''] : [])]) as any;
+  return { cantidad: Number(r.n), monto: Number(r.monto) };
+}
+
+/** Lo que ya se le ha comprado o pagado, y si es la primera vez. `primerPago` = lo ya mandado y sin pagar, en todas las licitaciones; null = no es nuevo (o es extranjero: no se le transfiere así). */
+export interface Conocido { nuevo: boolean; primerPago: { pedido: number } | null; pagos: { cantidad: number; monto: number }; enBancos: PagosEnBanco | null; pagadoAntes: { banco: string; fecha: string } | null }
+async function conocidoDe(clienteId: number, prov: RevisionProveedor): Promise<Conocido> {
+  const rut = prov.rut && !prov.extranjero ? rutPlanoProveedor(prov.rut) : null;
+  const [pagos, bancos, cuentas] = await Promise.all([pagosAlProveedor(clienteId, prov), rut ? pagosEnBancos(clienteId, [rut]) : null, rut ? cuentasPagadas(clienteId, [rut]) : null]);
+  const enBancos = bancos?.get(rut!) ?? null, ultima = [...(cuentas?.get(rut!) ?? [])].sort((a, b) => b.fecha.localeCompare(a.fecha))[0];
+  const nuevo = !prov.compras.cantidad && !pagos.cantidad && !enBancos && !ultima;
+  let primerPago: Conocido['primerPago'] = null;
+  if (nuevo && rut) {
+    const [[s]] = await pool.query(`SELECT COALESCE(SUM(monto), 0) AS n FROM compras_solicitud_pago WHERE cliente_id = ? AND estado IN ('POR_REVISAR','SUBIDO') AND UPPER(REPLACE(REPLACE(COALESCE(proveedor_rut, ''), '.', ''), '-', '')) = ?`, [clienteId, rut]) as any;
+    primerPago = { pedido: Number(s.n) };
+  }
+  return { nuevo, primerPago, pagos, enBancos, pagadoAntes: !enBancos && ultima ? { banco: ultima.banco, fecha: ultima.fecha } : null };
+}
+
+export interface OcParaMandar extends Disponible { folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor; /** Si no tiene cuenta guardada: la de una cotización ya leída, para que la persona la confirme. */ cuentaPropuesta?: CuentaPropuesta | null; /** SII y quiebras, al día. */ riesgo?: Riesgo; conocido?: Conocido }
 
 export async function revisarOc(oc: OcConFacturas, disp: Disponible): Promise<OcParaMandar & { proveedorId: number | null }> {
   const ficha = await fichaDeOc(oc);
@@ -104,14 +134,21 @@ export async function revisarOc(oc: OcConFacturas, disp: Disponible): Promise<Oc
   return { folio: oc.folio, ...disp, conFactura, avisosOc, proveedor: revisarProveedor(oc, ficha), proveedorId: ficha?.id ?? null };
 }
 
-/** Lo que ve la persona antes de enviar: saldo y proveedor de cada OC elegida. */
-export async function revisarParaMandar(clienteId: number, negocioId: number, folios: string[]): Promise<OcParaMandar[]> {
+/** Lo que ve la persona antes de enviar: saldo y proveedor de cada OC elegida. De dónde sale cada dato lo ven solo los administradores. */
+export async function revisarParaMandar(clienteId: number, negocioId: number, folios: string[], admin: boolean): Promise<OcParaMandar[]> {
   const [ctx, pagos, solicitudes] = await Promise.all([leerContexto(negocioId), listarPagosOc(negocioId), listarSolicitudes(clienteId, negocioId)]);
   const out: OcParaMandar[] = [];
   for (const oc of ctx.ocs.filter(o => folios.includes(o.folio)).slice(0, MAX_OC_POR_ENVIO)) out.push(await revisarOc(oc, saldoDe(oc, ctx, pagos, solicitudes)));
   const sinCuenta = out.filter(o => !o.proveedor.banco && !o.proveedor.extranjero && !o.proveedor.bloqueo && o.proveedor.rut);
   const propuestas = await cuentasEnCotizaciones(clienteId, sinCuenta.map(o => ({ rut: o.proveedor.rut!, nombre: o.proveedor.nombre })));
   for (const o of sinCuenta) o.cuentaPropuesta = propuestas.get(rutPlanoProveedor(o.proveedor.rut!)) ?? null;
+  // Una vez por proveedor, aunque venga en varias órdenes.
+  const clave = (o: OcParaMandar) => `${o.proveedor.rut}|${o.proveedor.extranjero ? o.proveedor.nombre : ''}`, unicos = [...new Map(out.map(o => [clave(o), o])).values()];
+  const datos = new Map(await Promise.all(unicos.map(async o => {
+    const [riesgo, conocido] = await Promise.all([revisarRiesgoRut(o.proveedor.rut), conocidoDe(clienteId, o.proveedor)]);
+    return [clave(o), { riesgo: admin ? riesgo : resumirRiesgo(riesgo), conocido }] as const;
+  })));
+  for (const o of out) Object.assign(o, datos.get(clave(o)));
   return out;
 }
 
@@ -134,7 +171,7 @@ export async function crearSolicitudes(
     return { p, oc, disp, monto: v.monto };
   });
 
-  const listas = [], cuentas = new Map<string, CuentaProveedor>();   // por RUT: con dos OC del mismo proveedor se escribe una vez
+  const listas = [], completos = new Map<string, ReturnType<typeof completarDatos>['guardar']>(), cuentas = new Map<string, CuentaProveedor>();   // por RUT: con dos OC del mismo proveedor se escribe una vez
   for (const x of calcular(await listarPagosOc(negocioId), await listarSolicitudes(clienteId, negocioId))) {
     const { proveedor, proveedorId } = await revisarOc(x.oc, x.disp);
     if (proveedor.bloqueo) throw new Error(`OC ${x.oc.folio}: ${proveedor.bloqueo}`);
@@ -144,6 +181,15 @@ export async function crearSolicitudes(
     if (proveedor.banco) {
       if (x.p.cuenta && x.p.cuenta.numero.replace(/[\s.-]/g, '') !== proveedor.banco.numero.replace(/[\s.-]/g, ''))
         throw new Error(`OC ${x.oc.folio}: otra persona ya guardó una cuenta distinta de este proveedor. Cierra esta ventana y ábrela de nuevo para verla.`);
+      if (!proveedor.extranjero) {   // la cuenta tiene que llegar completa, con su correo (regla del dueño, 30-dic-2026)
+        let g = completos.get(rut);
+        if (g === undefined) {
+          const v = completarDatos(proveedor.banco, x.p.cuenta ?? null);
+          if (v.error !== undefined) throw new Error(`OC ${x.oc.folio}: ${v.error}`);
+          completos.set(rut, g = v.guardar);
+        }
+        if (g) proveedor.banco = { ...proveedor.banco, ...g };
+      }
     } else if (!proveedor.extranjero) {   // sin cuenta no se puede transferir: la escribe quien manda el pago (regla del dueño, 29-dic-2026)
       let c = cuentas.get(rut);
       if (!c) {
@@ -158,6 +204,11 @@ export async function crearSolicitudes(
     }
     listas.push({ folio: x.oc.folio, monto: x.monto, proveedor, proveedorId, rut, cuentaNueva });
   }
+  for (const rut of new Set(listas.map(l => l.rut).filter(Boolean))) {   // el primer pago a un proveedor tiene tope, sumando sus órdenes
+    const suyas = listas.filter(l => l.rut === rut), { primerPago } = await conocidoDe(clienteId, suyas[0].proveedor);
+    const error = primerPago && excedePrimerPago(suyas.reduce((s, l) => s + l.monto, 0), primerPago.pedido);
+    if (error) throw new Error(`OC ${suyas.map(l => l.folio).join(', ')}: ${error}`);
+  }
   const adjuntos = new Map<string, AdjuntoPago[]>();
   for (const l of listas) adjuntos.set(l.folio, await subir(l.folio));
 
@@ -165,6 +216,10 @@ export async function crearSolicitudes(
   for (const [rut, cuenta] of cuentas) {
     const suyas = listas.filter(l => l.rut === rut), id = await completarCuenta({ id: suyas.find(l => l.proveedorId)?.proveedorId ?? null, rut: suyas[0].proveedor.rut, nombre: suyas[0].proveedor.nombre ?? '' }, cuenta, negocioId, suyas[0].folio, actor);
     for (const l of suyas) l.proveedorId = id;
+  }
+  for (const [rut, datos] of completos) {
+    const l = datos && listas.find(x => x.rut === rut && x.proveedorId);
+    if (l) await guardarDatosDePago({ id: l.proveedorId!, nombre: l.proveedor.nombre ?? 'proveedor' }, datos, negocioId, l.folio, actor);
   }
 
   const con = await pool.getConnection();
@@ -213,12 +268,22 @@ export async function completarCuenta(prov: { id: number | null; rut: string | n
   });
   return id;
 }
+/** Completa la cuenta que ya tenía: el correo de pagos, y el banco o el tipo solo si estaban vacíos (en la cuenta que manda: la de Licitank o la de Obuma). */
+export async function guardarDatosDePago(prov: { id: number; nombre: string }, d: Pick<CuentaProveedor, 'banco' | 'tipo' | 'correo'>, negocioId: number, ocFolio: string, actor: { id: number; nombre: string | null }): Promise<void> {
+  const vacio = (col: string) => `COALESCE(${col}, '') = ''`, propia = `NOT (${vacio('numero_cuenta')})`;
+  await pool.query(
+    `UPDATE compras_proveedor SET banco = IF(${propia} AND ${vacio('banco')}, ?, banco), tipo_cuenta = IF(${propia} AND ${vacio('tipo_cuenta')}, ?, tipo_cuenta),
+        obuma_banco = IF(${vacio('numero_cuenta')} AND ${vacio('obuma_banco')}, ?, obuma_banco), obuma_tipo_cuenta = IF(${vacio('numero_cuenta')} AND ${vacio('obuma_tipo_cuenta')}, ?, obuma_tipo_cuenta) WHERE id = ?`,
+    [d.banco, d.tipo, d.banco, d.tipo, prov.id]);
+  const [[neg]] = await pool.query('SELECT licitacion_codigo AS codigo FROM negocios WHERE id = ? LIMIT 1', [negocioId]) as any;
+  await guardarCorreoPagos(prov, d.correo, neg?.codigo ?? '', ocFolio, actor, `${d.banco}, ${d.tipo}`);
+}
 /** El correo al que el banco avisa la transferencia. Security lo exige cuando va un comentario, y el comentario lleva el N° de la OC. */
-export async function guardarCorreoPagos(prov: { id: number; nombre: string }, correo: string, codigo: string, ocFolio: string, actor: { id: number; nombre: string | null }): Promise<void> {
+export async function guardarCorreoPagos(prov: { id: number; nombre: string }, correo: string, codigo: string, ocFolio: string, actor: { id: number; nombre: string | null }, cuenta?: string): Promise<void> {
   await pool.query('UPDATE compras_proveedor SET correo_pagos = ?, updated_at = ? WHERE id = ?', [correo, ahoraChileSQL(), prov.id]);
   await registrarEvento({
     tipo: 'COMPRAS_PROVEEDOR_CUENTA', licitacionCodigo: codigo, actorId: actor.id, actorNombre: actor.nombre,
-    mensaje: `${actor.nombre ?? 'Alguien'} guardó el correo de pagos de "${prov.nombre}": ${correo}.`.slice(0, 490), metadata: { proveedor_id: prov.id, oc_folio: ocFolio },
+    mensaje: `${actor.nombre ?? 'Alguien'} guardó el correo de pagos de "${prov.nombre}": ${correo}${cuenta ? ` (cuenta en ${cuenta})` : ''}.`.slice(0, 490), metadata: { proveedor_id: prov.id, oc_folio: ocFolio },
   });
 }
 export const YA_TIENE_CUENTA = 'Este proveedor ya tiene una cuenta guardada. Actualiza la lista; si está mala, corrígela en Proveedores.';
@@ -236,7 +301,7 @@ export async function anularSolicitud(clienteId: number, negocioId: number, id: 
  *  A quien hizo la acción no se le avisa. Mismo freno que compras-avisos.ts: en local, o con COMPRAS_AVISOS_SOLO_YO=1, llega solo a quien la hizo.
  *  Devuelve a quiénes les llegó. Nunca frena la acción. */
 export async function avisarPago(
-  clienteId: number, a: { paso: 'mandado' | 'subido' | 'devuelto'; pagan?: boolean; personas?: number[]; negocioId: number; folios: string[]; mensaje: string; url: string },
+  clienteId: number, a: { paso: 'mandado' | 'subido' | 'devuelto' | 'sinver'; pagan?: boolean; personas?: number[]; negocioId: number; folios: string[]; mensaje: string; url: string },
   actor: { id: number; nombre: string | null },
 ): Promise<number[]> {
   try {

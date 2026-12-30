@@ -21,7 +21,7 @@ export interface CargadaSecurity { numero: string; fecha: string; monto: number;
   /** A dónde fue. */ cuenta: string; nombre: string; bancoDestino: string; tipoCuenta: string }
 export type FilaEnBanco = Pick<CargadaSecurity, 'numero' | 'fecha' | 'monto' | 'estado' | 'creadaPor'>;
 /** Lo último que se vio en el banco de un pago. falta = por cargar; sobra = cargado de más; duda = no se puede saber solo. */
-export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobra: number; duda: string | null }
+export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobra: number; duda: string | null; /** Dónde se vio; sin dato = Security. */ banco?: 'bancoestado' }
 
 export const rutPlano = (t: string) => t.replace(/[^0-9k]/gi, '').replace(/^0+/, '').toUpperCase();
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;

@@ -3,7 +3,7 @@
 import pool from '@/app/lib/db';
 import { rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import { proveedorConForma } from '@/app/lib/auditor-complementos-core';
-import { proponerCuenta, type CuentaPropuesta, type LecturaConCuenta } from '@/app/lib/cuenta-cotizacion-core';
+import { proponerCuenta, proponerPagada, type CuentaPropuesta, type CuentaYaPagada, type LecturaConCuenta } from '@/app/lib/cuenta-cotizacion-core';
 
 /** Las cotizaciones leídas de esos RUT que traen una cuenta, de la más nueva a la más vieja. */
 export async function lecturasConCuenta(clienteId: number, ruts: string[]): Promise<LecturaConCuenta[]> {
@@ -25,12 +25,19 @@ export async function lecturasConCuenta(clienteId: number, ruts: string[]): Prom
   return lecturas;
 }
 
-/** Por RUT sin puntos ni guion. Si la búsqueda falla, se escribe a mano como siempre. */
+/** La cuenta a la que el banco ya le transfirió o, si nunca, la de su cotización. Por RUT sin puntos ni guion. Si la búsqueda falla, se escribe a mano como siempre. */
 export async function cuentasEnCotizaciones(clienteId: number, proveedores: { rut: string; nombre: string | null }[]): Promise<Map<string, CuentaPropuesta>> {
   const out = new Map<string, CuentaPropuesta>();
   try {
     const lecturas = await lecturasConCuenta(clienteId, proveedores.map(p => p.rut));
-    for (const p of proveedores) { const c = proponerCuenta(p.rut, p.nombre, lecturas); if (c) out.set(rutPlanoProveedor(p.rut), c); }
+    const ruts = proveedores.map(p => rutPlanoProveedor(p.rut));
+    const [pagadas] = ruts.length ? await pool.query(
+      `SELECT rut, banco, cuenta, nombre, banco_destino AS bancoDestino, tipo_cuenta AS tipoCuenta, DATE_FORMAT(ultima_fecha, '%Y-%m-%d') AS fecha
+         FROM banco_cuenta_pagada WHERE cliente_id = ? AND rut IN (?)`, [clienteId, ruts]) as any : [[]];
+    for (const p of proveedores) {
+      const cotizada = proponerCuenta(p.rut, p.nombre, lecturas), c = proponerPagada(p.rut, p.nombre, pagadas as CuentaYaPagada[], cotizada) ?? cotizada;
+      if (c) out.set(rutPlanoProveedor(p.rut), c);
+    }
   } catch (e) { console.error('[cuenta-cotizacion]', String(e).slice(0, 200)); }
   return out;
 }

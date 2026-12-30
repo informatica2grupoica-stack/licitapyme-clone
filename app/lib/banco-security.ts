@@ -203,7 +203,7 @@ export interface TransferenciaSecurity {
   numero: string;   // N.º de transacción del banco (único)
   fecha: string;    // AAAA-MM-DD en que se hizo
   monto: number;
-  nombre: string; rut: string; banco: string;
+  nombre: string; rut: string; banco: string; cuenta?: string;
   asunto: string;   // lo que se escribió al transferir, p. ej. «ABONO 2 OC 4148»
 }
 export interface LecturaTransferencias { periodo: string; transferencias: TransferenciaSecurity[] }
@@ -256,7 +256,7 @@ async function filasDelMes(f: Frame, anio: number, mes: number): Promise<Transfe
         const d = new Date(x.Fecha);
         return {
           numero: String(x.NumeroTransaccion ?? ''), fecha: `${d.getFullYear()}-${dos(d.getMonth() + 1)}-${dos(d.getDate())}`, monto: Math.round(Number(x.Monto) || 0),
-          nombre: String(x.NombreDestino ?? '').trim(), rut: String(x.RutDestino ?? '').trim(), banco: String(x.BancoDestino ?? '').trim(),
+          nombre: String(x.NombreDestino ?? '').trim(), rut: String(x.RutDestino ?? '').trim(), banco: String(x.BancoDestino ?? '').trim(), cuenta: String(x.CuentaDestino ?? '').trim(),
           asunto: String(x.Asunto ?? '').replace(/\s+/g, ' ').trim(),
         };
       }) as TransferenciaSecurity[],
@@ -294,9 +294,15 @@ async function leerMes(page: Page, anio: number, mes: number): Promise<Transfere
 /** Transferencias enviadas del mes en curso y del anterior; con `desde` («2026-08»), todos los meses desde ese. */
 export function leerTransferencias(o: OpcionesSecurity, desde?: string): Promise<LecturaTransferencias> {
   return conSesion(o, async (page, log) => {
-    await page.emulateTimezone('America/Santiago');   // las fechas se arman en hora de Chile aunque el servidor esté en UTC
     log('Abriendo Transferencias → Cartola de transferencias');
     await clicEnMarco(page, 'topFrame', 'Transferencias');
+    return leerCartola(page, log, desde);
+  });
+}
+
+/** Con el menú «Transferencias» ya abierto. */
+async function leerCartola(page: Page, log: (t: string) => void, desde?: string): Promise<LecturaTransferencias> {
+    await page.emulateTimezone('America/Santiago');   // las fechas se arman en hora de Chile aunque el servidor esté en UTC
     await clicEnMarco(page, 'leftFrame', 'Cartola de transferencias');
 
     const hoy = new Date(new Date().toLocaleString('sv-SE', { timeZone: 'America/Santiago' }).replace(' ', 'T'));
@@ -320,7 +326,6 @@ export function leerTransferencias(o: OpcionesSecurity, desde?: string): Promise
       }
     }
     return { periodo: `Transferencias ${nombreMes(leido ?? inicio)} a ${nombreMes(hoy)}`, transferencias };
-  });
 }
 
 /** Los avisos del banco traen pegados la «×», el título y el botón de la ventanita. */
@@ -387,12 +392,13 @@ async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecur
   return out;
 }
 
-/** Solo mira lo que hay cargado y pagado en el banco. */
-export function verCargadas(o: OpcionesSecurity, b: BuscarCargadas): Promise<CargadaSecurity[]> {
-  return conSesion(o, async page => {
+/** Solo mira lo que hay cargado y pagado en el banco y, en el mismo ingreso, lee la cartola (`lectura`; null = no se pudo, y no se pierde la revisión). */
+export function verCargadas(o: OpcionesSecurity, b: BuscarCargadas): Promise<{ cargadas: CargadaSecurity[]; lectura: LecturaTransferencias | null }> {
+  return conSesion(o, async (page, log) => {
     page.on('dialog', x => { x.dismiss().catch(() => {}); });
     await clicEnMarco(page, 'topFrame', 'Transferencias');
-    return leerCargadas(page, b);
+    const cargadas = await leerCargadas(page, b);
+    return { cargadas, lectura: await leerCartola(page, log).catch(e => { console.error('[banco][cartola]', String((e as Error)?.message ?? e).slice(0, 200)); return null; }) };
   });
 }
 

@@ -19,6 +19,11 @@ const TITULO: Record<ColorRiesgo, { color: string; texto: string }> = {
 
 /** Lo que dicen el SII y el Boletín Concursal, lo grave primero, cada dato con su fuente. `cuenta` = qué se sabe de la cuenta a la que se paga. */
 export function ResultadoRiesgo({ riesgo, confirmar = true, cuenta }: { riesgo: Riesgo; confirmar?: boolean; cuenta?: string }) {
+  const esAdmin = useSession().usuario?.rol === 'admin';
+  // Quien no es administrador solo ve que está bien; qué se revisó y dónde es de los administradores (dueño, 30-dic-2026).
+  if (!esAdmin && riesgo.color === 'verde') return (
+    <p className="rounded-lg bg-gradient-to-r from-emerald-500/20 to-transparent px-3 py-2.5 text-[15px] font-semibold text-tinta dark:from-emerald-400/20 dark:text-slate-50" data-testid="resultado-riesgo"><Estado color={TITULO.verde.color}>No aparecen problemas legales</Estado></p>
+  );
   const de = (color: string, l: Punto[]) => l.map(p => ({ ...p, color }));
   const puntos = [...de('#dc2626', riesgo.graves), ...de('#d97706', riesgo.alertas), ...de('#64748b', riesgo.sinRevisar), ...de('#059669', riesgo.bien)];
   return (

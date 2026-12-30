@@ -1,11 +1,13 @@
 // app/api/compras/banco/bancoestado/route.ts
 // Recibe las transferencias y las compras con débito que la extensión de Chrome leyó de BancoEstado con la sesión que la persona abrió (docs/memoria/bancos.md, 2026-12-14).
-// Solo guarda movimientos (por cliente_id); no registra ningún pago: eso se confirma en «Pagos por OC».
+// Guarda movimientos (por cliente_id) y cierra solo los pagos mandados que calzan justo (`registrarSolos`); lo demás se confirma en «Pagos por OC».
 import { NextRequest, NextResponse } from 'next/server';
 import { permisosCrudosDeUsuario } from '@/app/lib/api-auth';
 import { clienteActual } from '@/app/lib/medidor-cliente';
 import { guardarBancoEstado } from '@/app/lib/banco-movimientos';
-import { limpiarTransferencias, limpiarCompras } from '@/app/lib/banco-estado-recibir-core';
+import { registrarSolos } from '@/app/lib/compras-pagos-por-hacer';
+import { anotarCargadas } from '@/app/lib/banco-estado-cargadas';
+import { limpiarTransferencias, limpiarCompras, limpiarPendientes } from '@/app/lib/banco-estado-recibir-core';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,10 +20,14 @@ export async function POST(request: NextRequest) {
     if (!userId) return NextResponse.json({ error: 'Inicia sesión en Licitank en este Chrome y vuelve a enviar.' }, { status: 401 });
     if (request.headers.get('x-user-rol') !== 'admin' && !(await permisosCrudosDeUsuario(userId)).compras_administracion)
       return NextResponse.json({ error: 'Tu usuario de Licitank no tiene permiso para enviar datos del banco.' }, { status: 403 });
-    const body = await request.json().catch(() => ({})) as { transferencias?: unknown; compras?: unknown };
-    const filas = limpiarTransferencias(body.transferencias), compras = limpiarCompras(body.compras);
+    const body = await request.json().catch(() => ({})) as { transferencias?: unknown; compras?: unknown; pendientes?: unknown };
+    const filas = limpiarTransferencias(body.transferencias), compras = limpiarCompras(body.compras), pendientes = limpiarPendientes(body.pendientes);
     if (!filas.length && !compras.length) return NextResponse.json({ error: 'No llegó ningún movimiento que se pueda guardar.' }, { status: 400 });
-    return NextResponse.json({ success: true, recibidas: filas.length + compras.length, ...(await guardarBancoEstado(await clienteActual(userId), userId, filas, compras)) });
+    const clienteId = await clienteActual(userId), { nuevas } = await guardarBancoEstado(clienteId, userId, filas, compras);
+    const actor = { id: userId, nombre: request.headers.get('x-user-nombre') };
+    const subidos = pendientes ? await anotarCargadas(clienteId, actor, pendientes, filas) : 0;   // primero lo cargado: así se sabe si sobra algo antes de cerrar
+    const cerrados = filas.length ? await registrarSolos(clienteId, actor) : 0;
+    return NextResponse.json({ success: true, recibidas: filas.length + compras.length, nuevas, subidos, cerrados });
   } catch (error) {
     console.error('[compras/banco/bancoestado]', String((error as Error)?.message ?? error).slice(0, 200));
     return NextResponse.json({ error: 'No se pudieron guardar los movimientos.' }, { status: 500 });

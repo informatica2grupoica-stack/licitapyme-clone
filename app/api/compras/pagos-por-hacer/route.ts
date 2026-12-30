@@ -1,5 +1,5 @@
 // app/api/compras/pagos-por-hacer/route.ts
-// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | cuenta | confirmada | autorizar | robot | revisarBanco | subir | devolver | pagado.
+// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | elegirCuenta | cuenta | completar | confirmada | autorizar | robot | revisarBanco | subir | leerBanco | revisado | registrar | devolver | pagado.
 // Solo administradores y quien tenga `compras_pagar`. No paga: el jefe realiza el pago en su banco (robot = lo deja en Security esperando aprobación).
 import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
@@ -8,10 +8,12 @@ import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { revisarSecurity, revisionSecurity, subirConRobot } from '@/app/lib/compras-robot-security';
-import { contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, guardarCuenta, autorizar, confirmarLlamada, listarPorHacer, marcarPagado, puedePagar, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+import { leerBanco } from '@/app/lib/banco-movimientos';
+import { completarDatosDePago, contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, elegirCuenta, guardarCuenta, autorizar, confirmarLlamada, listarPorHacer, marcarPagado, puedePagar, registrarDelBanco, registrarSolos, declararRevisado, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 120; // leer Security tarda ~25 s
 
 async function acceso(request: NextRequest) {
   const userId = parseInt(request.headers.get('x-user-id') ?? '', 10), clienteId = clienteDeHeader(request);
@@ -51,10 +53,12 @@ export async function POST(request: NextRequest) {
     const subir = () => Promise.all(files.map(async f => ({ url: await subirDocumentoR2(`compras/pagos-por-hacer/${a.clienteId}`, f.name, Buffer.from(await f.arrayBuffer()), f.type), nombre: f.name })));
     const accion = form.get('accion');
     if (accion === 'banco') await elegirBanco(a.clienteId, ids, form.get('banco'));
+    else if (accion === 'elegirCuenta') await elegirCuenta(a.clienteId, ids[0] ?? 0, String(form.get('numero') ?? ''), a.actor);
     else if (accion === 'cuenta') {
       const c = (k: string) => String(form.get(k) ?? '');
       await guardarCuenta(a.clienteId, ids[0] ?? 0, { banco: c('banco'), tipo: c('tipo'), numero: c('numero'), titular: c('titular'), rutTitular: c('rutTitular'), correo: c('correo') }, a.actor);
-    } else if (accion === 'confirmada') await confirmarLlamada(a.clienteId, ids[0] ?? 0, texto, String(form.get('visto') ?? ''), a.actor);
+    } else if (accion === 'completar') await completarDatosDePago(a.clienteId, ids[0] ?? 0, { banco: String(form.get('banco') ?? ''), tipo: String(form.get('tipo') ?? ''), correo: String(form.get('correo') ?? '') }, String(form.get('visto') ?? ''), a.actor);
+    else if (accion === 'confirmada') await confirmarLlamada(a.clienteId, ids[0] ?? 0, texto, String(form.get('visto') ?? ''), a.actor);
     else if (accion === 'autorizar') {
       if (!a.admin) return NextResponse.json({ error: 'Solo un administrador puede autorizarlo.' }, { status: 403 });
       await autorizar(a.clienteId, ids[0] ?? 0, texto, a.actor);
@@ -62,6 +66,9 @@ export async function POST(request: NextRequest) {
     else if (accion === 'robot') await subirConRobot(a.clienteId, ids[0] ?? 0, parsearMontoCL(String(form.get('monto') ?? '')), String(form.get('correo') ?? ''), a.actor);   // sigue en segundo plano
     else if (accion === 'revisarBanco') await revisarSecurity(a.clienteId, a.actor);
     else if (accion === 'subir') await subirAlBanco(a.clienteId, ids, texto, subir, files.length > 0, a.actor);
+    else if (accion === 'leerBanco') { await leerBanco(a.clienteId, a.actor.id, true); await registrarSolos(a.clienteId, a.actor); }
+    else if (accion === 'revisado') await declararRevisado(a.clienteId, ids[0] ?? 0, a.actor);
+    else if (accion === 'registrar') await registrarDelBanco(a.clienteId, ids[0] ?? 0, a.actor);
     else if (accion === 'devolver') await devolver(a.clienteId, ids, texto, a.actor);
     else if (accion === 'pagado') await marcarPagado(a.clienteId, ids[0] ?? 0, { monto: parsearMontoCL(String(form.get('monto') ?? '')), fecha: String(form.get('fecha') ?? ''), texto }, subir, files.length > 0, a.actor);
     else return NextResponse.json({ error: 'Acción desconocida.' }, { status: 400 });

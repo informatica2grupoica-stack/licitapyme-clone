@@ -4,7 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { clienteDeHeader } from '@/app/lib/tenant';
 import { mensajeSeguro } from '@/app/lib/errores-api';
-import { elegidas, porSubirEn, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+import { elegidas, esperandoEn, porSubirEn, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
     const a = await acceso(request);
     if ('error' in a) return a.error;
     const banco = bancoDe(request.nextUrl.searchParams.get('banco'));
-    return NextResponse.json({ success: true, banco, pagos: await porSubirEn(a.clienteId, banco) }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ success: true, banco, pagos: await porSubirEn(a.clienteId, banco), esperando: await esperandoEn(a.clienteId, banco) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     console.error('[compras/banco/bancoestado/por-subir]', String(error).slice(0, 200));
     return NextResponse.json({ error: 'No se pudieron cargar los pagos por subir.' }, { status: 500 });

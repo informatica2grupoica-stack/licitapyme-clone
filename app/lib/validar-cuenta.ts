@@ -9,7 +9,8 @@ import { xmlDeFactura } from '@/app/lib/facturas-recibidas-mes';
 import { parsearFacturaXml } from '@/app/lib/factura-xml';
 import { ahoraChileSQL } from '@/app/lib/tz';
 import type { CargadaSecurity } from '@/app/lib/compras-robot-security-core';
-import { cuentaPlana, type CuentaEnCotizacion, type CuentaPagada, type FacturaDeProveedor } from '@/app/lib/validar-cuenta-core';
+import { cuentaPlana, type CuentaEnCotizacion, type CuentaPagada, type FacturaDeProveedor, type PagosEnBanco } from '@/app/lib/validar-cuenta-core';
+import type { CuentaYaPagada } from '@/app/lib/cuenta-cotizacion-core';
 
 /** undefined = no se pudo leer. */
 export interface Evidencia { factura: FacturaDeProveedor | null | undefined; cotizaciones: CuentaEnCotizacion[] | undefined }
@@ -67,16 +68,21 @@ export async function cuentasConocidas(clienteId: number): Promise<Set<string> |
   return r && new Set((r[0] as { cuenta: string }[]).map(x => x.cuenta));
 }
 
+/** Una transferencia hecha, con su cuenta de destino. `fecha` = AAAA-MM-DD, con hora si se sabe. */
+export interface TransferenciaConCuenta { rut: string; cuenta: string; nombre: string; bancoDestino: string; tipoCuenta: string; fecha: string; numero: string }
+
+export const anotarCuentasPagadas = (clienteId: number, cargadas: CargadaSecurity[]) => anotarCuentas(clienteId, 'security', cargadas.filter(c => c.estado === 'PAGADA'));
+
 /** Guarda a qué cuenta y RUT ya transfirió el banco. Devuelve cuántas cuentas eran nuevas. Nunca frena la revisión ni la carga. */
-export async function anotarCuentasPagadas(clienteId: number, cargadas: CargadaSecurity[]): Promise<number> {
+export async function anotarCuentas(clienteId: number, banco: 'security' | 'bancoestado', filas: TransferenciaConCuenta[]): Promise<number> {
   let nuevas = 0;
   try {
-    for (const c of cargadas) {
-      if (c.estado !== 'PAGADA' || !c.cuenta || !c.rut) continue;
+    for (const c of filas) {
+      if (!cuentaPlana(c.cuenta) || !rutPlanoProveedor(c.rut)) continue;
       const r = await pool.query(
-        `INSERT INTO banco_cuenta_pagada (cliente_id, banco, rut, cuenta, nombre, banco_destino, tipo_cuenta, ultima_fecha, ultima_operacion, leida_at) VALUES (?,'security',?,?,?,?,?,?,?,?)
+        `INSERT INTO banco_cuenta_pagada (cliente_id, banco, rut, cuenta, nombre, banco_destino, tipo_cuenta, ultima_fecha, ultima_operacion, leida_at) VALUES (?,?,?,?,?,?,?,?,?,?)
            ON DUPLICATE KEY UPDATE ultima_operacion = IF(VALUES(ultima_fecha) > ultima_fecha, VALUES(ultima_operacion), ultima_operacion), ultima_fecha = GREATEST(ultima_fecha, VALUES(ultima_fecha)), leida_at = VALUES(leida_at)`,
-        [clienteId, rutPlanoProveedor(c.rut), cuentaPlana(c.cuenta), c.nombre.slice(0, 200) || null, c.bancoDestino.slice(0, 150) || null, c.tipoCuenta.slice(0, 60) || null, c.fecha, c.numero, ahoraChileSQL()]).catch(sinTabla) as any;
+        [clienteId, banco, rutPlanoProveedor(c.rut), cuentaPlana(c.cuenta), c.nombre.slice(0, 200) || null, c.bancoDestino.slice(0, 150) || null, c.tipoCuenta.slice(0, 60) || null, c.fecha, c.numero, ahoraChileSQL()]).catch(sinTabla) as any;
       if (!r) return 0;
       if (r[0].affectedRows === 1) nuevas++;
     }
@@ -84,11 +90,26 @@ export async function anotarCuentasPagadas(clienteId: number, cargadas: CargadaS
   return nuevas;
 }
 
-export async function cuentasPagadas(clienteId: number, ruts: string[]): Promise<Map<string, CuentaPagada[]>> {
-  const planos = [...new Set(ruts.map(rutPlanoProveedor))].filter(Boolean), out = new Map<string, CuentaPagada[]>();
+export async function cuentasPagadas(clienteId: number, ruts: string[]): Promise<Map<string, (CuentaPagada & CuentaYaPagada)[]>> {
+  const planos = [...new Set(ruts.map(rutPlanoProveedor))].filter(Boolean), out = new Map<string, (CuentaPagada & CuentaYaPagada)[]>();
   if (!planos.length) return out;
   const r = await pool.query(
-    "SELECT rut, cuenta, ultima_operacion AS numero, DATE_FORMAT(ultima_fecha, '%Y-%m-%d') AS fecha FROM banco_cuenta_pagada WHERE cliente_id = ? AND rut IN (?)", [clienteId, planos]).catch(sinTabla) as any;
-  for (const x of (r?.[0] ?? []) as (CuentaPagada & { rut: string })[]) out.set(x.rut, [...(out.get(x.rut) ?? []), { cuenta: x.cuenta, numero: x.numero, fecha: x.fecha }]);
+    "SELECT rut, cuenta, banco, nombre, banco_destino AS bancoDestino, tipo_cuenta AS tipoCuenta, ultima_operacion AS numero, DATE_FORMAT(ultima_fecha, '%Y-%m-%d') AS fecha FROM banco_cuenta_pagada WHERE cliente_id = ? AND rut IN (?)", [clienteId, planos]).catch(sinTabla) as any;
+  for (const x of (r?.[0] ?? []) as (CuentaPagada & CuentaYaPagada)[]) out.set(x.rut, [...(out.get(x.rut) ?? []), x]);
+  return out;
+}
+
+/** Transferencias a cada RUT en lo que ya se leyó de los bancos (banco_movimiento), por RUT sin puntos ni guion. No entra al banco. */
+export async function pagosEnBancos(clienteId: number, ruts: string[]): Promise<Map<string, PagosEnBanco>> {
+  const planos = [...new Set(ruts.map(rutPlanoProveedor))].filter(Boolean), out = new Map<string, PagosEnBanco>();
+  if (!planos.length) return out;
+  const [rows] = await pool.query(
+    `SELECT rut, banco, COUNT(*) AS n, DATE_FORMAT(MAX(fecha), '%Y-%m-%d') AS ultima FROM (
+       SELECT banco, fecha, SUBSTRING_INDEX(SUBSTRING_INDEX(descripcion, '· RUT ', -1), ' ', 1) AS rut FROM banco_movimiento
+        WHERE cliente_id = ? AND cargo > 0 AND descripcion LIKE '%· RUT %') t WHERE rut IN (?) GROUP BY rut, banco ORDER BY banco DESC`, [clienteId, planos]) as any;
+  for (const x of rows as { rut: string; banco: string; n: number; ultima: string }[]) {
+    const e = out.get(x.rut);
+    out.set(x.rut, { cantidad: (e?.cantidad ?? 0) + Number(x.n), ultima: e && e.ultima > x.ultima ? e.ultima : x.ultima, bancos: [...(e?.bancos ?? []), x.banco] });
+  }
   return out;
 }

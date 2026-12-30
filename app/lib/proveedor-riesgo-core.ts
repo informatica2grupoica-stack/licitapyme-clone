@@ -35,10 +35,10 @@ export interface Riesgo {
   razonSocial: string | null;
 }
 
-/** El resultado sin decir de dónde sale: es lo que ve quien no es administrador (dueño, 29-dic-2026). */
+/** El resultado sin decir de dónde sale ni qué se revisó: es lo que ve quien no es administrador (dueño, 29 y 30-dic-2026). Los problemas sí se dicen. */
 export const resumirRiesgo = (r: Riesgo): Riesgo => {
   const corto = (l: Punto[]): Punto[] => [...new Set(l.map(p => p.corto))].map(texto => ({ texto, corto: texto }));
-  return { color: r.color, razonSocial: null, graves: corto(r.graves), alertas: corto(r.alertas), sinRevisar: corto(r.sinRevisar), bien: corto(r.bien) };
+  return { color: r.color, razonSocial: null, graves: corto(r.graves), alertas: corto(r.alertas), sinRevisar: corto(r.sinRevisar), bien: [] };
 };
 
 /** Desde este número el RUT es de una empresa; antes, de una persona. */

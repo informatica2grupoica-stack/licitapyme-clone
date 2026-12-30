@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bancoReconocido, proponerCuenta, tipoReconocido, type LecturaConCuenta } from '../cuenta-cotizacion-core';
+import { bancoReconocido, proponerCuenta, tipoReconocido, type LecturaConCuenta, proponerPagada } from '../cuenta-cotizacion-core';
 
 const RUT = '77.398.220-1';
 const l = (numero_cuenta: string, x: Partial<LecturaConCuenta> = {}, t = {}): LecturaConCuenta => ({
@@ -36,4 +36,11 @@ test('dos cuentas en el mismo texto, IBAN o vacío: no se propone', () => {
 test('conserva el RUT del titular si es otro (la pantalla lo avisa) y usa el del proveedor si el leído no es válido', () => {
   assert.equal(proponerCuenta(RUT, null, [l('12345678', {}, { rut_titular: '76.499.944-4' })])!.cuenta.rutTitular, '76.499.944-4');
   assert.equal(proponerCuenta(RUT, null, [l('12345678', {}, { rut_titular: '76.499.944-9' })])!.cuenta.rutTitular, RUT);
+});
+test('la cuenta ya pagada se propone, y avisa si la cotización trae otra', () => {
+  const fila = { rut: '763707415', banco: 'security', cuenta: '1680863404', nombre: 'Emoch', bancoDestino: 'Banco Chile-Edwards-Citi', tipoCuenta: '', fecha: '2026-12-29' };
+  const r = proponerPagada('76.370.741-5', 'EMOCH LTDA', [{ ...fila, banco: 'bancoestado', bancoDestino: 'BANCO DE CHILE', tipoCuenta: 'CCT', fecha: '2026-08-03' }, fila], null)!;
+  assert.deepEqual([r.cuenta.banco, r.cuenta.tipo, r.cuenta.numero, r.delBanco, r.fecha, r.otras], ['BANCO DE CHILE', 'Cuenta Corriente', '1680863404', 'security', '2026-12-29', []]);
+  assert.deepEqual(proponerPagada('76.370.741-5', null, [fila], { ...r, cuenta: { ...r.cuenta, numero: '55512345' } })!.otras, ['2345']);
+  assert.equal(proponerPagada('11.111.111-1', null, [fila], null), null);
 });

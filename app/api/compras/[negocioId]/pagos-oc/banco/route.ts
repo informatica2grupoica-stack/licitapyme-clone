@@ -9,6 +9,7 @@ import { sinPagos } from '@/app/lib/api-auth';
 import { puedeOperarReparto } from '@/app/api/compras/[negocioId]/reparto/route';
 import { clienteActual } from '@/app/lib/medidor-cliente';
 import { leerBanco, ultimaLectura, propuestasDeNegocio, confirmarPropuesta, movimientoDeNegocio, completarPagosAntiguos, transferenciasParaRepartir, repartirTransferencia } from '@/app/lib/banco-movimientos';
+import { registrarSolos } from '@/app/lib/compras-pagos-por-hacer';
 import { listarPagosOc } from '@/app/lib/compras-pagos-oc';
 
 export const runtime = 'nodejs';
@@ -70,7 +71,9 @@ async function __POST(request: NextRequest, { params }: Params) {
       await repartirTransferencia(a.id, Number(body.movimientoId), partes, a.puede, a.userId, a.nombre);
       return NextResponse.json({ success: true, pagos: await listarPagosOc(a.id), ...(await propuestasDeNegocio(a.id)) });
     }
-    const { lectura, leyoAhora } = await leerBanco(await clienteActual(a.userId), a.userId, !!body.forzar);
+    const clienteId = await clienteActual(a.userId);
+    const { lectura, leyoAhora } = await leerBanco(clienteId, a.userId, !!body.forzar);
+    await registrarSolos(clienteId, { id: a.userId, nombre: a.nombre });   // lo que calza justo con un pago mandado se cierra solo
     await completarPagosAntiguos(a.id);
     return NextResponse.json({ success: true, lectura, leyoAhora, ...(await propuestasDeNegocio(a.id)) });
   } catch (error: any) {

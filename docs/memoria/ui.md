@@ -9,6 +9,10 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 
 - **Casilla del flete en Compras (`CasillaFlete.tsx`, 2026-12-28).** «Flete de X $268.980 neto, aparte»; desmarcada: monto tachado y «no se suma». En «Tu compra» y «Por proveedor»,
   y «+ flete $X» bajo el precio de cada oferta. **Vista en navegador con la base local** (`dev-bd-local`, puerto 3010): 1366 y 800 claro, 375 oscuro. Falta que el dueño la apruebe.
+- **«Pagos por hacer» como lista corta (2026-12-30; local, sin commit, falta que el dueño la apruebe).** Cada pago es un renglón que se abre al tocarlo; van agrupados por lo que falta
+  (`situacion()` en `VistaPagos.tsx`: listos para subir primero, falta llamar, falta autorizar, falta la cuenta, no se pueden subir; en el banco: revisar / esperan al jefe). **Regla:** cualquier problema
+  (plata de más, falta cargar, robot cortado) tiene que leerse con el pago cerrado. «Marcar subido» ya no sale mientras falte algo. Solo visual: no cambia datos ni validaciones. Visto con datos del VPS a 1366 (claro), 800 y 375 (oscuro).
+  **Logo del banco difuminado de fondo, a la izquierda (pedido del dueño, 2026-12-30):** `FondoBanco`; cambia al elegir otro banco y queda en los ya subidos y cerrados. Sin banco elegido dice «Sin banco». **Regla del dueño:** el texto se lee sin dificultad: el logo va completo en su propio espacio y nada se escribe encima; bajo ~900 px de panel queda solo el color.
 - **Pantalla «Pagos por hacer» (`/compras/pagos`, 2026-12-28).** Tres pestañas, una tarjeta por pago con datos para copiar al banco y ventana para subir, devolver o marcar pagado. Vista en navegador local a 1366 y 1280 (claro) y 375 (oscuro). El dueño no la ha aprobado todavía.
 - **Pantalla «Conciliación» (`/compras/conciliacion`, 2026-12-28).** Portada teal con lo que salió sin respaldo, seis estados que filtran al tocarlos y dos vistas
   («Por licitación» con orden → pago → factura → resultado; «Pago por pago»). Vista con datos de ejemplo a 1366, 800 (oscuro) y 375; **falta verla con sesión real y que el dueño la apruebe**. Detalle en `bancos.md`.
@@ -307,3 +311,9 @@ Hecha con el kit. Vista en Chrome a ancho completo (claro y oscuro) y con el pan
 
 ## 2026-12-24 · Respuesta corta con semáforo (`RespuestaCortaLinea`) en «Por asignar a un producto» y «Por decidir» (sin commit, sin aprobar)
 Punto de color + frase + antecedentes con «No usar más». Vista FUERA de la app (los componentes reales con datos de Vicuña, sin sesión): 1366 claro, 800 y 375 oscuro, sin desbordes. Sin ver dentro de la app ni probado el botón «No usar más» con clic.
+
+## 2026-12-30 · «Pagos por hacer»: buscador, filtros y todo el ancho (local, sin commit, sin aprobar)
+- Pedido del dueño: buscar y filtrar, profesional pero intuitivo, y que ocupe la pantalla en todos los monitores. Se quitó el tope de 1200 px.
+- Buscador (`buscar-pagos-core.ts`, con prueba) en las tres pestañas a la vez: dice cuántos hay en las otras. Además banco, estado (solo los que tienen pagos) y orden.
+- Con el panel de 1152 px o más: la fila suma quién lo mandó y por qué, y el pago abierto va en dos columnas (qué se paga | lo que va al banco). El contenedor se llama `pagina` (`@6xl/pagina:`).
+- Visto con datos reales a 375, 800, 1366, 1920 y 2560, sin guardar nada.

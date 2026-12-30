@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { disponibleParaPedir, validarSolicitud, revisarProveedor, type FichaProveedor, type EstadoSolicitud, repartirPagos, estadoSegunPagos, tramosDe, asuntoDePago, bancoPago, validarCuenta } from '../compras-solicitud-pago-core';
+import { avisoPrimera, excedePrimerPago, tramosEnBanco, disponibleParaPedir, validarSolicitud, revisarProveedor, type FichaProveedor, type EstadoSolicitud, repartirPagos, estadoSegunPagos, tramosDe, asuntoDePago, bancoPago, validarCuenta, completarDatos } from '../compras-solicitud-pago-core';
 
 const oc = { total: 1_000_000, facturas: [] as { total: number; anulada?: boolean }[] };
 const sol = (estado: EstadoSolicitud, monto: number) => ({ estado, monto });
@@ -119,14 +119,39 @@ test('tramos y asunto', () => {
 });
 
 test('cuenta escrita a mano: se limpia y se revisa antes de guardar', () => {
-  const buena = { banco: ' BANCO DE CHILE ', tipo: 'Cuenta Corriente', numero: '00-123.456 7', titular: 'Proveedor', rutTitular: '76.086.428-5', correo: '' };
-  assert.deepEqual(validarCuenta(buena).cuenta, { banco: 'BANCO DE CHILE', tipo: 'Cuenta Corriente', numero: '001234567', titular: 'Proveedor', rutTitular: '76.086.428-5', correo: '' });
-  for (const malo of [{ banco: '' }, { tipo: 'otra' }, { numero: '12' }, { numero: '12AB56' }, { numero: '0000' }, { titular: '' }, { rutTitular: '76.086.428-6' }, { correo: 'x@' }])
+  const buena = { banco: ' BANCO DE CHILE ', tipo: 'Cuenta Corriente', numero: '00-123.456 7', titular: 'Proveedor', rutTitular: '76.086.428-5', correo: 'pagos@x.cl' };
+  assert.deepEqual(validarCuenta(buena).cuenta, { banco: 'BANCO DE CHILE', tipo: 'Cuenta Corriente', numero: '001234567', titular: 'Proveedor', rutTitular: '76.086.428-5', correo: 'pagos@x.cl' });
+  for (const malo of [{ banco: '' }, { tipo: 'otra' }, { numero: '12' }, { numero: '12AB56' }, { numero: '0000' }, { titular: '' }, { rutTitular: '76.086.428-6' }, { correo: 'x@' }, { correo: '' }])
     assert.ok(validarCuenta({ ...buena, ...malo }).error, JSON.stringify(malo));
-  assert.equal(validarCuenta({ ...buena, numero: 'gb29 nwbk', rutTitular: '' }, true).cuenta?.numero, 'GB29NWBK');
+  assert.equal(validarCuenta({ ...buena, numero: 'gb29 nwbk', rutTitular: '', correo: '' }, true).cuenta?.numero, 'GB29NWBK');
+});
+
+test('cuenta guardada: tiene que ir completa, con un correo; solo se completa lo vacío', () => {
+  const b = { banco: 'BCI', tipo: 'Cuenta Corriente', numero: '123456', titular: null, rutTitular: null, correo: 'a@x.cl' }, c = { banco: 'OTRO', tipo: 'Cuenta Vista', correo: 'a@x.cl' };
+  assert.equal(completarDatos(b, c).guardar, null);
+  assert.equal(completarDatos(b, null).guardar, null, 'una pantalla vieja no manda la cuenta');
+  assert.deepEqual(completarDatos(b, { ...c, correo: ' pagos@x.cl ' }).guardar, { banco: 'BCI', tipo: 'Cuenta Corriente', correo: 'pagos@x.cl' });
+  assert.deepEqual(completarDatos({ ...b, banco: null }, { ...c, banco: 'BICE' }).guardar, { banco: 'BICE', tipo: 'Cuenta Corriente', correo: 'a@x.cl' });
+  for (const x of [completarDatos({ ...b, correo: null }, null), completarDatos(b, { ...c, correo: '' }), completarDatos(b, { ...c, correo: 'a@x.cl, b@x.cl' }), completarDatos({ ...b, banco: null }, null), completarDatos({ ...b, tipo: null }, { ...c, tipo: 'rara' })])
+    assert.ok(x.error);
 });
 
 test('banco del pago: solo los que existen, cada uno con su tope', () => {
   assert.equal(bancoPago('security')?.tope, 7000000); assert.equal(bancoPago('bancoestado')?.tope, 5000000);
   assert.equal(bancoPago('otro'), null); assert.equal(bancoPago(null), null);
+});
+
+test('primer pago a un proveedor: hasta 2.000.000 sumando sus órdenes y lo ya mandado', () => {
+  assert.equal(excedePrimerPago(2_000_000, 0), null);
+  assert.match(excedePrimerPago(2_000_001, 0)!, /hasta \$2\.000\.000, sumando/);
+  assert.match(excedePrimerPago(1_500_000, 800_000)!, /hasta \$1\.200\.000 \(ya tiene \$800\.000 mandados\)/);
+  assert.match(excedePrimerPago(1, 2_500_000)!, /ya tiene mandado su primer pago/);
+});
+test('la primera transferencia a una cuenta nueva usa el tope de cada banco', () => {
+  assert.deepEqual(tramosEnBanco(1_800_000, 'bancoestado', true), [1_000_000, 800_000]);
+  assert.deepEqual(tramosEnBanco(1_800_000, 'security', true), [1_800_000]);
+  assert.deepEqual(tramosEnBanco(12_000_000, 'security', true), [2_000_000, 7_000_000, 3_000_000]);
+  assert.deepEqual(tramosEnBanco(12_000_000, 'bancoestado', false), [5_000_000, 5_000_000, 2_000_000]);
+  assert.match(avisoPrimera(1_800_000, 'bancoestado', true)!, /BancoEstado.*\$1\.000\.000.*24 horas/);
+  assert.equal(avisoPrimera(1_000_000, 'bancoestado', true), null); assert.equal(avisoPrimera(9_000_000, 'security', false), null);
 });

@@ -95,7 +95,8 @@
     const caja = el('div', 'pago'), resultado = el('p', 'nota'), partes = []; resultado.setAttribute('role', 'status');
     const decir = (texto, mal) => { resultado.className = mal ? 'aviso' : 'nota'; resultado.textContent = texto; };
     caja.append(el('b', null, p.proveedor), el('div', 'nota', `${p.asunto} · ${p.codigo ?? ''}`));
-    if (!p.cuenta) caja.append(el('div', 'aviso', 'Todavía no se puede llenar: en LICITANK, revisa al proveedor o guarda su cuenta.'));
+    if (p.leer) { /* el aviso de abajo dice que falta leer el banco */ }
+    else if (!p.cuenta) caja.append(el('div', 'aviso', 'Todavía no se puede llenar: en LICITANK, revisa al proveedor o guarda su cuenta.'));
     else {
       caja.append(el('div', 'nota', `${p.banco} · ${p.cuenta}`));
       p.montos.forEach((m, i) => {

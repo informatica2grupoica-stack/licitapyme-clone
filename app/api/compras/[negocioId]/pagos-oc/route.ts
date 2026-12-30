@@ -4,6 +4,7 @@
 // pantalla muestre la factura de cada OC sin que nadie la registre a mano.
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
+import { conCandadoOc } from '@/app/lib/pago-en-banco';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { listarPagosOc, ocsConFacturas, foliosComoGasto, registrarPagoOc, quitarPagoOc, type TipoPagoOc } from '@/app/lib/compras-pagos-oc';
@@ -62,15 +63,16 @@ async function __POST(request: NextRequest, { params }: Params) {
       url: await subirDocumentoR2(`compras/${a.asignacion.licitacionCodigo}/pagos`, f.name, Buffer.from(await f.arrayBuffer()), f.type),
       nombre: f.name,
     })));
-    await registrarPagoOc(a.id, {
-      ocFolio: String(form.get('ocFolio') || ''),
+    const folio = String(form.get('ocFolio') || '').trim();
+    await conCandadoOc([{ negocioId: a.id, folio }], () => registrarPagoOc(a.id, {
+      ocFolio: folio,
       proveedorNombre: (form.get('proveedorNombre') as string) || null,
       tipo: String(form.get('tipo') || '') as TipoPagoOc,
       monto: parsearMontoCL(String(form.get('monto') || '')) ?? 0,
       fecha: String(form.get('fecha') || ''),
       adjuntos,
       nota: (form.get('nota') as string) || null,
-    }, a.userId, a.nombre);
+    }, a.userId, a.nombre));
     return NextResponse.json({ success: true, pagos: await listarPagosOc(a.id) });
   } catch (error: any) {
     console.error('[compras/pagos-oc][POST]', String(error));

@@ -36,7 +36,7 @@ export async function GET(request: NextRequest, { params }: Params) {
     const a = await acceso(request, (await params).negocioId);
     if ('error' in a) return a.error;
     const folios = request.nextUrl.searchParams.get('revisar')?.split(',').filter(Boolean);
-    if (folios?.length) return NextResponse.json({ success: true, ocs: await revisarParaMandar(a.clienteId, a.id, folios) });
+    if (folios?.length) return NextResponse.json({ success: true, ocs: await revisarParaMandar(a.clienteId, a.id, folios, a.actor.admin) });
     return NextResponse.json({ success: true, ...(await resumenSolicitudes(a.clienteId, a.id)) });
   } catch (error) {
     console.error('[compras/solicitudes-pago][GET]', String(error));
