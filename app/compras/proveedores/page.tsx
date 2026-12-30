@@ -17,6 +17,7 @@ import { Indicador } from '@/app/components/ui/kit/Indicador';
 import { Dato, Estado } from '@/app/components/ui/kit/Tarjeta';
 import { Lista } from '@/app/components/ui/kit/Aparecer';
 import { Banner } from '@/app/components/ui/Banner';
+import { esRelleno } from '@/app/lib/compras-proveedores-validar';
 
 interface Proveedor {
   id: number; rut: string | null; nombreEmpresa: string; nombreFantasia: string | null;
@@ -39,6 +40,13 @@ interface ProveedorPorProducto {
 }
 
 const fmtCLP = (n: number) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n);
+
+/** Con número de cuenta en Obuma o en Licitank. */
+const tieneCuenta = (p: Proveedor) => !!(p.obumaNumeroCuenta || p.numeroCuenta);
+/** Banco, tipo y número siempre de la misma parte: los de Obuma si trae el número; si no, los de Licitank. */
+const cuentaDe = (p: Proveedor) => p.obumaNumeroCuenta || !p.numeroCuenta
+  ? { banco: p.obumaBanco || p.banco, tipo: p.obumaTipoCuenta || p.tipoCuenta, numero: p.obumaNumeroCuenta }
+  : { banco: p.banco, tipo: p.tipoCuenta, numero: p.numeroCuenta };
 
 const FORM_VACIO = {
   rut: '', nombreEmpresa: '', nombreFantasia: '', categoria: '', giro: '', contactoNombre: '', correo: '', telefono: '',
@@ -94,7 +102,7 @@ export default function ProveedoresPage() {
   const [progresoItems, setProgresoItems] = useState<{ pendientes: number; guardados: number } | null>(null);
 
   const stats = useMemo(() => {
-    const conCuenta = proveedores.filter(p => p.obumaTieneCuentaBancaria).length;
+    const conCuenta = proveedores.filter(tieneCuenta).length;
     const conCompras = proveedores.filter(p => p.obumaComprasCantidad > 0).length;
     const montoTotal = proveedores.reduce((s, p) => s + p.obumaComprasMontoTotal, 0);
     return { total: proveedores.length, conCuenta, conCompras, montoTotal };
@@ -103,7 +111,7 @@ export default function ProveedoresPage() {
   const norm = (s: string | null | undefined) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   const opciones = useMemo(() => {
     const uniq = (f: (p: Proveedor) => string | null) => Array.from(new Set(proveedores.map(f).filter((x): x is string => !!x && !!x.trim()))).sort((a, b) => a.localeCompare(b, 'es'));
-    return { categorias: uniq(p => p.categoria), bancos: uniq(p => p.obumaBanco || p.banco) };
+    return { categorias: uniq(p => p.categoria), bancos: uniq(p => cuentaDe(p).banco) };
   }, [proveedores]);
 
   // Proveedores a los que SÍ se les compró lo que se escribió en el buscador (búsqueda por ítem, contra las OC de Obuma).
@@ -122,15 +130,15 @@ export default function ProveedoresPage() {
     const lista = proveedores.filter(p => {
       // Buscador: calza por nombre/RUT o porque se le compró ese ítem.
       if (t && !(norm(p.nombreEmpresa).includes(t) || norm(p.nombreFantasia).includes(t) || norm(p.rut).includes(t) || idsPorItem.has(p.id))) return false;
-      if (filtroCuenta && !p.obumaTieneCuentaBancaria) return false;
+      if (filtroCuenta && !tieneCuenta(p)) return false;
       if (filtroCompras && p.obumaComprasCantidad <= 0) return false;
       if (fCategoria && p.categoria !== fCategoria) return false;
-      if (fBanco && (p.obumaBanco || p.banco) !== fBanco) return false;
-      if (fFalta === 'correo' && p.correo) return false;
-      if (fFalta === 'telefono' && p.telefono) return false;
-      if (fFalta === 'contacto' && p.contactoNombre) return false;
+      if (fBanco && cuentaDe(p).banco !== fBanco) return false;
+      if (fFalta === 'correo' && p.correo && !esRelleno(p.correo)) return false;
+      if (fFalta === 'telefono' && p.telefono && !esRelleno(p.telefono)) return false;
+      if (fFalta === 'contacto' && p.contactoNombre && !esRelleno(p.contactoNombre)) return false;
       if (fFalta === 'direccion' && p.direccion) return false;
-      if (fFalta === 'cuenta' && (p.obumaTieneCuentaBancaria || p.banco)) return false;
+      if (fFalta === 'cuenta' && tieneCuenta(p)) return false;
       if (fFalta === 'pendiente' && !p.bancoPendienteEnObuma) return false;
       if (fUltima === 'nunca' && p.obumaUltimaCompraFecha) return false;
       if (fUltima === '12m' && !(p.obumaUltimaCompraFecha && new Date(p.obumaUltimaCompraFecha) >= hace12m)) return false;
@@ -381,6 +389,7 @@ export default function ProveedoresPage() {
                   className="h-9 w-56 rounded-lg border border-linea bg-white pl-9 pr-3 text-[13px] text-tinta placeholder:text-tinta-3 outline-none focus-visible:ring-2 focus-visible:ring-marca/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100" />
               </div>
               <Boton onClick={() => setRevisarRut('')} data-testid="revisar-rut">Revisar un RUT</Boton>
+              {!soloLectura && <Boton onClick={() => router.push('/compras/proveedores/completar')} data-testid="completar-datos">Completar datos</Boton>}
               {!soloLectura && <Boton onClick={sincronizarObuma} disabled={sincronizando || sincronizandoItems}
                 icono={sincronizando ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} stroke={1.75} />}>Sincronizar con Obuma</Boton>}
               {!soloLectura && <Boton onClick={() => setCrearObumaAbierto(true)} icono={<Plus size={16} stroke={1.75} />}>Crear en Obuma</Boton>}
@@ -620,7 +629,7 @@ export default function ProveedoresPage() {
                     <td className={`${td} text-tinta-2 dark:text-slate-400`}>{p.contactoNombre || '—'}</td>
                     <td className={`${td} text-tinta-2 dark:text-slate-400 whitespace-nowrap`}>{p.telefono || '—'}</td>
                     <td className={`${td} text-tinta-2 dark:text-slate-400 max-w-[200px] truncate`} title={p.correo || ''}>{p.correo || '—'}</td>
-                    <td className={td}>{p.obumaTieneCuentaBancaria || p.banco ? <span title="Tiene cuenta bancaria" className="inline-flex items-center gap-1 text-xs font-medium text-tinta dark:text-slate-200"><CreditCard size={14} stroke={1.75} className="text-slate-400" /> Sí</span> : <span className="text-tinta-3">—</span>}</td>
+                    <td className={td}>{tieneCuenta(p) ? <span title="Tiene cuenta bancaria" className="inline-flex items-center gap-1 text-xs font-medium text-tinta dark:text-slate-200"><CreditCard size={14} stroke={1.75} className="text-slate-400" /> Sí</span> : <span className="text-tinta-3">—</span>}</td>
                     <td className={`${td} text-right`}>{p.obumaComprasCantidad > 0 ? <span title={`${p.obumaComprasCantidad} orden(es) de compra`} className="inline-flex items-center gap-1 text-xs font-medium text-tinta dark:text-slate-200 tabular-nums"><ShoppingCart size={14} stroke={1.75} className="text-slate-400" /> {p.obumaComprasCantidad}</span> : <span className="text-tinta-3">—</span>}</td>
                     <td className={`${td} text-right text-tinta dark:text-slate-200 whitespace-nowrap`}>{p.obumaComprasMontoTotal > 0 ? fmtCLP(p.obumaComprasMontoTotal) : '—'}</td>
                     <td className={`${td} text-tinta-2 dark:text-slate-400 whitespace-nowrap`}>{p.obumaUltimaCompraFecha ? p.obumaUltimaCompraFecha.slice(0, 10) : '—'}</td>
@@ -662,9 +671,9 @@ export default function ProveedoresPage() {
                           <p className="text-[13px] font-semibold text-tinta dark:text-slate-100 flex items-center gap-2 mb-3"><Landmark size={18} stroke={1.75} className="text-slate-400" /> Cuenta bancaria</p>
                           {(p.obumaBanco || p.banco || p.obumaNumeroCuenta || p.numeroCuenta) ? (
                             <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-                              <div className="col-span-2"><Dato rotulo="Banco">{p.obumaBanco || p.banco}</Dato></div>
-                              <Dato rotulo="Tipo">{p.obumaTipoCuenta || p.tipoCuenta}</Dato>
-                              <Dato rotulo="N° de cuenta">{p.obumaNumeroCuenta || p.numeroCuenta}</Dato>
+                              <div className="col-span-2"><Dato rotulo="Banco">{cuentaDe(p).banco}</Dato></div>
+                              <Dato rotulo="Tipo">{cuentaDe(p).tipo}</Dato>
+                              <Dato rotulo="N° de cuenta">{cuentaDe(p).numero}</Dato>
                               <Dato rotulo="Titular">{p.titularCuenta}</Dato>
                               <Dato rotulo="RUT del titular">{p.rutTitular}</Dato>
                               <Dato rotulo="Forma de pago">{p.obumaFormaPago}</Dato>

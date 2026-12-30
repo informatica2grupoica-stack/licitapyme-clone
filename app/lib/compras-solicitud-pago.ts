@@ -124,11 +124,12 @@ async function conocidoDe(clienteId: number, prov: RevisionProveedor): Promise<C
 
 export interface OcParaMandar extends Disponible { folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor; /** Si no tiene cuenta guardada: la de una cotización ya leída, para que la persona la confirme. */ cuentaPropuesta?: CuentaPropuesta | null; /** SII y quiebras, al día. */ riesgo?: Riesgo; conocido?: Conocido }
 
+export const SIN_FACTURA = 'Todavía sin factura.';
 export async function revisarOc(oc: OcConFacturas, disp: Disponible): Promise<OcParaMandar & { proveedorId: number | null }> {
   const ficha = await fichaDeOc(oc);
   const conFactura = oc.facturas.some(f => !f.anulada);
   const avisosOc: string[] = [];
-  if (!conFactura) avisosOc.push('Todavía sin factura.');
+  if (!conFactura) avisosOc.push(SIN_FACTURA);
   if (oc.internacional) avisosOc.push('Orden internacional: el monto en pesos depende del tipo de cambio del día.');
   if (oc.totalOriginal != null) avisosOc.push(`La OC completa es de $${Math.round(oc.totalOriginal).toLocaleString('es-CL')}: aquí va solo la parte de esta licitación.`);
   return { folio: oc.folio, ...disp, conFactura, avisosOc, proveedor: revisarProveedor(oc, ficha), proveedorId: ficha?.id ?? null };
@@ -294,7 +295,7 @@ export async function anularSolicitud(clienteId: number, negocioId: number, id: 
     `UPDATE compras_solicitud_pago SET estado = 'ANULADO', resuelto_por = ?, resuelto_por_nombre = ?, resuelto_at = ?
       WHERE id = ? AND cliente_id = ? AND negocio_id = ? AND estado = 'POR_REVISAR'${actor.admin ? '' : ' AND creado_por = ?'}`,
     [actor.id, actor.nombre, ahoraChileSQL(), id, clienteId, negocioId, ...(actor.admin ? [] : [actor.id])]) as any;
-  if (!r.affectedRows) throw new Error('No se puede retirar: ya la subieron al banco o la devolvieron, o la pidió otra persona.');
+  if (!r.affectedRows) throw new Error('No se puede retirar: ya la subieron al banco o la rechazaron, o la pidió otra persona.');
 }
 
 /** Aviso de un paso del pago: campana, ventanita en pantalla, teléfono, correo y WhatsApp. `pagan` = administradores y quien tenga `compras_pagar`; `personas` = ids sueltos.

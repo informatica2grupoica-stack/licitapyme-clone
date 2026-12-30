@@ -11,7 +11,7 @@ export type PasoPago = 'mandado' | 'subido' | 'devuelto' | 'pagado' | 'sinver';
 export const PASO_PAGO: Record<PasoPago, { titulo: string; boton: string; bien: boolean }> = {
   mandado: { titulo: 'Nuevo pago por subir al banco', boton: 'Revisar el pago', bien: true },
   subido: { titulo: 'Pago subido al banco', boton: 'Ver el pago', bien: true },
-  devuelto: { titulo: 'Te devolvieron un pago', boton: 'Ir a corregir', bien: false },
+  devuelto: { titulo: 'Te rechazaron un pago', boton: 'Corregir y mandar de nuevo', bien: false },
   sinver: { titulo: 'Pago subido que no aparece en el banco', boton: 'Ver el pago', bien: false },
   pagado: { titulo: 'Pago realizado', boton: 'Ver la orden', bien: true },
 };

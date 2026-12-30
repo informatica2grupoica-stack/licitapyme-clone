@@ -16,6 +16,13 @@ export function rutProveedorValido(rut: unknown): boolean {
   return s.slice(-1) === (dv === 11 ? '0' : dv === 10 ? 'K' : String(dv));
 }
 
+/** Lo que se escribe para saltarse un campo obligatorio: «xxxxxx», «xxxxxx@xxxxx», «a@a.cl», «SIN CONTACTO», «000000». Vale como vacío.
+ *  Un dato real mal escrito («ventas.empresa.cl») NO es relleno: no se toca. */
+export function esRelleno(v: unknown): boolean {
+  const t = String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  return !!String(v ?? '').trim() && (/^(.)?\1*$/.test(t) || /^(aacl|na|porcompletar)$/.test(t) || /^sin(contacto|inf|informacion|e?mail|correo|telefono|fono|datos?)$/.test(t));
+}
+
 const CORREO = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]{2,}$/;
 
 /** Devuelve el primer problema encontrado en los campos escritos (texto para mostrar a la persona) o null si todo está bien. */

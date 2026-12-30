@@ -6,7 +6,7 @@ import { rutPlanoProveedor } from './compras-proveedores-validar';
 
 export interface PuntoCuenta { color: 'verde' | 'amarillo' | 'rojo'; texto: string; /** Lo mismo sin decir de dónde sale. */ corto: string; url?: string }
 export interface ValidacionCuenta { color: PuntoCuenta['color']; puntos: PuntoCuenta[]; /** A quién llamar para confirmarla; null = no hace falta o no hay. */ contacto: string | null; telefono: string | null; correo: string | null; pagada: boolean }
-export interface FacturaDeProveedor { rut: string; razonSocial: string; folio: string; fecha: string | null; telefono: string | null; correo: string | null }
+export interface FacturaDeProveedor { rut: string; razonSocial: string; folio: string; fecha: string | null; telefono: string | null; correo: string | null; giro?: string | null; direccion?: string | null; /** La de una factura suya al menos 60 días más antigua. */ direccionAntes?: string | null }
 export interface CuentaEnCotizacion { numero: string; rutTitular: string | null; documento: string; url: string; fecha: string }
 /** Una transferencia ya pagada a esa cuenta con el RUT del proveedor, vista en el banco. */
 export interface CuentaPagada { cuenta: string; numero: string; fecha: string; banco: string }

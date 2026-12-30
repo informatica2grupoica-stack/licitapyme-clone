@@ -34,7 +34,7 @@ const Punto = ({ color, children }: { color: string; children: React.ReactNode }
 const ESTADO: Partial<Record<SolicitudPago['estado'], { color: string; texto: string }>> = {
   POR_REVISAR: { color: '#d97706', texto: 'Mandada a pago, por revisar' },
   SUBIDO: { color: '#0f766e', texto: 'Subida al banco, falta que el jefe la realice' },
-  DEVUELTO: { color: '#dc2626', texto: 'Devuelta' },
+  DEVUELTO: { color: '#dc2626', texto: 'Rechazada, hay que mandarla de nuevo' },
 };
 /** La cuenta que ya tiene el proveedor, lista para completarla en el formulario. */
 const guardadaDe = ({ proveedor: { banco: b } }: OcParaMandar): CuentaProveedor | null =>
@@ -84,7 +84,7 @@ export function useMandarAPago(negocioId: number, activo: boolean) {
       onChange={e => setElegidas(v => e.target.checked ? [...v, folio] : v.filter(x => x !== folio))} className="mr-1.5 h-3.5 w-3.5 align-[-2px] accent-teal-700" />
   );
   const boton = (folio: string) => sePuede(folio) && (
-    <Boton variante="primario" tamano="sm" onClick={() => setAbiertas([folio])} data-testid={`oc-mandar-pago-${folio}`}>Mandar a pago</Boton>
+    <Boton variante="primario" tamano="sm" onClick={() => setAbiertas([folio])} data-testid={`oc-mandar-pago-${folio}`}>{solicitudes.filter(s => s.ocFolio === folio).at(-1)?.estado === 'DEVUELTO' ? 'Mandar de nuevo' : 'Mandar a pago'}</Boton>
   );
   const estado = (folio: string) => {
     const suyas = solicitudes.filter(s => s.ocFolio === folio);

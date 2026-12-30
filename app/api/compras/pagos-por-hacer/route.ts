@@ -1,5 +1,5 @@
 // app/api/compras/pagos-por-hacer/route.ts
-// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | elegirCuenta | cuenta | completar | confirmada | autorizar | robot | revisarBanco | subir | leerBanco | revisado | registrar | devolver | pagado.
+// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | elegirCuenta | cuenta | completar | confirmada | verificar | autorizar | robot | revisarBanco | subir | leerBanco | revisado | registrar | devolver | pagado.
 // Solo administradores y quien tenga `compras_pagar`. No paga: el jefe realiza el pago en su banco (robot = lo deja en Security esperando aprobación).
 import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
@@ -9,7 +9,7 @@ import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
 import { revisarSecurity, revisionSecurity, subirConRobot } from '@/app/lib/compras-robot-security';
 import { leerBanco } from '@/app/lib/banco-movimientos';
-import { completarDatosDePago, contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, elegirCuenta, guardarCuenta, autorizar, confirmarLlamada, listarPorHacer, marcarPagado, puedePagar, registrarDelBanco, registrarSolos, declararRevisado, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+import { completarDatosDePago, contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, elegirCuenta, guardarCuenta, autorizar, confirmarLlamada, marcarVerificado, listarPorHacer, marcarPagado, puedePagar, registrarDelBanco, registrarSolos, declararRevisado, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -59,6 +59,7 @@ export async function POST(request: NextRequest) {
       await guardarCuenta(a.clienteId, ids[0] ?? 0, { banco: c('banco'), tipo: c('tipo'), numero: c('numero'), titular: c('titular'), rutTitular: c('rutTitular'), correo: c('correo') }, a.actor);
     } else if (accion === 'completar') await completarDatosDePago(a.clienteId, ids[0] ?? 0, { banco: String(form.get('banco') ?? ''), tipo: String(form.get('tipo') ?? ''), correo: String(form.get('correo') ?? '') }, String(form.get('visto') ?? ''), a.actor);
     else if (accion === 'confirmada') await confirmarLlamada(a.clienteId, ids[0] ?? 0, texto, String(form.get('visto') ?? ''), a.actor);
+    else if (accion === 'verificar') await marcarVerificado(a.clienteId, ids[0] ?? 0, String(form.get('avisos') ?? '').split(','), a.actor);
     else if (accion === 'autorizar') {
       if (!a.admin) return NextResponse.json({ error: 'Solo un administrador puede autorizarlo.' }, { status: 403 });
       await autorizar(a.clienteId, ids[0] ?? 0, texto, a.actor);

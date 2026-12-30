@@ -12,7 +12,7 @@ import { ahoraChileSQL } from '@/app/lib/tz';
 import { registrarEvento } from '@/app/lib/historial';
 import { normRut } from '@/app/lib/adjudicacion';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
-import { problemaDeProveedor, rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
+import { esRelleno, problemaDeProveedor, rutPlanoProveedor } from '@/app/lib/compras-proveedores-validar';
 import {
   proveedoresObumaCompleto, proveedorPorRut, proveedorPorId, mapaFormasPagoCompleto, listarComprasOcItems,
   comprasOcCompleto, mapaBancosObuma, type ObumaProveedor,
@@ -214,6 +214,7 @@ function limpiarCampoObuma(v: unknown): string | null {
   const t = typeof v === 'string' ? v.trim() : '';
   return t && t !== '0' ? t : null;
 }
+const datoReal = (v: unknown): string | undefined => { const t = limpiarCampoObuma(v); return t && !esRelleno(t) ? t : undefined; };
 
 // Obuma NO expone el nombre del banco en ningún campo de proveedores.list.json (verificado en vivo,
 // 14-sep-2026, contra "COMERCIAL KMX LTDA" que sí tiene cuenta cargada) — solo si tiene una cuenta
@@ -239,14 +240,15 @@ function identidadDesdeObuma(
     nombreEmpresa: remoto.proveedor_razon_social.trim(),
     nombreFantasia: limpiarCampoObuma(remoto.proveedor_nombre_fantasia),
     giro: limpiarCampoObuma(remoto.proveedor_giro_comercial),
-    contactoNombre: limpiarCampoObuma(remoto.proveedor_contacto),
+    // Sin contacto en Obuma no se borra el de Licitank (mismo criterio que correo y teléfono, abajo). «xxxxxx» o «SIN CONTACTO» es no tener dato.
+    contactoNombre: datoReal(remoto.proveedor_contacto),
     direccion: limpiarCampoObuma(remoto.proveedor_direccion),
     comuna: limpiarCampoObuma(remoto.proveedor_comuna),
     // Correo, teléfono y región SÍ vienen en proveedores.list.json (verificado 24-nov-2026) pero no
     // se guardaban. Solo se incluyen si Obuma tiene dato: `undefined` deja intacto lo que el equipo
     // ya haya escrito a mano (p. ej. el correo guardado al «Enviar OC al proveedor»).
-    correo: limpiarCampoObuma(remoto.proveedor_email) ?? undefined,
-    telefono: (limpiarCampoObuma(remoto.proveedor_telefono) ?? limpiarCampoObuma(remoto.proveedor_celular)) ?? undefined,
+    correo: datoReal(remoto.proveedor_email),
+    telefono: datoReal(remoto.proveedor_telefono) ?? datoReal(remoto.proveedor_celular),
     region: limpiarCampoObuma(remoto.proveedor_region) ?? undefined,
     obumaProveedorId: obumaId,
     obumaTieneCuentaBancaria: !!(bancoId || nroCuenta),

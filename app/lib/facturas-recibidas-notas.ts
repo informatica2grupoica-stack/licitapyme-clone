@@ -23,11 +23,11 @@ async function referenciaDe(clave: string, url: string): Promise<Referencia> {
   } catch { return { tipo: null, folio: null, codigo: null }; } // no se guarda: se reintenta en la próxima lectura
 }
 
-/** Notas de crédito emitidas desde `desde` en adelante (una nota siempre es posterior a su factura), con lo que afectan. */
-export async function notasDeCredito(clienteId: number, desde: string): Promise<NotaRecibida[]> {
+/** Notas de crédito emitidas desde `desde` en adelante (una nota siempre es posterior a su factura), con lo que afectan. `proveedores` = solo las de esos ids de Obuma. */
+export async function notasDeCredito(clienteId: number, desde: string, proveedores?: string[]): Promise<NotaRecibida[]> {
   const [rows] = await pool.query(
     `SELECT obuma_id, folio, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, total, contraparte_id, JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.s3_link')) AS s3
-       FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_dte' AND tipo_dcto = '61' AND fecha >= ?`, [clienteId, desde],
+       FROM obuma_registro WHERE cliente_id = ? AND entidad = 'compra_dte' AND tipo_dcto = '61' AND fecha >= ?${proveedores ? ' AND contraparte_id IN (?)' : ''}`, [clienteId, desde, ...(proveedores ? [proveedores] : [])],
   ) as unknown as [{ obuma_id: string; folio: string; fecha: string; total: string | number | null; contraparte_id: string | null; s3: string | null }[]];
   const salida: NotaRecibida[] = [];
   for (let i = 0; i < rows.length; i += A_LA_VEZ) {

@@ -6,6 +6,49 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/compras.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-30 · Pagos por hacer: el pago se lee por etapas (sin commit ni desplegar, sin migración)
+
+**Pedido del dueño:** ver el pago por etapa en vez de tres bloques que repetían la misma transferencia.
+- «En qué va el pago»: **Falta subir → Subido, pendiente → Realizado**, cada una con su monto; juntas suman el pago. Un pago devuelto sale «Rechazado», con su motivo. Reemplaza «Subido a…», «Vistos en el banco» y «En Security».
+- `etapas-pago-core.ts` junta «Estado de transferencias» con los movimientos leídos: cada transferencia sale una vez, con sus dos números. Una pendiente pasa a realizada solo si los movimientos se leyeron después. No cambia ninguna regla de pago.
+- Lo que escribió quien lo subió se muestra, salvo que solo repita números que ya están en la lista.
+- **Verificado:** pruebas; los 16 pagos reales, solo leyendo, suman y calzan con «Falta cargar»; pantalla con datos disfrazados (1627, 1366, 800, 375 px y oscuro). Sin ver con sesión real.
+- **«Rechazar» (decisión del dueño):** quien revisa (John) rechaza con motivo lo que mandó un asistente; a él le llega el aviso y tiene que **mandarlo de nuevo**. Es lo que antes decía «Devolver» (en la base sigue `DEVUELTO`). En la OC se ve «Rechazada, hay que mandarla de nuevo», con el motivo y el botón «Mandar de nuevo». Lo rechazado no cuenta para el saldo ni para el tope del primer pago.
+- **Transferencias rechazadas en el banco: no se detectan (decisión del dueño).** Por lo general se eliminan en el banco. Security muestra «Eliminadas» y «Expiradas», y `leerCargadas` las descarta.
+- Lo del rechazo se vio en pantalla con datos inventados; no se rechazó ni reenvió un pago de verdad.
+
+## 2026-12-30 · Pagos por hacer: «Falta revisar» (sin commit ni desplegar, sin migración)
+
+**Regla (dueño):** las señales de riesgo de la factura NO bloquean el pago, pero alguien tiene que verificarlas.
+- El pago queda amarillo («Falta revisar: posible factura repetida») hasta que alguien aprieta «Ya lo revisé». Queda quién y cuándo (`revision_json.verificado`); si aparece otra señal, se pide de nuevo. Se puede subir igual: la ventana de subir y la extensión solo lo recuerdan.
+- Señales (`revision-pago-core.ts`): sin factura · facturas que suman más que la orden · otra factura del proveedor casi igual (±1 % o $100, 30 días, sin contar anuladas ni las de otra orden) · otro pago casi igual por otra orden · folio menor que 50, fuera de orden o con salto · cambió el número de la dirección entre facturas.
+- Solo se muestran, sin pedir revisión: el giro de su última factura y hasta cuándo se puede reclamar (8 días corridos).
+- Lee la copia de Obuma (`revision-pago.ts`): sin IA y sin cupo. Si no se puede leer, lo dice; nunca queda verde por una falla.
+- Ya existían y siguen igual: proveedor nuevo, cambio de cuenta, y lo que sí frena (cuenta de otro RUT, quiebra, término de giro).
+- **Medido solo leyendo:** habría avisado en 39 de 348 OC facturadas desde marzo (sin contar cambio de dirección ni «sin factura»).
+- **Verificado:** pruebas, pantalla con datos disfrazados (1366, 800, 375 px y oscuro) y guardado con la escritura interceptada. NO se ha guardado una revisión real.
+- **Quedó fuera:** F29, F22 y anotaciones del SII (no hay fuente automática); representante legal; recepción conforme (casi nadie la anota: 3 productos «En bodega»). **Pagos partidos bajo un monto de doble firma: no aplica (dueño, 30-dic-2026).** No hay doble aprobación por monto: el asistente manda el pago desde la OC, les llega a John y a los administradores, se sube al banco y el jefe lo autoriza ahí, sea del monto que sea.
+
+## 2026-12-30 · Proveedores: «Completar datos» (sin commit ni desplegar)
+
+**Regla (dueño):** se proponen las cuentas ya pagadas, las de cotizaciones y el contacto de cotizaciones y facturas; solo se llenan vacíos y nada se guarda sin que una persona lo acepte.
+- Botón en Proveedores → `/compras/proveedores/completar`, con cuatro pestañas: «Ya les pagamos» (se guardan juntas; si hay varias cuentas, se elige), «En su cotización» (de a una, comparando con el PDF), «Contacto» y «Por pedir».
+- Usa `banco_cuenta_pagada` y las cotizaciones ya leídas: no gasta IA ni consulta a Obuma. `completar-proveedores-core.ts` arma la propuesta; el servidor la rearma al guardar y no pisa un dato existente. Queda en el historial de dónde salió.
+- **Contacto desde facturas:** correo y teléfono de la última factura de cada proveedor (XML ya guardado, sin cupo de Obuma; unos 5 s la primera vez, después en memoria). Los correos que parecen del contador salen sin marcar.
+- **Relleno = vacío** (`esRelleno`: «xxxxxx», «a@a.cl», «SIN CONTACTO», «000000»). Se puede reemplazar, y al sincronizar Obuma ya no lo vuelve a escribir. Un dato real mal escrito («ventas.empresa.cl») no se toca: se corrige a mano.
+- Sin tipo de cuenta se acepta solo si ya se le transfirió. Extranjeros, RUT inválido y nuestras empresas no llevan propuesta de cuenta.
+- La lista de Proveedores cuenta como «con cuenta» solo la que tiene número, en Obuma o en LICITANK. Sincronizar con Obuma ya no borra el contacto cuando Obuma no lo trae.
+- **Verificado:** guardado, permisos, dos personas a la vez y pantalla (1366, 800 y 375 px) contra la base local con cuentas inventadas. En producción solo se leyó: **no se ha guardado ningún dato real**. Al 2026-12-30 hay 197 cuentas y 139 contactos por aceptar.
+- **Pendiente:** 302 proveedores sin cuenta en ninguna parte (119 con compras del último año). Falta decidir si se les pide con un correo preparado.
+
+## 2026-12-30 · Pagos por hacer: semáforo rojo, amarillo y verde (sin commit ni desplegar)
+
+**Regla (dueño):** rojo = no pasa · amarillo = le falta algo · verde = todo comprobado y listo para subir. Decir en pocas palabras qué falta, sin detalles. Sigue vigente que lo amarillo NO bloquea.
+- «Listos para subir» trae solo verdes; lo amarillo va en «Les falta algo» («Falta confirmar la cuenta», «Falta el correo del proveedor», «Falta elegir el banco»). El color va en el texto y en un punto más grande, también en el título del grupo.
+- `pauta-pago-core.ts`: `falta` es la frase corta; `motivosPropios` deja fuera los genéricos (primera compra, cuenta sin pagos, no está en Obuma, revisión incompleta). Quien no es admin ve solo los propios, p. ej. «Antes se le pagó a otra cuenta…»; el admin los ve todos. La extensión dice lo mismo.
+- Al anotar con quién se habló, el pago pasa a verde. No pasar las pruebas ahora es rojo (antes negro). Falta autorizar o falta la cuenta: amarillo.
+- **Visto** en local con pagos reales a 1366, 800 y 375 px, y en oscuro; perfil no admin, confirmado y rojo simulados en el navegador, sin guardar.
+
 ## Decisiones vigentes del dueño
 
 - **Una sola pantalla con stepper** (2026-09-11, tras 5 vueltas). No volver a páginas por

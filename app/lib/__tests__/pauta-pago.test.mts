@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluarPauta, type Confirmada } from '../pauta-pago-core';
+import { motivosPropios, evaluarPauta, type Confirmada } from '../pauta-pago-core';
 import type { Punto, Riesgo } from '../proveedor-riesgo-core';
 import type { ValidacionCuenta } from '../validar-cuenta-core';
 
@@ -43,3 +43,12 @@ test('la llamada vale para esa cuenta y mientras no aparezca algo nuevo', () => 
   assert.equal(ver({ ...x, riesgo: riesgo({ sinRevisar: [p('Factura sin revisar')] }) }).porComprobar, false, 'una falla del momento no obliga a llamar otra vez');
 });
 test('lo que se muestra no dice la fuente', () => assert.doesNotMatch(JSON.stringify(ver({ riesgo: riesgo({ graves: [p('Proveedor en quiebra')] }) })), /SII/));
+
+test('dice en pocas palabras qué falta, y nada cuando está todo comprobado', () => {
+  assert.equal(ver().falta, null);
+  const x = { validacion: cuenta('amarillo'), compras: 0 };
+  assert.equal(ver(x).falta, 'Falta confirmar la cuenta');
+  assert.equal(ver({ ...x, confirmadas: [llamada(ver(x).motivos)] }).falta, null);
+  assert.equal(ver({ enObuma: false }).falta, 'Falta confirmar al proveedor');
+  assert.deepEqual(motivosPropios([...ver(x).motivos, 'Antes se le pagó a otra cuenta, terminada en 9955']).filter(m => m !== 'Cuenta por confirmar'), ['Antes se le pagó a otra cuenta, terminada en 9955']);
+});

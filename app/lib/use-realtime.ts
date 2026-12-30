@@ -15,7 +15,7 @@
 import { useEffect, useRef } from 'react';
 
 export type EventoRealtime =
-  | { tipo: 'cambio'; negocioId?: number; actorId?: number }   // difusión: alguien movió el pipeline / llegó dato de MP
+  | { tipo: 'cambio'; que?: string; negocioId?: number; actorId?: number }   // difusión: alguien movió el pipeline / llegó dato de MP
   | { tipo: 'notificacion'; datos: any };    // campana personal del usuario
 
 type Oyente = (ev: EventoRealtime) => void;
@@ -33,7 +33,7 @@ function abrir() {
   fuente.addEventListener('cambio', (ev: MessageEvent) => {
     let d: any = null;
     try { d = JSON.parse(ev.data); } catch { /* sin detalle: igual es un cambio */ }
-    emitir({ tipo: 'cambio', negocioId: typeof d?.negocioId === 'number' ? d.negocioId : undefined, actorId: typeof d?.actorId === 'number' ? d.actorId : undefined });
+    emitir({ tipo: 'cambio', que: typeof d?.tipo === 'string' ? d.tipo : undefined, negocioId: typeof d?.negocioId === 'number' ? d.negocioId : undefined, actorId: typeof d?.actorId === 'number' ? d.actorId : undefined });
   });
   fuente.addEventListener('notificacion', (ev: MessageEvent) => {
     try { emitir({ tipo: 'notificacion', datos: JSON.parse(ev.data) }); } catch { /* payload raro */ }

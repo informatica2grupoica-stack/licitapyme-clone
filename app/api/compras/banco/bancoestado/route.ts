@@ -7,6 +7,7 @@ import { clienteActual } from '@/app/lib/medidor-cliente';
 import { guardarBancoEstado } from '@/app/lib/banco-movimientos';
 import { registrarSolos } from '@/app/lib/compras-pagos-por-hacer';
 import { anotarCargadas } from '@/app/lib/banco-estado-cargadas';
+import { publicarCambio } from '@/app/lib/sse-bus';
 import { limpiarTransferencias, limpiarCompras, limpiarPendientes } from '@/app/lib/banco-estado-recibir-core';
 
 export const runtime = 'nodejs';
@@ -27,6 +28,7 @@ export async function POST(request: NextRequest) {
     const actor = { id: userId, nombre: request.headers.get('x-user-nombre') };
     const subidos = pendientes ? await anotarCargadas(clienteId, actor, pendientes, filas) : 0;   // primero lo cargado: así se sabe si sobra algo antes de cerrar
     const cerrados = filas.length ? await registrarSolos(clienteId, actor) : 0;
+    publicarCambio('pagos');   // «Pagos por hacer» abierto se pone al día, también para quien leyó el banco
     return NextResponse.json({ success: true, recibidas: filas.length + compras.length, nuevas, subidos, cerrados });
   } catch (error) {
     console.error('[compras/banco/bancoestado]', String((error as Error)?.message ?? error).slice(0, 200));

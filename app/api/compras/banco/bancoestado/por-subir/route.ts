@@ -4,6 +4,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { clienteDeHeader } from '@/app/lib/tenant';
 import { mensajeSeguro } from '@/app/lib/errores-api';
+import { publicarCambio } from '@/app/lib/sse-bus';
 import { elegidas, esperandoEn, porSubirEn, puedePagar, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
@@ -28,6 +29,7 @@ export async function POST(request: NextRequest) {
     const [p] = await elegidas(a.clienteId, [id]);
     if (p.banco !== bancoDe(body.banco)) return NextResponse.json({ error: 'En Licitank este pago quedó para otro banco. Actualiza la lista.' }, { status: 409 });
     await subirAlBanco(a.clienteId, [id], 'Marcado desde el banco, con la extensión', async () => [], false, { id: a.userId, nombre: request.headers.get('x-user-nombre') });
+    publicarCambio('pagos');
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('[compras/banco/bancoestado/por-subir][POST]', String(error).slice(0, 200));

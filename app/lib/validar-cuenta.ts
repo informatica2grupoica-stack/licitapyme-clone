@@ -18,17 +18,22 @@ const MINUTOS = 10, memoria = new Map<string, { at: number; e: Evidencia }>();
 
 async function ultimasFacturas(clienteId: number, ruts: string[]): Promise<Map<string, FacturaDeProveedor | null | undefined>> {
   const [rows] = await pool.query(
-    `SELECT obuma_id AS id, UPPER(REPLACE(REPLACE(contraparte_rut, '.', ''), '-', '')) AS rut FROM obuma_registro
+    `SELECT obuma_id AS id, DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, UPPER(REPLACE(REPLACE(contraparte_rut, '.', ''), '-', '')) AS rut FROM obuma_registro
       WHERE cliente_id = ? AND entidad = 'compra_dte' AND tipo_dcto IN ('33','34') AND JSON_UNQUOTE(JSON_EXTRACT(raw_json, '$.s3_link')) LIKE 'http%'
         AND UPPER(REPLACE(REPLACE(contraparte_rut, '.', ''), '-', '')) IN (?) ORDER BY fecha DESC, obuma_id DESC`, [clienteId, ruts]) as any;
-  const ultima = new Map<string, string>();
-  for (const r of rows as { id: string; rut: string }[]) if (!ultima.has(r.rut)) ultima.set(r.rut, String(r.id));
+  const ultima = new Map<string, { id: string; fecha: string }>(), previa = new Map<string, string>();
+  for (const r of rows as { id: string; rut: string; fecha: string }[]) {
+    const u = ultima.get(r.rut);
+    if (!u) ultima.set(r.rut, { id: String(r.id), fecha: r.fecha });
+    else if (!previa.has(r.rut) && Date.parse(u.fecha) - Date.parse(r.fecha) >= 60 * 86_400_000) previa.set(r.rut, String(r.id));
+  }
+  const leer = (id: string) => xmlDeFactura(clienteId, id).then(x => x && parsearFacturaXml(x.xml), () => undefined);
   return new Map(await Promise.all(ruts.map(async rut => {
-    const id = ultima.get(rut);
+    const id = ultima.get(rut)?.id, idPrevia = previa.get(rut);
     if (!id) return [rut, null] as const;
-    const f = await xmlDeFactura(clienteId, id).then(x => x && parsearFacturaXml(x.xml), () => undefined);
+    const [f, antes] = await Promise.all([leer(id), idPrevia ? leer(idPrevia) : null]);
     // Solo sirve si el propio XML dice que la emitió ese RUT.
-    return [rut, f && rutPlanoProveedor(f.emisor.rut) === rut ? { rut: f.emisor.rut, razonSocial: f.emisor.razonSocial, folio: f.folio, fecha: f.fechaEmision, telefono: f.emisor.telefono, correo: f.emisor.correo } : f === undefined ? undefined : null] as const;
+    return [rut, f && rutPlanoProveedor(f.emisor.rut) === rut ? { rut: f.emisor.rut, razonSocial: f.emisor.razonSocial, folio: f.folio, fecha: f.fechaEmision, telefono: f.emisor.telefono, correo: f.emisor.correo, giro: f.emisor.giro, direccion: f.emisor.direccion, direccionAntes: antes?.emisor.direccion ?? null } : f === undefined ? undefined : null] as const;
   })));
 }
 

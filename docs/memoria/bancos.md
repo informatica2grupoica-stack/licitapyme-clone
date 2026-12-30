@@ -1,5 +1,11 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-30 — «Pagos por hacer» se pone al día sola al leer el banco (en código, sin commit ni desplegar)
+**Qué pasaba:** a las 12:55 la extensión marcó subidas las OC 4184, 4185 y 4190, pero el dueño seguía viendo 7 por revisar: la notificación no se manda a quien hizo la lectura, y su lista abierta no se refrescaba.
+**Cambio:** las rutas de la extensión (`bancoestado` y `por-subir`) y el cron de Security, si cerró algo, publican `publicarCambio('pagos')`; `use-realtime.ts` entrega ese nombre en `que` y `/compras/pagos` recarga solo con ese. Los demás cambios no recargan la lista (armarla hace muchas consultas).
+**Verificado:** el aviso del servidor a la pantalla, sin base de datos (`scripts/scratch/pagos-refresco.mts`). NO probado en el navegador con una lectura real. No necesita actualizar la extensión.
+**Visto en producción:** marcar subido solo ya funcionó con pagos reales de BancoEstado (esas 3 OC). Falta ver el cierre solo cuando el jefe apruebe.
+
 ## 2026-12-30 — Extensión 0.15.0: el pago de BancoEstado se marca subido y se cierra solo (en código, sin commit ni desplegar)
 **Pedido del dueño:** que la extensión haga sola todo lo que se pueda: marcar subido al cargar el pago y cerrarlo cuando el banco lo apruebe.
 - **Cierre:** cuando llega una lectura de la extensión, la ruta llama a `registrarSolos` (la misma de Security). Exige RUT, solo esa OC, suma justa de lo que falta, un solo pago abierto de la orden y sin parecidas. Lo dudoso sigue con «Registrar pago». Solo registra en el servidor publicado.

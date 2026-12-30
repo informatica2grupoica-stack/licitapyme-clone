@@ -21,8 +21,9 @@ function Pagina() {
     .catch(() => setError('No se pudieron cargar los pagos. Revisa tu conexión.')), []);
   useEffect(() => {
     leer();
-    // Llega un pago nuevo (o alguien subió uno) con la pantalla abierta: la lista se pone al día sola.
-    return suscribirRealtime(ev => { if (ev.tipo === 'notificacion' && (ev.datos as { tipo?: string })?.tipo === 'COMPRAS_SOLICITUD_PAGO') leer(); });
+    // Llega un pago nuevo (o alguien subió uno) con la pantalla abierta: la lista se pone al día sola. «pagos» = se leyó el banco;
+    // llega también a quien hizo la lectura, que no recibe notificación de lo suyo.
+    return suscribirRealtime(ev => { if ((ev.tipo === 'cambio' && ev.que === 'pagos') || (ev.tipo === 'notificacion' && (ev.datos as { tipo?: string })?.tipo === 'COMPRAS_SOLICITUD_PAGO')) leer(); });
   }, [leer]);
   return (
     <div className="@container/pagina w-full px-4 py-4 @3xl:px-8 @3xl:py-6">

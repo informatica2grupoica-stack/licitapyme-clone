@@ -19,6 +19,8 @@ export interface Pauta {
   paso: PasoPauta;
   /** Quedó algo sin comprobar y nadie ha llamado. Solo avisa. */
   porComprobar: boolean;
+  /** Con `porComprobar`: qué falta, en pocas palabras. */
+  falta: string | null;
   /** A quién llamar; null = no hay. */
   telefono: string | null; correo: string | null;
   confirmada: Confirmada | null; autorizada: Autorizada | null;
@@ -29,7 +31,9 @@ export const FALTA_PASO: Record<Exclude<PasoPauta, null>, string> = {
   cuenta: 'falta la cuenta bancaria del proveedor.',
 };
 /** Puede ser una falla del momento: no invalida la llamada ya hecha. */
-const INCOMPLETO = 'No se pudo revisar completo';
+const INCOMPLETO = 'No se pudo revisar completo', SIN_PAGOS = 'Cuenta sin pagos anteriores', PRIMERA = 'Primera compra', SIN_OBUMA = 'No está en Obuma';
+/** Los que dicen algo propio. Los demás ya quedan dichos con `falta` (dueño, 30-dic-2026: sin detalles para quien paga). */
+export const motivosPropios = (motivos: string[]) => motivos.filter(m => ![INCOMPLETO, SIN_PAGOS, PRIMERA, SIN_OBUMA].includes(m));
 
 export function evaluarPauta(d: {
   riesgo: Riesgo; validacion: ValidacionCuenta | null; enObuma: boolean; /** Compras en Obuma, pagos en LICITANK y transferencias vistas en los bancos. */ compras: number; extranjero: boolean; cuenta: string | null;
@@ -41,13 +45,14 @@ export function evaluarPauta(d: {
   const dudas = [
     ...d.riesgo.alertas.map(p => p.corto),
     ...(d.extranjero ? ['Proveedor extranjero'] : d.riesgo.sinRevisar.length ? [INCOMPLETO] : []),
-    ...(d.enObuma ? [] : ['No está en Obuma']),
-    ...(d.compras > 0 ? [] : ['Primera compra']),
-    ...(!d.cuenta ? ['Falta la cuenta bancaria'] : d.validacion?.color === 'verde' ? [] : ['Cuenta sin pagos anteriores', ...(d.validacion?.puntos ?? []).filter(p => p.color === 'amarillo' && p.corto !== CUENTA_POR_CONFIRMAR).map(p => p.corto)]),
+    ...(d.enObuma ? [] : [SIN_OBUMA]),
+    ...(d.compras > 0 ? [] : [PRIMERA]),
+    ...(!d.cuenta ? ['Falta la cuenta bancaria'] : d.validacion?.color === 'verde' ? [] : [SIN_PAGOS, ...(d.validacion?.puntos ?? []).filter(p => p.color === 'amarillo' && p.corto !== CUENTA_POR_CONFIRMAR).map(p => p.corto)]),
   ];
   const motivos = [...new Set([...bloqueos, ...nueva, ...dudas])];
   const color: ColorPauta = bloqueos.length || nueva.length ? 'negro' : dudas.length ? 'amarillo' : 'verde';
   const confirmada = d.cuenta ? d.confirmadas.find(c => c.cuenta === cuentaPlana(d.cuenta!) && motivos.every(m => m === INCOMPLETO || c.motivos.includes(m))) ?? null : null;
   const paso: PasoPauta = bloqueos.length ? 'corregir' : nueva.length && !d.autorizada ? 'autorizar' : !d.cuenta ? 'cuenta' : null;
-  return { color, motivos, paso, porComprobar: !paso && color !== 'verde' && !confirmada, telefono: d.validacion?.telefono ?? null, correo: d.validacion?.correo ?? null, confirmada, autorizada: nueva.length ? d.autorizada : null };
+  const porComprobar = !paso && color !== 'verde' && !confirmada;
+  return { color, motivos, paso, porComprobar, falta: !porComprobar ? null : motivos.includes(SIN_PAGOS) ? 'Falta confirmar la cuenta' : 'Falta confirmar al proveedor', telefono: d.validacion?.telefono ?? null, correo: d.validacion?.correo ?? null, confirmada, autorizada: nueva.length ? d.autorizada : null };
 }

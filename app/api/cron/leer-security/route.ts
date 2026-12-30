@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { clientesConSecurity, leerBanco, robotSecurityOcupado, securityNoDejoEntrar } from '@/app/lib/banco-movimientos';
 import { registrarSolos } from '@/app/lib/compras-pagos-por-hacer';
+import { publicarCambio } from '@/app/lib/sse-bus';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,6 +27,7 @@ export async function POST(req: NextRequest) {
       cerrados += await registrarSolos(clienteId, { id: 0, nombre: null });
     } catch (e) { fallas.push(mensajeSeguro(e, 'No se pudo leer Security.')); }
   }
+  if (cerrados) publicarCambio('pagos');
   if (fallas.length) return NextResponse.json({ success: false, error: fallas.join(' ') }, { status: 502 });
   return NextResponse.json({ success: true, cerrados, omitidos });
 }

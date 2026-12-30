@@ -17,8 +17,10 @@ import { CamposCuenta, ResumenCuenta, CuentaRevisada, cuentaVacia, FALTA_COMPARA
 import { avisoPrimera, BANCOS_PAGO, bancoPago, completarDatos, correoValido, tramosDe, tramosEnBanco, validarCuenta, type BancoPago, type CuentaProveedor } from '@/app/lib/compras-solicitud-pago-core';
 import { coincidePago } from '@/app/lib/buscar-pagos-core';
 import { cuentaPlana, NOMBRE_BANCO_PAGO } from '@/app/lib/validar-cuenta-core';
-import { avisoParecidas, textoSinAparecer, type TransferenciaVista } from '@/app/lib/pago-en-banco-core';
+import { avisoParecidas, textoSinAparecer } from '@/app/lib/pago-en-banco-core';
+import { etapasDelPago, type FilaEtapa } from '@/app/lib/etapas-pago-core';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
+import { motivosPropios } from '@/app/lib/pauta-pago-core';
 import type { CuentaPropuesta } from '@/app/lib/cuenta-cotizacion-core';
 import { useSession } from '@/app/lib/session-context';
 import { ResultadoRiesgo } from '@/app/compras/proveedores/RevisarRutModal';
@@ -37,20 +39,27 @@ const cuantos = (n: number) => `${n} ${n === 1 ? 'pago' : 'pagos'}`;
 const CAMPO = 'mt-1 block w-full rounded-lg border border-linea bg-white px-3 text-sm text-tinta outline-none focus:ring-2 focus:ring-marca/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100';
 const ENLACE = 'font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400 dark:hover:text-teal-300';
 
+/** Semáforo (dueño, 30-dic-2026): rojo = no pasa · amarillo = le falta algo · verde = todo comprobado. */
 const VERDE = '#059669', AMBAR = '#d97706', ROJO = '#dc2626', TEAL = '#0f766e';
-type Grupo = 'listos' | 'autorizar' | 'cuenta' | 'detenidos' | 'mirar' | 'esperan' | 'cerrados';
+const LETRA: Record<string, string> = { [VERDE]: 'text-emerald-700 dark:text-emerald-400', [AMBAR]: 'text-amber-700 dark:text-amber-400', [ROJO]: 'text-red-700 dark:text-red-400', [TEAL]: 'text-teal-700 dark:text-teal-400' };
+type Grupo = 'listos' | 'falta' | 'autorizar' | 'cuenta' | 'detenidos' | 'mirar' | 'esperan' | 'cerrados';
 /** Los pagos se ordenan por lo que falta hacer: primero lo que ya se puede subir. */
-const GRUPOS: { id: Grupo; titulo: string }[] = [
-  { id: 'listos', titulo: 'Listos para subir' }, { id: 'autorizar', titulo: 'Falta que un administrador autorice' },
-  { id: 'cuenta', titulo: 'Falta la cuenta bancaria' }, { id: 'detenidos', titulo: 'No se pueden subir' },
+const GRUPOS: { id: Grupo; titulo: string; color?: string }[] = [
+  { id: 'listos', titulo: 'Listos para subir', color: VERDE }, { id: 'falta', titulo: 'Les falta algo', color: AMBAR }, { id: 'autorizar', titulo: 'Falta que un administrador autorice', color: AMBAR },
+  { id: 'cuenta', titulo: 'Falta la cuenta bancaria', color: AMBAR }, { id: 'detenidos', titulo: 'No se pueden subir', color: ROJO },
   { id: 'mirar', titulo: 'Revisar en el banco' }, { id: 'esperan', titulo: 'Esperan que el jefe los realice' }, { id: 'cerrados', titulo: '' },
 ];
 /** En qué va el pago, en una frase: es lo que se lee sin abrirlo, así que aquí tiene que salir cualquier problema. */
-function situacion(p: PagoPorHacer): { grupo: Grupo; color: string; texto: string } {
+function situacion(p: PagoPorHacer): Situacion {
+  const s = enQueVa(p);
+  return s.grupo === 'listos' && (s.color === AMBAR || s.color === ROJO) ? { ...s, grupo: 'falta' } : s;   // «Listos» es solo lo verde
+}
+type Situacion = { grupo: Grupo; color: string; texto: string };
+function enQueVa(p: PagoPorHacer): Situacion {
   const banco = bancoPago(p.banco)?.banco, b = p.enBanco;
   if (p.estado === 'PAGADO') return p.visto?.estado === 'VISTO' ? { grupo: 'cerrados', color: VERDE, texto: 'Pagado y visto en el banco' }
     : { grupo: 'cerrados', color: AMBAR, texto: p.visto?.estado === 'PARTE' ? 'Pagado, visto solo en parte en el banco' : 'Pagado, sin ver en el banco' };
-  if (p.estado === 'DEVUELTO') return { grupo: 'cerrados', color: ROJO, texto: `Devuelto: ${p.motivo ?? 'sin motivo'}` };
+  if (p.estado === 'DEVUELTO') return { grupo: 'cerrados', color: ROJO, texto: `Rechazado: ${p.motivo ?? 'sin motivo'}` };
   const subido = p.estado === 'SUBIDO';
   if (p.problema) return { grupo: subido ? 'mirar' : 'detenidos', color: ROJO, texto: p.problema };
   if (p.visto?.porRegistrar.length) return { grupo: 'mirar', color: ROJO, texto: `Ya salieron ${clp(p.visto.porRegistrar.reduce((s, t) => s + t.monto, 0))} del banco: falta registrarlo` };
@@ -67,18 +76,22 @@ function situacion(p: PagoPorHacer): { grupo: Grupo; color: string; texto: strin
   if (subido) return { grupo: 'esperan', color: TEAL, texto: `Subido a ${banco ?? 'el banco'}` };
   if (paso === 'corregir') return { grupo, color: ROJO, texto: 'No pasa las pruebas' };
   if (paso) return { grupo, color: AMBAR, texto: paso === 'cuenta' ? 'Falta la cuenta' : 'Falta autorizar' };
-  const listo = banco ? `Listo para ${banco}` : 'Listo, elige el banco';
-  return p.pauta?.porComprobar ? { grupo, color: AMBAR, texto: `${listo}. Queda algo por comprobar` } : { grupo, color: VERDE, texto: listo };
+  const faltan = [p.pauta?.falta, sinDato(p) && `Falta ${sinDato(p)} del proveedor`, !!p.revision?.pendientes.length && `Falta revisar: ${p.revision.pendientes.map(a => a.corto).join(', ')}`, !banco && 'Falta elegir el banco'].filter(Boolean);
+  return faltan.length ? { grupo, color: AMBAR, texto: faltan.join(' · ') } : { grupo, color: VERDE, texto: `Listo para ${banco}` };
 }
 
-const faltaDato = (p: PagoPorHacer) => { const b = p.proveedor?.banco; return !!b && !p.proveedor!.extranjero && (!b.banco || !b.tipo || !b.correo); };
+/** Qué dato le falta a la cuenta del proveedor; vacío = ninguno. */
+const sinDato = (p: PagoPorHacer) => { const b = p.proveedor?.banco; return !b || p.proveedor!.extranjero ? '' : [!b.banco && 'el banco', !b.tipo && 'el tipo de cuenta', !b.correo && 'el correo'].filter(Boolean).join(' y '); };
+/** Ya se dice en lo que falta revisar. */
+const esSinFactura = (t: string) => t.startsWith('Todavía sin factura');
 /** Los estados por los que se filtra. Se ofrecen solo los que tienen algún pago. */
 const ESTADOS: { value: string; label: string; si: (p: PagoPorHacer) => boolean }[] = [
   ...GRUPOS.filter(g => g.titulo).map(g => ({ value: g.id as string, label: g.titulo, si: (p: PagoPorHacer) => situacion(p).grupo === g.id })),
-  { value: 'comprobar', label: 'Queda algo por comprobar', si: p => p.estado === 'POR_REVISAR' && !!p.pauta?.porComprobar },
-  { value: 'datos', label: 'Faltan datos de la cuenta', si: faltaDato },
+  { value: 'comprobar', label: 'Falta confirmar', si: p => p.estado === 'POR_REVISAR' && !!p.pauta?.porComprobar },
+  { value: 'revisar', label: 'Falta revisar la factura', si: p => !!p.revision?.pendientes.length },
+  { value: 'datos', label: 'Faltan datos de la cuenta', si: p => !!sinDato(p) },
   { value: 'factura', label: 'Todavía sin factura', si: p => !!p.oc && !p.oc.facturas.length },
-  { value: 'pagados', label: 'Pagados', si: p => p.estado === 'PAGADO' }, { value: 'devueltos', label: 'Devueltos', si: p => p.estado === 'DEVUELTO' },
+  { value: 'pagados', label: 'Pagados', si: p => p.estado === 'PAGADO' }, { value: 'devueltos', label: 'Rechazados', si: p => p.estado === 'DEVUELTO' },
 ];
 const ORDENES = [{ value: 'antiguos', label: 'Más antiguos' }, { value: 'recientes', label: 'Más nuevos' }, { value: 'monto', label: 'Mayor monto' }, { value: 'proveedor', label: 'Proveedor A-Z' }];
 const ordenar = (l: PagoPorHacer[], orden: string) => [...l].sort((a, b) => orden === 'recientes' ? b.id - a.id : orden === 'monto' ? falta(b) - falta(a) || b.monto - a.monto
@@ -180,15 +193,15 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
       )}
       {lista.length === 0 && total > 0 && <Vacio titulo="Ningún pago calza con lo que buscas" texto={busca.trim() ? 'Revisa cómo está escrito, o búscalo en las otras pestañas.' : 'Prueba con otro banco u otro estado.'} accion={<Boton variante="secundario" tamano="sm" onClick={quitarFiltros}>Quitar filtros</Boton>} />}
       {total === 0 && <Vacio titulo={vista === 'POR_REVISAR' ? 'No hay pagos por revisar' : vista === 'SUBIDO' ? 'No hay pagos esperando en el banco' : 'Sin pagos cerrados en el último mes'}
-        texto={vista === 'POR_REVISAR' ? 'Aquí llega lo que los asistentes mandan con «Mandar a pago» desde cada orden de compra.' : vista === 'SUBIDO' ? 'Cuando marques un pago como subido, queda aquí hasta que el jefe lo realice.' : 'Los pagos realizados y los devueltos quedan aquí por 30 días.'} />}
+        texto={vista === 'POR_REVISAR' ? 'Aquí llega lo que los asistentes mandan con «Mandar a pago» desde cada orden de compra.' : vista === 'SUBIDO' ? 'Cuando marques un pago como subido, queda aquí hasta que el jefe lo realice.' : 'Los pagos realizados y los rechazados quedan aquí por 30 días.'} />}
 
       <div className="space-y-2 pb-24">
         {GRUPOS.map(g => ({ ...g, pagos: lista.filter(p => situacion(p).grupo === g.id) })).filter(g => g.pagos.length).flatMap(g => [
           ...(g.titulo ? [<h2 key={g.id} className="flex items-baseline justify-between gap-4 px-1 pt-4 text-[15px] font-semibold tracking-tight text-tinta first:pt-0 dark:text-slate-50" data-testid={`grupo-${g.id}`}>
-            <span>{g.titulo} <span className="ml-1 text-xs tabular-nums text-tinta-2 dark:text-slate-400">{g.pagos.length}</span></span>
+            <span>{g.color && <span aria-hidden style={{ backgroundColor: g.color }} className="mr-2 inline-block h-2.5 w-2.5 rounded-full" />}{g.titulo} <span className="ml-1 text-xs tabular-nums text-tinta-2 dark:text-slate-400">{g.pagos.length}</span></span>
             <span className="text-[13px] tabular-nums text-tinta-2 dark:text-slate-400">{clp(suma(g.pagos))}</span></h2>] : []),
           ...g.pagos.map(p => (
-          <TarjetaPago key={p.id} p={p} abierto={abiertos.includes(p.id)} onAbrir={() => setAbiertos(l => l.includes(p.id) ? l.filter(x => x !== p.id) : [...l, p.id])} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={(monto, correo) => mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onAnotar={(accion, texto) => mandar({ accion, ids: String(p.id), texto, visto: p.proveedor?.banco?.numero ?? '' }, 'No se pudo guardar')} onElegirCuenta={numero => mandar({ accion: 'elegirCuenta', ids: String(p.id), numero }, 'No se pudo cambiar la cuenta')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
+          <TarjetaPago key={p.id} p={p} abierto={abiertos.includes(p.id)} onAbrir={() => setAbiertos(l => l.includes(p.id) ? l.filter(x => x !== p.id) : [...l, p.id])} ocupado={cambiando || p.robotSituacion === 'en_curso'} onRobot={(monto, correo) => mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'El robot no partió')} onBanco={b => elegirBanco([p.id], b)} onAnotar={(accion, texto) => mandar({ accion, ids: String(p.id), texto, visto: p.proveedor?.banco?.numero ?? '' }, 'No se pudo guardar')} onVerificar={() => mandar({ accion: 'verificar', ids: String(p.id), avisos: (p.revision?.pendientes ?? []).map(a => a.id).join(',') }, 'No se pudo guardar')} onElegirCuenta={numero => mandar({ accion: 'elegirCuenta', ids: String(p.id), numero }, 'No se pudo cambiar la cuenta')} elegible={vista === 'POR_REVISAR' && lista.length > 1 && !p.problema} elegido={marcados.includes(p.id)}
             onElegir={v => setMarcados(m => v ? [...m, p.id] : m.filter(x => x !== p.id))} onAccion={tipo => setAccion({ tipo, pagos: [p] })} onCuenta={() => setCuentaDe(p)} onRegistrar={() => mandar({ accion: 'registrar', ids: String(p.id) }, 'No se pudo registrar el pago')} onLeer={accion => mandar({ accion, ids: String(p.id) }, accion === 'leerBanco' ? 'No se pudo leer Security' : 'No se guardó')} />
           ))])}
       </div>
@@ -196,7 +209,7 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
       {elegidos.length > 0 && !accion && createPortal(
         <div className="fixed bottom-36 left-1/2 z-40 flex w-[min(calc(100vw-2rem),38rem)] -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl border border-linea bg-white px-4 py-3 shadow-flotante sm:bottom-4 dark:border-slate-700 dark:bg-slate-900" data-testid="barra-pagos">
           <p className="mr-auto text-sm text-tinta dark:text-slate-100"><b className="font-semibold">{cuantos(elegidos.length)}</b> · <span className="tabular-nums">{clp(suma(elegidos))}</span></p>
-          <Boton variante="fantasma" tamano="sm" onClick={() => setAccion({ tipo: 'devolver', pagos: elegidos })}>Devolver</Boton>
+          <Boton variante="fantasma" tamano="sm" onClick={() => setAccion({ tipo: 'devolver', pagos: elegidos })}>Rechazar</Boton>
           {listosParaSubir ? <Boton variante="primario" tamano="sm" onClick={() => setAccion({ tipo: 'subir', pagos: elegidos })}>Marcar subidos a {bancoPago(elegidos[0].banco)?.banco}</Boton>
             : BANCOS_PAGO.map(b => <Boton key={b.id} variante="secundario" tamano="sm" disabled={cambiando} onClick={() => elegirBanco(elegidos.map(p => p.id), b.id)}>Pagar desde {b.banco}</Boton>)}
         </div>, document.body)}
@@ -207,32 +220,13 @@ export function VistaPagos({ pagos, inicial, onCambio }: { pagos: PagoPorHacer[]
   );
 }
 
-/** Las transferencias de este pago que se vieron en Security, cargadas por el robot o a mano. */
-function EnSecurity({ e, id }: { e: NonNullable<PagoPorHacer['enBanco']>; id: number }) {
-  return (
-    <div className="mt-3 border-t border-linea pt-3 text-[13px] dark:border-slate-800" data-testid={`en-security-${id}`}>
-      <p className="font-medium text-tinta dark:text-slate-100">En {e.banco === 'bancoestado' ? 'BancoEstado' : 'Security'} <span className="font-normal text-xs text-tinta-2 dark:text-slate-400">visto el {fecha(e.at)} a las {e.at.slice(11, 16)}</span></p>
-      <ul className="mt-1.5 space-y-1.5">
-        {e.filas.map((f, i) => (
-          <li key={f.numero || i} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <b className="w-24 font-semibold tabular-nums text-tinta dark:text-slate-50">{clp(f.monto)}</b>
-            <Estado color={f.estado === 'PAGADA' ? '#059669' : '#d97706'}>{f.estado === 'PAGADA' ? 'Pagada' : e.banco === 'bancoestado' ? 'Espera aprobación' : 'Espera que la paguen'}</Estado>
-            <span className="text-xs text-tinta-2 dark:text-slate-400">{f.numero && `N° ${f.numero} · `}{fecha(f.fecha)} {f.fecha.slice(11, 16)}{f.creadaPor && ` · ${f.creadaPor}`}</span>
-          </li>
-        ))}
-      </ul>
-      {e.sobra > 0 && <p className="mt-2 font-medium text-urgente" role="alert">Hay {clp(e.sobra)} de más en el banco para esta OC. Revisen cuál eliminar antes de pagar.</p>}
-      {e.duda && <p className="mt-2 text-alerta">{e.duda}</p>}
-      {!e.sobra && <p className="mt-2 text-tinta-2 dark:text-slate-400">{e.falta > 0 ? <>Falta cargar <b className="font-semibold tabular-nums text-tinta dark:text-slate-100">{clp(e.falta)}</b>.</> : 'No falta cargar nada.'}</p>}
-    </div>
-  );
-}
-
 type OnLeer = (accion: 'leerBanco' | 'revisado') => Promise<boolean>;
 const COLOR_BANCO: Record<BancoPago, string> = { security: '#6a2e92', bancoestado: '#ff6b00' };
-/** El banco elegido, difuminado al fondo y a la izquierda del renglón: su color y su logo. Al cambiar de banco, uno se funde con el otro.
+/** El color del semáforo, más vivo que el de la letra para que se note de lejos (dueño, 30-dic-2026). */
+const FONDO: Record<string, string> = { [VERDE]: '#10b981', [AMBAR]: '#f97316', [ROJO]: '#ef4444', [TEAL]: '#14b8a6' };
+/** El estado va difuminado a la derecha. El banco elegido, difuminado al fondo y a la izquierda del renglón: su color y su logo. Al cambiar de banco, uno se funde con el otro.
  *  El logo va en su propio espacio, sin texto encima; en pantallas angostas queda solo el color. */
-function FondoBanco({ banco, casilla, abierto }: { banco: BancoPago | null; casilla: boolean; abierto: boolean }) {
+function FondoBanco({ banco, color, casilla, abierto }: { banco: BancoPago | null; color: string; casilla: boolean; abierto: boolean }) {
   return (
     <span aria-hidden className={`pointer-events-none absolute -inset-x-4 -top-3.5 -z-10 overflow-hidden ${abierto ? '-bottom-3 rounded-t-xl' : '-bottom-3.5 rounded-xl'}`}>
       {BANCOS_PAGO.map(b => (
@@ -241,17 +235,18 @@ function FondoBanco({ banco, casilla, abierto }: { banco: BancoPago | null; casi
           <img src={`/bancos/${b.id}.svg`} alt="" className={`absolute top-5 hidden w-32 opacity-70 @4xl:block dark:opacity-90 ${b.id === 'bancoestado' ? 'dark:rounded dark:bg-white/80 dark:px-1' : ''} ${casilla ? 'left-11' : 'left-4'}`} />
         </span>
       ))}
+      <span className="absolute inset-y-0 right-0 w-1/2 opacity-50 [mask-image:linear-gradient(to_left,black,transparent)] @2xl:w-[26rem]" style={{ backgroundColor: FONDO[color] ?? color }} data-testid="fondo-estado" />
     </span>
   );
 }
 
-function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar, onElegirCuenta, elegible, elegido, onElegir, onAccion, onCuenta, onRegistrar, onLeer }: {
-  p: PagoPorHacer; onRegistrar: () => void; onLeer: OnLeer; abierto: boolean; onAbrir: () => void; ocupado: boolean; onRobot: (monto: string, correo: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => void; onElegirCuenta: (numero: string) => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
+function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar, onVerificar, onElegirCuenta, elegible, elegido, onElegir, onAccion, onCuenta, onRegistrar, onLeer }: {
+  p: PagoPorHacer; onVerificar: () => void; onRegistrar: () => void; onLeer: OnLeer; abierto: boolean; onAbrir: () => void; ocupado: boolean; onRobot: (monto: string, correo: string) => Promise<boolean>; onBanco: (b: BancoPago) => void; onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => void; onElegirCuenta: (numero: string) => void; elegible: boolean; elegido: boolean; onElegir: (v: boolean) => void; onAccion: (t: Accion['tipo']) => void; onCuenta: () => void;
 }) {
   const prov = p.proveedor, abierta = p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO', toast = useToast();
   const salio = !!p.visto?.porRegistrar.length, listo = !p.pauta?.paso, s = situacion(p);
-  const incompleta = !!prov?.banco && !prov.extranjero && [!prov.banco.banco && 'el banco', !prov.banco.tipo && 'el tipo de cuenta', !prov.banco.correo && 'el correo'].filter(Boolean).join(' y ');
-  const detalle = !abierta ? [] : [...(incompleta ? [`Falta ${incompleta} del proveedor`] : []), ...(p.pauta?.paso || p.pauta?.porComprobar ? p.pauta.motivos : []), ...(p.avisoCuenta ? [p.avisoCuenta] : []), ...[avisoParecidas(p.visto?.parecidas ?? [])].filter(x => x != null), ...(p.oc?.avisos ?? [])].map(t => t.replace(/\.$/, ''));
+  const incompleta = sinDato(p);
+  const detalle = !abierta ? [] : [...(incompleta && !s.texto.includes(incompleta) ? [`Falta ${incompleta} del proveedor`] : []), ...(p.pauta?.paso ? p.pauta.motivos : p.pauta?.falta ? motivosPropios(p.pauta.motivos) : []), ...(p.avisoCuenta ? [p.avisoCuenta] : []), ...[avisoParecidas(p.visto?.parecidas ?? [])].filter(x => x != null), ...(p.oc?.avisos ?? []).filter(t => !esSinFactura(t) || !p.revision?.pendientes.length)].map(t => t.replace(/\.$/, ''));
   const llenable = p.estado === 'POR_REVISAR' && p.banco === 'security' && !!prov?.banco && listo && !p.problema && !salio;
   const [subiendo, setSubiendo] = useState(false), resto = p.estado === 'SUBIDO' && !p.enBanco?.sobra && porCargar(p) > 0 && !!p.enBanco?.filas.length,
     conRobot = !salio && (llenable || (resto && p.banco === 'security' && !!prov?.banco && listo && !p.problema)) && p.hayRobot && !prov?.extranjero, enCurso = p.robotSituacion === 'en_curso', dudoso = p.robotSituacion === 'dudoso';
@@ -275,7 +270,7 @@ function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar,
       <div data-testid={`pago-${p.id}`}>
         {/* Todo el renglón abre y cierra el pago; la casilla y el enlace quedan por encima. */}
         <div className="relative isolate flex items-start gap-3">
-          <FondoBanco banco={bancoPago(p.banco)?.id ?? null} casilla={elegible} abierto={abierto} />
+          <FondoBanco banco={bancoPago(p.banco)?.id ?? null} color={s.color} casilla={elegible} abierto={abierto} />
           {elegible && <input type="checkbox" checked={elegido} onChange={e => onElegir(e.target.checked)} aria-label={`Elegir el pago de la OC ${p.ocFolio}`} data-testid={`elegir-${p.id}`} className="relative z-10 mt-1 h-4 w-4 flex-shrink-0 accent-teal-700" />}
           <span className="hidden w-32 flex-shrink-0 pt-0.5 text-[13px] text-tinta-2 @4xl:block dark:text-slate-400">{!p.banco && 'Sin banco'}</span>
           <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1.5 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,16rem)_9.5rem] @6xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)_9.5rem]">
@@ -287,7 +282,7 @@ function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar,
             </div>
             <p className="hidden min-w-0 text-[13px] text-tinta @6xl:block dark:text-slate-100"><span className="line-clamp-2 break-words">{p.razon}</span><span className="mt-0.5 block text-xs text-tinta-2 dark:text-slate-400">{p.creadoPorNombre ?? 'Alguien'}, {fecha(p.createdAt)}</span></p>
             <div className="order-last col-span-2 min-w-0 text-[13px] text-tinta @2xl:order-none @2xl:col-span-1 dark:text-slate-100" data-testid={`situacion-${p.id}`}>
-              <span className="font-medium [&_span]:whitespace-normal"><Estado color={s.color}>{s.texto}</Estado></span>
+              <span className={`font-semibold [&_span]:whitespace-normal [&_span[aria-hidden]]:h-2.5 [&_span[aria-hidden]]:w-2.5 ${LETRA[s.color] ?? ''}`}><Estado color={s.color}>{s.texto}</Estado></span>
               {!abierto && detalle.length > 0 && <p className="mt-0.5 break-words text-xs text-tinta-2 dark:text-slate-400">{detalle.join(' · ')}</p>}
             </div>
             <div className="text-right">
@@ -309,6 +304,7 @@ function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar,
         {deLaOc.length > 0 && <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-[13px] [&_span]:whitespace-normal">{deLaOc.map(r => <li key={r.texto}><Estado color={r.color}>{r.texto}</Estado></li>)}</ul>}
 
         {abierta && !p.problema && p.pauta && <PautaDelPago p={p} extra={revision} ocupado={ocupado} onAnotar={onAnotar} onElegirCuenta={onElegirCuenta} onCuenta={onCuenta} />}
+        {abierta && !p.problema && p.revision && <RevisarFactura p={p} r={p.revision} ocupado={ocupado} onVerificar={onVerificar} />}
         </div>
         <div className="@container min-w-0 flex-1 empty:hidden @6xl:border-l @6xl:border-linea @6xl:pl-8 @6xl/pagina:[&>*:first-child]:mt-0 @6xl/pagina:[&>*:first-child]:border-t-0 @6xl/pagina:[&>*:first-child]:pt-0 dark:@6xl:border-slate-800">
         {p.estado === 'POR_REVISAR' && !p.problema && listo && (
@@ -321,14 +317,7 @@ function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar,
 
         {abierta && !p.problema && !((salio || (p.enBanco?.filas.length && !porCargar(p))) && p.estado === 'POR_REVISAR') && (listo || (p.estado === 'SUBIDO' && prov?.banco)) && <DatosBanco p={p} tope={bancoPago(p.banco)?.tope ?? Infinity} onCompletar={enCurso || prov?.extranjero ? null : onCuenta} ocupado={ocupado} conRobot={conRobot} onLeer={onLeer} />}
 
-        {p.subidoAt && p.estado !== 'DEVUELTO' && (
-          <p className="mt-3 text-[13px] text-tinta dark:text-slate-200"><Estado color={p.estado === 'PAGADO' ? '#059669' : '#0f766e'}>{p.estado === 'PAGADO' ? 'Pagado' : `Subido a ${bancoPago(p.banco)?.banco ?? 'el banco'}${salio ? '' : ', falta que el jefe lo realice'}`}</Estado>
-            <span className="ml-2 text-tinta-2 dark:text-slate-400">Subido el {fecha(p.subidoAt)} por {p.subidoPorNombre ?? '—'}{p.subidoTexto && `: ${p.subidoTexto}`}</span> <Adjuntos lista={p.subidoAdjuntos} />
-            {p.estado === 'SUBIDO' && p.pagado > 0 && <span className="ml-2 tabular-nums">Ya realizado {clp(p.pagado)} de {clp(p.monto)}.</span>}
-          </p>
-        )}
-        {!p.subidoAt && p.estado === 'PAGADO' && <div className="mt-3 text-[13px]"><Estado color="#059669">Pagado</Estado></div>}
-        {p.estado === 'DEVUELTO' && <div className="mt-3 text-[13px]"><Estado color="#dc2626">Devuelto: {p.motivo}</Estado></div>}
+        {(p.subidoAt || !abierta || !!p.visto?.filas.length || salio || !!p.visto?.parecidas.length || !!p.enBanco?.filas.length || !!p.enBanco?.duda) && <Etapas p={p} />}
 
         {(p.estado === 'POR_REVISAR' || enCurso || resto) && abierta && p.robot && (enCurso || p.robot.error || dudoso) && (
           <div className="mt-3 text-[13px]" role="status" data-testid={`robot-${p.id}`}>
@@ -337,17 +326,13 @@ function TarjetaPago({ p, abierto, onAbrir, ocupado, onRobot, onBanco, onAnotar,
             {!p.enBanco && p.robot.partes.some(x => x.estado === 'ENVIADA') && <p className="mt-1 text-xs text-tinta-2 dark:text-slate-400">Ya en el banco: {p.robot.partes.filter(x => x.estado === 'ENVIADA').map(x => clp(x.monto)).join(' · ')}.</p>}
           </div>
         )}
-
-        {p.visto && (p.estado !== 'POR_REVISAR' || p.visto.filas.length > 0 || salio || p.visto.parecidas.length > 0) && <VistoBanco p={p} />}
-
-        {abierta && p.enBanco && (p.enBanco.filas.length > 0 || p.enBanco.duda) && <EnSecurity e={p.enBanco} id={p.id} />}
         </div>
         </div>
 
         {abierta && !enCurso && (
           <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-linea pt-3 dark:border-slate-800">
             {p.estado === 'SUBIDO' && <Link href={`/compras/${p.negocioId}?fase=compra`} className={`mr-auto text-[13px] ${ENLACE}`}>Buscar pagos en la licitación</Link>}
-            {p.pagado === 0 && <Boton variante="fantasma" tamano="sm" onClick={() => onAccion('devolver')} data-testid={`devolver-${p.id}`}>Devolver</Boton>}
+            {p.pagado === 0 && <Boton variante="fantasma" tamano="sm" onClick={() => onAccion('devolver')} data-testid={`devolver-${p.id}`}>Rechazar</Boton>}
             {p.estado === 'POR_REVISAR'
               ? listo && !salio && <><Boton variante={llenable || faltaLeer(p) ? 'secundario' : 'primario'} tamano="sm" disabled={!!p.problema || !p.banco} onClick={() => onAccion('subir')} data-testid={`subir-${p.id}`}>Marcar subido al banco</Boton>
                 {llenable && !faltaLeer(p) && (!conRobot || p.robot?.error) && !dudoso && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && !p.enBanco?.filas.length && <Boton variante={conRobot ? 'secundario' : 'primario'} tamano="sm" onClick={llenarEnSecurity} data-testid={`llenar-${p.id}`}>Llenar en Security</Boton>}
@@ -372,7 +357,7 @@ function LeerPrimero({ p, ocupado, conRobot, onLeer }: { p: PagoPorHacer; ocupad
     <div className="text-[13px] text-tinta dark:text-slate-200" data-testid={`leer-primero-${p.id}`}>
       <p className="font-medium">Antes de subirlo a mano, lee {banco}</p>
       <p className="mt-1 text-tinta-2 dark:text-slate-400">Así se comprueba que nadie lo haya pagado ya. {leido ? `Se leyó por última vez el ${fecha(leido)} a las ${leido.slice(11)}.` : 'Todavía no se ha leído.'} La lectura vale 1 hora.{conRobot && ' Con «Subir a Security» no hace falta: el robot mira el banco en el momento.'}</p>
-      {!security && p.banco === 'bancoestado' && <p className="mt-1 text-tinta-2 dark:text-slate-400">Entra a BancoEstado con la extensión: los pagos se leen solos, en cerca de un minuto. Después vuelve aquí y recarga la página.</p>}
+      {!security && p.banco === 'bancoestado' && <p className="mt-1 text-tinta-2 dark:text-slate-400">Entra a BancoEstado con la extensión: los pagos se leen solos, en cerca de un minuto, y esta lista se pone al día sola.</p>}
       <div className="mt-2 flex flex-wrap items-center gap-3">
         {security && <Boton variante="secundario" tamano="sm" disabled={ocupado || leyendo} onClick={() => correr('leerBanco')} data-testid={`leer-${p.id}`}>{leyendo ? <><Loader2 size={16} className="animate-spin" />Leyendo Security…</> : 'Leer Security'}</Boton>}
         {p.lectura?.aMano && <>
@@ -384,56 +369,78 @@ function LeerPrimero({ p, ocupado, conRobot, onLeer }: { p: PagoPorHacer; ocupad
   );
 }
 
-/** Lo que dicen los movimientos leídos del banco sobre este pago. Nunca lo que escribió una persona. */
-function VistoBanco({ p }: { p: PagoPorHacer }) {
-  const v = p.visto!, aviso = avisoParecidas(v.parecidas);
-  const t = v.estado === 'VISTO' ? { color: VERDE, texto: 'Visto en el banco' } : v.estado === 'PARTE' ? { color: AMBAR, texto: `Vistos en el banco ${clp(v.monto)} de ${clp(p.monto)}` }
-    : v.porRegistrar.length ? { color: ROJO, texto: 'Ya salió del banco y falta registrarlo' } : { color: AMBAR, texto: 'Sin ver en el banco' };
-  const fila = (x: TransferenciaVista, nueva: boolean) => (
-    <li key={x.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-      <b className="w-24 font-semibold tabular-nums text-tinta dark:text-slate-50">{clp(x.monto)}</b>
-      {nueva && v.estado !== 'SIN_VER' && <Estado color={ROJO}>Sin registrar</Estado>}
-      <span className="text-xs text-tinta-2 dark:text-slate-400">{NOMBRE_BANCO_PAGO[x.banco] ?? x.banco}, {fecha(x.fecha)}{x.numero && ` · N° ${x.numero}`}</span>
-      {x.otroRut && <span className="text-xs text-urgente">Fue a otro RUT</span>}
-    </li>);
+/** En qué etapa está la plata de este pago: falta subir → subido, pendiente → realizado (o rechazado). Cada transferencia sale una sola vez. */
+function Etapas({ p }: { p: PagoPorHacer }) {
+  const e = etapasDelPago(p), v = p.visto, b = p.enBanco, abierta = p.estado === 'POR_REVISAR' || p.estado === 'SUBIDO', aviso = avisoParecidas(v?.parecidas ?? []), salio = !!v?.porRegistrar.length;
+  const nombre = bancoPago(p.banco)?.banco ?? 'el banco', filas = (l: FilaEtapa[]) => l.map((f, i) => (
+    <li key={i} className="flex flex-wrap items-baseline gap-x-2">
+      {l.length > 1 && <b className="font-semibold tabular-nums text-tinta dark:text-slate-50">{clp(f.monto)}</b>}
+      {f.sinRegistrar && <Estado color={ROJO}>Sin registrar</Estado>}
+      <span>{[`${fecha(f.fecha)} ${f.fecha.slice(11, 16)}`.trim(), NOMBRE_BANCO_PAGO[f.banco] ?? f.banco, f.persona, f.numero && `N°\u00a0${f.numero}`, f.cartola && `en movimientos N°\u00a0${f.cartola}`].filter(Boolean).join(' · ')}</span>
+      {f.otroRut && <span className="text-urgente">Fue a otro RUT</span>}
+    </li>));
+  const porVer = e.realizado.filas.some(f => !f.enMovimientos) && e.realizado.monto > p.pagado;
+  const etapas: { id: string; titulo: string; monto: number; color: string; nada: string; detalle: React.ReactNode }[] = p.estado === 'DEVUELTO'
+    ? [{ id: 'rechazado', titulo: 'Rechazado', monto: p.monto, color: ROJO, nada: '', detalle: <><li>Motivo: {p.motivo ?? 'sin motivo'}</li><li>Se le avisó a {p.creadoPorNombre ?? 'quien lo mandó'} para que lo corrija y lo mande de nuevo.</li></> }]
+    : [
+      { id: 'por-subir', titulo: 'Falta subir', monto: e.porSubir, color: AMBAR, nada: 'Está todo subido', detalle: null },
+      { id: 'pendiente', titulo: 'Subido, pendiente', monto: e.pendiente.monto, color: p.sinAparecer ? AMBAR : TEAL, nada: 'Nada espera al jefe', detalle: <>
+        <li>{p.sinAparecer ? <span className="text-alerta" data-testid={`sin-aparecer-${p.id}`}>{sinPagarEn(p)}. Revisa si falta cargarlo o si el jefe todavía no lo realiza.</span> : `Falta que el jefe lo realice en ${nombre}.`}</li>{filas(e.pendiente.filas)}</> },
+      { id: 'realizado', titulo: 'Realizado', monto: e.realizado.monto, color: VERDE, nada: 'Todavía nada', detalle: <>
+        {filas(e.realizado.filas)}
+        {e.realizado.sinVer > 0 && <li className="text-alerta">{e.realizado.sinVer < e.realizado.monto ? `${clp(e.realizado.sinVer)} anotados` : 'Anotado'} a mano, sin ver en el banco.</li>}
+        {porVer && !salio && <li>Falta que aparezca en los movimientos del banco para registrarlo.</li>}</> },
+    ].filter(x => abierta || x.monto > 0);
+  const leidos = [v && v.estado !== 'VISTO' && (v.leido ? `Movimientos de ${p.banco ? nombre : 'los bancos'} leídos hasta el ${fecha(v.leido)} a las ${v.leido.slice(11, 16)}.` : 'Todavía no se leen los movimientos de ese banco.'),
+    abierta && b && `Transferencias de ${b.banco === 'bancoestado' ? 'BancoEstado' : 'Security'} vistas el ${fecha(b.at)} a las ${b.at.slice(11, 16)}.`].filter(Boolean);
   return (
-    <div className="mt-3 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200" data-testid={`visto-${p.id}`}>
-      <span className="font-medium"><Estado color={t.color}>{t.texto}</Estado></span>
-      {(v.filas.length > 0 || v.porRegistrar.length > 0) && <ul className="mt-1.5 space-y-1.5">{v.filas.map(x => fila(x, false))}{v.porRegistrar.map(x => fila(x, true))}</ul>}
-      {v.porRegistrar.length > 0 && <p className="mt-2 text-tinta-2 dark:text-slate-400">{v.registrable ? 'Regístralo aquí. Hasta entonces no se puede subir ni anotar a mano, para no pagarlo dos veces.'
-        : <>No calza con lo que falta de esta orden, o es de varias. Revísalo en <Link href={`/compras/${p.negocioId}?fase=compra`} className={ENLACE}>la licitación</Link>, en «Buscar pagos». Hasta entonces no se puede subir ni anotar a mano.</>}</p>}
-      {aviso && <p className="mt-2 text-alerta">{aviso}</p>}
-      {p.sinAparecer && !v.porRegistrar.length && <p className="mt-2 text-alerta" data-testid={`sin-aparecer-${p.id}`}>{sinPagarEn(p)}. Revisa si falta cargarlo o si el jefe todavía no lo realiza.</p>}
-      {v.estado !== 'VISTO' && <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">{v.leido ? `${bancoPago(p.banco)?.banco ?? 'Los bancos'}: movimientos leídos hasta el ${fecha(v.leido)} a las ${v.leido.slice(11)}.` : 'Todavía no se leen los movimientos de ese banco.'}</p>}
-    </div>
+    <section className="mt-3 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200" data-testid={`etapas-${p.id}`}>
+      <h4 className="font-medium">En qué va el pago de <span className="tabular-nums">{clp(p.monto)}</span></h4>
+      <ol className="mt-2.5">
+        {etapas.map((x, i) => {
+          const hay = x.monto > 0;
+          return (
+            <li key={x.id} data-testid={`etapa-${x.id}-${p.id}`} className="relative grid grid-cols-[1rem_minmax(0,1fr)_auto] gap-x-2.5 pb-3.5 last:pb-0 @xl:grid-cols-[1rem_8.5rem_6rem_minmax(0,1fr)]">
+              {i < etapas.length - 1 && <span aria-hidden className="absolute bottom-0 left-[7px] top-5 w-0.5 rounded-full bg-slate-200 dark:bg-slate-700" />}
+              <span aria-hidden className={`mt-0.5 flex h-4 w-4 items-center justify-center rounded-full ${hay ? 'text-white' : 'border-2 border-slate-300 dark:border-slate-600'}`} style={hay ? { backgroundColor: x.color } : undefined}>{hay && x.id === 'realizado' && <Check size={11} stroke={3} />}{hay && x.id === 'rechazado' && <X size={11} stroke={3} />}</span>
+              <span className={hay ? `font-semibold ${LETRA[x.color]}` : 'text-tinta-2 dark:text-slate-400'}>{x.titulo}</span>
+              <span className={`text-right tabular-nums ${hay ? 'font-semibold text-tinta dark:text-slate-50' : 'text-tinta-2 dark:text-slate-400'}`}>{clp(x.monto)}</span>
+              <ul className="col-span-2 col-start-2 mt-0.5 min-w-0 space-y-1 break-words text-xs leading-5 text-tinta-2 empty:hidden @xl:col-span-1 @xl:col-start-4 @xl:mt-0 @xl:pl-3 dark:text-slate-400">{hay ? x.detalle : <li>{x.nada}</li>}</ul>
+            </li>);
+        })}
+      </ol>
+      {salio && <p className="mt-3 text-tinta-2 dark:text-slate-400">{v!.registrable ? 'Ya salió del banco: regístralo aquí. Hasta entonces no se puede subir ni anotar a mano, para no pagarlo dos veces.'
+        : <>Ya salió del banco, pero no calza con lo que falta de esta orden, o es de varias. Revísalo en <Link href={`/compras/${p.negocioId}?fase=compra`} className={ENLACE}>la licitación</Link>, en «Buscar pagos». Hasta entonces no se puede subir ni anotar a mano.</>}</p>}
+      {abierta && b && b.sobra > 0 && <p className="mt-3 font-medium text-urgente" role="alert">Hay {clp(b.sobra)} de más en el banco para esta OC. Revisen cuál eliminar antes de pagar.</p>}
+      {abierta && b?.duda && <p className="mt-3 text-alerta">{b.duda}</p>}
+      {aviso && <p className="mt-3 text-alerta">{aviso}</p>}
+      {p.subidoAt && p.estado !== 'DEVUELTO' && <p className="mt-3 break-words text-xs text-tinta-2 dark:text-slate-400">Lo subió {p.subidoPorNombre ?? '—'} el {fecha(p.subidoAt)}{e.comentario && `: ${e.comentario}`} <Adjuntos lista={p.subidoAdjuntos} /></p>}
+      {leidos.length > 0 && <p className="mt-2.5 text-xs text-tinta-2 dark:text-slate-400">{leidos.join(' ')}</p>}
+    </section>
   );
 }
 
-const TITULO_PAUTA = {
-  negro: { color: '#0f172a', texto: 'No pasa las pruebas' },
-  amarillo: { color: '#d97706', texto: 'Se puede subir, pero queda algo por comprobar' },
-  verde: { color: '#059669', texto: 'Pasa las pruebas' },
-};
 /** El resultado del proveedor y su cuenta, y lo que falta para subir el pago. De dónde sale cada dato llega solo a los administradores (`p.riesgo`). */
 function PautaDelPago({ p, extra, ocupado, onAnotar, onElegirCuenta, onCuenta }: {
   p: PagoPorHacer; extra: { color: string; texto: string }[]; ocupado: boolean; onAnotar: (accion: 'confirmada' | 'autorizar', texto: string) => void; onElegirCuenta: (numero: string) => void; onCuenta: () => void;
 }) {
   const a = p.pauta!, b = p.proveedor?.banco, admin = useSession().usuario?.rol === 'admin', [texto, setTexto] = useState('');
-  const t = a.color === 'amarillo' && a.confirmada ? { color: '#059669', texto: 'Proveedor confirmado' } : a.autorizada ? { color: '#d97706', texto: 'Autorizado por un administrador' } : TITULO_PAUTA[a.color];
+  const t = a.paso === 'corregir' ? { color: ROJO, texto: 'No pasa las pruebas' } : a.paso === 'autorizar' ? { color: AMBAR, texto: 'Falta que un administrador lo autorice' } : a.paso === 'cuenta' ? { color: AMBAR, texto: 'Falta la cuenta bancaria' }
+    : a.falta ? { color: AMBAR, texto: a.falta } : { color: VERDE, texto: a.confirmada ? 'Cuenta confirmada' : p.revision?.pendientes.length ? 'Proveedor y cuenta comprobados' : 'Todo comprobado' };
+  const motivos = admin || a.paso ? a.motivos : a.falta ? motivosPropios(a.motivos) : [];
   const anotar = a.porComprobar ? { accion: 'confirmada' as const, rotulo: 'Con quién hablaste', ejemplo: 'Ej: Marcela, de cobranzas', boton: 'Confirmó la cuenta', minimo: 3 }
     : a.paso === 'autorizar' && admin ? { accion: 'autorizar' as const, rotulo: 'Por qué lo autorizas', ejemplo: 'Ej: conocemos al dueño, ya entregó', boton: 'Autorizar el pago', minimo: 5 } : null;
   return (
     <div className="mt-3 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200" data-testid={`pauta-${p.id}`}>
-      <p className="text-[15px] font-semibold text-tinta dark:text-slate-50"><span aria-hidden style={{ backgroundColor: t.color }} className="mr-2 inline-block h-2 w-2 rounded-full align-middle dark:ring-1 dark:ring-slate-400" />{t.texto}</p>
-      {a.motivos.length > 0 && <p className="mt-1" data-testid={`motivos-${p.id}`}>{a.motivos.join(' · ')}</p>}
-      {a.paso === 'corregir' && <p className="mt-2 text-tinta-2 dark:text-slate-400">No se puede subir. Si el problema es la cuenta, pregúntale al proveedor cuál es la correcta y corrígela en <Link href="/compras/proveedores" className={ENLACE}>Proveedores</Link>. Si es el proveedor, devuelve el pago.</p>}
-      {a.paso === 'autorizar' && !admin && <p className="mt-2 text-tinta-2 dark:text-slate-400">Falta que un administrador lo autorice.</p>}
+      <p className={`text-[15px] font-semibold ${LETRA[t.color]}`}><span aria-hidden style={{ backgroundColor: t.color }} className="mr-2 inline-block h-2.5 w-2.5 rounded-full" />{t.texto}</p>
+      {motivos.length > 0 && <p className="mt-1" data-testid={`motivos-${p.id}`}>{motivos.join(' · ')}</p>}
+      {a.paso === 'corregir' && <p className="mt-2 text-tinta-2 dark:text-slate-400">No se puede subir. Si el problema es la cuenta, pregúntale al proveedor cuál es la correcta y corrígela en <Link href="/compras/proveedores" className={ENLACE}>Proveedores</Link>. Si es el proveedor, rechaza el pago.</p>}
       {a.paso === 'cuenta' && <Boton variante="secundario" tamano="sm" className="mt-2" onClick={onCuenta} data-testid={`cuenta-${p.id}`}>Ingresar cuenta</Boton>}
       {p.enBancos && <p className="mt-2" data-testid={`en-bancos-${p.id}`}>Ya le hemos transferido {p.enBancos.cantidad} {p.enBancos.cantidad === 1 ? 'vez' : 'veces'} por {p.enBancos.bancos.map(x => NOMBRE_BANCO_PAGO[x] ?? x).join(' y ')}. La última, el {fecha(p.enBancos.ultima)}.</p>}
       {p.pagadoAntes && <p className="mt-2" data-testid={`pagado-antes-${p.id}`}>Ya le hemos transferido por {NOMBRE_BANCO_PAGO[p.pagadoAntes.banco] ?? p.pagadoAntes.banco}. La última, el {fecha(p.pagadoAntes.fecha)}.</p>}
       {p.cuentas.length > 0 && <ElegirCuenta p={p} ocupado={ocupado} onElegir={onElegirCuenta} />}
       {a.porComprobar && <>
-        <p className="mt-2 text-tinta-2 dark:text-slate-400">{a.telefono || a.correo ? 'Puedes subirlo así. Si logras hablar con el proveedor, anótalo aquí y no se vuelve a avisar.' : 'Puedes subirlo así. Si logras hablar con el proveedor, anótalo aquí. Busca su teléfono en su sitio web, no en el mensaje donde llegó la cuenta.'}</p>
+        <p className="mt-2 text-tinta-2 dark:text-slate-400">Pregúntale al proveedor si esta cuenta es suya y anótalo aquí. Si no contesta, puedes subirlo igual.{!a.telefono && !a.correo && ' Busca su teléfono en su sitio web, no en el mensaje donde llegó la cuenta.'}</p>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 [&_dd]:whitespace-normal [&_dd]:break-words @2xl:grid-cols-4">
           {a.telefono && <Dato rotulo="Teléfono"><Copiar valor={a.telefono} /></Dato>}
           {a.correo && <Dato rotulo="E-mail"><Copiar valor={a.correo} /></Dato>}
@@ -464,6 +471,32 @@ function PautaDelPago({ p, extra, ocupado, onAnotar, onElegirCuenta, onCuenta }:
   );
 }
 
+/** Señales de la factura que una persona tiene que mirar. No frenan el pago: queda anotado quién las revisó. */
+function RevisarFactura({ p, r, ocupado, onVerificar }: { p: PagoPorHacer; r: NonNullable<PagoPorHacer['revision']>; ocupado: boolean; onVerificar: () => void }) {
+  const faltan = r.pendientes.length > 0;
+  if (!r.avisos.length && !r.giro && !r.reclamarHasta) return null;
+  return (
+    <div className="mt-3 border-t border-linea pt-3 text-[13px] text-tinta dark:border-slate-800 dark:text-slate-200" data-testid={`revision-${p.id}`}>
+      {r.avisos.length > 0 && <>
+        <p className={`text-[15px] font-semibold ${LETRA[faltan ? AMBAR : VERDE]}`}><span aria-hidden style={{ backgroundColor: faltan ? AMBAR : VERDE }} className="mr-2 inline-block h-2.5 w-2.5 rounded-full" />{faltan ? 'Falta revisar' : 'Revisado'}</p>
+        <ul className="mt-1.5 space-y-1.5">{(faltan ? r.pendientes : r.avisos).map(a => <li key={a.id} className="break-words">{a.texto}</li>)}</ul>
+        {faltan && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <Boton variante="secundario" tamano="sm" disabled={ocupado} onClick={onVerificar} data-testid={`verificar-${p.id}`}>Ya lo revisé</Boton>
+          <span className="text-xs text-tinta-2 dark:text-slate-400">No frena el pago. Queda anotado con tu nombre.</span></div>}
+        {!faltan && r.hecha && <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">Lo revisó {r.hecha.porNombre ?? '—'} el {fecha(r.hecha.at)}.</p>}
+      </>}
+      {(r.giro || r.reclamarHasta) && <dl className={`grid grid-cols-1 gap-x-4 gap-y-3 [&_dd]:whitespace-normal [&_dd]:break-words @2xl:grid-cols-2 ${r.avisos.length ? 'mt-3' : ''}`}>
+        {r.giro && <Dato rotulo="Giro que dice su factura">{r.giro}</Dato>}
+        {r.reclamarHasta && <Dato rotulo="Si algo no llegó bien, se reclama hasta el">{fecha(r.reclamarHasta)}</Dato>}
+      </dl>}
+    </div>
+  );
+}
+/** Al subirlo, lo que quedó sin revisar. Solo recuerda. */
+const SinRevisar = ({ pagos }: { pagos: PagoPorHacer[] }) => <>{pagos.filter(p => p.revision?.pendientes.length).map(p => (
+  <p key={p.id} className="text-[13px] text-alerta" data-testid={`sin-revisar-${p.id}`}>OC {p.ocFolio}, falta revisar: {p.revision!.pendientes.map(a => a.corto).join(', ')}. Puedes subirlo igual.</p>
+))}</>;
+
 /** El proveedor tiene más de una cuenta usada: a cuál va este pago. No cambia su ficha. */
 function ElegirCuenta({ p, ocupado, onElegir }: { p: PagoPorHacer; ocupado: boolean; onElegir: (numero: string) => void }) {
   const actual = cuentaPlana(p.proveedor?.banco?.numero ?? ''), fija = p.estado !== 'POR_REVISAR' || !!p.enBanco?.filas.length || !!p.robot?.partes.some(x => x.estado !== 'PENDIENTE');
@@ -478,7 +511,7 @@ function ElegirCuenta({ p, ocupado, onElegir }: { p: PagoPorHacer; ocupado: bool
         </label>
       ))}</div>
       {p.avisoCuenta && <p className="mt-2 text-alerta" data-testid={`aviso-cuenta-${p.id}`}>{p.avisoCuenta}</p>}
-      <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">{fija ? 'Ya está en el banco: para usar otra cuenta, devuelve el pago.' : 'Vale solo para este pago. La ficha del proveedor no cambia.'}{p.cuentaElegida && ` La eligió ${p.cuentaElegida.porNombre ?? '—'} el ${fecha(p.cuentaElegida.at)}.`}</p>
+      <p className="mt-1.5 text-xs text-tinta-2 dark:text-slate-400">{fija ? 'Ya está en el banco: para usar otra cuenta, rechaza el pago.' : 'Vale solo para este pago. La ficha del proveedor no cambia.'}{p.cuentaElegida && ` La eligió ${p.cuentaElegida.porNombre ?? '—'} el ${fecha(p.cuentaElegida.at)}.`}</p>
     </fieldset>
   );
 }
@@ -643,6 +676,7 @@ function SubirSecurityModal({ p, onCerrar, onSubir }: { p: PagoPorHacer; onCerra
     </>}>
       <div className="space-y-4 text-[13px] text-tinta dark:text-slate-100">
         <p>A {b?.titular || p.proveedorNombre}, {b?.banco}, cuenta <b className="font-semibold tabular-nums">{b?.numero}</b>.</p>
+        <SinRevisar pagos={[p]} />
         <div>
           <label className="block w-52 font-medium">Cuánto cargar ahora
             <input value={monto ? monto.toLocaleString('es-CL') : ''} inputMode="numeric" data-testid="robot-monto" aria-invalid={!!error} onChange={e => setMonto(Number(e.target.value.replace(/\D/g, '').slice(0, 12)))} className={`${CAMPO} h-9 tabular-nums`} /></label>
@@ -670,7 +704,7 @@ function AccionModal({ tipo, pagos, onCerrar, onListo }: Accion & { onCerrar: ()
   const [guardando, setGuardando] = useState(false), [error, setError] = useState<string | null>(null);
   const T = {
     subir: { titulo: `Marcar subido a ${bancoPago(pagos[0].banco)?.banco ?? 'el banco'}`, sub: 'El pago ya está cargado en el banco y falta que el jefe lo realice.', rotulo: 'N° de operación o comentario', ejemplo: 'Ej: nómina 4521', boton: 'Marcar subido', listo: 'Subido al banco' },
-    devolver: { titulo: 'Devolver al asistente', sub: 'Le llega un aviso con el motivo para que lo corrija y lo mande de nuevo.', rotulo: 'Motivo', ejemplo: 'Ej: falta la cuenta bancaria del proveedor', boton: 'Devolver', listo: 'Pago devuelto' },
+    devolver: { titulo: pagos.length === 1 ? 'Rechazar el pago' : `Rechazar ${pagos.length} pagos`, sub: 'Al asistente le llega un aviso con el motivo, para que lo corrija y lo mande de nuevo.', rotulo: 'Motivo', ejemplo: 'Ej: falta la cuenta bancaria del proveedor', boton: 'Rechazar', listo: pagos.length === 1 ? 'Pago rechazado' : 'Pagos rechazados' },
     pagado: { titulo: 'Marcar pagado', sub: 'Solo si el jefe ya lo realizó. Queda registrado como pago de la orden.', rotulo: 'N° de operación o comentario', ejemplo: 'Ej: transferencia 201079782', boton: 'Registrar pago', listo: 'Pago registrado' },
   }[tipo];
 
@@ -699,6 +733,7 @@ function AccionModal({ tipo, pagos, onCerrar, onListo }: Accion & { onCerrar: ()
         <ul className="divide-y divide-linea text-sm dark:divide-slate-800">{pagos.map(p => (
           <li key={p.id} className="flex items-baseline justify-between gap-4 py-1.5"><span className="min-w-0 break-words text-tinta dark:text-slate-100">OC {p.ocFolio} · {p.proveedorNombre}</span><b className="font-semibold tabular-nums text-tinta dark:text-slate-100">{clp(falta(p))}</b></li>
         ))}</ul>
+        {tipo === 'subir' && <SinRevisar pagos={pagos} />}
         {tipo === 'pagado' && <div className="flex flex-wrap gap-4">
           <label className="w-44 text-[13px] font-medium text-tinta dark:text-slate-100">Monto pagado
             <input value={monto} inputMode="numeric" data-testid="accion-monto" onChange={e => { const n = e.target.value.replace(/\D/g, ''); setMonto(n ? Number(n).toLocaleString('es-CL') : ''); }} className={`${CAMPO} h-9 tabular-nums`} /></label>
