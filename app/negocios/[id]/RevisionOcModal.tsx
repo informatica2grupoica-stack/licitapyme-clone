@@ -18,9 +18,10 @@ import type { SugerenciaOc } from '@/app/lib/compras-oc-sugerencias';
 import { useAgrupar } from './AgruparCompra';
 import { ElegirExtranjero, type Extranjero } from './ElegirExtranjero';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
+import { textoOtraOc, type OtraOc } from '@/app/lib/compras-en-otra-oc-core';
 import { IconLoader2 as Loader2 } from '@tabler/icons-react';
 
-interface Item extends ItemRevision { cantidad: number; precioUnitario: number; subtotal: number; cotizacion?: CotizacionDeItem | null }
+interface Item extends ItemRevision { enOtraOc?: OtraOc[]; cantidad: number; precioUnitario: number; subtotal: number; cotizacion?: CotizacionDeItem | null }
 export interface ProveedorRevision {
   clave?: string; cotizacion?: CotizacionDeItem | null;
   proveedorNombre: string; proveedorId: number | null; proveedorRut: string | null; proveedorObumaId?: string | null;
@@ -275,6 +276,9 @@ export function RevisionOcModal({ negocioId, puedeOperar, oculta, pasos, onCerra
                     // El paso «3. Proveedores» trae la ficha leída de la cotización y avisa los parecidos.
                     <Boton tamano="sm" onClick={onProveedores}>Crear proveedor en Obuma</Boton>
                   )}
+                  {p.items.filter(i => i.enOtraOc && ids.includes(i.productoId)).map(i => (
+                    <p key={i.productoId} className="text-xs text-alerta">«{nombreCorto(i.descripcion)}»: {textoOtraOc(i.enOtraOc!)}. Puedes seguir; revisa que no se compre dos veces.</p>
+                  ))}
                   {abierta === k && (
                     <ul className="border-t border-linea dark:border-slate-800 divide-y divide-linea dark:divide-slate-800">
                       {p.items.map(i => (

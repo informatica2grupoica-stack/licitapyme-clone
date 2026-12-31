@@ -846,7 +846,7 @@ export function AuditorComprasCard({ negocioId, puedeOperar, soloLectura = false
       try {
         const r = await fetch(`/api/compras/${negocioId}/escenarios`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seleccion: JSON.parse(marcasCompra) }) });
         const d = await r.json();
-        if (vigente && d.success) setEvaluacion({ combinacion: d.combinacion, faltan: d.faltan || [], sinOferta: d.sinOferta || [], errores: d.errores || [] });
+        if (vigente && d.success) setEvaluacion({ combinacion: d.combinacion, faltan: d.faltan || [], sinOferta: d.sinOferta || [], errores: d.errores || [], yaEnOtraOc: d.yaEnOtraOc || [] });
       } catch { /* sin evaluación: se reintenta con el próximo cambio */ } finally { if (vigente) setEvaluando(false); }
     }, 250);
     return () => { vigente = false; clearTimeout(t); };

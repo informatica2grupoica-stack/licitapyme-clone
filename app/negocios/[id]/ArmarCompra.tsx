@@ -13,7 +13,7 @@ import { IconCircleCheck as CheckCircle2, IconLoader2 as Loader2, IconAlertTrian
 
 export type { Comb, ItemComb };
 export interface Recomendada { comb: Comb; etiquetas: string[] }
-export interface EvaluacionCompra { combinacion: Comb | null; faltan: Array<{ productoId: number; descripcion: string }>; sinOferta: Array<{ productoId: number; descripcion: string }>; errores: string[] }
+export interface EvaluacionCompra { combinacion: Comb | null; faltan: Array<{ productoId: number; descripcion: string }>; sinOferta: Array<{ productoId: number; descripcion: string }>; errores: string[]; yaEnOtraOc?: string[] }
 interface LineaTraslado { productoId: number; descripcion: string; proveedor: string; costoNeto: number; incluido: boolean; anterior: number | null; estado: 'CARGA' | 'IGUAL' | 'SIN_FILA' | 'SIN_LINK'; nota?: string | null }
 
 const clp = (n: number | null | undefined) => (n == null ? '—' : new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 }).format(n));
@@ -47,20 +47,39 @@ function AvisoPrecioViejo({ guardado, hoy, puedeOperar, actualizando, onActualiz
   );
 }
 
+/** Avisa, sin impedir seguir, qué hay que mirar antes de comprar. */
+function AvisoLista({ titulo, nota, lista, testid }: { titulo: string; nota: string; lista: string[]; testid: string }) {
+  if (!lista.length) return null;
+  return (
+    <div className="rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30 px-3.5 py-2.5 text-amber-900 dark:text-amber-200" data-testid={testid}>
+      <p className="flex items-start gap-1.5 text-[13px] font-semibold"><AlertTriangle size={15} className="mt-0.5 flex-shrink-0" /> {titulo} ({lista.length})</p>
+      <ul className="mt-1 space-y-0.5 text-[12.5px]">{lista.slice(0, 8).map(t => <li key={t} className="break-words">{t}</li>)}{lista.length > 8 && <li>y {lista.length - 8} más</li>}</ul>
+      <p className="mt-1 text-[12px]">{nota}</p>
+    </div>
+  );
+}
+const AvisoOtraOc = ({ lista }: { lista: string[] }) => <AvisoLista testid="aviso-otra-oc" titulo="Ya van en otra orden de compra" nota="Puedes seguir. Revisa que no se compren dos veces." lista={lista} />;
+
 /** El mismo aviso en el paso «Aprobación y SKU», que es donde se manda a aprobar y donde se nota que el total no es el de hoy. */
 export function PrecioDeHoy({ negocioId, puedeOperar, refresco, onActualizada }: { negocioId: number; puedeOperar: boolean; refresco: string; onActualizada: () => Promise<void> | void }) {
   const toast = useToast();
   const [dato, setDato] = useState<{ guardado: number; elegida: Comb } | null>(null);
+  const [avisos, setAvisos] = useState<{ yaEnOtraOc: string[]; sinProveedor: string[] }>({ yaEnOtraOc: [], sinProveedor: [] });
   const [actualizando, setActualizando] = useState(false);
   useEffect(() => {
     let vivo = true;
     fetch(`/api/compras/${negocioId}/escenarios`).then(r => r.json()).then(d => {
+      if (vivo && d.success) setAvisos({ yaEnOtraOc: d.yaEnOtraOc ?? [], sinProveedor: d.sinProveedor ?? [] });
       if (vivo) setDato(d.success && d.elegida && d.elegidoCostoGuardado != null ? { guardado: d.elegidoCostoGuardado, elegida: d.elegida } : null);
     }).catch(() => { /* sin este dato la pantalla se ve igual que antes */ });
     return () => { vivo = false; };
   }, [negocioId, refresco]);
 
-  if (!dato || Math.abs(dato.elegida.costoTotal - dato.guardado) <= 1) return null;
+  const alertas = <>
+    <AvisoOtraOc lista={avisos.yaEnOtraOc} />
+    <AvisoLista testid="aviso-sin-proveedor" titulo="Fuera de esta compra" nota="Puedes seguir con el resto. Estos productos todavía no tienen proveedor elegido." lista={avisos.sinProveedor} />
+  </>;
+  if (!dato || Math.abs(dato.elegida.costoTotal - dato.guardado) <= 1) return alertas;
   const actualizar = async () => {
     setActualizando(true);
     try {
@@ -75,11 +94,12 @@ export function PrecioDeHoy({ negocioId, puedeOperar, refresco, onActualizada }:
       await onActualizada();
     } catch (e: any) { toast.error('No se pudo actualizar el precio', e.message); } finally { setActualizando(false); }
   };
-  return (
+  return <>
     <div className="rounded-xl border border-amber-200 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30 px-3.5 py-2.5">
       <AvisoPrecioViejo guardado={dato.guardado} hoy={dato.elegida.costoTotal} puedeOperar={puedeOperar} actualizando={actualizando} onActualizar={actualizar} />
     </div>
-  );
+    {alertas}
+  </>;
 }
 
 /** Producto cuya cantidad a comprar se cambió en Compara precios (migration-179): se avisa aquí para que se vea antes de mandar a aprobar. */
@@ -286,6 +306,7 @@ export function ArmarCompra({ negocioId, recomendadas, elegida, costoGuardado, c
                     </div>
                   );
                 })()}
+                <AvisoOtraOc lista={evaluacion?.yaEnOtraOc ?? []} />
                 {comb.avisos.map((a, i) => <p key={i} className="text-[12px] text-amber-800 bg-amber-50 border border-amber-100 rounded px-2 py-1">• {a}</p>)}
               </>
             )}

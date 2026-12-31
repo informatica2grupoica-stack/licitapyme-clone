@@ -7,7 +7,7 @@ import { mensajeSeguro } from '@/app/lib/errores-api';
 import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
-import { proveedoresParaOrdenCompra, crearOrdenCompraParaProveedor, marcarCompradosConOc } from '@/app/lib/compras-oc-obuma';
+import { proveedoresParaOrdenCompra, crearOrdenCompraParaProveedor, marcarCompradosConOc, productosYaEnOtraOc } from '@/app/lib/compras-oc-obuma';
 import { revisarMargenAprobado } from '@/app/lib/compras-aprobaciones';
 import { sugerenciasOc } from '@/app/lib/compras-oc-sugerencias';
 import { obtenerReparto } from '@/app/lib/compras-reparto';
@@ -75,6 +75,9 @@ export async function GET(request: NextRequest, { params }: Params) {
     const faltan = [...new Set(proveedores.flatMap(g => g.items).map(it => it.obumaProductoId ? String(it.obumaProductoId) : '').filter(id => /^\d+$/.test(id) && !nombrePorSku.get(id)))];
     if (faltan.length > 0 && faltan.length <= 12) for (const [id, d] of await datosProductosObuma(faltan).catch(() => new Map<string, { nombre: string }>())) if (d.nombre) nombrePorSku.set(id, d.nombre);
     for (const g of proveedores) for (const it of g.items) { const n = it.obumaProductoId ? nombrePorSku.get(String(it.obumaProductoId)) : undefined; if (n) it.nombreSku = n; }
+    // Aviso (no bloquea): el producto ya va en una OC de otro proveedor.
+    const enOtra = await productosYaEnOtraOc(id, proveedores.flatMap(g => g.items.map(it => ({ productoId: it.productoId, proveedor: g.proveedorNombre })))).catch(() => new Map());
+    for (const g of proveedores) for (const it of g.items) if (enOtra.has(it.productoId)) it.enOtraOc = enOtra.get(it.productoId);
     // Recién sincronizado con Obuma: lo que ya tiene OC pasa a «Comprado».
     await marcarCompradosConOc(id, proveedores).catch(e => console.warn('[compras/orden-compra-obuma] marcar Comprado por OC:', String(e).slice(0, 150)));
     // Y si una OC cambió el costo de la compra, el margen aprobado se revisa (reabre la compuerta 2 si bajó).

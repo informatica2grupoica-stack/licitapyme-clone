@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { emparejarLineasOc, repartirLineasOc, ocDistintaDeObuma, cambiosExagerados, ubicarYaIncluidos } from '../compras-oc-lineas-core';
+import { emparejarLineasOc, repartirLineasOc, ocDistintaDeObuma, cambiosExagerados, ubicarYaIncluidos, lineasParaTarjeta } from '../compras-oc-lineas-core';
 
 const item = (descripcion: string, cantidad: number, precioUnitario: number, cod: string) => ({ descripcion, cantidad, precioUnitario, obumaProductoId: null, obumaCodigoComercial: cod });
 const linea = (nombre: string, cantidad: number, precio: number, cod: string) => ({ nombre, cantidad, precio, productoId: '0', codigoComercial: cod });
@@ -48,6 +48,32 @@ test('no se junta si el precio o la cantidad no calzan justo, ni si hay dos lect
   assert.deepEqual(plano(con(2, 480)), [[717, 2, 960, null]]);
   assert.deepEqual(plano(con(2, 500, [it(741, 'C', 1, 500, 'C')])), [[717, 2, 1000, null]]);
   assert.deepEqual(plano(con(3, 500, [it(741, 'C', 1, 500, 'C')])), [[717, 1, 500, null], [740, 1, 500, 717], [741, 1, 500, 717]]);
+});
+
+test('4187: de tres productos idénticos entran los que trae la línea y queda fuera solo el que falta', () => {
+  const roto = (id: number, cod = '63') => ({ ...it(id, 'Rotomartillo', 1, 42008.33, cod), obumaProductoId: `9${cod}` });
+  const cantidades = new Map([[708, 1], [823, 1], [1152, 1]]);
+  const con = (cant: number, antes: ReturnType<typeof roto>[], sueltos: ReturnType<typeof roto>[]) => repartirLineasOc(antes, [li('ROTOMARTILLO', cant, 42008, '63')], 1, { cantidadDe: cantidades, sueltos });
+  const dos = con(2, [{ ...roto(708), cantidad: 2 }], [roto(823), roto(1152)]);
+  assert.deepEqual(plano(dos), [[708, 1, 42008, null], [823, 1, 42008, 708]]);
+  const guardados = dos.grupos.flatMap(g => g.items) as ReturnType<typeof roto>[];
+  assert.deepEqual(plano(con(2, guardados, [roto(1152)])), plano(dos));   // volver a actualizar no cambia nada
+  assert.deepEqual(plano(con(3, guardados, [roto(1152)])), [[708, 1, 42008, null], [823, 1, 42008, 708], [1152, 1, 42008, 708]]);   // la línea sube después
+  assert.deepEqual(plano(con(2, [{ ...roto(708), cantidad: 2 }], [roto(823, '70'), roto(1152)])), [[708, 2, 84016, null]]);   // no son idénticos: no se adivina
+});
+
+test('4187: en la tarjeta, cantidad, precio y subtotal salen de la misma línea, y el total es el de la orden', () => {
+  const copia = (descripcion: string, cantidad: number, precio: number, cod: string) => ({ descripcion, cantidad, precio, subtotal: cantidad * precio, productoId: `9${cod}`, codigoComercial: cod });
+  const guardado = (id: number, cod: string, cantidad: number, precio: number, unidoA?: number) => ({ ...it(id, `P${id}`, cantidad, precio, cod), obumaProductoId: `9${cod}`, unidoA });
+  const prod = (productoId: number, cod: string) => ({ productoId, obumaProductoId: `9${cod}`, obumaCodigoComercial: cod });
+  const lineas = [copia('SIERRA', 2, 54613, '60262'), copia('ROTOMARTILLO', 2, 42008, '60263'), copia('SIERRA INALÁMBRICA', 1, 115084, '60379'), copia('SIERRA 150', 1, 54613, '60294')];
+  const guardados = [guardado(707, '60262', 1, 54613), guardado(1153, '60262', 1, 54613, 707), guardado(708, '60263', 2, 42008), guardado(730, '60379', 1, 115084), guardado(824, '60294', 1, 54613)];
+  // El 1153 tiene en Licitank el SKU 60294, pero en la orden va en la línea 60262. El 730 se eligió con otro proveedor: no está en la tarjeta.
+  const { enOrden, sueltas } = lineasParaTarjeta([prod(707, '60262'), prod(708, '60263'), prod(824, '60294'), prod(1153, '60294')], guardados, lineas);
+  assert.deepEqual([...enOrden].map(([id, l]) => [id, l.cantidad, l.precio, l.subtotal, l.codigoComercial]),
+    [[707, 1, 54613, 54613, '60262'], [708, 2, 42008, 84016, '60263'], [824, 1, 54613, 54613, '60294'], [1153, 1, 54613, 54613, '60262']]);
+  assert.deepEqual(sueltas.map(s => [s.productoId, s.linea.subtotal]), [[730, 115084]]);
+  assert.equal([...enOrden.values()].reduce((s, l) => s + l.subtotal, 0) + sueltas[0].linea.subtotal!, lineas.reduce((s, l) => s + l.subtotal, 0));
 });
 
 test('una línea borrada de verdad sale de la orden; si la línea junta baja, el agregado se suelta', () => {

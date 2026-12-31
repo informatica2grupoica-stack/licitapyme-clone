@@ -15,7 +15,8 @@ import { registrarEvento } from '@/app/lib/historial';
 import { obtenerAprobaciones, obtenerEscenarioElegido, revisarMargenAprobado, calcularMargenPrevisto, MARGEN_MINIMO_PCT } from '@/app/lib/compras-aprobaciones';
 import { motivoNoEmitirPorCotizacion, proveedoresRenombrados, type CotizacionDeItem } from '@/app/lib/compras-oc-cotizacion-core';
 import { productosSoloEnOcAnuladas } from '@/app/lib/compras-oc-anuladas-core';
-import { repartirLineasOc, ocDistintaDeObuma, ubicarYaIncluidos, type ItemOc, type YaIncluido } from './compras-oc-lineas-core';
+import { repartirLineasOc, ocDistintaDeObuma, ubicarYaIncluidos, lineasParaTarjeta, type ItemOc, type YaIncluido } from './compras-oc-lineas-core';
+import { productosEnOtraOc, type OtraOc } from '@/app/lib/compras-en-otra-oc-core';
 import { numerosDeCotizacion } from '@/app/lib/compras-vinculos-core';
 import { seleccionDesdeClave, renombrarEnCompraElegida } from '@/app/lib/compras-auditor';
 import { marcarHitoReparto, obtenerReparto } from '@/app/lib/compras-reparto';
@@ -61,8 +62,12 @@ export interface ItemOrdenCompra {
   enOcObuma?: boolean;
   /** Folios de las OC que de verdad traen este producto (por SKU / lo que emitió Licitank). Vacío = ninguna. Ausente = no se pudo verificar. */
   foliosOc?: string[];
-  /** Precio neto unitario y subtotal de la línea tal como están en la OC de Obuma (solo en tarjetas con OC). Manda sobre la cotización: lo que vale es la OC. */
-  precioOc?: number; subtotalOc?: number;
+  /** Cantidad, precio neto unitario y subtotal de la línea tal como están en la OC de Obuma (solo en tarjetas con OC). Mandan sobre la cotización: lo que vale es la OC. */
+  cantidadOc?: number; precioOc?: number; subtotalOc?: number;
+  /** El SKU y el nombre con que la línea está en la OC, si no son los del producto (dos productos juntos en la línea de uno). */
+  skuOc?: string; nombreOc?: string;
+  /** Otras OC vigentes, de otro proveedor, que también llevan este producto (lo pone la ruta). Solo avisa. */
+  enOtraOc?: OtraOc[];
   /** Solo sin OC: las líneas con que saldrá en la orden cuando parte de las unidades tiene otro precio (talla 45). */
   lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>;
   /** Solo sin OC: las líneas repartidas de la cotización no calzan con la cantidad a comprar; así no se puede emitir. */
@@ -77,6 +82,8 @@ export interface ProveedorOrdenCompra {
   proveedorDireccion: string | null; proveedorComuna: string | null; proveedorEmail: string | null; proveedorTelefono: string | null;
   proveedorGiro: string | null; proveedorContacto: string | null;
   items: ItemOrdenCompra[]; subtotal: number;
+  /** Líneas que la OC trae en Obuma y que no son de ningún producto de la tarjeta: se muestran y suman, así el total es el de la orden. */
+  lineasSueltas?: Array<{ descripcion: string; sku: string | null; cantidad: number; precio: number; subtotal: number; otroProveedor: string | null; otrasOc: string[] }>;
   /** Flete neto de la compra directa a este proveedor (se precarga en el formulario de la OC). */
   fleteSugerido?: number | null;
   /** La parte de `fleteSugerido` que no es de una cotización de la tarjeta (compras rápidas): al separar por cotización va con ellas. */
@@ -261,7 +268,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
 
   // Las OC que emitió Licitank, por proveedor y con los productos que de verdad llevan (items_json). Un proveedor puede tener más de una:
   // 1089 (17-nov-2026): la 4062 de SINERGIA solo llevaba el Set Instrumental y la Mesa auxiliar quedó marcada «4062» sin poder emitirse.
-  type OcLicitank = { obumaCompraOcId: string; folio: string | null; total: number; fechaOc: string; productos: Set<number> | null; conFlete: boolean; creadoPor?: string | null; juntos: Map<number, { precio: number; subtotal: number }> };
+  type OcLicitank = { obumaCompraOcId: string; folio: string | null; total: number; fechaOc: string; productos: Set<number> | null; conFlete: boolean; creadoPor?: string | null; guardados: ItemOc[] };
   // Se indexan por RUT (no cambia) y, si no hay, por el nombre sin espacios/tildes: el texto crudo fallaba cuando Obuma o la cotización
   // escribían el nombre distinto (4061 de 4152-22-LE26: «TRANSPORTES Y» vs «TRANSPORTES  Y»).
   const ocsLicitankPorProveedor = new Map<string, OcLicitank[]>();
@@ -275,8 +282,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
   };
   for (const r of ocRows as any[]) {
     let productos: Set<number> | null = null;
-    // Productos que comparten una línea de Obuma: su precio y monto son su parte de la línea, no la línea entera.
-    const juntos = new Map<number, { precio: number; subtotal: number }>();
+    let guardados: ItemOc[] = [];
     // Una línea sin productoId (OC cuyas líneas se reescribieron desde Obuma, p. ej. 4102 de 1202333-67-LE26) se reconoce por su SKU: si no, la OC
     // «cubre todo» al proveedor y se traga lo que se compra después, sin dejar emitir otra orden.
     // Si dos productos comparten el SKU (4102: la compra rápida de $80.156 y 142 piolas aparte), desempata el monto de la línea.
@@ -290,11 +296,9 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       productos = new Set((JSON.parse(r.items_json || '[]') as any[])
         .map(i => i.productoId != null ? Number(i.productoId) : (productoDelSku(i) ?? NaN))
         .filter(n => Number.isFinite(n)));
-      const guardados = JSON.parse(r.items_json || '[]') as ItemOc[];
-      const comparten = new Set(guardados.filter(i => i.unidoA != null).flatMap(i => [Number(i.productoId), Number(i.unidoA)]));
-      for (const i of guardados) if (comparten.has(Number(i.productoId))) juntos.set(Number(i.productoId), { precio: Number(i.precioUnitario), subtotal: Number(i.subtotal) });
+      guardados = JSON.parse(r.items_json || '[]') as ItemOc[];
     } catch { /* items_json corrupto: se asume que cubre todo */ }
-    const oc: OcLicitank = { obumaCompraOcId: r.obuma_compra_oc_id, folio: r.obuma_folio, total: Number(r.total_neto), fechaOc: r.fecha_oc, productos: productos?.size ? productos : null, conFlete: Number(r.flete_monto) > 0, creadoPor: r.creado_por_nombre ?? null, juntos };
+    const oc: OcLicitank = { obumaCompraOcId: r.obuma_compra_oc_id, folio: r.obuma_folio, total: Number(r.total_neto), fechaOc: r.fecha_oc, productos: productos?.size ? productos : null, conFlete: Number(r.flete_monto) > 0, creadoPor: r.creado_por_nombre ?? null, guardados };
     // Una OC emitida con el nombre anterior sigue siendo de este proveedor: si no, se podría emitir dos veces.
     const hoy = nombreHoy.get(nombreComparable(r.proveedor_nombre));
     for (const k of new Set([...clavesProveedor(r.proveedor_rut, r.proveedor_nombre), ...(hoy ? clavesProveedor(null, hoy) : [])])) ocsLicitankPorProveedor.set(k, [...(ocsLicitankPorProveedor.get(k) ?? []), oc]);
@@ -409,21 +413,29 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       // Estado real en Obuma de la OC nuestra (SOLICITADA, FACTURADA…), para no mostrarla siempre como "emitida".
       const real = todasObuma.find(c => c.compraOcId === oc.obumaCompraOcId);
       const estado = real?.estado ?? null;
-      // Precio de cada línea según la OC de Obuma (visi-cooler 290 de 759-30-LE26: la cotización elegida decía $300.967 y la OC, la buena, $280.447).
-      // Solo por SKU propio que aparezca en UNA línea de la OC; si no, se queda el de la cotización.
-      if (real) for (const it of items) {
-        const parte = oc.juntos.get(it.productoId);
-        if (parte) { it.precioOc = Math.round(parte.precio); it.subtotalOc = Math.round(parte.subtotal); continue; }
-        const ks = [it.obumaCodigoComercial, it.obumaProductoId].filter((k): k is string => !!k && k !== '0' && !/^\d{1,4}$/.test(String(k))).map(String);
-        if (ks.length === 0) continue;
-        const ls = real.items.filter(i => ks.includes(String(i.codigoComercial)) || ks.includes(String(i.productoId)));
-        if (ls.length !== 1 || ls[0].precio == null) continue;
-        it.precioOc = Math.round(ls[0].precio);
-        it.subtotalOc = Math.round(ls[0].subtotal ?? ls[0].precio * (ls[0].cantidad ?? it.cantidad));
+      // Cada línea según la OC de Obuma (visi-cooler 290 de 759-30-LE26: la cotización elegida decía $300.967 y la OC, la buena, $280.447).
+      // Si la línea no se reconoce, se queda lo de la cotización.
+      let lineasSueltas: ProveedorOrdenCompra['lineasSueltas'];
+      if (real) {
+        const { enOrden, sueltas } = lineasParaTarjeta(items, oc.guardados, real.items);
+        for (const it of items) {
+          const l = enOrden.get(it.productoId);
+          if (!l) continue;
+          it.cantidadOc = l.cantidad; it.precioOc = Math.round(l.precio); it.subtotalOc = Math.round(l.subtotal);
+          if (l.codigoComercial && l.codigoComercial !== it.obumaCodigoComercial) { it.skuOc = l.codigoComercial; if (l.nombre) it.nombreOc = l.nombre; }
+        }
+        // Si no se sabe qué productos lleva la OC, tampoco cuáles de sus líneas sobran.
+        if (oc.productos && sueltas.length) lineasSueltas = sueltas.map(({ linea: l, productoId }) => ({
+          descripcion: l.descripcion, sku: l.codigoComercial ?? null, cantidad: l.cantidad ?? 0, precio: Math.round(l.precio ?? 0), subtotal: Math.round(l.subtotal ?? (l.precio ?? 0) * (l.cantidad ?? 0)),
+          otroProveedor: productoId != null ? cubiertos.find(c => c.productoId === productoId && !g.items.some(i => i.productoId === productoId))?.proveedor ?? null : null,
+          otrasOc: productoId == null ? [] : [...new Set([...ocsLicitankPorProveedor.values()].flat()
+            .filter(o => o.obumaCompraOcId !== oc.obumaCompraOcId && o.guardados.some(i => Number(i.productoId) === productoId) && !todasObuma.some(c => c.compraOcId === o.obumaCompraOcId && /anulad/i.test(c.estado || '')))
+            .map(o => o.folio ?? o.obumaCompraOcId))],
+        }));
       }
       // El monto es el de la OC como está HOY en Obuma, no el que se guardó al emitirla (OC 4068: se emitió por $1.406.000 y es $1.770.801).
       const totalHoy = real?.totalOriginal ?? real?.total;
-      return { ...g, items, subtotal: items.reduce((s, it) => s + it.subtotal, 0),
+      return { ...g, items, lineasSueltas, subtotal: items.reduce((s, it) => s + it.subtotal, 0),
         yaCreada: { obumaCompraOcId: oc.obumaCompraOcId, folio: oc.folio, total: totalHoy != null && totalHoy > 0 ? Math.round(totalHoy) : oc.total,fechaOc: oc.fechaOc, estado, creadoPor: oc.creadoPor ?? null } };
     });
     const faltan = g.items.filter(it => !asignados.has(it.productoId));
@@ -445,6 +457,11 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     } else {
       const ultima = tarjetas[tarjetas.length - 1];
       ultima.items.push(...faltan); ultima.subtotal += faltan.reduce((s, it) => s + it.subtotal, 0);
+      // Si uno de estos ya venía como línea de la orden (el flete de la OC 3998, con SKU genérico), se reconoce por el monto y no se cuenta dos veces.
+      for (const it of faltan) {
+        const n = ultima.lineasSueltas?.findIndex(l => Math.abs(l.subtotal - it.subtotal) <= 1) ?? -1;
+        if (n >= 0) ultima.lineasSueltas!.splice(n, 1);
+      }
       lista.push(...tarjetas);
     }
   }
@@ -532,6 +549,31 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     g.items = g.items.map(it => { const l = partidas.filter(x => x.productoId === it.productoId); return l.length > 1 ? { ...it, lineasReales: l.map(({ descripcion, cantidad, precioUnitario, subtotal }) => ({ descripcion, cantidad, precioUnitario, subtotal })) } : l[0]?.avisoCantidad ? { ...it, avisoCantidad: l[0].avisoCantidad } : it; });
   }
   return lista;
+}
+
+/** Productos de una compra que ya van en una OC vigente de otro proveedor, para avisar (nunca bloquea). Solo lee la base. */
+export async function productosYaEnOtraOc(negocioId: number, items: Array<{ productoId: number; proveedor: string }>): Promise<Map<number, OtraOc[]>> {
+  if (!items.length) return new Map();
+  const [[emitidas], [skuRows], [cotRows], reales] = await Promise.all([
+    pool.query(`SELECT obuma_compra_oc_id, obuma_folio, proveedor_nombre, proveedor_rut, items_json FROM compras_orden_compra_obuma WHERE negocio_id = ?`, [negocioId]) as any,
+    pool.query(`SELECT producto_id, obuma_producto_id, obuma_codigo_comercial FROM compras_sku WHERE negocio_id = ?`, [negocioId]) as any,
+    pool.query(`SELECT proveedor_nombre, proveedor_rut FROM compras_cotizacion WHERE negocio_id = ?`, [negocioId]) as any,
+    licitacionDeNegocio(negocioId).then(c => c ? comprasObumaDeLicitacion(c) : []),
+  ]);
+  const rut = (r: string | null | undefined) => (esRutGenericoExtranjero(r) ? null : rutNormalizado(r) || null);
+  const rutDe = new Map((cotRows as any[]).map(c => [nombreComparable(c.proveedor_nombre), rut(c.proveedor_rut)]));
+  const anuladas = new Set(reales.filter(c => /anulad/i.test(c.estado || '')).map(c => String(c.compraOcId)));
+  const propias = new Set((emitidas as any[]).map(r => String(r.obuma_compra_oc_id)));
+  const productosDe = (json: string | null): number[] => { try { return (JSON.parse(json || '[]') as any[]).filter(i => i.productoId != null).map(i => Number(i.productoId)); } catch { return []; } };
+  const ordenes = [
+    ...(emitidas as any[]).filter(r => !anuladas.has(String(r.obuma_compra_oc_id)))
+      .map(r => ({ folio: String(r.obuma_folio ?? r.obuma_compra_oc_id), proveedor: String(r.proveedor_nombre ?? ''), rut: rut(r.proveedor_rut), productos: productosDe(r.items_json), skus: [] as string[] })),
+    ...reales.filter(c => !anuladas.has(String(c.compraOcId)) && !propias.has(String(c.compraOcId)) && c.proveedorRazonSocial)
+      .map(c => ({ folio: c.folio || c.compraOcId, proveedor: c.proveedorRazonSocial!, rut: rut(c.proveedorRut), productos: null,
+        skus: c.items.filter(i => i.cantidadNegocio !== 0).flatMap(i => [i.productoId, i.codigoComercial]).filter((k): k is string => !!k) })),
+  ];
+  const skuDe = new Map((skuRows as any[]).map(r => [Number(r.producto_id), [r.obuma_producto_id, r.obuma_codigo_comercial].filter(k => k && k !== '0').map(String)]));
+  return productosEnOtraOc(items.map(i => ({ ...i, rut: rutDe.get(nombreComparable(i.proveedor)) ?? null })), ordenes, skuDe);
 }
 
 /** Un producto con OC emitida pasa a «Comprado». Misma regla que «Órdenes y facturas»: la OC que emitió Licitank (sus productos marcados) o

@@ -7,6 +7,8 @@ import { conBitacoraCompras } from '@/app/lib/compras-bitacora';
 import { NextRequest, NextResponse } from 'next/server';
 import { obtenerAsignacion } from '@/app/lib/compras';
 import { cuadroComparativo, detectarEspacioNegociacion, calcularEscenarios, elegirEscenario, escenarioElegidoTipo, enumerarCombinaciones, elegirCombinacion, combinacionElegidaClave, evaluarSeleccion, elegirSeleccion, seleccionDesdeClave, type TipoEscenario } from '@/app/lib/compras-auditor';
+import { productosYaEnOtraOc } from '@/app/lib/compras-oc-obuma';
+import { textoOtraOc } from '@/app/lib/compras-en-otra-oc-core';
 import { puedeOperarPreAprobacion, puedeVerPreAprobacion } from '@/app/api/compras/[negocioId]/route';
 
 export const runtime = 'nodejs';
@@ -19,6 +21,13 @@ function getUser(req: NextRequest) {
   const rol = req.headers.get('x-user-rol');
   const nombre = req.headers.get('x-user-nombre');
   return { id: id ? parseInt(id) : null, rol, nombre };
+}
+
+/** Avisos (no bloquean) de productos de la compra que ya van en una OC de otro proveedor. */
+async function avisosOtraOc(negocioId: number, comb: { items: Array<{ productoId: number; descripcion: string; proveedor: string }> } | null | undefined): Promise<string[]> {
+  if (!comb) return [];
+  const otras = await productosYaEnOtraOc(negocioId, comb.items).catch(e => { console.warn('[compras/escenarios] aviso de otra OC:', String(e).slice(0, 150)); return new Map(); });
+  return comb.items.filter(i => otras.has(i.productoId)).map(i => `«${i.descripcion.split(' - ')[0].slice(0, 70)}», elegido con ${i.proveedor}. ${textoOtraOc(otras.get(i.productoId)!)}`);
 }
 
 export async function GET(request: NextRequest, { params }: Params) {
@@ -42,7 +51,7 @@ export async function GET(request: NextRequest, { params }: Params) {
       claveP.then(c => c ? evaluarSeleccion(id, seleccionDesdeClave(c)).catch(() => null) : null),
     ]);
     return NextResponse.json({ success: true, cuadro, negociacion, escenarios, elegidoTipo: elegido?.tipo ?? null, elegidoCostoGuardado: elegido?.costoTotal ?? null, combinaciones, combinacionElegidaClave: claveElegida,
-      elegida: elegidaEv?.combinacion ?? null });
+      elegida: elegidaEv?.combinacion ?? null, yaEnOtraOc: await avisosOtraOc(id, elegidaEv?.combinacion), sinProveedor: (elegidaEv ? [...elegidaEv.faltan, ...elegidaEv.sinOferta] : []).map(f => f.descripcion.slice(0, 70)) });
   } catch (error) {
     console.error('[compras/escenarios][GET]', String(error));
     return NextResponse.json({ error: 'No se pudieron calcular los escenarios.' }, { status: 500 });
@@ -69,7 +78,8 @@ export async function POST(request: NextRequest, { params }: Params) {
     if (!asignacion) return NextResponse.json({ error: 'Compras no está abierto para este negocio.' }, { status: 404 });
     if (!(await puedeOperarPreAprobacion(userId, rol, asignacion.asignadoA, asignacion.coencargados))) return NextResponse.json({ error: 'Sin acceso.' }, { status: 403 });
     const body = await request.json();
-    return NextResponse.json({ success: true, ...(await evaluarSeleccion(id, leerSeleccion(body.seleccion))) });
+    const ev = await evaluarSeleccion(id, leerSeleccion(body.seleccion));
+    return NextResponse.json({ success: true, ...ev, yaEnOtraOc: await avisosOtraOc(id, ev.combinacion) });
   } catch (error) {
     console.error('[compras/escenarios][POST]', String(error));
     return NextResponse.json({ error: 'No se pudo armar la compra.' }, { status: 500 });

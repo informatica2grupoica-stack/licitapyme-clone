@@ -29,6 +29,7 @@ import { CrearProveedorObumaModal, type FormProveedor } from './CrearProveedorOb
 import { ElegirExtranjero } from './ElegirExtranjero';
 import { esRutGenericoExtranjero } from '@/app/lib/rut-generico';
 import { useAgrupar, SelectorAgrupar } from './AgruparCompra';
+import { textoOtraOc, type OtraOc } from '@/app/lib/compras-en-otra-oc-core';
 import { CompraAsistida, type PasoCompra } from './CompraAsistida';
 import { soloMiraPagos, useSession } from '@/app/lib/session-context';
 import { idsPorDefecto, repiteOcDeObuma } from '@/app/lib/compras-oc-revision-core';
@@ -45,7 +46,7 @@ interface Reparto {
 }
 type Hito = 'ocEmitida' | 'pagoRegistrado' | 'anticipoPagado' | 'facturaCompraRegistrada' | 'carpetaProyectoCreada' | 'provisionFondos';
 
-interface ItemOC { productoId: number; descripcion: string; nombreSku?: string; cantidad: number; precioUnitario: number; subtotal: number; obumaProductoId: string | null; obumaCodigoComercial: string | null; aprobado?: boolean; estadoLinea?: 'APROBADA' | 'RECHAZADA' | 'SIN_DECIDIR' | null; compraRapida?: boolean; enOcObuma?: boolean; foliosOc?: string[]; precioOc?: number; subtotalOc?: number; avisoCantidad?: string; lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>; cotizacion?: CotizacionDeItem | null }
+interface ItemOC { productoId: number; descripcion: string; nombreSku?: string; cantidad: number; precioUnitario: number; subtotal: number; obumaProductoId: string | null; obumaCodigoComercial: string | null; aprobado?: boolean; estadoLinea?: 'APROBADA' | 'RECHAZADA' | 'SIN_DECIDIR' | null; compraRapida?: boolean; enOcObuma?: boolean; foliosOc?: string[]; cantidadOc?: number; precioOc?: number; subtotalOc?: number; skuOc?: string; nombreOc?: string; enOtraOc?: OtraOc[]; avisoCantidad?: string; lineasReales?: Array<{ descripcion: string; cantidad: number; precioUnitario: number; subtotal: number }>; cotizacion?: CotizacionDeItem | null }
 interface ProveedorOC {
   /** Solo en la pantalla: identifica la tarjeta (el proveedor, o proveedor + cotización) y la cotización si es una sola. */
   clave?: string; cotizacion?: CotizacionDeItem | null;
@@ -53,6 +54,7 @@ interface ProveedorOC {
   proveedorDireccion: string | null; proveedorComuna: string | null; proveedorEmail: string | null; proveedorTelefono: string | null;
   proveedorGiro: string | null; proveedorContacto: string | null;
   items: ItemOC[]; subtotal: number; fleteSugerido?: number | null;
+  lineasSueltas?: Array<{ descripcion: string; sku: string | null; cantidad: number; precio: number; subtotal: number; otroProveedor: string | null; otrasOc: string[] }>;
   monedaCotizacion?: string | null; tipoCambioCotizacion?: number | null;
   yaCreada: { obumaCompraOcId: string; folio: string | null; total: number; fechaOc: string; estado?: string | null; creadoPor?: string | null } | null;
   posibleDuplicadoObuma: { folio: string | null; referencia: string; fecha: string; total: number } | null;
@@ -1027,9 +1029,11 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                     <td className="px-3 py-2"><input type="checkbox" checked={marcado} disabled={rech || !puedeOperar} onChange={() => alternarItem(p, it.productoId)} className="accent-teal-600" aria-label={`Incluir ${it.descripcion.split(' - ')[0]} en la orden`} /></td>
                                   )}
                                   <td className="px-2 py-2 whitespace-nowrap">{(it.foliosOc ? it.foliosOc.join(' · ') : folios) ? <span className="font-semibold tabular-nums text-slate-900">{it.foliosOc ? it.foliosOc.join(' · ') : folios}</span> : <span className="text-amber-700 font-medium">Sin emitir</span>}</td>
-                                  <td className="px-2 py-2 font-medium text-slate-800">{it.nombreSku || it.descripcion.split(' - ')[0]}{it.nombreSku && <div className="text-[10.5px] font-normal text-slate-500">En la licitación: {it.descripcion.split(' - ')[0]}</div>}{it.lineasReales && <div className="text-[10.5px] font-normal text-slate-500">Sale en {it.lineasReales.length} líneas en la orden</div>}{it.avisoCantidad && <div className="text-[10.5px] font-medium text-amber-700">No se puede emitir: {it.avisoCantidad}</div>}</td>
-                                  <td className="px-2 py-2 whitespace-nowrap tabular-nums">{it.obumaCodigoComercial ? <span className="text-slate-700">{it.obumaCodigoComercial}</span> : <span className="text-amber-700">sin SKU todavía</span>}</td>
-                                  <td className="px-2 py-2 text-right tabular-nums">{it.lineasReales ? it.lineasReales.map((l, i) => <div key={i}>{l.cantidad}</div>) : it.cantidad}</td>
+                                  <td className="px-2 py-2 font-medium text-slate-800">{it.nombreOc || it.nombreSku || it.descripcion.split(' - ')[0]}{(it.nombreOc || it.nombreSku) && <div className="text-[10.5px] font-normal text-slate-500">En la licitación: {it.descripcion.split(' - ')[0]}</div>}{it.lineasReales && <div className="text-[10.5px] font-normal text-slate-500">Sale en {it.lineasReales.length} líneas en la orden</div>}{it.enOtraOc && <div className="text-[10.5px] font-medium text-amber-700">{textoOtraOc(it.enOtraOc)}: revisa que no se compre dos veces</div>}{it.avisoCantidad && <div className="text-[10.5px] font-medium text-amber-700">No se puede emitir: {it.avisoCantidad}</div>}</td>
+                                  <td className="px-2 py-2 whitespace-nowrap tabular-nums">{it.skuOc || it.obumaCodigoComercial ? <span className="text-slate-700">{it.skuOc || it.obumaCodigoComercial}</span> : <span className="text-amber-700">sin SKU todavía</span>}</td>
+                                  <td className="px-2 py-2 text-right tabular-nums">{it.lineasReales ? it.lineasReales.map((l, i) => <div key={i}>{l.cantidad}</div>) : it.cantidadOc ?? it.cantidad}
+                                    {it.cantidadOc != null && Math.abs(it.cantidadOc - it.cantidad) > 0.001 && <div className="text-[10.5px] font-normal text-amber-700" title="La cantidad de la orden en Obuma es distinta a la de la compra elegida">se piden: {it.cantidad}</div>}
+                                  </td>
                                   <td className="px-2 py-2 text-right tabular-nums">
                                     {it.lineasReales ? it.lineasReales.map((l, i) => <div key={i}>{fmtCLP(l.precioUnitario)}</div>) : fmtCLP(it.precioOc ?? it.precioUnitario)}
                                     {it.precioOc != null && Math.abs(it.precioOc - it.precioUnitario) > 1 && <div className="text-[10.5px] font-normal text-amber-700" title="El precio de la orden en Obuma es distinto al de la cotización elegida">cotización: {fmtCLP(it.precioUnitario)}</div>}
@@ -1040,11 +1044,26 @@ export function RepartoAdminCard({ negocioId, puedeOperar, parte = 'todo', ocult
                                 </tr>
                               );
                             })}
+                            {!editable && p.lineasSueltas?.map((l, i) => (
+                              <tr key={`suelta-${i}`} data-testid="oc-linea-suelta">
+                                <td className="px-2 py-2 whitespace-nowrap font-semibold tabular-nums text-slate-900">{p.yaCreada?.folio ?? folios}</td>
+                                <td className="px-2 py-2 font-medium text-slate-800">{l.descripcion}
+                                  {l.otrasOc.length > 0 ? <div className="text-[10.5px] font-medium text-amber-700">También está en la OC {l.otrasOc.join(' · ')}: revisa que no se compre dos veces</div>
+                                    : l.otroProveedor ? <div className="text-[10.5px] font-medium text-amber-700">En la compra elegida va con {l.otroProveedor}</div>
+                                    : <div className="text-[10.5px] font-normal text-slate-500">Está en la orden de Obuma, pero no en la compra elegida</div>}
+                                </td>
+                                <td className="px-2 py-2 whitespace-nowrap tabular-nums text-slate-700">{l.sku ?? '—'}</td>
+                                <td className="px-2 py-2 text-right tabular-nums">{l.cantidad}</td>
+                                <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(l.precio)}</td>
+                                <td className="px-2 py-2 text-right tabular-nums font-semibold">{fmtCLP(l.subtotal)}</td>
+                                <td className="px-2 py-2">{conPunto('#d97706', 'Revisar')}</td>
+                              </tr>
+                            ))}
                           </tbody>
                           <tfoot>
                             <tr className="bg-slate-50 font-semibold text-slate-800 border-t border-slate-200">
                               <td className="px-3 py-2" colSpan={editable ? 6 : 5}>{editable ? `Total de la orden (${idsSel(p).length} de ${p.items.length} productos marcados)` : 'Total'}</td>
-                              <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(editable ? subtotalSel(p) : p.items.reduce((s, it) => s + (it.subtotalOc ?? it.subtotal), 0))}</td>
+                              <td className="px-2 py-2 text-right tabular-nums">{fmtCLP(editable ? subtotalSel(p) : p.items.reduce((s, it) => s + (it.subtotalOc ?? it.subtotal), 0) + (p.lineasSueltas ?? []).reduce((s, l) => s + l.subtotal, 0))}</td>
                               <td className="px-2 py-2 text-[11px] font-normal text-zinc-500" colSpan={editable ? 2 : 1}>neto, sin IVA</td>
                             </tr>
                           </tfoot>
