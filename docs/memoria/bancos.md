@@ -1,5 +1,10 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-31 — Comprobante oficial del banco para el proveedor — en estudio, nada construido
+**Pedido del dueño:** mandar al proveedor (correo) y al vendedor (WhatsApp) el comprobante del pago, con copia a quien mandó el pago; prefiere el del banco al PDF propio (muestra: `scripts/scratch/comprobante-ejemplo.pdf`).
+**Visto en Security (página leída el 2026-12-14):** en «Cartola de transferencias» el detalle de una enviada tiene el botón «Enviar correo» (`MailDetalleEnviadas()`), y cada fila trae `MailDestino`. **Sin probar:** qué manda, si deja elegir el correo o poner copia, y si el detalle se puede bajar o imprimir.
+**BancoEstado:** no se ha visto si la lista de enviadas deja bajar el comprobante; sería con la extensión, nunca con robot.
+
 ## 2026-12-31 — Con un pago anterior sin pagar: se avisa y se confirma, no se bloquea (en código, sin commit ni desplegar)
 **Regla del dueño:** las transferencias viejas a veces no se pueden eliminar y no se van a realizar. Al subir un pago hay que decir «ojo, el día tal ya se subió un pago de tanto y aún no está pagado: usa ese o elimínalo», y si la persona lo quiere dejar, que suba el nuevo **con una confirmación**. No poner trabas nuevas aquí.
 - **Aviso al apretar «Subir a Security»:** «Dejarlos y subir igual», «Usar el N° …: no subir otro» (si una es del mismo monto; las demás quedan aparte) o «No subir por ahora». Al confirmar sigue directo a la ventana de subida.
