@@ -130,7 +130,7 @@ test('al volver a mirar dice si siguen, se pagaron o ya no están', () => {
   const a = { filas: [...previas(mandado(dos4148)), { ...f4148('3', 'pago') }], porNombre: 'Ana', at: '' };
   assert.deepEqual(alDia(a, [f4148('22792005', 'pago'), f4148('22792012', undefined, 'PAGADA')]).filas.map(f => [f.numero, f.estado, f.espera]), [['22792005', 'PENDIENTE', 'pago'], ['22792012', 'PAGADA', undefined], ['3', 'NO_ESTA', undefined]]);
 });
-test('con las otras no se puede pasar el total de la orden', () => {
+test('con las otras, cuánto se pasaría del total de la orden (se avisa, no frena)', () => {
   const oc = { total: 45_571_764, pagado: 900_000, pedido: 5_000_000 };
   assert.equal(pasaDelTotal(oc, previas(mandado(dos4148))), 0);
   assert.equal(pasaDelTotal({ ...oc, total: 12_000_000 }, previas(mandado(dos4148))), 3_900_000);

@@ -22,7 +22,7 @@ import { cuadroInicial, cuadrosDePago, cuantosEn, type Cuadro } from '@/app/lib/
 import type { OrdenConAvance } from '@/app/lib/avance-pagos-core';
 import { cuentaPlana, NOMBRE_BANCO_PAGO } from '@/app/lib/validar-cuenta-core';
 import { avisoParecidas, textoReserva, textoSinAparecer } from '@/app/lib/pago-en-banco-core';
-import { deMasEnCerrado, dudaAbierta, PASOS_LECTURA, previas, sinPrevias, textoEstado, textoFila, type EnBanco, type FilaAparte, type FilaEnBanco } from '@/app/lib/compras-robot-security-core';
+import { deMasEnCerrado, dudaAbierta, pasaDelTotal, PASOS_LECTURA, previas, sinPrevias, textoEstado, textoFila, type EnBanco, type FilaAparte, type FilaEnBanco } from '@/app/lib/compras-robot-security-core';
 import { etapasDelPago, type FilaEtapa } from '@/app/lib/etapas-pago-core';
 import type { PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import { COMENTARIO_MINIMO, motivosPropios } from '@/app/lib/pauta-pago-core';
@@ -86,7 +86,7 @@ function enQueVa(p: PagoVisto): Situacion {
   // Una cuenta nueva sin corroborar va con «Les falta algo»: es algo que hace la misma persona.
   const paso = p.pauta?.paso === 'corroborar' ? null : p.pauta?.paso, grupo: Grupo = subido ? 'mirar' : paso === 'corregir' ? 'detenidos' : paso ?? 'listos';
   if (p.robotSituacion === 'en_curso') return { grupo: subido ? 'esperan' : grupo, color: TEAL, texto: 'El robot lo está subiendo' };
-  if (p.previas.length) return { grupo, color: ROJO, texto: `No se ha subido: la orden ya tiene ${clp(sumaFilas(p.previas))} sin pagar en Security` };
+  if (p.previas.length) return { grupo, color: AMBAR, texto: `Falta subirlo. Ojo: la orden ya tiene ${clp(sumaFilas(p.previas))} sin pagar en Security` };
   if (b?.sobra) return { grupo, color: ROJO, texto: `En el banco hay ${clp(b.sobra)} más que este pago` };
   if (b && dudaDe(p)) return { grupo, color: AMBAR, texto: dudaDe(p)! };
   if (p.robotSituacion === 'dudoso') return { grupo, color: ROJO, texto: 'El robot se cortó: revisar en el banco' };
@@ -176,20 +176,25 @@ export function VistaPagos({ pagos: crudos, licitacion, ver, onCambio }: { pagos
       return d.pagos;
     } catch (e: any) { void avisar({ tono: 'error', titulo: falla, mensaje: e.message }); return null; } finally { setCambiando(false); }
   };
-  /** La orden ya tenía transferencias sin pagar: antes de subir otra, la persona dice qué son. Si son otros pagos, sigue directo a la ventana para subir este. */
+  /** De la misma orden ya se subió algo que aún no se paga: se avisa cuándo y cuánto, y con una confirmación se sube igual. También deja usar lo que ya está. No frena (dueño, 31-dic-2026). */
   const [subirId, setSubirId] = useState<number | null>(null), aSubir = pagos.find(p => p.id === subirId);
+  const yaSubidos = (p: PagoPorHacer) => crudos.filter(x => x.id !== p.id && x.negocioId === p.negocioId && x.ocFolio === p.ocFolio && x.estado === 'SUBIDO' && falta(x) > 0);
   const preguntar = async (p: PagoVisto, comprobado = false): Promise<void> => {
-    const l = p.previas, total = sumaFilas(l), visto = l.map(f => f.numero).join(','), una = l.length === 1;
+    const l = p.previas, otros = yaSubidos(p), total = sumaFilas(l) + otros.reduce((s, x) => s + falta(x), 0), visto = l.map(f => f.numero).join(','), n = l.length + otros.length, una = n === 1;
+    const dia = fecha(l[0]?.fecha ?? otros[0]?.subidoAt), pasa = pasaDelTotal(p.oc, [...(p.aparte?.filas ?? []), ...l]), iguales = !p.enBanco && p.banco === 'security' ? l.filter(f => f.monto === falta(p)) : [];
     const r = await avisar({
-      tono: 'atencion', titulo: comprobado ? `Comprobado: ${una ? 'sigue' : 'siguen'} sin pagar` : `Ojo: la OC ${p.ocFolio} ya tiene ${una ? 'una transferencia' : `${l.length} transferencias`} sin pagar`,
-      mensaje: `${una ? 'Está' : 'Están'} en Security desde antes de este pago de ${clp(falta(p))}, que todavía no se sube.`, lista: l.map(textoFila),
-      ayuda: `Si subes este igual, quedan ${clp(total + falta(p))} esperando al administrador para esta orden.${crudos.find(x => x.id === p.id)?.enBanco ? ` Visto en el banco el ${fecha(crudos.find(x => x.id === p.id)!.enBanco!.at)} a las ${crudos.find(x => x.id === p.id)!.enBanco!.at.slice(11, 16)}.` : ''} Si ya no van, hay que eliminarlas en Security.`,
-      acciones: [...(!comprobado && p.hayRobot ? [{ id: 'comprobar', label: 'Comprobar en Security qué pasó' }] : []), { id: 'otros', label: `Son otros pagos: subir ${clp(falta(p))} igual` },
-        ...(total === falta(p) && !p.enBanco && p.banco === 'security' ? [{ id: 'mismo', label: 'Es este mismo pago: no subir otro' }] : [])], cerrar: 'No subir por ahora',
-    });
+      tono: 'atencion', titulo: una ? `Ojo: el ${dia} ya se subió un pago de ${clp(total)}` : `Ojo: ya se subieron ${n} pagos, por ${clp(total)}`,
+      mensaje: `${una ? 'Es' : 'Son'} de esta misma OC ${p.ocFolio} y aún no ${una ? 'está pagado' : 'están pagados'}.`,
+      lista: [...l.map(textoFila), ...otros.map(x => `${clp(falta(x))} del ${fecha(x.subidoAt)}, ${bancoPago(x.banco)?.banco ?? 'banco'}, lo subió ${x.subidoPorNombre ?? 'alguien'}, sin pagar`)],
+      ayuda: `Usa ${una ? 'ese o elimínalo' : 'uno de esos o elimínalos'} en el banco. Si lo${una ? '' : 's'} dejas, puedes subir este igual: quedarían ${clp(total + falta(p))} esperando al administrador.${pasa > 0 ? ` Eso pasa en ${clp(pasa)} el total de la orden.` : ''}`,
+      acciones: [{ id: 'otros', label: `Dejarlo${una ? '' : 's'} y subir ${clp(falta(p))} igual` },
+        ...iguales.slice(0, 3).map(f => ({ id: `usar-${f.numero}`, label: l.length === 1 ? 'Usar ese: no subir otro' : `Usar el N° ${f.numero}: no subir otro` })),
+        ...(l.length > 1 && sumaFilas(l) === falta(p) && !p.enBanco && p.banco === 'security' ? [{ id: 'mismo', label: 'Usar esos: no subir otro' }] : []),
+        ...(!comprobado && l.length && p.hayRobot ? [{ id: 'comprobar', label: 'Comprobar en Security si se pagó' }] : [])], cerrar: 'No subir por ahora',
+    }), usar = r?.startsWith('usar-') ? r.slice(5) : '';
     if (r === 'comprobar') { comprobando.current = p.id; await revisarBanco(); }
-    if (r === 'mismo') { if (await mandar({ accion: 'previas', ids: String(p.id), son: 'mismo', visto }, 'No se guardó')) void avisar({ tono: 'exito', titulo: 'Marcado como subido', mensaje: `OC ${p.ocFolio}: se usa lo que ya estaba en Security. No se cargó nada nuevo y falta que el administrador lo pague.` }); }
-    if (r === 'otros' && await mandar({ accion: 'previas', ids: String(p.id), son: 'otros', visto }, 'No se puede subir otro pago') && p.hayRobot && p.banco === 'security') setSubirId(p.id);
+    if (r === 'mismo' || usar) { if (await mandar({ accion: 'previas', ids: String(p.id), son: 'mismo', visto, usar }, 'No se guardó')) void avisar({ tono: 'exito', titulo: 'Marcado como subido', mensaje: `OC ${p.ocFolio}: se usa lo que ya estaba en Security. No se cargó nada nuevo y falta que el administrador lo pague.` }); }
+    if (r === 'otros' && (!l.length || await mandar({ accion: 'previas', ids: String(p.id), son: 'otros', visto }, 'No se puede subir otro pago')) && p.hayRobot && p.banco === 'security') setSubirId(p.id);
   };
   const comprobando = useRef<number | null>(null);
   /** Los pagos que esta persona mandó al robot, con la hora de su última vuelta anterior: al terminar, se le dice cómo quedó. */
@@ -291,7 +296,7 @@ export function VistaPagos({ pagos: crudos, licitacion, ver, onCambio }: { pagos
   const deTarjeta = (p: PagoVisto) => ({
     p, ocupado: cambiando || p.robotSituacion === 'en_curso', lectura, elegible: !soloVer && cuadro === 'subir' && lista.length > 1 && !p.problema, elegido: marcados.includes(p.id),
     onAbrir: () => { setVentana({ pago: p.id }); void leerSolo(p); }, onCerrar: cerrar, onElegir: (v: boolean) => setMarcados(m => v ? [...m, p.id] : m.filter(x => x !== p.id)),
-    onPrevias: () => { void preguntar(p, leido(p)); }, onSubir: () => setSubirId(p.id),
+    onPrevias: () => { void preguntar(p, leido(p)); }, onSubir: () => { if (p.estado === 'POR_REVISAR' && yaSubidos(p).length) void preguntar(p, leido(p)); else setSubirId(p.id); },
     onRobot: async (monto: string, correo: string) => {
       lanzados.current.set(p.id, p.robot?.at ?? null);
       const ok = await mandar({ accion: 'robot', ids: String(p.id), monto, correo }, 'No se subió el pago');
@@ -497,7 +502,7 @@ function TarjetaPago({ p, abierto, onAbrir, onCerrar, ocupado, onPrevias, onSubi
         )}
 
         {leeSecurity(p) && !enCurso && <LecturaSecurity p={p} l={lectura} ocupado={ocupado} onLeer={onLeer} />}
-        {p.previas.length > 0 && <Previas p={p} ocupado={ocupado} mirando={mirando} onDecidir={onPrevias} />}
+        {p.previas.length > 0 && <Previas p={p} ocupado={ocupado} mirando={mirando} conRobot={!!conRobot} onDecidir={onPrevias} />}
         {(!p.previas.length || !!p.enBanco || salio || !!p.visto?.parecidas.length || !!p.aparte) && <Etapas p={p} />}
         {abierta && !p.problema && !p.previas.length && !((salio || (p.enBanco?.filas.length && !porCargar(p))) && p.estado === 'POR_REVISAR') && (listo || (p.estado === 'SUBIDO' && prov?.banco)) && <DatosBanco p={p} tope={bancoPago(p.banco)?.tope ?? Infinity} onCompletar={soloVer || enCurso || prov?.extranjero ? null : onCuenta} ocupado={ocupado} conRobot={conRobot} mirando={mirando} onLeer={onLeer} />}
 
@@ -613,15 +618,15 @@ const FilasPrevias = ({ filas }: { filas: FilaAparte[] }) => <ul className="mt-2
     <span className="text-xs text-tinta-2 dark:text-slate-400">{[`${fecha(f.fecha)} ${f.fecha.slice(11, 16)}`.trim(), `N°\u00a0${f.numero}`, f.creadaPor && `la creó ${f.creadaPor}`].filter(Boolean).join(' · ')}</span>
   </li>))}</ul>;
 /** La orden ya tenía transferencias sin pagar cuando se mandó este pago. */
-function Previas({ p, ocupado, mirando, onDecidir }: { p: PagoVisto; ocupado: boolean; mirando: boolean; onDecidir: () => void }) {
+function Previas({ p, ocupado, mirando, conRobot, onDecidir }: { p: PagoVisto; /** Está el botón «Subir a Security», que pregunta lo mismo. */ conRobot: boolean; ocupado: boolean; mirando: boolean; onDecidir: () => void }) {
   const soloVer = useSoloVer(), una = p.previas.length === 1;
   return (
     <section className="mt-3 border-t border-linea pt-3 dark:border-slate-800" data-testid={`previas-${p.id}`}>
-      <h4 className={`text-[15px] font-semibold ${LETRA[ROJO]}`}>{una ? 'Hay una transferencia anterior sin pagar' : `Hay ${p.previas.length} transferencias anteriores sin pagar`}</h4>
-      <p className="mt-1 text-[13px] text-tinta dark:text-slate-200">{una ? 'Quedó cargada' : 'Quedaron cargadas'} en Security para la OC {p.ocFolio} antes de este pago. Por eso no se ha subido.</p>
+      <h4 className={`text-[15px] font-semibold ${LETRA[AMBAR]}`}>{una ? 'Hay una transferencia anterior sin pagar' : `Hay ${p.previas.length} transferencias anteriores sin pagar`}</h4>
+      <p className="mt-1 text-[13px] text-tinta dark:text-slate-200">{una ? 'Quedó cargada' : 'Quedaron cargadas'} en Security para la OC {p.ocFolio} antes de este pago.</p>
       <FilasPrevias filas={p.previas} />
-      <p className="mt-2 text-[13px] text-tinta-2 dark:text-slate-400">{una ? 'Si el administrador la aprueba, se paga.' : `Si el administrador las aprueba, se pagan ${clp(sumaFilas(p.previas))}.`} Si ya no {una ? 'va, hay que eliminarla' : 'van, hay que eliminarlas'} en Security.</p>
-      {!soloVer && <Boton variante="secundario" tamano="sm" className="mt-2" disabled={ocupado || mirando} onClick={onDecidir} data-testid={`decidir-${p.id}`}>{mirando ? <><Loader2 size={16} className="animate-spin" />Leyendo Security…</> : leido(p) ? 'Decidir qué hacer' : 'Comprobar o decidir'}</Boton>}
+      <p className="mt-2 text-[13px] text-tinta-2 dark:text-slate-400">{conRobot ? 'Puedes subir este pago igual: aprieta «Subir a Security» y confirma. Ahí también puedes elegir usar lo que ya está.' : 'Puedes usar lo que ya está o subir este pago igual.'} {una ? 'Si no va, avísale al administrador que no la apruebe.' : 'Si no van, avísale al administrador que no las apruebe.'}</p>
+      {!soloVer && !conRobot && <Boton variante="secundario" tamano="sm" className="mt-2" disabled={ocupado || mirando} onClick={onDecidir} data-testid={`decidir-${p.id}`}>{mirando ? <><Loader2 size={16} className="animate-spin" />Leyendo Security…</> : leido(p) ? 'Decidir qué hacer' : 'Comprobar o decidir'}</Boton>}
     </section>
   );
 }
@@ -686,7 +691,7 @@ function Etapas({ p }: { p: PagoPorHacer }) {
       {salio && <p className="mt-3 text-tinta-2 dark:text-slate-400">{soloVer ? 'Ya salió del banco y falta registrarlo.' : v!.registrable ? 'Ya salió del banco: regístralo aquí. Hasta entonces no se puede subir ni anotar a mano, para no pagarlo dos veces.'
         : <>Ya salió del banco, pero no calza con lo que falta de esta orden, o es de varias. Revísalo en <Link href={`/compras/${p.negocioId}?fase=compra`} className={ENLACE}>la licitación</Link>, en «Buscar pagos». Hasta entonces no se puede subir ni anotar a mano.</>}</p>}
       {abierta && b && b.sobra > 0 && <p className="mt-3 font-medium text-urgente" role="alert">En el banco hay {clp(b.sobra)} más que este pago. Revisen cuál eliminar antes de firmar.</p>}
-      {p.aparte && <div className="mt-3" data-testid={`aparte-${p.id}`}><p className="text-tinta-2 dark:text-slate-400">Otros pagos de esta orden en Security. {p.aparte.porNombre ?? 'Alguien'} dijo el {fecha(p.aparte.at)} que no son este:</p><FilasPrevias filas={p.aparte.filas} /></div>}
+      {p.aparte && <div className="mt-3" data-testid={`aparte-${p.id}`}><p className="text-tinta-2 dark:text-slate-400">Otros pagos de esta orden en Security. {p.aparte.porNombre ?? 'Alguien'} confirmó el {fecha(p.aparte.at)} dejarlas y seguir con este:</p><FilasPrevias filas={p.aparte.filas} /></div>}
       {p.estado === 'PAGADO' && b && <DeMasEnCerrado b={b} />}
       {abierta && b?.duda && (dudaDe(p) ? <p className="mt-3 text-alerta">{b.duda}</p> : <p className="mt-3 text-tinta-2 dark:text-slate-400">{b.duda} {p.dudaRevisada!.porNombre ?? 'Alguien'} lo miró el {fecha(p.dudaRevisada!.at)} y no es de este pago.</p>)}
       {aviso && <p className="mt-3 text-alerta">{aviso}</p>}

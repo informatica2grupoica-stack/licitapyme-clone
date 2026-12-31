@@ -6,6 +6,15 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/compras.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-31 · OC 4187 (727202-72-LP26, negocio 1356): rotomartillos «repetidos» (solo revisado, nada cambiado)
+
+**Causa:** la OC trae 2 rotomartillos (SKU 6026434263) y el costeo pide 3 (708, 823 y 1152: tres renglones de las bases). `repartirLineasOc` ve una unidad de más y dos productos idénticos que la explican, no adivina, y deja LOS DOS pendientes en una segunda tarjeta de MARSELLA. «Eliminar» tampoco deja: pide que calcen todos. Líneas y total de Licitank y Obuma son iguales ($810.165 neto).
+**Pendiente (decide el dueño):**
+- Subir la línea a 3 en la OC y «Actualizar desde Obuma»: simulado, los tres quedan en la 4187 y ya no hay nada pendiente en la segunda tarjeta.
+- La sierra inalámbrica Makita 18 V (730, se pide 1) está en la 4187 ($115.084) y en la 4188 de REPRESENTACIONES VAL ($330.076, ya pagada).
+- La placa compactadora (790, $538.287 en MARSELLA) salió de la 4187 y sigue «Pendiente», sin OC ni tarjeta por emitir.
+- Mejora posible: si los productos son idénticos (mismo SKU, precio y cantidad), sumar los que alcancen y dejar pendiente solo lo que falta.
+
 ## 2026-12-31 · «Mandar a pago» ordenado y sin razón del pago (sin commit ni desplegar, sin migración)
 
 **Decisión del dueño:** la razón del pago no se usa: no se pide al mandar ni se muestra en ninguna parte (orden, «Pagos por hacer», buscador). No volver a proponerla. La columna `razon` sigue en la base con las antiguas; las nuevas quedan vacías.

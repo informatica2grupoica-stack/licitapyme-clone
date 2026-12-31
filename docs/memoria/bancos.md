@@ -1,5 +1,15 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-31 — Con un pago anterior sin pagar: se avisa y se confirma, no se bloquea (en código, sin commit ni desplegar)
+**Regla del dueño:** las transferencias viejas a veces no se pueden eliminar y no se van a realizar. Al subir un pago hay que decir «ojo, el día tal ya se subió un pago de tanto y aún no está pagado: usa ese o elimínalo», y si la persona lo quiere dejar, que suba el nuevo **con una confirmación**. No poner trabas nuevas aquí.
+- **Aviso al apretar «Subir a Security»:** «Dejarlos y subir igual», «Usar el N° …: no subir otro» (si una es del mismo monto; las demás quedan aparte) o «No subir por ahora». Al confirmar sigue directo a la ventana de subida.
+- **En ámbar, no en rojo:** el rojo hacía creer que el pago estaba bloqueado. La ventana dice «Puedes subir este pago igual: aprieta «Subir a Security» y confirma»; sin el botón «Comprobar o decidir» cuando está ese.
+- **También avisa** si hay otro pago de la misma orden ya marcado como subido en LICITANK y sin pagar, en cualquiera de los dos bancos.
+- **Pasarse del total de la orden ya no frena** (antes `sinPasarse`): se dice en el aviso y le llega al administrador.
+- **Queda igual:** el nombre de quien confirmó, y que con transferencias dejadas aparte el pago no se registra solo: hay que apretar «Registrar».
+- **Límite:** BancoEstado no da la fecha de lo que espera, así que lo cargado allá fuera de LICITANK no se avisa así.
+- **Verificado:** batería completa, rutas reales en la base local (`_prueba-previas.mts`), robot contra un Security simulado (`_robot-previas.mts`) y pantalla con datos inventados a 1366 y 375 (`_conf-captura.mjs`; necesita la página temporal `app/ayuda/tmp-abrir`). **Sin probar** en Security real.
+
 ## 2026-12-31 — Al abrir un pago, Security se lee solo; la ventana muestra los pagos hechos de la orden (en código, sin commit ni desplegar)
 **Pedido del dueño (OC 4148):** que al abrir el pago se lea el banco solo y se vea qué está haciendo; ver los pagos ya hechos de la orden antes de mandar otro; que «en qué va» se entienda a la primera; y no decir «jefe».
 - **Regla de texto:** a quien aprueba y paga en el banco se le dice **«el administrador»**, nunca «el jefe», en pagos, avisos y extensión. El «jefe de ventas» de Compras es otro rol y no cambia.
@@ -9,15 +19,15 @@
 - **Monto para copiar:** con una parte ya cargada, es solo lo que falta (antes daba el total: se prestaba para pagar doble). Con todo cargado, los datos quedan plegados en «Datos de la transferencia».
 - **Límites:** BancoEstado no se lee solo, necesita la extensión con la sesión de la persona. El robot solo entra desde el servidor publicado.
 - **Verificado:** batería completa (3.165; una de Soporte falló al correr en paralelo sobre la misma base local y sola pasa), robot contra un Security simulado con la base local (`_robot-abrir.mts`) y pantalla con datos inventados a 1366 y 375, claro y oscuro (`_abrir-captura.mjs`). **Sin probar** en Security real.
-- **Visto en producción (31-dic, solo lectura):** el último ingreso del robot a Security falló a las 09:27 («El banco no dejó entrar»). Mientras no haya una lectura buena, la automática no parte: hay que apretar «Leer Security» una vez.
+- **Visto en producción (31-dic, solo lectura):** el último ingreso del robot a Security falló a las 09:27 («El banco no dejó entrar», con la página en blanco, sin mensaje de clave mala; a las 00:00 había entrado bien). Mientras no haya una lectura buena, la automática no parte: hay que apretar «Leer Security» una vez.
 - **Extensión:** cambió un texto de `security.js`, sin subir versión; se ve al recargarla.
 
 ## 2026-12-31 — Antes de subir otro pago se pregunta por las transferencias que la orden ya tenía sin pagar (en código, sin commit ni desplegar)
 **Caso:** OC 4148 (2495-17-B226). El abono de $5.000.000 se mandó el 30-dic y el robot se detuvo sin cargar nada: en Security seguían vivas dos de $5.000.000 del 11-dic (N° 22792005 y 22792012). Por eso al jefe no le llegó ninguna nueva.
 **Pedido del dueño:** que diga «ojo, hay dos pagos pendientes de tal monto, ¿seguro que lo vas a subir?», que compruebe si se pagaron, que la OC muestre los pagos hechos, y una alerta al centro que diga si resultó o no.
 - **Anteriores (`previas`):** pendientes en Security con fecha anterior a la solicitud, solo mientras está por subir. No cuentan como avance de este pago; se muestran aparte. El robot se detiene, la pantalla pregunta. **Regla:** el sistema no adivina, una persona dice qué son y queda su nombre.
-  - «Son otros pagos: subir igual» → `revision_json.aparte` (sin migración). Cada lectura de Security las pone al día: esperan, pagadas o ya no están. El aviso al jefe las nombra. No deja si con ellas se pasa el total de la orden.
-  - «Es este mismo pago» → solo si suman justo lo mismo; queda subido sin cargar otro.
+  - «Son otros pagos: subir igual» → `revision_json.aparte` (sin migración). Cada lectura de Security las pone al día: esperan, pagadas o ya no están. El aviso al jefe las nombra. ~~No deja si con ellas se pasa el total de la orden~~ (ya no frena, ver arriba).
+  - «Es este mismo pago» → si suman justo lo mismo, o eligiendo una del mismo monto; queda subido sin cargar otro.
   - «Comprobar en Security» → lee el banco y responde por esas transferencias.
 - **Por aprobar y por pagar ya se distinguen** (`espera`, del título de la tabla del banco). BancoEstado siempre es «por aprobar».
 - **Al apretar «Pagar» / «Mandar a pago»:** lo pagado de la orden, las últimas 5 transferencias al proveedor y lo que espera en el banco con la hora de la lectura. También lo ya mandado a pago y sin pagar (`historial.mandadas`). Si el monto se repite (mandado, en el banco o pagado), avisa junto al monto; no frena. Lo que espera se guarda en `banco_lectura.saldos_json` (existía sin uso): **empieza a verse después de la primera lectura completa tras desplegar.**

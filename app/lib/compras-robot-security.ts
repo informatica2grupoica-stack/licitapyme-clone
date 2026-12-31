@@ -13,7 +13,7 @@ import { anotarCuentasPagadas, cuentasConocidas } from '@/app/lib/validar-cuenta
 import { avisarPago, guardarCorreoPagos } from '@/app/lib/compras-solicitud-pago';
 import { FALTA_PASO } from '@/app/lib/pauta-pago-core';
 import { candadoCarga } from '@/app/lib/pago-en-banco';
-import { elegidas, listarPorHacer, registrarSolos, sinDuplicar, sinOtraPersona, sinPasarse, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
+import { elegidas, listarPorHacer, registrarSolos, sinDuplicar, sinOtraPersona, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import { alDia, conciliar, conciliarCerrado, deMasEnCerrado, dudaAbierta, pasoDeLectura, previas, situacionRobot, textoFila, textoPrevias, type CargadaSecurity, type FilaAparte, type EnBanco, type RobotSecurity } from '@/app/lib/compras-robot-security-core';
 
 const plata = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
@@ -86,7 +86,6 @@ export async function subirConRobot(clienteId: number, id: number, monto: number
     if (p.banco !== 'security' || !(p.estado === 'POR_REVISAR' || (p.estado === 'SUBIDO' && p.enBanco?.filas.length && p.enBanco.falta))) throw new Error('Este pago ya no está por subir a Security. Actualiza la lista.');
     if (p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema}`);
     sinDuplicar(p);
-    sinPasarse(p);
     sinOtraPersona(p, actor);
     if (p.pauta?.paso) throw new Error(`OC ${p.ocFolio}: ${FALTA_PASO[p.pauta.paso]}`);
     if (!p.proveedor?.banco?.numero || p.proveedor.extranjero) throw new Error(`OC ${p.ocFolio}: falta la cuenta bancaria del proveedor.`);
@@ -123,7 +122,7 @@ export async function subirConRobot(clienteId: number, id: number, monto: number
               throw new ErrorBanco(`El robot había cargado ${plata(suma(enviadas))} y en Security solo aparecen ${plata(suma(visto.filas))}. Revisa si alguien eliminó una transferencia; si fue a propósito, reintenta y se carga de nuevo.`, 'detenido');
             }
             r.partes = enviadas;   // lo que quedó a medio enviar ya se sabe: o está en el banco, o falta y se carga
-            if (antes.length) throw new ErrorBanco(`${textoPrevias(antes)} No se cargó nada: di si son de este pago o de otro.`.slice(0, 390), 'detenido');
+            if (antes.length) throw new ErrorBanco(`${textoPrevias(antes)} No se cargó nada: confirma si subes este igual o usas lo que ya está.`.slice(0, 390), 'detenido');
             if (visto.sobra) throw new ErrorBanco(`En Security hay ${plata(visto.sobra)} más que este pago: ${visto.filas.map(textoFila).join('; ')}. No se cargó nada: elimina en el banco las que no van.`.slice(0, 390), 'detenido');
             if (visto.duda) throw new ErrorBanco(`${visto.duda} No se cargó nada: revísalo en Security.`, 'detenido');
             const cargar = Math.min(monto ?? visto.falta, visto.falta);

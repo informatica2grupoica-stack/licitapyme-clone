@@ -86,7 +86,7 @@ export interface PagoPorHacer extends SolicitudPago {
   enBanco: EnBanco | null;
   /** Quién miró la duda de `enBanco` y dijo que no es de este pago (`dudaAbierta`). */
   dudaRevisada: DudaRevisada | null;
-  /** Transferencias anteriores de la misma orden que alguien dijo que son otros pagos: no cuentan en `enBanco`. */
+  /** Transferencias anteriores de la misma orden que alguien confirmó dejar y seguir con este: no cuentan en `enBanco`. */
   aparte: Aparte | null;
   /** Quién lo está llenando con la extensión, o lo llenó y no se sabe si quedó cargado. */
   reserva: ReservaVista | null;
@@ -269,7 +269,7 @@ const LEER_PRIMERO: Record<BancoPago, string> = {
 async function ofrecidos(clienteId: number, banco: BancoPago, actor: Actor): Promise<PagoPorHacer[]> {
   const pagos = paraActor(await armar(clienteId, await filasDe(clienteId, `s.estado = 'POR_REVISAR' AND s.banco = ?${actor.propios ? ' AND s.creado_por = ?' : ''}`, [banco, ...(actor.propios ? [actor.id] : [])])), actor.id);
   // Si el proveedor o su cuenta no pasan las pruebas no se ofrece. Lo que tomó el robot o espera en Security no se ofrece en la extensión: se cargaría dos veces. Si allá solo se ve lo ya pagado, el resto sí se ofrece en BancoEstado.
-  return pagos.filter(p => !p.problema && !excesoConOtros(p) && p.pauta?.paso !== 'corregir' && p.robotSituacion === 'libre' && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && (!p.enBanco?.filas.length || (banco === 'bancoestado' && p.enBanco.falta > 0 && (p.enBanco.banco === 'bancoestado' || p.enBanco.filas.every(f => f.estado === 'PAGADA')))) && !p.visto?.porRegistrar.length);
+  return pagos.filter(p => !p.problema && p.pauta?.paso !== 'corregir' && p.robotSituacion === 'libre' && !p.robot?.partes.some(x => x.estado === 'ENVIADA') && (!p.enBanco?.filas.length || (banco === 'bancoestado' && p.enBanco.falta > 0 && (p.enBanco.banco === 'bancoestado' || p.enBanco.filas.every(f => f.estado === 'PAGADA')))) && !p.visto?.porRegistrar.length);
 }
 /** Lo que la extensión muestra dentro del banco: solo lo que hay que escribir en la transferencia. */
 function paraLlenar(p: PagoPorHacer, banco: BancoPago) {
@@ -324,32 +324,30 @@ export function sinDuplicar(p: PagoPorHacer) {
   if (p.estado === 'POR_REVISAR' && p.banco === 'security' && p.enBanco?.banco === 'bancoestado' && p.enBanco.filas.length) throw new Error(`OC ${p.ocFolio}: ya está cargado en BancoEstado, esperando aprobación. No lo subas también a Security.`);
 }
 
-/** Con las transferencias que se dejaron aparte, este pago pasaría el total de la orden. */
-const excesoConOtros = (p: PagoPorHacer) => { const n = pasaDelTotal(p.oc, p.aparte?.filas ?? []); return n > TOLERANCIA_PAGO_SOLICITUD ? n : 0; };
-export function sinPasarse(p: PagoPorHacer) {
-  const n = excesoConOtros(p);
-  if (n) throw new Error(`OC ${p.ocFolio}: con las otras transferencias que esperan en Security se pagarían ${plata(n)} más que el total de la orden. Elimina en el banco las que no van y vuelve a leer Security.`);
-}
-
-/** La orden ya tenía transferencias sin pagar en Security: una persona dice si son otros pagos (este se sube igual) o si son este mismo (no se carga otra). `vistas` = las que tenía en pantalla. */
-export async function decidirPrevias(clienteId: number, id: number, son: unknown, vistas: string[], actor: Actor): Promise<void> {
-  if (son !== 'otros' && son !== 'mismo') throw new Error('Elige si son de este pago o de otro.');
+/** La orden ya tenía transferencias sin pagar en Security: una persona confirma que este se sube igual («otros») o usa lo que ya está («mismo»: todas, o solo la N° `usar`; el resto queda aparte). Avisa, no frena (dueño, 31-dic-2026). `vistas` = las que tenía en pantalla. */
+export async function decidirPrevias(clienteId: number, id: number, son: unknown, vistas: string[], actor: Actor, usar = ''): Promise<void> {
+  if (son !== 'otros' && son !== 'mismo') throw new Error('Elige si subes este pago igual o usas lo que ya está.');
   await conCandadoCarga(clienteId, async () => {
     const [p] = await elegidas(clienteId, [id]), l = previas(p), numeros = l.map(f => f.numero);
     sinRobot([p]);
     sinOtraPersona(p, actor);
     if (!l.length) throw new Error(`OC ${p.ocFolio}: ya no hay transferencias anteriores sin pagar. Actualiza la lista.`);
     if (numeros.length !== vistas.length || numeros.some(n => !vistas.includes(n))) throw new Error(`OC ${p.ocFolio}: el banco muestra otras transferencias ahora. Actualiza la lista y revísalas de nuevo.`);
+    if (usar && !numeros.includes(usar)) throw new Error(`OC ${p.ocFolio}: la transferencia N° ${usar} ya no está sin pagar. Actualiza la lista.`);
+    const fuera = son === 'otros' ? l : usar ? l.filter(f => f.numero !== usar) : [], queda = separar(p.enBanco!, fuera.map(f => f.numero));
+    const usarLasQueEstan = async () => {
+      if (son === 'mismo') await subirAlBanco(clienteId, [id], `Ya estaba cargado en Security. N° ${queda!.filas.map(f => f.numero).join(', ')}`.slice(0, 500), async () => [], false, actor, true);
+    };
     if (son === 'mismo') {
       if (p.banco !== 'security') throw new Error(`OC ${p.ocFolio}: esas transferencias están en Security. Elige ese banco para este pago.`);
-      if (p.enBanco!.falta || p.enBanco!.sobra) throw new Error(`OC ${p.ocFolio}: esas transferencias no suman lo mismo que este pago. Elimina en Security las que no van y vuelve a leerlo.`);
-      return subirAlBanco(clienteId, [id], `Ya estaba cargado en Security. N° ${p.enBanco!.filas.map(f => f.numero).join(', ')}`.slice(0, 500), async () => [], false, actor, true);
+      if (queda!.falta || queda!.sobra) throw new Error(`OC ${p.ocFolio}: ${usar ? 'esa transferencia no es' : 'esas transferencias no suman'} lo mismo que este pago.`);
     }
-    const aparte: Aparte = { filas: [...(p.aparte?.filas.filter(f => !numeros.includes(f.numero)) ?? []), ...l], porNombre: actor.nombre, at: ahoraChileSQL() }, queda = separar(p.enBanco!, numeros);
-    sinPasarse({ ...p, aparte });
+    if (!fuera.length) return usarLasQueEstan();
+    const aparte: Aparte = { filas: [...(p.aparte?.filas.filter(f => !numeros.includes(f.numero)) ?? []), ...fuera], porNombre: actor.nombre, at: ahoraChileSQL() };
     // El aviso del robot que se detuvo por esto ya no corre. Si alcanzó a cargar una parte, eso no se borra.
     const conAparte = `JSON_SET(${p.robot && !p.robot.partes.length ? "JSON_REMOVE(revision_json, '$.robot')" : "COALESCE(revision_json, '{}')"}, '$.aparte', CAST(? AS JSON))`;
     await cambiar(clienteId, [id], ['POR_REVISAR'], `revision_json = ${queda ? `JSON_SET(${conAparte}, '$.enBanco', CAST(? AS JSON))` : `JSON_REMOVE(${conAparte}, '$.enBanco')`}`, [JSON.stringify(aparte), ...(queda ? [JSON.stringify(queda)] : [])]);
+    await usarLasQueEstan();
   });
 }
 
@@ -537,7 +535,7 @@ const esDeFicha = (p: PagoPorHacer) => { const f = p.cuentas.find(c => c.deFicha
 export function paraElJefe(p: PagoPorHacer): string {
   const c = p.pauta?.cuentaNueva ? p.pauta.confirmada : null, l = [
     c && `Cuenta nueva; la corroboró ${c.porNombre ?? 'alguien'}: «${c.con.length > 120 ? `${c.con.slice(0, 119)}…` : c.con}»`,
-    p.aparte?.filas.some(f => f.estado === 'PENDIENTE') && `En Security hay otras transferencias de esta misma orden sin pagar (${p.aparte.filas.filter(f => f.estado === 'PENDIENTE').map(textoFila).join('; ')}); ${p.aparte.porNombre ?? 'alguien'} dijo que son otros pagos`,
+    p.aparte?.filas.some(f => f.estado === 'PENDIENTE') && `En Security hay otras transferencias de esta misma orden sin pagar (${p.aparte.filas.filter(f => f.estado === 'PENDIENTE').map(textoFila).join('; ')}); ${p.aparte.porNombre ?? 'alguien'} confirmó subir este igual${pasaDelTotal(p.oc, p.aparte.filas) > TOLERANCIA_PAGO_SOLICITUD ? `. Si se pagan todas, se pasa en ${plata(pasaDelTotal(p.oc, p.aparte.filas))} el total de la orden` : ''}`,
     p.dudaRevisada && `${p.dudaRevisada.porNombre ?? 'Alguien'} aclaró una duda del banco`,
     p.revision?.pendientes.length ? `Sin revisar: ${p.revision.pendientes.map(a => a.corto).join(', ')}` : null].filter(Boolean);
   return l.length ? ` Ojo: ${l.join('. ')}.` : '';
@@ -552,7 +550,7 @@ export async function subirAlBanco(clienteId: number, ids: number[], texto: stri
   sinRobot(pagos);
   for (const p of pagos) {
     if (p.estado !== 'POR_REVISAR') throw new Error(`OC ${p.ocFolio}: ya no está por revisar. Actualiza la lista.`);
-    if (!conPrevias && previas(p).length) throw new Error(`OC ${p.ocFolio}: ${textoPrevias(previas(p))} Primero di en «Pagos por hacer» si son de este pago o de otro.`);
+    if (!conPrevias && previas(p).length) throw new Error(`OC ${p.ocFolio}: ${textoPrevias(previas(p))} Primero confirma en «Pagos por hacer» si subes este igual o usas lo que ya está.`);
     if (p.problema) throw new Error(`OC ${p.ocFolio}: ${p.problema}`);
     sinDuplicar(p);
     if (p.pauta?.paso) throw new Error(`OC ${p.ocFolio}: ${FALTA_PASO[p.pauta.paso]}`);

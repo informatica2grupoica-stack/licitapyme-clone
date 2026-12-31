@@ -73,7 +73,7 @@ export async function POST(request: NextRequest) {
     else if (accion === 'robot') await subirConRobot(a.clienteId, ids[0] ?? 0, parsearMontoCL(String(form.get('monto') ?? '')), String(form.get('correo') ?? ''), a.actor);   // sigue en segundo plano
     else if (accion === 'revisarBanco') await revisarSecurity(a.clienteId, a.actor);
     else if (accion === 'leerAlAbrir') await leerAlAbrir(a.clienteId, a.actor);
-    else if (accion === 'previas') await decidirPrevias(a.clienteId, ids[0] ?? 0, form.get('son'), String(form.get('visto') ?? '').split(',').filter(Boolean), a.actor);
+    else if (accion === 'previas') await decidirPrevias(a.clienteId, ids[0] ?? 0, form.get('son'), String(form.get('visto') ?? '').split(',').filter(Boolean), a.actor, String(form.get('usar') ?? ''));
     else if (accion === 'subir') await subirAlBanco(a.clienteId, ids, texto, subir, files.length > 0, a.actor);
     else if (accion === 'revisado') await declararRevisado(a.clienteId, ids[0] ?? 0, a.actor);
     else if (accion === 'duda') await aclararDuda(a.clienteId, ids[0] ?? 0, String(form.get('visto') ?? ''), a.actor);
