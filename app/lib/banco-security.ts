@@ -1,6 +1,6 @@
 // app/lib/banco-security.ts
 // Robot de Banco Security Empresas (docs/memoria/bancos.md, 2026-12-11). Lee, y desde el 2026-12-29 también deja transferencias
-// «Enviadas a aprobación» (subirTransferencias, pedido del dueño). NUNCA paga ni autoriza.
+// esperando aprobación o pago (subirTransferencias, pedido del dueño). NUNCA paga ni autoriza.
 // Dos lecturas, ambas entran con RUT y clave y cierran la sesión al terminar:
 //  · leerTransferencias(): «Transferencias → Cartola de transferencias» (enviadas), mes en curso y anterior. Es la que usa la app:
 //    trae el Asunto (ahí el equipo escribe la OC), el RUT del destinatario y el N.º de transacción.
@@ -10,14 +10,14 @@
 //  · UN solo intento de ingreso. Si el banco no deja entrar, se detiene: no reintenta (no bloquear el usuario).
 //  · Navegador sin disfrazar (sin stealth). Si aparece un desafío «no soy un robot», se detiene y lo informa.
 //  · Las lecturas abren SOLO «Cartola de transferencias» (autorizado por el dueño el 2026-12-14). Cierra la sesión siempre que haya entrado.
-//  · subirTransferencias() solo aprieta el botón final si dice «Enviar a aprobación»; con «Pagar» o cualquier otro texto se detiene.
+//  · subirTransferencias() solo aprieta el botón final si dice «Enviar a aprobación» o «Enviar a pago»; con «Pagar» o cualquier otro texto se detiene.
 //  · No imprime ni devuelve la clave.
 // Sin imports con «@/» a propósito: lo usan tanto la app como scripts/banco-security-prueba.mts (tsx).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import puppeteer, { type Frame, type Page } from 'puppeteer-core';
-import { enviaAAprobacion, opcionDeBanco, rutPlano, tipoEnSecurity, type CargadaSecurity } from './compras-robot-security-core';
+import { dejaEsperando, opcionDeBanco, rutPlano, tipoEnSecurity, type CargadaSecurity } from './compras-robot-security-core';
 
 const PORTADA = 'https://empresas.bancosecurity.cl/';
 const INGRESO = 'https://www.bancosecurity.cl/empresas/ingreso-clientes/';
@@ -417,7 +417,7 @@ export interface AvisosSubida {
 const EN_FORMULARIO = '#no-preestablecidas-tab ';
 const soloNumeros = (t: string) => t.replace(/\D/g, '');
 
-/** Mira lo que ya hay en el banco, carga una transferencia por cada monto que falta y la deja «Enviada a aprobación». No paga: si el banco ofrece otro botón, se detiene sin enviar. */
+/** Mira lo que ya hay en el banco, carga una transferencia por cada monto que falta y la deja esperando en el banco. No paga: si el banco ofrece otro botón, se detiene sin enviar. */
 export function subirTransferencias(o: OpcionesSecurity, d: DestinoTransferencia, buscar: BuscarCargadas, avisos: AvisosSubida): Promise<void> {
   return conSesion(o, async (page, log) => {
     let alerta = '';
@@ -468,20 +468,20 @@ export function subirTransferencias(o: OpcionesSecurity, d: DestinoTransferencia
       const antes = await resultado(f, () => alerta, '#enviar-paso-2', 1);
       if (antes.error) throw new ErrorBanco(`El banco no aceptó la transferencia: ${limpio(antes.error)}`, 'detenido');
       const paso2 = await f.evaluate(en => ({ clave: !!(document.querySelector(en + '#clave-dinamica') as HTMLElement | null)?.offsetParent, boton: (document.querySelector(en + '#enviar-paso-2')?.textContent ?? '').trim(), texto: (document.querySelector(en + '#container-paso-2') as HTMLElement | null)?.innerText ?? '' }), EN_FORMULARIO);
-      if (!enviaAAprobacion(paso2.boton)) throw new ErrorBanco(/^pagar$/i.test(paso2.boton)
-        ? 'Con el usuario del servidor el banco muestra «Pagar», no «Enviar a aprobación». El robot se detuvo sin enviar nada: hace falta un usuario del banco sin poder de firma.'
-        : `El banco muestra «${paso2.boton.slice(0, 40)}» en vez de «Enviar a aprobación». El robot se detuvo sin enviar nada.`, 'detenido');
+      if (!dejaEsperando(paso2.boton)) throw new ErrorBanco(/^pagar$/i.test(paso2.boton)
+        ? 'Con el usuario del servidor el banco muestra «Pagar», que transfiere la plata de inmediato. El robot se detuvo sin enviar nada: hace falta un usuario del banco sin poder de firma.'
+        : `El banco muestra «${paso2.boton.slice(0, 40)}» en vez de «Enviar a aprobación» o «Enviar a pago». El robot se detuvo sin enviar nada.`, 'detenido');
       if (paso2.clave) throw new ErrorBanco('El banco pide una clave dinámica. El robot se detuvo sin enviar nada.', 'detenido');
       // Lo que el banco va a enviar tiene que ser lo pedido.
       const visto = (paso2.texto.match(/[\d.,-]+/g) ?? []).map(x => soloNumeros(x.replace(/,0{1,2}$/, '')).replace(/^0+/, ''));
       if (!visto.includes(String(monto)) || !visto.includes(cuenta)) throw new ErrorBanco('En el paso 2 el banco no muestra la misma cuenta y el mismo monto. El robot se detuvo sin enviar nada.', 'detenido');
 
       await avisos.antesDeEnviar(i);
-      log('Enviando a aprobación');
+      log(/pago$/i.test(paso2.boton) ? 'Enviando a pago' : 'Enviando a aprobación');
       await f.$eval(EN_FORMULARIO + '#enviar-paso-2', a => (a as HTMLElement).click());
       const fin = await resultado(f, () => alerta, '#comprobante', 60);
       const malo = fin.error || (/no se ha podido|no se pudo|rechazad|error/i.test(fin.texto ?? '') ? fin.texto!.slice(0, 200) : '');
-      if (malo || !fin.texto) throw new ErrorBanco(`Se apretó «Enviar a aprobación» y el banco no confirmó${malo ? `: ${malo}` : ''}. Mira en Security si se cargó antes de repetirla.`, 'detenido');
+      if (malo || !fin.texto) throw new ErrorBanco(`Se apretó «${paso2.boton}» y el banco no confirmó${malo ? `: ${malo}` : ''}. Mira en Security si se cargó antes de repetirla.`, 'detenido');
       await avisos.enviada(i, /(?:transacci[oó]n|operaci[oó]n|comprobante)\D{0,25}(\d{5,})/i.exec(fin.texto)?.[1] ?? null);
     }
     await avisos.alFinal(await leerCargadas(page, buscar).catch(() => null));

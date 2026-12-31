@@ -1,14 +1,14 @@
 // Reglas del robot que sube pagos a Banco Security. Correr: npx tsx --test app/lib/__tests__/compras-robot-security.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alDia, pasaDelTotal, previas, separar, sinPrevias, textoPrevias, conciliar, conciliarCerrado, deMasEnCerrado, dudaAbierta, enviaAAprobacion, opcionDeBanco, pasoDeLectura, PASOS_LECTURA, situacionRobot, tipoEnSecurity, type CargadaSecurity, type EnBanco, type ParteRobot, type RobotSecurity } from '../compras-robot-security-core';
+import { alDia, pasaDelTotal, previas, separar, sinPrevias, textoPrevias, conciliar, conciliarCerrado, deMasEnCerrado, dudaAbierta, dejaEsperando, opcionDeBanco, pasoDeLectura, PASOS_LECTURA, situacionRobot, tipoEnSecurity, type CargadaSecurity, type EnBanco, type ParteRobot, type RobotSecurity } from '../compras-robot-security-core';
 
 const parte = (monto: number, estado: ParteRobot['estado']): ParteRobot => ({ monto, estado, operacion: null });
 const robot = (estado: RobotSecurity['estado'], partes: ParteRobot[]): RobotSecurity => ({ estado, at: '2026-12-29 10:00:00', por: null, paso: '', error: null, partes });
 
-test('solo sigue con «Enviar a aprobación»', () => {
-  assert.ok(enviaAAprobacion(' Enviar a aprobación '));
-  for (const t of ['Pagar', 'Enviar a pago', '', 'Enviar']) assert.ok(!enviaAAprobacion(t), t);
+test('solo sigue con los botones que dejan la transferencia esperando', () => {
+  for (const t of [' Enviar a aprobación ', 'Enviar a pago']) assert.ok(dejaEsperando(t), t);
+  for (const t of ['Pagar', '', 'Enviar', 'Enviar a pago ahora']) assert.ok(!dejaEsperando(t), t);
 });
 test('una parte a medio enviar queda marcada hasta mirar el banco', () => {
   const r = robot('EN_CURSO', [parte(7_000_000, 'ENVIADA'), parte(1_259_989, 'ENVIANDO')]);

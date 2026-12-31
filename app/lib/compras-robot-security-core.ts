@@ -1,7 +1,7 @@
 // app/lib/compras-robot-security-core.ts
 // Reglas puras del robot que sube pagos a Banco Security (docs/memoria/compras.md). Sin BD ni navegador.
 
-/** PENDIENTE = no se ha enviado · ENVIANDO = se apretó «Enviar a aprobación» y no se alcanzó a ver el comprobante · ENVIADA = el banco mostró el comprobante. */
+/** PENDIENTE = no se ha enviado · ENVIANDO = se apretó «Enviar a aprobación» o «Enviar a pago» y no se alcanzó a ver el comprobante · ENVIADA = el banco mostró el comprobante. */
 export interface ParteRobot { monto: number; estado: 'PENDIENTE' | 'ENVIANDO' | 'ENVIADA'; operacion: string | null }
 export interface RobotSecurity { estado: 'EN_CURSO' | 'DETENIDO' | 'LISTO'; at: string; por: string | null; paso: string; error: string | null; partes: ParteRobot[] }
 
@@ -127,5 +127,5 @@ export function tipoEnSecurity(tipo: string): '10' | '20' | '40' | null {
   return /corriente/.test(t) ? '20' : /vista|rut/.test(t) ? '40' : /ahorro/.test(t) ? '10' : null;
 }
 
-/** Único botón con el que el robot puede seguir. «Pagar» (apoderado) saca la plata; «Enviar a pago» no se sabe si pasa por el jefe. */
-export const enviaAAprobacion = (textoBoton: string) => /^enviar a aprobacion$/.test(plano(textoBoton));
+/** Únicos botones con los que el robot puede seguir: los dos dejan la transferencia esperando («Pendiente de Aprobación» o «Pendiente de Pago», visto en el banco el 2026-12-31). «Pagar» (apoderado) saca la plata. */
+export const dejaEsperando = (textoBoton: string) => /^enviar a (aprobacion|pago)$/.test(plano(textoBoton));

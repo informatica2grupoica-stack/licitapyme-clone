@@ -1,5 +1,13 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-31 — «Enviar a pago» también vale: el robot lo acepta (en código, sin commit ni desplegar)
+**Qué pasó:** OC 4168 (727202-72-LP26, CGC SPA, $1.375.929): el robot se detuvo porque el banco mostró «Enviar a pago». El usuario que sube cambió de perfil (el banco lo saluda «Perfil») y ya no necesita que le aprueben.
+**Visto en el banco real (el dueño lo hizo a mano, 14:09):** «Enviar a pago», sin clave dinámica → «La transferencia ha quedado en estado Pendiente de Pago». N° 22891199, en «Transferencias Pendientes de Pago». **No sale plata:** falta que la pague el administrador.
+- **Regla nueva (reemplaza «solo Enviar a aprobación»):** el robot sigue con «Enviar a aprobación» o «Enviar a pago» (`dejaEsperando`). Con «Pagar», clave dinámica o cualquier otro texto se detiene sin enviar.
+- **El comprobante no muestra el N° de transacción:** sale de la lectura de «Estado de transferencias» que se hace al final.
+- **«Llenar» de la extensión no llenó:** dijo «No llegó ningún movimiento que se pueda guardar». Es la respuesta de otra ruta: Chrome seguía con el `fondo.js` anterior, que no conoce la reserva (deducido del código, sin confirmar). Se arregla recargando la extensión.
+- **Verificado:** reglas (21), tipos y robot contra un Security simulado (`pp-robot-e2e.mts`, casos `controller`, `pagar` y `bien`). **Sin probar** el robot en el banco real con este botón.
+
 ## 2026-12-31 — Comprobante oficial del banco para el proveedor — en estudio, nada construido
 **Pedido del dueño:** mandar al proveedor (correo) y al vendedor (WhatsApp) el comprobante del pago, con copia a quien mandó el pago; prefiere el del banco al PDF propio (muestra: `scripts/scratch/comprobante-ejemplo.pdf`).
 **Visto en Security (página leída el 2026-12-14):** en «Cartola de transferencias» el detalle de una enviada tiene el botón «Enviar correo» (`MailDetalleEnviadas()`), y cada fila trae `MailDestino`. **Sin probar:** qué manda, si deja elegir el correo o poner copia, y si el detalle se puede bajar o imprimir.
