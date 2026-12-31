@@ -1,6 +1,6 @@
 // app/lib/compras-robot-security.ts
 // «Subir a Security»: el robot entra al banco con la cuenta del servidor, mira qué hay ya cargado o pagado de esa OC, llena solo lo que falta y lo deja
-// «Enviado a aprobación». NO paga: si a ese usuario el banco le muestra otro botón, se detiene. Lo pide una persona, pago por pago; trabaja en segundo
+// esperando aprobación o pago. NO paga: si a ese usuario el banco le muestra «Pagar» u otro botón, se detiene. Lo pide una persona, pago por pago; trabaja en segundo
 // plano. revision_json.robot = su avance (cada parte se anota ENVIANDO antes de enviarla); revision_json.enBanco = lo último que se vio en el banco.
 // «Revisar Security»: solo mira, para todos los pagos abiertos; el que ya está completo en el banco pasa solo a «En el banco» y el que ya se pagó y calza justo se cierra solo (registrarSolos).
 import pool from '@/app/lib/db';
@@ -166,7 +166,7 @@ export async function subirConRobot(clienteId: number, id: number, monto: number
         return;
       }
       const ops = numeros(visto!);
-      await subirAlBanco(clienteId, [id], `${faltan.length ? `Enviado a aprobación por el robot en ${faltan.length} transferencia${faltan.length === 1 ? '' : 's'}` : 'Ya estaba cargado en Security'}${ops ? `. N° ${ops}` : ''}`.slice(0, 500), async () => [], false, actor);
+      await subirAlBanco(clienteId, [id], `${faltan.length ? `Cargado por el robot en ${faltan.length} transferencia${faltan.length === 1 ? '' : 's'}` : 'Ya estaba cargado en Security'}${ops ? `. N° ${ops}` : ''}`.slice(0, 500), async () => [], false, actor);
     } catch (e) {
       if (!(e instanceof ErrorBanco)) console.error('[robot-security]', id, String((e as Error)?.message ?? e).slice(0, 300));
       r.estado = 'DETENIDO';

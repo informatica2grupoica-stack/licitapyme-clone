@@ -6,7 +6,7 @@
 - **Regla nueva (reemplaza «solo Enviar a aprobación»):** el robot sigue con «Enviar a aprobación» o «Enviar a pago» (`dejaEsperando`). Con «Pagar», clave dinámica o cualquier otro texto se detiene sin enviar.
 - **El comprobante no muestra el N° de transacción:** sale de la lectura de «Estado de transferencias» que se hace al final.
 - **«Llenar» de la extensión no llenó:** dijo «No llegó ningún movimiento que se pueda guardar». Es la respuesta de otra ruta: Chrome seguía con el `fondo.js` anterior, que no conoce la reserva (deducido del código, sin confirmar). Se arregla recargando la extensión.
-- **Verificado:** reglas (21), tipos y robot contra un Security simulado (`pp-robot-e2e.mts`, casos `controller`, `pagar` y `bien`). **Sin probar** el robot en el banco real con este botón.
+- **Verificado:** reglas (21), tipos y robot contra un Security simulado (`pp-robot-e2e.mts`, casos `controller`, `pagar` y `bien`). Las comprobaciones del robot (botón, cuenta, monto, clave y comprobante) se corrieron, solo leyendo, sobre la página real tras enviar a mano la OC 4187: calzan todas. El recorrido completo del robot en el banco real ya había resultado el 30-dic con «Enviar a aprobación» (OC 4186, $1.000). **Sin probar en el banco real:** el robot apretando «Enviar a pago», y un pago partido en varias transferencias (se cortó el 29-dic; corregido, solo simulado).
 
 ## 2026-12-31 — Comprobante oficial del banco para el proveedor — en estudio, nada construido
 **Pedido del dueño:** mandar al proveedor (correo) y al vendedor (WhatsApp) el comprobante del pago, con copia a quien mandó el pago; prefiere el del banco al PDF propio (muestra: `scripts/scratch/comprobante-ejemplo.pdf`).
