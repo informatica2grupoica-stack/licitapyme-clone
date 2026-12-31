@@ -18,9 +18,10 @@ import { listarPagosOc, ocsConFacturas, registrarPagoOc, quitarPagoOc } from '@/
 import { partirMovimiento, juntarPartes, totalSiEsParte } from '@/app/lib/banco-partes';
 import { errorDeReparto, tipoDeParte, sugerirReparto, type OcParaRepartir, type ParteReparto } from '@/app/lib/banco-reparto-core';
 import { conCandadoOc } from '@/app/lib/pago-en-banco';
+import type { CargadaSecurity, Espera } from '@/app/lib/compras-robot-security-core';
 import { chocaConManual, CON_PENDIENTES } from '@/app/lib/pago-en-banco-core';
 import { anotarCuentas } from '@/app/lib/validar-cuenta';
-import type { TransferenciaRecibida, CompraRecibida } from '@/app/lib/banco-estado-recibir-core';
+import type { TransferenciaRecibida, CompraRecibida, PendienteRecibida } from '@/app/lib/banco-estado-recibir-core';
 
 const BANCO = 'security';
 const BANCOS = [BANCO, 'bancoestado'];
@@ -106,10 +107,13 @@ export async function securityNoDejoEntrar(clienteId: number): Promise<boolean> 
   return rows[0]?.estado === 'ERROR' && ['no_entro', 'desafio'].includes(rows[0].tipo);
 }
 /** Guarda la cartola que leyó «Revisar Security», que además vio y anotó lo que espera aprobación. */
-export async function guardarLecturaSecurity(clienteId: number, usuarioId: number, inicio: string, lec: LecturaTransferencias): Promise<void> {
+export async function guardarLecturaSecurity(clienteId: number, usuarioId: number, inicio: string, lec: LecturaTransferencias, cargadas: CargadaSecurity[]): Promise<void> {
   const nuevos = await guardarSecurity(clienteId, lec.transferencias);
-  await pool.query("INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, inicio, fin, periodo, leidos, nuevos) VALUES (?,?,'OK',?,?,?,?,?,?)", [clienteId, BANCO, usuarioId, inicio, ahoraChileSQL(), lec.periodo.slice(0, 80 - CON_PENDIENTES.length) + CON_PENDIENTES, lec.transferencias.length, nuevos]);
+  await pool.query("INSERT INTO banco_lectura (cliente_id, banco, estado, disparada_por, inicio, fin, periodo, leidos, nuevos, saldos_json) VALUES (?,?,'OK',?,?,?,?,?,?,?)", [clienteId, BANCO, usuarioId, inicio, ahoraChileSQL(), lec.periodo.slice(0, 80 - CON_PENDIENTES.length) + CON_PENDIENTES, lec.transferencias.length, nuevos, paraGuardar(cargadas.filter(c => c.estado === 'PENDIENTE'))]);
 }
+/** Lo que esperaba en el banco al leerlo, de todos los proveedores: se ve al mandar un pago. Va en `saldos_json`, que no se usaba (sin migración). Si no cabe, no se guarda: mejor nada que una lista cortada. */
+export interface PendienteLeida { numero: string; /** Vacía = el banco no la da. */ fecha: string; monto: number; rut: string; referencia: string; espera?: Espera }
+const paraGuardar = (l: PendienteLeida[]): string | null => { const t = JSON.stringify({ pendientes: l.map(({ numero, fecha, monto, rut, referencia, espera }) => ({ numero, fecha, monto, rut, referencia, espera })) }); return Buffer.byteLength(t) < 60_000 ? t : null; };
 /** «Revisar Security» no resultó: queda como lectura fallida, y así se puede declarar que alguien lo miró. El ingreso rechazado ya lo anota `usarRobotSecurity`. */
 export async function anotarRevisionFallida(clienteId: number, usuarioId: number, inicio: string, e: unknown): Promise<void> {
   const tipo = e instanceof ErrorBanco ? e.tipo : 'otro';
@@ -178,8 +182,9 @@ export async function guardarBancoEstado(clienteId: number, usuarioId: number, f
   return { nuevas, lecturaId: Number(ins.insertId) };
 }
 /** Lo que espera aprobación también llegó y ya quedó anotado en cada pago: recién ahí la lectura sirve para cargar. */
-export const lecturaConPendientes = (clienteId: number, lecturaId: number) =>
-  pool.query('UPDATE banco_lectura SET periodo = CONCAT(LEFT(COALESCE(periodo, \'\'), ?), ?) WHERE id = ? AND cliente_id = ?', [80 - CON_PENDIENTES.length, CON_PENDIENTES, lecturaId, clienteId]);
+export const lecturaConPendientes = (clienteId: number, lecturaId: number, pendientes: PendienteRecibida[]) =>
+  pool.query('UPDATE banco_lectura SET periodo = CONCAT(LEFT(COALESCE(periodo, \'\'), ?), ?), saldos_json = ? WHERE id = ? AND cliente_id = ?', [80 - CON_PENDIENTES.length, CON_PENDIENTES,
+    paraGuardar(pendientes.map(t => ({ numero: t.numero, fecha: '', monto: t.monto, rut: t.rut, referencia: t.concepto, espera: 'aprobacion' as const }))), lecturaId, clienteId]);
 
 async function clienteDeNegocio(negocioId: number): Promise<number> {
   const [rows] = await pool.query(`SELECT COALESCE(cliente_id, 1) AS c FROM negocios WHERE id = ? LIMIT 1`, [negocioId]) as any;

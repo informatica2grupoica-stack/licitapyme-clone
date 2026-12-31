@@ -1,10 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { avisoPrimera, excedePrimerPago, tramosEnBanco, disponibleParaPedir, validarSolicitud, revisarProveedor, type FichaProveedor, type EstadoSolicitud, repartirPagos, estadoSegunPagos, tramosDe, asuntoDePago, bancoPago, validarCuenta, completarDatos } from '../compras-solicitud-pago-core';
+import { avisoPrimera, excedePrimerPago, tramosEnBanco, disponibleParaPedir, validarSolicitud, revisarProveedor, type FichaProveedor, type EstadoSolicitud, repartirPagos, estadoSegunPagos, tramosDe, asuntoDePago, leerNota, bancoPago, validarCuenta, completarDatos } from '../compras-solicitud-pago-core';
 
 const oc = { total: 1_000_000, facturas: [] as { total: number; anulada?: boolean }[] };
 const sol = (estado: EstadoSolicitud, monto: number) => ({ estado, monto });
-const razon = 'Pide pago antes de despachar';
 
 test('el saldo descuenta lo pagado y lo ya mandado a pago', () => {
   const d = disponibleParaPedir(oc, [{ tipo: 'ANTICIPO', monto: 300_000 }], [sol('POR_REVISAR', 200_000), sol('SUBIDO', 100_000)]);
@@ -20,7 +19,7 @@ test('lo devuelto y lo anulado liberan el saldo; lo pagado no se cuenta dos vece
 test('no se puede mandar dos veces la misma OC completa', () => {
   const d = disponibleParaPedir(oc, [], [sol('POR_REVISAR', 1_000_000)]);
   assert.equal(d.motivo, 'Ya está mandada a pago.');
-  assert.ok(validarSolicitud({ tipo: 'COMPLETO', razon }, d).error);
+  assert.ok(validarSolicitud({ tipo: 'COMPLETO' }, d).error);
 });
 
 test('pagada, gasto extra o con factura anulada no se manda', () => {
@@ -30,25 +29,32 @@ test('pagada, gasto extra o con factura anulada no se manda', () => {
 });
 
 test('pago completo: el monto es el saldo, aunque la pantalla mande otro', () => {
-  assert.equal(validarSolicitud({ tipo: 'COMPLETO', monto: 5, razon }, disponibleParaPedir(oc, [], [])).monto, 1_000_000);
+  assert.equal(validarSolicitud({ tipo: 'COMPLETO', monto: 5 }, disponibleParaPedir(oc, [], [])).monto, 1_000_000);
 });
 
 test('abono: mayor que cero y menor que el saldo', () => {
   const d = disponibleParaPedir(oc, [], []);
-  assert.equal(validarSolicitud({ tipo: 'ABONO', monto: 400_000, razon }, d).monto, 400_000);
-  for (const monto of [0, -5, NaN, null, 1_000_000, 1_000_001]) assert.ok(validarSolicitud({ tipo: 'ABONO', monto, razon }, d).error, String(monto));
+  assert.equal(validarSolicitud({ tipo: 'ABONO', monto: 400_000 }, d).monto, 400_000);
+  for (const monto of [0, -5, NaN, null, 1_000_000, 1_000_001]) assert.ok(validarSolicitud({ tipo: 'ABONO', monto }, d).error, String(monto));
 });
 
-test('la razón es obligatoria y el tipo tiene que ser conocido', () => {
+test('el tipo tiene que ser conocido', () => {
   const d = disponibleParaPedir(oc, [], []);
-  assert.match(validarSolicitud({ tipo: 'COMPLETO', razon: '  ' }, d).error!, /razón/);
-  assert.ok(validarSolicitud({ tipo: 'OTRO', razon }, d).error);
+  assert.ok(validarSolicitud({ tipo: 'OTRO' }, d).error);
+});
+
+test('la nota de un pago se lee separada, sin repetir la orden', () => {
+  assert.deepEqual(leerNota('Asunto: ABONO OC 4168 PROYECTO 214 · N° de transacción 193397302', '4168'), { transaccion: '193397302', texto: null });
+  assert.deepEqual(leerNota('Asunto: PAGO FACTURA 334053 · N° de transacción 311680838', '3760'), { transaccion: '311680838', texto: 'PAGO FACTURA 334053' });
+  assert.deepEqual(leerNota('Asunto: — · N° de transacción —', '1'), { transaccion: null, texto: null });
+  assert.deepEqual(leerNota('pago realizado con efectivo', '1'), { transaccion: null, texto: 'pago realizado con efectivo' });
+  assert.deepEqual(leerNota(null, '1'), { transaccion: null, texto: null });
 });
 
 test('sin total en Obuma solo se puede pedir un abono', () => {
   const d = disponibleParaPedir({ total: null, facturas: [] }, [], []);
-  assert.ok(validarSolicitud({ tipo: 'COMPLETO', razon }, d).error);
-  assert.equal(validarSolicitud({ tipo: 'ABONO', monto: 10, razon }, d).monto, 10);
+  assert.ok(validarSolicitud({ tipo: 'COMPLETO' }, d).error);
+  assert.equal(validarSolicitud({ tipo: 'ABONO', monto: 10 }, d).monto, 10);
 });
 
 const ficha: FichaProveedor = {

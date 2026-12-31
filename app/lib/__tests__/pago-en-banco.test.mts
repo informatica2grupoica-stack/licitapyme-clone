@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { chocaConManual, lecturaVigente, numerosDeOperacion, sinAparecer, sinRegistrar, textoReserva, textoSinAparecer, verEnBanco, verReserva, yaSalio, seRegistraSolo, type Reserva, type VistoEnBanco as Visto } from '../pago-en-banco-core';
+import { chocaConManual, lecturaVigente, numerosDeOperacion, porLiberar, sinAparecer, sinRegistrar, textoReserva, textoSinAparecer, verEnBanco, verReserva, yaSalio, seRegistraSolo, type Reserva, type VistoEnBanco as Visto } from '../pago-en-banco-core';
 import { descripcionTransferencia, type MovimientoBanco } from '../banco-match-core';
 
 const RUT = '76.086.428-5';
@@ -89,4 +89,26 @@ test('se registra solo: únicamente Security, sin dudas y por lo justo que falta
   assert.ok(!seRegistraSolo(v([t(1000)], { registrable: false }), 1000));
   assert.ok(!seRegistraSolo(v([t(1000)], { parecidas: [t(1000)] }), 1000));
   assert.ok(!seRegistraSolo(v([]), 0));
+});
+
+const ENB = (filas: [number, string][], falta: number, x = {}) => ({ at: '2026-12-30 18:10:08', filas: filas.map(([monto, estado], i) => ({ numero: String(i), fecha: '2026-12-30 18:05:08', monto, estado, creadaPor: '' })), falta, sobra: 0, duda: null, ...x }) as any;
+const lib = (d: any, leido: string | null = '2026-12-30 18:20', ahora = '2026-12-30 18:30:00') => porLiberar({ estado: 'SUBIDO', banco: 'security', subidoAt: '2026-12-30 18:05:51', robot: null, extranjero: false, enBanco: null, duda: null, porRegistrar: [], ...d }, ahora, leido);
+test('liberar: solo con una lectura completa, posterior a la carga y de menos de 1 hora', () => {
+  const e = ENB([[2_000_000, 'PAGADA']], 284_400);   // OC 4189: lo ya pagado se ve, lo eliminado no
+  assert.deepEqual(lib({ enBanco: e }), { leer: false, motivo: null });
+  for (const leido of [null, '2026-12-30 17:59', '2026-12-30 18:05']) assert.deepEqual(lib({ enBanco: e }, leido), { leer: true, motivo: null });
+  assert.equal(lib({ enBanco: e }, '2026-12-30 18:20', '2026-12-30 19:21:00')!.leer, true);
+});
+test('liberar: no si sigue esperando, si aparece pagado, si ya salió o si hay una duda', () => {
+  assert.match(lib({ enBanco: ENB([[2_000_000, 'PAGADA'], [284_400, 'PENDIENTE']], 0) })!.motivo!, /todavía hay \$284\.400 esperando/);
+  assert.match(lib({ enBanco: ENB([[7_000_000, 'PENDIENTE']], 7_000_000) })!.motivo!, /esperando/);   // de dos, se eliminó una
+  assert.match(lib({ enBanco: ENB([[284_400, 'PAGADA']], 0) })!.motivo!, /aparece pagado/);
+  assert.match(lib({ porRegistrar: [{ id: 1, banco: 'security', fecha: '2026-12-30', monto: 5, numero: null, otroRut: false }] })!.motivo!, /Ya salió/);
+  assert.equal(lib({ duda: 'Hay una sin OC.' })!.motivo, 'Hay una sin OC.'); assert.match(lib({ extranjero: true })!.motivo!, /extranjero/);
+});
+test('liberar: nada que liberar si no está cargado; si el robot envió una parte, sí', () => {
+  const robot = (estado: string) => ({ at: '2026-12-30 18:05:51', partes: [{ monto: 1, estado, operacion: null }] });
+  assert.equal(lib({ estado: 'POR_REVISAR', subidoAt: null }), null); assert.equal(lib({ estado: 'PAGADO' }), null); assert.equal(lib({ estado: 'POR_REVISAR', subidoAt: null, robot: robot('PENDIENTE') }), null);
+  assert.deepEqual(lib({ estado: 'POR_REVISAR', subidoAt: null, robot: robot('ENVIADA') }), { leer: false, motivo: null });
+  assert.equal(lib({ estado: 'POR_REVISAR', subidoAt: null, robot: robot('ENVIADA') }, '2026-12-30 18:01')!.leer, true);
 });

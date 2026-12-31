@@ -6,6 +6,14 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/compras.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-31 · «Mandar a pago» ordenado y sin razón del pago (sin commit ni desplegar, sin migración)
+
+**Decisión del dueño:** la razón del pago no se usa: no se pide al mandar ni se muestra en ninguna parte (orden, «Pagos por hacer», buscador). No volver a proponerla. La columna `razon` sigue en la base con las antiguas; las nuevas quedan vacías.
+- **Ventana, en este orden:** proveedor y lo que hay que mirar (bloqueo, avisos, riesgo rojo o amarillo) → total, ya pagado y falta, con barra → cada pago hecho (fecha, banco, N° de transacción, monto) → cuánto mandar → cuenta → lo que está bien del proveedor. Dice «Llegará a «Pagos por hacer»».
+- **Regla:** cada pago sale una sola vez. Una transferencia del banco con la misma fecha y monto que un pago de la orden no se repite; las demás van en «Últimas transferencias a este proveedor por otros pagos». El asunto solo se escribe si no nombra la orden (`leerNota`).
+- Quién mandó el pago y sus archivos se siguen viendo. Admin y usuario normal ven lo mismo, salvo el detalle de la revisión del proveedor.
+- **Verificado:** batería completa (3.164), rutas reales en la base local (`_prueba-propios.mts`) y pantalla con datos de ejemplo de la OC 4168: 1366 (admin y usuario normal), 800 con problemas y 375 oscuro; «Pagos por hacer» a 1800. El dueño la vio con su sesión y la aprobó.
+
 ## 2026-12-30 · Pagos por hacer: lista de licitaciones, pantalla por licitación y ventana por OC (sin commit ni desplegar, sin migración)
 
 **Decisión del dueño (aprobó la maqueta):** todo vive dentro de su licitación y **nada se despliega hacia abajo**. `/compras/pagos` = una tarjeta por licitación, 4 por línea (pedido del dueño; menos en paneles angostos); `?licitacion=<negocio>&ver=subir|proceso|pagado|sin` = su pantalla; cada OC abre una ventana. Se fueron las pestañas Por revisar / En el banco / Cerrados: ahora son los cuadros **Por subir, En proceso de pago, Pagado y Sin mandar a pago**.
@@ -26,7 +34,8 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - **Aviso al jefe** al subir: dice si la cuenta es nueva, quién la corroboró y su comentario, si se aclaró una duda del banco y qué quedó sin revisar (`paraElJefe`).
 - **Retirar** ya no se puede si el pago se llenó o se vio en el banco: lo rechaza un administrador.
 - **Verificado:** `scripts/scratch/_prueba-propios.mts` (rutas reales, base local, dos asistentes, 42 casos), toda la batería y la pantalla con el perfil de prueba (1366 y 375 px, claro). **Sin probar** en los bancos reales ni con una sesión real.
-- **Pendiente:** publicar; marcar el permiso en Usuarios a **Carolina Sepulveda y Maria Elena, solo ellas dos (decisión del dueño, 2026-12-30)**, y después quitarle a John «Subir los pagos de todos»; confirmar que cada asistente tenga usuario de BancoEstado que prepare y no autorice, y la extensión en su Chrome. Security usa el robot, con la cuenta del servidor.
+- **Comparten el usuario del banco y se turnan** (dueño, 2026-12-30): no pueden entrar las dos al mismo tiempo. Cada una con SU sesión de Licitank en su Chrome: la extensión muestra los pagos de esa sesión. La que entra y lee el banco pone al día los pagos de las dos; el pago queda subido a nombre de quien lo llenó, o de quien lo mandó si se escribió a mano (`quienCargo` en `banco-estado-cargadas.ts`). Prueba: `scripts/scratch/_prueba-turnos.mts`.
+- **Pendiente:** publicar; marcar el permiso en Usuarios a **Carolina Sepulveda y Maria Elena, solo ellas dos (decisión del dueño, 2026-12-30)**, y después quitarle a John «Subir los pagos de todos»; confirmar que el usuario del banco que comparten prepare y no autorice, e instalar la extensión en los dos Chrome. Security usa el robot, con la cuenta del servidor.
 - **Multiempresa:** todo por `cliente_id` y por permiso, sin nombres en el código.
 
 ## 2026-12-30 · Ver todo el ciclo del pago en solo lectura (en el commit 84f75e05, sin migración)

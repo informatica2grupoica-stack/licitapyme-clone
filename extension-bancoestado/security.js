@@ -180,7 +180,7 @@
   /** En el paso 2 el banco rotula su botón según el usuario: «Pagar» (apoderado: la plata sale) o «Enviar a …» (queda para que otro la apruebe). */
   const mirarPaso2 = () => {
     const b = campo('enviar-paso-2'), texto = b?.offsetParent ? b.textContent.trim() : '';
-    const dice = /^pagar$/i.test(texto) ? ['aviso paso2', 'Ojo: con este usuario, «Pagar» transfiere la plata ahora. Si la tiene que aprobar el jefe, no sigas.']
+    const dice = /^pagar$/i.test(texto) ? ['aviso paso2', 'Ojo: con este usuario, «Pagar» transfiere la plata ahora. Si la tiene que aprobar el administrador, no sigas.']
       : /^enviar a/i.test(texto) ? ['nota paso2', `«${texto}»: con este usuario queda para que otra persona la apruebe en el banco.`] : null;
     paso2.hidden = !dice;
     if (dice && paso2.textContent !== dice[1]) { paso2.className = dice[0]; paso2.textContent = dice[1]; }

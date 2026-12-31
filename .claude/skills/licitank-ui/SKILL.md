@@ -125,6 +125,7 @@ en teal y no se usa: no crear usos nuevos de él.
 
 - `toast` para confirmar algo que ya pasó («Cambios guardados»), abajo a la derecha, se va solo en 4 s.
   Errores: toast que no se va solo y dice qué hacer.
+- `alerta` (`useAlerta`), al centro, para un resultado que hay que leer sí o sí (si un pago se subió o no, y por qué).
 - `confirm` antes de borrar, anular o enviar algo irreversible: título con la acción («¿Eliminar la cotización?»),
   una línea de consecuencia y botón `peligro` con el verbo («Eliminar»), nunca «Aceptar».
 - `Modal` para tareas cortas (`rounded-xl shadow-flotante`, máx. ~560 px); lo largo va en página o panel lateral.

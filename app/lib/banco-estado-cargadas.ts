@@ -3,15 +3,18 @@
 // (docs/memoria/bancos.md, 2026-12-30). Mismas reglas que «Revisar Security»: RUT y N° de OC. El que está completo pasa solo a «En el banco».
 import { ahoraChileSQL } from '@/app/lib/tz';
 import { comparar, guardarEnBanco, numeros, vigilarCerrados } from '@/app/lib/compras-robot-security';
-import { elegirBanco, listarPorHacer, subirAlBanco, type Actor } from '@/app/lib/compras-pagos-por-hacer';
+import { elegirBanco, listarPorHacer, subirAlBanco, type Actor, type PagoPorHacer } from '@/app/lib/compras-pagos-por-hacer';
 import { dudaAbierta, type CargadaSecurity } from '@/app/lib/compras-robot-security-core';
 import { otraCuenta, type PendienteRecibida, type TransferenciaRecibida } from '@/app/lib/banco-estado-recibir-core';
+
+/** Quien lee el banco puede no ser quien cargó: las asistentes comparten el usuario del banco y se turnan. Es quien lo llenó; si no se sabe y quien lee solo sube los suyos, quien lo mandó. */
+const quienCargo = (p: PagoPorHacer, lee: Actor): Actor => p.reserva ? { id: p.reserva.por, nombre: p.reserva.porNombre } : lee.propios && p.creadoPor ? { id: p.creadoPor, nombre: p.creadoPorNombre } : lee;
 
 export async function anotarCargadas(clienteId: number, actor: Actor, pendientes: PendienteRecibida[], pagadas: TransferenciaRecibida[], prueba = false): Promise<{ subidos: number; /** Quedó anotado en todos los pagos. */ completo: boolean }> {
   if (process.env.NODE_ENV !== 'production' && !prueba) return { subidos: 0, completo: false };   // una copia de prueba usa la base real
   const ahora = ahoraChileSQL(), comun = { creadaPor: '', bancoDestino: '' };
   const cargadas: CargadaSecurity[] = [
-    ...pendientes.map(t => ({ ...comun, numero: t.numero, fecha: ahora, monto: t.monto, estado: 'PENDIENTE' as const, rut: t.rut, referencia: t.concepto, cuenta: t.cuenta, nombre: t.nombre, tipoCuenta: '' })),
+    ...pendientes.map(t => ({ ...comun, numero: t.numero, fecha: ahora, monto: t.monto, estado: 'PENDIENTE' as const, espera: 'aprobacion' as const, rut: t.rut, referencia: t.concepto, cuenta: t.cuenta, nombre: t.nombre, tipoCuenta: '' })),
     // El banco da solo el día: cuenta como hecha al final de ese día, para no dejar fuera la de hoy.
     ...pagadas.map(t => ({ ...comun, numero: t.numero, fecha: `${t.fecha} 23:59:59`, monto: t.monto, estado: 'PAGADA' as const, rut: t.rut, referencia: t.concepto, cuenta: t.cuenta, nombre: t.nombre, tipoCuenta: t.tipoCuenta })),
   ];
@@ -31,7 +34,7 @@ export async function anotarCargadas(clienteId: number, actor: Actor, pendientes
       if (p.estado !== 'POR_REVISAR' || p.banco === 'security' || e.falta || e.sobra || dudaAbierta(e, p.dudaRevisada) || !deAqui.length) continue;
       try {
         if (!p.banco) await elegirBanco(clienteId, [p.id], 'bancoestado', actor);
-        await subirAlBanco(clienteId, [p.id], `Encontrado en BancoEstado. N° ${numeros(e)}`.slice(0, 500), async () => [], false, actor);
+        await subirAlBanco(clienteId, [p.id], `Encontrado en BancoEstado. N° ${numeros(e)}`.slice(0, 500), async () => [], false, quienCargo(p, actor));
         subidos++;
       } catch { /* p. ej. falta revisar al proveedor: queda a la vista que ya está cargado */ }
     }

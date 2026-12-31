@@ -3,6 +3,7 @@
 // con su RUT y su monto; nunca lo que escribió una persona. Sin base de datos: lo usan el servidor y las pruebas.
 import { foliosDelAsunto, soloRut, TOLERANCIA, type MovimientoBanco } from '@/app/lib/banco-match-core';
 import { NOMBRE_BANCO_PAGO } from '@/app/lib/validar-cuenta-core';
+import type { EnBanco, RobotSecurity } from '@/app/lib/compras-robot-security-core';
 
 export interface TransferenciaVista { id: number; banco: string; fecha: string; monto: number; numero: string | null; /** Fue a un RUT que no es el del proveedor. */ otroRut: boolean }
 export interface VistoEnBanco {
@@ -103,6 +104,21 @@ export function verReserva(r: Reserva | null | undefined, banco: string | null, 
 export const textoReserva = (r: ReservaVista): string => r.paraOtros === 'cargando'
   ? `Lo está cargando ${r.porNombre ?? 'otra persona'} desde las ${r.at.slice(11, 16)}. Si no lo termina, se libera a las ${r.hasta}.`
   : `${r.porNombre ?? 'Otra persona'} lo llenó a las ${r.at.slice(11, 16)} y no se sabe si quedó cargado.`;
+
+/** Un pago cargado cuya transferencia se eliminó en el banco. `leer` = falta una lectura completa posterior a la carga y vigente; `motivo` = esa lectura dice que no se puede liberar. */
+export interface PorLiberar { leer: boolean; motivo: string | null }
+/** null = no está cargado: no hay nada que liberar. `leido` = última lectura de su banco que vio lo que espera aprobación; `duda` = la que nadie ha aclarado. */
+export function porLiberar(p: { estado: string; banco: string | null; subidoAt: string | null; robot: RobotSecurity | null; extranjero: boolean; enBanco: EnBanco | null; duda: string | null; porRegistrar: TransferenciaVista[] }, ahora: string, leido: string | null): PorLiberar | null {
+  const delRobot = p.robot?.partes.some(x => x.estado !== 'PENDIENTE') ? p.robot.at : null;
+  if (!p.banco || !(p.estado === 'SUBIDO' || (p.estado === 'POR_REVISAR' && delRobot))) return null;
+  if (p.extranjero) return { leer: false, motivo: 'Es un proveedor extranjero: su transferencia no se puede comprobar leyendo el banco.' };
+  const cargado = [p.subidoAt, delRobot].filter(x => x != null).sort().at(-1);
+  if (!cargado || !leido || leido <= cargado || !lecturaVigente(ahora, leido)) return { leer: true, motivo: null };
+  const banco = NOMBRE_BANCO_PAGO[p.enBanco?.banco ?? 'security'], esperan = suma(p.enBanco?.filas.filter(f => f.estado === 'PENDIENTE') ?? []);
+  return { leer: false, motivo: yaSalio(p.porRegistrar)
+    ?? (esperan ? `En ${banco} todavía hay ${plata(esperan)} esperando aprobación. Primero hay que eliminarlo allá y volver a leer el banco.`
+      : p.enBanco && p.enBanco.falta <= 0 ? `En ${banco} aparece pagado. Falta que salga en los movimientos para registrarlo.` : p.duda) };
+}
 
 /** Pago subido hace 1 día o más que sigue sin verse pagado. `leido` = el banco se leyó después de cumplir el día: recién ahí se puede decir que no aparece. */
 export function sinAparecer(subidoAt: string | null, ahora: string, leido: string | null): { dias: number; leido: boolean } | null {

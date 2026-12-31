@@ -143,6 +143,14 @@ function DetalleOrden({ o, cuadro }: { o: OrdenConAvance; cuadro: Cuadro }) {
   </>;
 }
 
+/** Los pagos ya hechos de una orden, con su comprobante. */
+export const PagosHechos = ({ o }: { o: OrdenConAvance }) => (
+  <ul className="mt-1.5 space-y-1 tabular-nums" data-testid={`pagos-hechos-${o.folio}`}>
+    {o.pagos.map(x => <li key={x.id}>{fecha(x.fecha)} · <b className="font-semibold">{clp(x.monto)}</b>{x.url ? <> · <a href={x.url} target="_blank" rel="noopener noreferrer" className={ENLACE}>Ver comprobante</a></> : x.respaldo && <span className={SUAVE}> · {x.respaldo.split(' · ')[0]}</span>}</li>)}
+    {!o.pagos.length && <li className={SUAVE}>Ninguno todavía</li>}
+  </ul>
+);
+
 /** La ventana de una orden: cuánto se debe, sus pagos con comprobante y, en `children`, lo que pasó con cada pago mandado. */
 export function VentanaOrden({ l, o, children, onCerrar }: { l: PagoPorHacer; o: OrdenConAvance; children?: React.ReactNode; onCerrar: () => void }) {
   const montos: [string, number | null][] = [['Total a pagar', o.debido], ['Pagado', o.pagado], ['En proceso de pago', o.enBanco || null], ['Por subir', o.porRevisar || null], ['Sin mandar a pago', o.cuenta && o.debido != null && sinMandarDe(o) > 0 ? sinMandarDe(o) : null]];
@@ -155,10 +163,7 @@ export function VentanaOrden({ l, o, children, onCerrar }: { l: PagoPorHacer; o:
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 @md:grid-cols-3">{montos.filter(([, n]) => n != null).map(([rotulo, n]) => <Dato key={rotulo} rotulo={rotulo}>{clp(n!)}</Dato>)}</dl>
         {!o.cuenta ? <p className="mt-3 text-alerta">La orden está anulada o anotada como gasto extra: no suma al avance.</p> : o.debido == null && <p className="mt-3 text-alerta">Sin total en Obuma: no se sabe cuánto falta.</p>}
         <h3 className="mt-4 border-t border-linea pt-3 font-medium dark:border-slate-800">Pagos hechos</h3>
-        <ul className="mt-1.5 space-y-1 tabular-nums">
-          {o.pagos.map(x => <li key={x.id}>{fecha(x.fecha)} · <b className="font-semibold">{clp(x.monto)}</b>{x.url ? <> · <a href={x.url} target="_blank" rel="noopener noreferrer" className={ENLACE}>Ver comprobante</a></> : x.respaldo && <span className={SUAVE}> · {x.respaldo.split(' · ')[0]}</span>}</li>)}
-          {!o.pagos.length && <li className={SUAVE}>Ninguno todavía</li>}
-        </ul>
+        <PagosHechos o={o} />
         {children}
       </div>
     </Modal>

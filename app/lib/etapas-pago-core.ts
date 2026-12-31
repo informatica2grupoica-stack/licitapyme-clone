@@ -3,10 +3,10 @@
 // «Estado de transferencias» (`enBanco`) y los movimientos leídos (`visto`), para que una transferencia no salga dos veces. Solo ordena lo que ya se sabe.
 import { TOLERANCIA } from '@/app/lib/banco-match-core';
 import { numerosDeOperacion, type VistoEnBanco } from '@/app/lib/pago-en-banco-core';
-import type { EnBanco } from '@/app/lib/compras-robot-security-core';
+import type { EnBanco, Espera } from '@/app/lib/compras-robot-security-core';
 
 export interface FilaEtapa { monto: number; banco: string; fecha: string; persona: string; /** N° de operación. */ numero: string | null; /** N° con que sale en los movimientos; null = todavía no se ve ahí, o es el mismo. */ cartola: string | null;
-  enMovimientos: boolean; sinRegistrar: boolean; otroRut: boolean }
+  enMovimientos: boolean; sinRegistrar: boolean; otroRut: boolean; /** Qué le falta en el banco. */ espera?: Espera }
 export interface EtapasPago {
   porSubir: number;
   /** `declarado` = alguien lo marcó subido y nadie lo ha visto cargado en el banco. */ pendiente: { monto: number; filas: FilaEtapa[]; declarado: boolean };
@@ -27,7 +27,7 @@ export function etapasDelPago(p: { estado: string; banco: string | null; monto: 
     const i = puede ? movimientos.findIndex(({ t }) => t.banco === banco && Math.abs(t.monto - f.monto) < 1 && t.fecha.slice(0, 10) >= f.fecha.slice(0, 10)) : -1;
     const m = i >= 0 ? movimientos.splice(i, 1)[0] : null;
     if (!m && !abierta) continue;   // un pago cerrado se mira por sus movimientos: esta lista ya quedó vieja
-    const fila = { monto: f.monto, banco, fecha: f.fecha, persona: f.creadaPor, numero: f.numero || null, cartola: m && m.t.numero !== f.numero ? m.t.numero : null, enMovimientos: !!m, sinRegistrar: !!m?.nueva, otroRut: !!m?.t.otroRut };
+    const fila = { monto: f.monto, banco, fecha: f.fecha, persona: f.creadaPor, numero: f.numero || null, cartola: m && m.t.numero !== f.numero ? m.t.numero : null, enMovimientos: !!m, sinRegistrar: !!m?.nueva, otroRut: !!m?.t.otroRut, ...(!m && f.espera ? { espera: f.espera } : {}) };
     (f.estado === 'PAGADA' || m ? realizadas : pendientes).push(fila);
   }
   for (const { t, nueva } of movimientos) realizadas.push({ monto: t.monto, banco: t.banco, fecha: t.fecha, persona: '', numero: t.numero, cartola: null, enMovimientos: true, sinRegistrar: nueva, otroRut: t.otroRut });

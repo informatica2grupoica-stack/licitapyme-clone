@@ -66,10 +66,10 @@ export function ResumenCuenta({ guardada, nombre, rut, c, error, onCambio }: {
           <Select value={c.tipo} onChange={tipo => onCambio({ ...c, tipo })} options={TIPOS_CUENTA.map(t => ({ value: t, label: t }))} className="mt-1 w-full" buttonClassName="h-9 w-full" /></div>}
         <label className="block text-[13px] font-medium sm:col-span-2">Correo para pagos
           <input type="email" value={c.correo} maxLength={200} placeholder="pagos@proveedor.cl" autoComplete="off" onChange={e => onCambio({ ...c, correo: e.target.value })} data-testid="resumen-correo" aria-invalid={!!error} className={CAMPO} />
-          <span className="mt-1 block text-xs font-normal text-tinta-2 dark:text-slate-400">El banco avisa aquí la transferencia. Si el correo de pagos es otro, cámbialo: queda en su ficha.</span></label>
+          <span className="mt-1 block text-xs font-normal text-tinta-2 dark:text-slate-400">Aquí le avisa el banco. Si lo cambias, queda en su ficha.</span></label>
       </div>
       {error && <p className="mt-2 text-xs text-urgente" role="alert">{error}</p>}
-      <p className="mt-2 text-xs text-tinta-2 dark:text-slate-400">¿La cuenta no es esa? Antes de seguir, corrígela en <a href="/compras/proveedores" target="_blank" rel="noopener noreferrer" className="font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">Proveedores</a>.</p>
+      <p className="mt-2 text-xs text-tinta-2 dark:text-slate-400">¿No es esa cuenta? Corrígela antes en <a href="/compras/proveedores" target="_blank" rel="noopener noreferrer" className="font-medium text-teal-700 hover:text-teal-900 dark:text-teal-400">Proveedores</a>.</p>
     </div>
   );
 }

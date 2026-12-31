@@ -37,7 +37,7 @@ test('alerta: dice solo lo que deja el pago en rojo', () => {
   const mala = ver({ ...nueva, validacion: cuenta('rojo', 'La cuenta es de otro RUT') });
   assert.deepEqual(mala.rojos, ['La cuenta es de otro RUT', 'Empresa de menos de 1 año']);
   assert.match(textoRojo(mala, null), /la cuenta es de otro RUT; empresa de menos de 1 año\. .*hasta corregirlo/);
-  assert.match(textoRojo(mala, 'Security'), /Ya está subido a Security: que el jefe no lo apruebe/);
+  assert.match(textoRojo(mala, 'Security'), /Ya está subido a Security: que el administrador no lo apruebe/);
 });
 test('amarillo: avisa qué falta comprobar, pero no frena el pago', () => {
   for (const x of [{ enObuma: false }, { compras: 0 }, { riesgo: riesgo({ sinRevisar: [p('Factura sin revisar')] }) }]) {

@@ -43,10 +43,10 @@ const INCOMPLETO = 'No se pudo revisar completo', SIN_PAGOS = 'Cuenta sin pagos 
 /** Los que dicen algo propio. Los demás ya quedan dichos con `falta` (dueño, 30-dic-2026: sin detalles para quien paga). */
 export const motivosPropios = (motivos: string[]) => motivos.filter(m => ![INCOMPLETO, SIN_PAGOS, PRIMERA, SIN_OBUMA].includes(m));
 
-/** El final de la alerta de un pago en rojo. `subidoA` = el banco donde ya está, esperando al jefe. */
+/** El final de la alerta de un pago en rojo. `subidoA` = el banco donde ya está, esperando que el administrador lo pague. */
 export function textoRojo(p: Pick<Pauta, 'rojos' | 'paso'>, subidoA: string | null): string {
   const motivos = p.rojos.map(m => m[0].toLowerCase() + m.slice(1)).join('; ');
-  if (subidoA) return `quedó en rojo: ${motivos}. Ya está subido a ${subidoA}: que el jefe no lo apruebe hasta revisarlo.`;
+  if (subidoA) return `quedó en rojo: ${motivos}. Ya está subido a ${subidoA}: que el administrador no lo apruebe hasta revisarlo.`;
   return p.paso === 'autorizar' ? `está en rojo, en revisión: ${motivos}. No se puede subir al banco hasta que un administrador lo autorice.` : `está en rojo: ${motivos}. No se puede subir al banco hasta corregirlo.`;
 }
 

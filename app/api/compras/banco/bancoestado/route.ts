@@ -27,9 +27,9 @@ export async function POST(request: NextRequest) {
     const filas = limpiarTransferencias(body.transferencias), compras = limpiarCompras(body.compras), pendientes = limpiarPendientes(body.pendientes);
     if (!filas.length && !compras.length) return NextResponse.json({ error: 'No llegó ningún movimiento que se pueda guardar.' }, { status: 400 });
     const clienteId = await clienteActual(userId), { nuevas, lecturaId } = await guardarBancoEstado(clienteId, userId, filas, compras);
-    const actor = { id: userId, nombre: request.headers.get('x-user-nombre') };
+    const actor = { id: userId, nombre: request.headers.get('x-user-nombre'), propios: (await alcancePagos(userId, rol)) === 'propios' };
     const { subidos, completo } = pendientes ? await anotarCargadas(clienteId, actor, pendientes, filas) : { subidos: 0, completo: false };   // primero lo cargado: así se sabe si sobra algo antes de cerrar
-    if (completo) await lecturaConPendientes(clienteId, lecturaId);
+    if (completo) await lecturaConPendientes(clienteId, lecturaId, pendientes!);
     const cerrados = filas.length ? await registrarSolos(clienteId, actor) : 0;
     publicarCambio('pagos');   // «Pagos por hacer» abierto se pone al día, también para quien leyó el banco
     return NextResponse.json({ success: true, recibidas: filas.length + compras.length, nuevas, subidos, cerrados });

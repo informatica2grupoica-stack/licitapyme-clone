@@ -1,27 +1,15 @@
 'use client';
 
-// Sistema de toasts al estilo Sonner (Emil Kowalski)
-// Uso: const { success, error, warning } = useToast()
-//      success('4 licitaciones nuevas', 'maquinaria · hace un momento')
+// Avisos de abajo a la derecha, con react-hot-toast (librería que eligió el dueño, 31-dic-2026). Las pantallas usan useToast, no la librería directo:
+//   const { success, error, warning } = useToast()
+//   success('4 licitaciones nuevas', 'maquinaria · hace un momento')
+// Lo importante que hay que leer sí o sí (si un pago resultó o no) va al centro: alerta.tsx.
 
-import React, {
-  createContext, useContext, useState,
-  useCallback, useRef, useEffect, useMemo,
-} from 'react';
-import { IconCircleCheck as CheckCircle2, IconCircleX as XCircle, IconAlertTriangle as AlertTriangle, IconInfoCircle as Info, IconX as X } from '@tabler/icons-react';
-
-// ── Tipos ─────────────────────────────────────────────────────────────────────
+import type { ReactNode } from 'react';
+import toast, { Toaster, type Toast } from 'react-hot-toast';
+import { IconAlertTriangle, IconInfoCircle, IconX as X } from '@tabler/icons-react';
 
 type Variant = 'success' | 'error' | 'warning' | 'info';
-
-interface ToastItem {
-  id:           string;
-  message:      string;
-  description?: string;
-  variant:      Variant;
-  duration:     number;
-  accion?:      ToastAccion;
-}
 
 /** Botón dentro del aviso (p. ej. «Deshacer»). Al apretarlo el aviso se cierra. */
 export interface ToastAccion { label: string; onClick: () => void }
@@ -33,164 +21,47 @@ export interface ToastCtx {
   info:    (message: string, description?: string, accion?: ToastAccion) => void;
 }
 
-const Ctx = createContext<ToastCtx | null>(null);
+const MAXIMO = 3;
+let visibles: string[] = [];
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function icon(variant: Variant) {
-  const base = 'w-[18px] h-[18px] flex-shrink-0 mt-px';
-  switch (variant) {
-    case 'success': return <CheckCircle2  className={`${base} text-emerald-400`} />;
-    case 'error':   return <XCircle       className={`${base} text-red-400`} />;
-    case 'warning': return <AlertTriangle className={`${base} text-amber-400`} />;
-    default:        return <Info          className={`${base} text-sky-400`} />;
-  }
-}
-
-// ── Toast individual ──────────────────────────────────────────────────────────
-
-function Toast({
-  toast,
-  onDismiss,
-  index,
-  total,
-}: {
-  toast:     ToastItem;
-  onDismiss: (id: string) => void;
-  index:     number;   // 0 = más reciente (abajo del stack)
-  total:     number;
-}) {
-  // Efecto Sonner: toasts más viejos están levemente escalados y opacos atrás
-  const offset   = (total - 1 - index);            // 0 = el de abajo (más nuevo)
-  const scale    = 1 - offset * 0.06;
-  const opacity  = 1 - offset * 0.15;
-  const translateY = offset * -10;                  // los viejos suben un poco
-
-  return (
-    <div
-      style={{
-        transform:   `scale(${scale}) translateY(${translateY}px)`,
-        opacity,
-        transition:  'all 0.3s cubic-bezier(0.32, 0.72, 0, 1)',
-        zIndex:      100 - offset,
-        position:    index === 0 ? 'relative' : 'absolute',
-        bottom:      0,
-        right:       0,
-        width:       '100%',
-      }}
-      className={`
-        flex items-start gap-3
-        bg-zinc-900 border border-zinc-800
-        rounded-xl px-4 py-3.5
-        shadow-[0_8px_30px_rgba(0,0,0,0.5)]
-        text-white
-        min-w-[320px] max-w-[420px]
-        ${index === 0 ? 'slide-in-right' : ''}
-      `}
-    >
-      {icon(toast.variant)}
-
-      <div className="flex-1 min-w-0">
-        <p className="text-[13.5px] font-medium leading-snug tracking-[-0.01em]">
-          {toast.message}
-        </p>
-        {toast.description && (
-          <p className="text-[12px] text-zinc-400 mt-0.5 leading-relaxed">
-            {toast.description}
-          </p>
-        )}
-        {toast.accion && (
-          <button
-            onClick={() => { toast.accion!.onClick(); onDismiss(toast.id); }}
-            className="mt-1.5 text-[12px] font-semibold text-teal-300 hover:text-teal-200 underline underline-offset-2"
-          >
-            {toast.accion.label}
-          </button>
-        )}
+function show(variant: Variant, message: string, description?: string, accion?: ToastAccion) {
+  const contenido = (t: Toast) => (
+    <div className="flex w-full items-start gap-3 text-left">
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-sm font-medium leading-snug">{message}</p>
+        {description && <p className="mt-0.5 break-words text-[13px] leading-relaxed text-tinta-2 dark:text-slate-300">{description}</p>}
+        {accion && <button type="button" onClick={() => { accion.onClick(); toast.dismiss(t.id); }} className="mt-1.5 text-[13px] font-semibold text-teal-700 underline underline-offset-2 hover:text-teal-900 dark:text-teal-400">{accion.label}</button>}
       </div>
-
-      <button
-        onClick={() => onDismiss(toast.id)}
-        className="flex-shrink-0 mt-px p-0.5 rounded text-zinc-600 hover:text-zinc-300 transition-colors"
-      >
-        <X size={13} stroke={2.5} />
-      </button>
+      <button type="button" aria-label="Cerrar aviso" onClick={() => toast.dismiss(t.id)} className="-mr-1 flex-shrink-0 rounded p-1 text-slate-500 transition-colors hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"><X size={14} stroke={2.25} /></button>
     </div>
   );
+  const duration = accion ? 10000 : variant === 'error' ? 6000 : variant === 'warning' ? 5000 : 4000;
+  const id = variant === 'success' ? toast.success(contenido, { duration })
+    : variant === 'error' ? toast.error(contenido, { duration, ariaProps: { role: 'status', 'aria-live': 'assertive' } })
+    : toast(contenido, { duration, icon: variant === 'warning' ? <IconAlertTriangle size={20} className="flex-shrink-0 text-amber-600 dark:text-amber-400" /> : <IconInfoCircle size={20} className="flex-shrink-0 text-sky-600 dark:text-sky-400" /> });
+  visibles = [...visibles, id];
+  while (visibles.length > MAXIMO) toast.dismiss(visibles.shift());
 }
 
-// ── Provider ──────────────────────────────────────────────────────────────────
+// Siempre el mismo objeto: así un aviso no vuelve a dibujar las pantallas que usan useToast.
+const AVISOS: ToastCtx = {
+  success: (m, d, a) => show('success', m, d, a),
+  error:   (m, d, a) => show('error',   m, d, a),
+  warning: (m, d, a) => show('warning', m, d, a),
+  info:    (m, d, a) => show('info',    m, d, a),
+};
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-
-  const dismiss = useCallback((id: string) => {
-    const t = timers.current.get(id);
-    if (t) { clearTimeout(t); timers.current.delete(id); }
-    setToasts(prev => prev.filter(x => x.id !== id));
-  }, []);
-
-  // Limpiar timers al desmontar
-  useEffect(() => {
-    const map = timers.current;
-    return () => { map.forEach(clearTimeout); map.clear(); };
-  }, []);
-
-  const show = useCallback((variant: Variant, message: string, description?: string, accion?: ToastAccion) => {
-    const id       = Math.random().toString(36).slice(2, 10);
-    const duration = accion ? 10000 : variant === 'error' ? 6000 : variant === 'warning' ? 5000 : 4000;
-
-    setToasts(prev => {
-      const next = [...prev, { id, message, description, variant, duration, accion }];
-      return next.slice(-3);  // máximo 3 visibles
-    });
-
-    const t = setTimeout(() => dismiss(id), duration);
-    timers.current.set(id, t);
-  }, [dismiss]);
-
-  // Identidad estable: sin useMemo cada toast/auto-dismiss re-renderizaba TODOS los
-  // consumidores de useToast (páginas completas) e invalidaba efectos que dependen de él.
-  const ctx = useMemo<ToastCtx>(() => ({
-    success: (m, d, a) => show('success', m, d, a),
-    error:   (m, d, a) => show('error',   m, d, a),
-    warning: (m, d, a) => show('warning', m, d, a),
-    info:    (m, d, a) => show('info',    m, d, a),
-  }), [show]);
-
+export function ToastProvider({ children }: { children: ReactNode }) {
   return (
-    <Ctx.Provider value={ctx}>
+    <>
       {children}
-
-      {/* Toaster: fixed bottom-right */}
-      <div
-        aria-live="polite"
-        aria-atomic="false"
-        className="fixed bottom-5 right-5 z-[9999] pointer-events-none"
-        style={{ minWidth: 320, minHeight: toasts.length ? 56 : 0 }}
-      >
-        <div className="relative flex flex-col gap-2 items-end">
-          {toasts.map((t, i) => (
-            <div key={t.id} className="pointer-events-auto w-full">
-              <Toast
-                toast={t}
-                onDismiss={dismiss}
-                index={toasts.length - 1 - i}   // 0 = más reciente
-                total={toasts.length}
-              />
-            </div>
-          ))}
-        </div>
-      </div>
-    </Ctx.Provider>
+      {/* Los «!» son para ganarle al estilo que trae la librería. */}
+      <Toaster position="bottom-right" containerStyle={{ zIndex: 9999, inset: 20 }} toastOptions={{
+        className: 'w-[380px] !max-w-full !items-start !rounded-xl !border !border-solid !border-linea !bg-white !px-3 !py-2.5 !text-tinta !shadow-flotante dark:!border-slate-700 dark:!bg-zinc-900 dark:!text-slate-50',
+        success: { iconTheme: { primary: '#059669', secondary: '#fff' } }, error: { iconTheme: { primary: '#dc2626', secondary: '#fff' } },
+      }} />
+    </>
   );
 }
 
-// ── Hook ──────────────────────────────────────────────────────────────────────
-
-export function useToast(): ToastCtx {
-  const ctx = useContext(Ctx);
-  if (!ctx) throw new Error('useToast must be used inside <ToastProvider>');
-  return ctx;
-}
+export const useToast = (): ToastCtx => AVISOS;

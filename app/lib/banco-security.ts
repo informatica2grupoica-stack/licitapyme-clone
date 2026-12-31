@@ -360,7 +360,7 @@ async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecur
       return [...(t as HTMLTableElement).rows].slice(1).map(r => ({ titulo, url: r.querySelector('a')?.href ?? '', c: [...r.cells].map(x => x.innerText.trim()) }));
     });
   });
-  const leidas = filas.map(r => ({ url: r.url, numero: r.c[0], cuenta: soloNumeros(r.c[2] ?? '').replace(/^0+/, ''), monto: montoCl(r.c[3]), fecha: `${iso(r.c[4] ?? '')} ${r.c[5]}`,
+  const leidas = filas.map(r => ({ espera: /Aprobaci/i.test(r.titulo) ? 'aprobacion' as const : /Pago/i.test(r.titulo) ? 'pago' as const : undefined, url: r.url, numero: r.c[0], cuenta: soloNumeros(r.c[2] ?? '').replace(/^0+/, ''), monto: montoCl(r.c[3]), fecha: `${iso(r.c[4] ?? '')} ${r.c[5]}`,
     estado: /Pendientes/i.test(r.titulo) ? 'PENDIENTE' as const : /Pagadas/i.test(r.titulo) ? 'PAGADA' as const : /Eliminadas|Expiradas/i.test(r.titulo) ? null : undefined }));
   if (leidas.some(r => r.estado === undefined || !r.url || !/^\d+$/.test(r.numero) || !r.monto || !/^\d{4}-\d{2}-\d{2} \d/.test(r.fecha))) throw falla();
 
@@ -373,13 +373,13 @@ async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecur
         const v = (t: string) => [...doc.querySelectorAll('tr')].find(r => !r.querySelector('table') && r.cells[0]?.textContent?.trim().startsWith(t))?.cells[1]?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
         return { rut: v('RUT destinatario'), referencia: v('Referencia'), creadaPor: v('Creada por'), monto: v('Monto a Transferir'), nombre: v('Nombre destinatario'), bancoDestino: v('Banco'), tipoCuenta: v('Tipo de Cuenta') };
       })), l.slice(i, i + 4).map(x => x.url));
-      d.forEach((x, k) => { const r = l[i + k]; if (!x.rut || montoCl(x.monto) !== r.monto) throw falla(); out.push({ numero: r.numero, fecha: r.fecha, monto: r.monto, estado: r.estado!, cuenta: r.cuenta, rut: x.rut, referencia: x.referencia, creadaPor: x.creadaPor, nombre: x.nombre, bancoDestino: x.bancoDestino, tipoCuenta: x.tipoCuenta }); });
+      d.forEach((x, k) => { const r = l[i + k]; if (!x.rut || montoCl(x.monto) !== r.monto) throw falla(); out.push({ ...(r.estado === 'PENDIENTE' && r.espera ? { espera: r.espera } : {}), numero: r.numero, fecha: r.fecha, monto: r.monto, estado: r.estado!, cuenta: r.cuenta, rut: x.rut, referencia: x.referencia, creadaPor: x.creadaPor, nombre: x.nombre, bancoDestino: x.bancoDestino, tipoCuenta: x.tipoCuenta }); });
     }
     return out;
   };
   const filasPend = leidas.filter(r => r.estado === 'PENDIENTE'), pendientes = await detalles(filasPend), ruts = new Set(b.ruts.map(rutPlano));
   const cuentas = new Set([...b.cuentas.map(c => soloNumeros(c).replace(/^0+/, '')), ...filasPend.filter((_, i) => ruts.has(rutPlano(pendientes[i].rut))).map(r => r.cuenta)]);
-  const pagadas = leidas.filter(r => r.estado === 'PAGADA' && (cuentas.has(r.cuenta) || b.numeros?.includes(r.numero))), recientes = pagadas.filter(r => r.fecha >= corte);
+  const pagadas = leidas.filter(r => r.estado === 'PAGADA' && (cuentas.has(r.cuenta) || b.numeros?.includes(r.numero))), recientes = pagadas.filter(r => r.fecha >= corte || b.numeros?.includes(r.numero));
   // De una cuenta sin pagos recientes, el último que haya: prueba que la cuenta es de ese RUT. La lista viene de la más nueva a la más vieja.
   const antiguas = pagadas.filter((r, i) => !recientes.some(x => x.cuenta === r.cuenta) && pagadas.findIndex(x => x.cuenta === r.cuenta) === i);
   const out = [...pendientes, ...await detalles([...recientes, ...antiguas])];
@@ -396,8 +396,10 @@ async function leerCargadas(page: Page, b: BuscarCargadas): Promise<CargadaSecur
 export function verCargadas(o: OpcionesSecurity, b: BuscarCargadas): Promise<{ cargadas: CargadaSecurity[]; lectura: LecturaTransferencias | null }> {
   return conSesion(o, async (page, log) => {
     page.on('dialog', x => { x.dismiss().catch(() => {}); });
+    log('Mirando lo que ya está cargado');
     await clicEnMarco(page, 'topFrame', 'Transferencias');
     const cargadas = await leerCargadas(page, b);
+    log('Abriendo la Cartola de transferencias');
     return { cargadas, lectura: await leerCartola(page, log).catch(e => { console.error('[banco][cartola]', String((e as Error)?.message ?? e).slice(0, 200)); return null; }) };
   });
 }

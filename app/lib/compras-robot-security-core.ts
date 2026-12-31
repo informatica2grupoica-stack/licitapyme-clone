@@ -16,10 +16,13 @@ export function situacionRobot(r: RobotSecurity | null, ahora: string): 'libre' 
   return r.partes.some(p => p.estado === 'ENVIANDO') ? 'dudoso' : 'libre';
 }
 
+/** Qué le falta a una transferencia pendiente: Security la separa en «Pendientes de Aprobación» y «Pendientes de Pago» (ya aprobada). */
+export type Espera = 'aprobacion' | 'pago';
 /** Una transferencia que Security muestra en «Estado de transferencias». PENDIENTE = cargada, espera que la paguen. */
-export interface CargadaSecurity { numero: string; fecha: string; monto: number; estado: 'PENDIENTE' | 'PAGADA'; rut: string; referencia: string; creadaPor: string;
+export interface CargadaSecurity { /** Solo en las pendientes; sin dato = el banco no lo dijo. */ espera?: Espera; numero: string; fecha: string; monto: number; estado: 'PENDIENTE' | 'PAGADA'; rut: string; referencia: string; creadaPor: string;
   /** A dónde fue. */ cuenta: string; nombre: string; bancoDestino: string; tipoCuenta: string }
-export type FilaEnBanco = Pick<CargadaSecurity, 'numero' | 'fecha' | 'monto' | 'estado' | 'creadaPor'>;
+export type FilaEnBanco = Pick<CargadaSecurity, 'numero' | 'fecha' | 'monto' | 'estado' | 'creadaPor' | 'espera'>;
+const aFila = ({ numero, fecha, monto, estado, creadaPor, espera }: CargadaSecurity): FilaEnBanco => ({ numero, fecha, monto, estado, creadaPor, ...(estado === 'PENDIENTE' && espera ? { espera } : {}) });
 /** Lo último que se vio en el banco de un pago. falta = por cargar; sobra = cargado de más; duda = no se puede saber solo. */
 export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobra: number; duda: string | null; /** Dónde se vio; sin dato = Security. */ banco?: 'bancoestado';
   /** Solo en un pago ya cerrado (`conciliarCerrado`): lo más que se vio de sobra, y cuánto de eso terminó saliendo. */ sobro?: number; pagadoDeMas?: number }
@@ -27,6 +30,11 @@ export interface EnBanco { at: string; filas: FilaEnBanco[]; falta: number; sobr
 /** Alguien miró la duda en el banco y dijo que no es de este pago. Vale para ese texto: si el banco muestra otra cosa, se pregunta de nuevo. */
 export interface DudaRevisada { texto: string; porNombre: string | null; at: string }
 export const dudaAbierta = (e: Pick<EnBanco, 'duda'> | null, r: DudaRevisada | null): string | null => e?.duda && e.duda !== r?.texto ? e.duda : null;
+
+/** Lo que hace el robot al leer Security, en orden: se muestra mientras lee. */
+export const PASOS_LECTURA = ['Entrando a Security', 'Buscando transferencias sin pagar', 'Leyendo los pagos realizados', 'Comparando con los pagos de LICITANK'];
+/** En qué paso va, según lo que anota el robot; null = no cambia de paso. */
+export const pasoDeLectura = (log: string): number | null => /cargado/.test(log) ? 1 : /Cartola/.test(log) ? 2 : /Cerrando/.test(log) ? 3 : null;
 
 export const rutPlano = (t: string) => t.replace(/[^0-9k]/gi, '').replace(/^0+/, '').toUpperCase();
 const pesos = (n: number) => `$${Math.round(n).toLocaleString('es-CL')}`;
@@ -46,7 +54,7 @@ export function conciliar(p: { folio: string; ruts: string[]; monto: number; pag
   const falta = p.monto - p.pagado - sinRegistrar - total(pendientes);
   const sinOc = delProveedor.filter(c => c.estado === 'PENDIENTE' && !/\bO\.?\s?C\b/i.test(c.referencia));
   return {
-    filas: [...pendientes, ...vistas].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(({ numero, fecha, monto, estado, creadaPor }) => ({ numero, fecha, monto, estado, creadaPor })),
+    filas: [...pendientes, ...vistas].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(aFila),
     falta: Math.max(0, falta), sobra: Math.max(0, -falta),
     // Dice cuáles son: si aparece otra, el texto cambia y hay que revisarla de nuevo (`dudaRevisada`).
     duda: [
@@ -66,7 +74,7 @@ export function conciliarCerrado(p: { folio: string; ruts: string[]; cubierto: n
   const sobra = total(pendientes), sobro = Math.max(p.antes?.sobro ?? 0, p.antes?.sobra ?? 0, sobra);
   if (!sobro) return null;
   return {
-    filas: [...pendientes, ...pagadas].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(({ numero, fecha, monto, estado, creadaPor }) => ({ numero, fecha, monto, estado, creadaPor })),
+    filas: [...pendientes, ...pagadas].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(aFila),
     falta: 0, sobra, duda: null, sobro, pagadoDeMas: Math.max(p.antes?.pagadoDeMas ?? 0, Math.min(sobro, Math.max(0, total(pagadas) - p.cubierto))),
   };
 }
@@ -76,6 +84,34 @@ export function deMasEnCerrado(e: EnBanco | null): { esperando: number; salio: n
   // Lo visto antes de cerrarlo trae también las que después se pagaron bien: por eso manda lo que sobraba.
   return { esperando: Math.min(e?.sobra ?? 0, filas.reduce((s, f) => s + f.monto, 0)), salio: e?.pagadoDeMas ?? 0, filas };
 }
+
+// ── Transferencias anteriores a este pago (dueño, 31-dic-2026; caso OC 4148) ──
+// La orden ya tenía transferencias sin pagar en el banco cuando se mandó este pago. El sistema no adivina si son este mismo pago u otros: lo dice una persona.
+/** Las que esperan en el banco desde antes de mandar este pago y nadie ha dicho de cuál son. BancoEstado no da la fecha: ahí no se puede saber. */
+export const previas = (p: { estado: string; createdAt: string; enBanco: EnBanco | null }): FilaEnBanco[] =>
+  p.estado === 'POR_REVISAR' && !p.enBanco?.banco ? (p.enBanco?.filas ?? []).filter(f => f.estado === 'PENDIENTE' && f.fecha < p.createdAt) : [];
+/** Lo visto en el banco sin esas transferencias: lo que de verdad es de este pago. null = no queda nada que mostrar. */
+export function separar(e: EnBanco, numeros: string[]): EnBanco | null {
+  const fuera = e.filas.filter(f => f.estado === 'PENDIENTE' && numeros.includes(f.numero)), filas = e.filas.filter(f => !fuera.includes(f)), falta = e.falta - e.sobra + fuera.reduce((s, f) => s + f.monto, 0);
+  return filas.length || e.duda ? { ...e, filas, falta: Math.max(0, falta), sobra: Math.max(0, -falta) } : null;
+}
+export const sinPrevias = (p: Parameters<typeof previas>[0]): EnBanco | null => { const l = previas(p); return l.length ? separar(p.enBanco!, l.map(f => f.numero)) : p.enBanco; };
+
+/** Alguien dijo que esas transferencias son OTROS pagos de la misma orden. NO_ESTA = en la última lectura ya no aparecen: las eliminaron o vencieron. */
+export interface FilaAparte extends Omit<FilaEnBanco, 'estado'> { estado: 'PENDIENTE' | 'PAGADA' | 'NO_ESTA' }
+export interface Aparte { filas: FilaAparte[]; porNombre: string | null; at: string }
+export const alDia = (a: Aparte, cargadas: CargadaSecurity[]): Aparte => ({ ...a, filas: a.filas.map(({ espera: _, ...f }) => {
+  const c = cargadas.find(x => x.numero === f.numero);
+  return c ? { ...f, estado: c.estado, ...(c.estado === 'PENDIENTE' && c.espera ? { espera: c.espera } : {}) } : { ...f, estado: 'NO_ESTA' as const };
+}) });
+/** Con esas transferencias y todo lo pedido, cuánto se pasaría del total de la orden. 0 = cabe (o no se sabe el total). Las ya pagadas cuentan en `pagado`. */
+export const pasaDelTotal = (oc: { total: number | null; pagado: number; pedido: number } | null, filas: { monto: number; estado: string }[]): number =>
+  oc?.total == null ? 0 : Math.max(0, oc.pagado + oc.pedido + filas.filter(f => f.estado === 'PENDIENTE').reduce((s, f) => s + f.monto, 0) - oc.total);
+
+const diaCl = (f: string) => f.slice(0, 10).split('-').reverse().join('-');
+export const textoEstado = (f: { estado: string; espera?: Espera }): string => f.estado === 'PAGADA' ? 'pagada' : f.estado === 'NO_ESTA' ? 'ya no está en el banco' : f.espera === 'aprobacion' ? 'falta aprobarla' : f.espera === 'pago' ? 'aprobada, falta pagarla' : 'sin pagar';
+export const textoFila = (f: Pick<FilaEnBanco, 'monto' | 'fecha' | 'numero' | 'espera'> & { estado: string }): string => `${pesos(f.monto)} del ${diaCl(f.fecha)}, N° ${f.numero}, ${textoEstado(f)}`;
+export const textoPrevias = (l: FilaEnBanco[]): string => `Esta orden ya tenía ${l.length === 1 ? 'una transferencia' : `${l.length} transferencias`} sin pagar en Security: ${l.map(textoFila).join('; ')}.`;
 
 // El mismo banco se llama distinto en Licitank y en la lista de Security. El que no está aquí, o calza con más de uno, no se adivina.
 const BANCOS = [/estado/, /santander/, /scotiabank/, /credito e inv|\bbci\b/, /itau/, /\bbice\b/, /security/, /falabella/, /ripley/, /consorcio/, /internacional/, /coopeuch/, /mercado ?pago/, /los heroes/, /^banco (de )?chile|edwards/];

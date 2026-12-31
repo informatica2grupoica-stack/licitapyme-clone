@@ -7,6 +7,10 @@ Traspasado desde la memoria personal el 2026-10-27; las fechas son de cuando se 
 
 ## Decisiones vigentes del dueño
 
+- **Ventana «Mandar a pago» aprobada por el dueño (2026-12-31, vista con su sesión: «se ve bien»; sin commit ni desplegar).** Total, pagado y falta con barra recta; pagos en renglones con el monto a la derecha; los problemas arriba y lo que está bien al final (`MandarAPago.tsx`). Vista a 1366 y 800 claro, 375 oscuro. Detalle en `compras.md`.
+- **Pendiente, el dueño lo ve después (2026-12-31):** en el celular (375 px) la tarjeta de órdenes de Compras (`RepartoAdminCard`) se sale hacia el lado y hay que deslizar para llegar a «Mandar a pago». Es de antes; la ventana sí se ve bien. No arreglar hasta que lo pida.
+- **Avisos con react-hot-toast (2026-12-31, librería elegida por el dueño; sin commit ni desplegar).** Los de abajo a la derecha, en todo el sistema. Las pantallas siguen usando `useToast` (`app/components/ui/toast.tsx`), nunca la librería directo. Máximo 3 a la vez.
+- **Alerta al centro (`useAlerta`, `app/components/ui/alerta.tsx`, 2026-12-31, pedido del dueño).** Para lo que hay que leer sí o sí: si un pago resultó o no, y por qué. No se cierra sola y el foco parte en cerrar, para que un Enter no suba un pago. Hoy solo en pagos.
 - **Casilla del flete en Compras (`CasillaFlete.tsx`, 2026-12-28).** «Flete de X $268.980 neto, aparte»; desmarcada: monto tachado y «no se suma». En «Tu compra» y «Por proveedor»,
   y «+ flete $X» bajo el precio de cada oferta. **Vista en navegador con la base local** (`dev-bd-local`, puerto 3010): 1366 y 800 claro, 375 oscuro. Falta que el dueño la apruebe.
 - **«Pagos por hacer» sin despliegues (2026-12-30; maqueta aprobada por el dueño, código local).** **Regla del dueño:** no quiere «un sin fin de despliegues»: el detalle se abre en su propia pantalla o en una ventana, no hacia abajo. Licitaciones en tarjetas, 4 por línea → pantalla con cuatro cuadros que eligen la lista → ventana por OC (`AvanceLicitacion.tsx`, `VistaPagos.tsx`). Visto a 1366 y 800 claro, 375 oscuro. Detalle en `compras.md`.

@@ -21,8 +21,6 @@ export type EstadoSolicitud = 'POR_REVISAR' | 'SUBIDO' | 'PAGADO' | 'DEVUELTO' |
 /** Las que ya comprometen plata de la OC aunque todavía no estén pagadas. */
 export const ESTADOS_ABIERTOS: EstadoSolicitud[] = ['POR_REVISAR', 'SUBIDO'];
 export const TOLERANCIA_PAGO_SOLICITUD = TOLERANCIA_PAGO;
-export const RAZON_MINIMA = 5;
-export const RAZON_MAXIMA = 500;
 export const MAX_OC_POR_ENVIO = 30;
 /** `tope` = lo más que se ha transferido de una vez en cada banco (pagos may–dic 2026); solo ordena los tramos, no bloquea nada.
  *  `primera` = lo más que el banco acepta en la primera transferencia a una cuenta nueva; el resto, 24 horas después (publicado por cada banco, visto el 29-dic-2026). */
@@ -60,12 +58,9 @@ export function disponibleParaPedir(
 
 /** Lo que se va a pedir, o el primer problema (texto para la persona). En un pago completo el monto lo pone el servidor, no la pantalla. */
 export function validarSolicitud(
-  d: { tipo: unknown; monto?: number | null; razon: unknown }, disp: Disponible,
+  d: { tipo: unknown; monto?: number | null }, disp: Disponible,
 ): { monto: number; error?: undefined } | { error: string; monto?: undefined } {
   if (disp.motivo) return { error: disp.motivo };
-  const razon = String(d.razon ?? '').trim();
-  if (razon.length < RAZON_MINIMA) return { error: 'Escribe la razón del pago.' };
-  if (razon.length > RAZON_MAXIMA) return { error: `La razón es muy larga (máximo ${RAZON_MAXIMA} letras).` };
   if (d.tipo === 'COMPLETO') {
     if (disp.disponible == null) return { error: 'Obuma no trae el total de esta OC: manda un abono con el monto.' };
     return { monto: Math.round(disp.disponible) };
@@ -207,6 +202,13 @@ export function tramosDe(monto: number, tope: number): number[] {
   const out: number[] = [];
   for (let q = Math.round(monto); q > 0; q -= tope) out.push(Math.min(q, tope));
   return out;
+}
+
+/** La nota de un pago registrado, separada: el N° de transacción y el resto. El asunto se omite si nombra la orden que se está mirando. */
+export function leerNota(nota: string | null, folio: string): { transaccion: string | null; texto: string | null } {
+  const m = /^Asunto: (.*) · N° de transacción (.*)$/.exec(nota ?? '');
+  if (!m) return { transaccion: null, texto: nota?.trim() || null };
+  return { transaccion: m[2] === '—' ? null : m[2], texto: m[1] === '—' || m[1].includes(folio) ? null : m[1] };
 }
 
 /** Lo que se escribe en el asunto de la transferencia: así «Buscar pagos» reconoce la orden. `referencia` = la de Obuma («727202-72-LP26 PR-214»). */

@@ -1,6 +1,6 @@
 // app/api/compras/pagos-por-hacer/route.ts
-// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | elegirCuenta | cuenta | completar | confirmada | verificar | autorizar | robot | revisarBanco | subir | revisado | duda | registrar | devolver | pagado.
-// Administradores y `compras_pagar`: los pagos de todos. `compras_pagar_propios`: solo los que esa persona mandó, sin rechazar ni registrar a mano. `compras_pagos_ver`: ve los de todos y no puede hacer nada (el POST lo rechaza). No paga: el jefe realiza el pago en su banco (robot = lo deja en Security esperando aprobación).
+// «Pagos por hacer»: GET = lo mandado a pago en todas las licitaciones (?contar=1 = solo cuántos esperan revisión; ?cuenta=id = la cuenta que trae una cotización de ese proveedor); POST (formulario) accion = banco | elegirCuenta | cuenta | completar | confirmada | verificar | autorizar | robot | revisarBanco | leerAlAbrir | previas | subir | revisado | duda | liberar | registrar | devolver | pagado.
+// Administradores y `compras_pagar`: los pagos de todos. `compras_pagar_propios`: solo los que esa persona mandó, sin rechazar ni registrar a mano. `compras_pagos_ver`: ve los de todos y no puede hacer nada (el POST lo rechaza). No paga: el administrador realiza el pago en su banco (robot = lo deja en Security esperando aprobación).
 import { NextRequest, NextResponse } from 'next/server';
 import { mensajeSeguro } from '@/app/lib/errores-api';
 import { alcancePagos, soloVePagos } from '@/app/lib/api-auth';
@@ -8,8 +8,8 @@ import { clienteDeHeader } from '@/app/lib/tenant';
 import { subirDocumentoR2 } from '@/app/lib/r2';
 import { errorDeArchivoSubido } from '@/app/lib/subidas';
 import { parsearMontoCL } from '@/app/lib/numeros';
-import { revisarSecurity, revisionSecurity, subirConRobot } from '@/app/lib/compras-robot-security';
-import { aclararDuda, completarDatosDePago, contarPorRevisar, cuentaPropuestaDe, devolver, elegirBanco, elegirCuenta, guardarCuenta, autorizar, confirmarLlamada, marcarVerificado, listarPorHacer, marcarPagado, paraActor, exigirPropios, registrarDelBanco, declararRevisado, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
+import { leerAlAbrir, revisarSecurity, revisionSecurity, subirConRobot } from '@/app/lib/compras-robot-security';
+import { aclararDuda, completarDatosDePago, contarPorRevisar, cuentaPropuestaDe, decidirPrevias, devolver, elegirBanco, elegirCuenta, guardarCuenta, liberar, autorizar, confirmarLlamada, marcarVerificado, listarPorHacer, marcarPagado, paraActor, exigirPropios, registrarDelBanco, declararRevisado, sinFuentes, subirAlBanco } from '@/app/lib/compras-pagos-por-hacer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -35,7 +35,8 @@ export async function GET(request: NextRequest) {
     const cuenta = Number(request.nextUrl.searchParams.get('cuenta'));
     if (cuenta > 0) await exigirPropios(a.clienteId, [cuenta], a.actor);
     if (cuenta > 0) return NextResponse.json({ success: true, propuesta: await cuentaPropuestaDe(a.clienteId, cuenta) });
-    return NextResponse.json({ success: true, pagos: await a.lista(), revision: revisionSecurity(a.clienteId) });
+    const pagos = await a.lista(), r = revisionSecurity(a.clienteId);
+    return NextResponse.json({ success: true, pagos, revision: r && { ...r, previas: r.previas?.filter(x => pagos.some(p => p.id === x.id)) } });
   } catch (error) {
     console.error('[compras/pagos-por-hacer][GET]', String(error).slice(0, 300));
     return NextResponse.json({ error: 'No se pudieron cargar los pagos por hacer.' }, { status: 500 });
@@ -71,9 +72,12 @@ export async function POST(request: NextRequest) {
     }
     else if (accion === 'robot') await subirConRobot(a.clienteId, ids[0] ?? 0, parsearMontoCL(String(form.get('monto') ?? '')), String(form.get('correo') ?? ''), a.actor);   // sigue en segundo plano
     else if (accion === 'revisarBanco') await revisarSecurity(a.clienteId, a.actor);
+    else if (accion === 'leerAlAbrir') await leerAlAbrir(a.clienteId, a.actor);
+    else if (accion === 'previas') await decidirPrevias(a.clienteId, ids[0] ?? 0, form.get('son'), String(form.get('visto') ?? '').split(',').filter(Boolean), a.actor);
     else if (accion === 'subir') await subirAlBanco(a.clienteId, ids, texto, subir, files.length > 0, a.actor);
     else if (accion === 'revisado') await declararRevisado(a.clienteId, ids[0] ?? 0, a.actor);
     else if (accion === 'duda') await aclararDuda(a.clienteId, ids[0] ?? 0, String(form.get('visto') ?? ''), a.actor);
+    else if (accion === 'liberar') await liberar(a.clienteId, ids[0] ?? 0, a.actor);
     else if (accion === 'registrar') await registrarDelBanco(a.clienteId, ids[0] ?? 0, a.actor);
     else if (accion === 'devolver') await devolver(a.clienteId, ids, texto, a.actor);
     else if (accion === 'pagado') await marcarPagado(a.clienteId, ids[0] ?? 0, { monto: parsearMontoCL(String(form.get('monto') ?? '')), fecha: String(form.get('fecha') ?? ''), texto }, subir, files.length > 0, a.actor);

@@ -60,7 +60,7 @@ async function __POST(request: NextRequest, { params }: Params) {
     try { crudos = JSON.parse(String(form.get('pedidos') || '[]')); } catch { crudos = null; }
     if (!Array.isArray(crudos)) return NextResponse.json({ error: 'Los datos del envío no son válidos.' }, { status: 400 });
     const pedidos: PedidoPago[] = crudos.map(p => ({
-      ocFolio: String(p?.ocFolio ?? '').trim(), tipo: p?.tipo, monto: parsearMontoCL(p?.monto), razon: String(p?.razon ?? ''), proveedorConfirmado: p?.proveedorConfirmado === true,
+      ocFolio: String(p?.ocFolio ?? '').trim(), tipo: p?.tipo, monto: parsearMontoCL(p?.monto), proveedorConfirmado: p?.proveedorConfirmado === true,
       cuenta: p?.cuenta ? cuentaDe(p.cuenta) : null,
     }));
     const archivosDe = (folio: string) => (form.getAll(`archivo:${folio}`) as File[]).filter(f => f && typeof f !== 'string' && f.size > 0);

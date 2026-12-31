@@ -13,6 +13,9 @@ import { revisarRiesgoRut } from '@/app/lib/proveedor-riesgo';
 import { resumirRiesgo, type Riesgo } from '@/app/lib/proveedor-riesgo-core';
 import { cuentasPagadas, pagosEnBancos } from '@/app/lib/validar-cuenta';
 import type { PagosEnBanco } from '@/app/lib/validar-cuenta-core';
+import { foliosDelAsunto } from '@/app/lib/banco-match-core';
+import { CON_PENDIENTES } from '@/app/lib/pago-en-banco-core';
+import type { PendienteLeida } from '@/app/lib/banco-movimientos';
 import { listarPagosOc, ocsConFacturas, foliosComoGasto, type AdjuntoPago, type OcConFacturas } from '@/app/lib/compras-pagos-oc';
 import { crearProveedor, validarProveedorObuma } from '@/app/lib/compras-proveedores';
 import { rutPlanoProveedor, rutProveedorValido } from '@/app/lib/compras-proveedores-validar';
@@ -23,7 +26,7 @@ import {
 } from '@/app/lib/compras-solicitud-pago-core';
 
 export interface SolicitudPago {
-  id: number; ocFolio: string; proveedorNombre: string | null; tipo: TipoSolicitud; monto: number; razon: string; adjuntos: AdjuntoPago[];
+  id: number; ocFolio: string; proveedorNombre: string | null; tipo: TipoSolicitud; monto: number; adjuntos: AdjuntoPago[];
   estado: EstadoSolicitud; creadoPor: number; creadoPorNombre: string | null; createdAt: string; motivo: string | null;
   /** Desde qué banco se paga; null = todavía no se elige. */
   banco: BancoPago | null;
@@ -32,17 +35,17 @@ export interface SolicitudPago {
   pagado: number;
 }
 type PagoLeido = { id: number; ocFolio: string; tipo: string; monto: number; fecha: string; createdAt: string };
-export interface PedidoPago { ocFolio: string; tipo: TipoSolicitud; monto: number | null; razon: string; proveedorConfirmado: boolean; cuenta?: CuentaProveedor | null }
+export interface PedidoPago { ocFolio: string; tipo: TipoSolicitud; monto: number | null; proveedorConfirmado: boolean; cuenta?: CuentaProveedor | null }
 type Consulta = Pick<typeof pool, 'query'>;
 
 export async function listarSolicitudes(clienteId: number, negocioId: number, con: Consulta = pool): Promise<SolicitudPago[]> {
   const [rows] = await con.query(
-    `SELECT id, oc_folio, proveedor_nombre, tipo, monto, razon, adjuntos_json, estado, creado_por, creado_por_nombre, motivo,
+    `SELECT id, oc_folio, proveedor_nombre, tipo, monto, adjuntos_json, estado, creado_por, creado_por_nombre, motivo,
             DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at, DATE_FORMAT(subido_at, '%Y-%m-%d %H:%i:%s') AS subido_at,
             banco, subido_por_nombre, subido_texto, subido_adjuntos_json
        FROM compras_solicitud_pago WHERE cliente_id = ? AND negocio_id = ? ORDER BY id`, [clienteId, negocioId]) as any;
   return (rows as any[]).map(r => ({
-    id: r.id, ocFolio: r.oc_folio, proveedorNombre: r.proveedor_nombre, tipo: r.tipo, monto: Number(r.monto), razon: r.razon,
+    id: r.id, ocFolio: r.oc_folio, proveedorNombre: r.proveedor_nombre, tipo: r.tipo, monto: Number(r.monto),
     adjuntos: r.adjuntos_json ? JSON.parse(r.adjuntos_json) : [], estado: r.estado, creadoPor: r.creado_por, creadoPorNombre: r.creado_por_nombre,
     createdAt: r.created_at, motivo: r.motivo, banco: bancoPago(r.banco)?.id ?? null, subidoAt: r.subido_at, subidoPorNombre: r.subido_por_nombre, subidoTexto: r.subido_texto,
     subidoAdjuntos: r.subido_adjuntos_json ? JSON.parse(r.subido_adjuntos_json) : [], pagado: 0,
@@ -122,7 +125,26 @@ async function conocidoDe(clienteId: number, prov: RevisionProveedor): Promise<C
   return { nuevo, primerPago, pagos, enBancos, pagadoAntes: !enBancos && ultima ? { banco: ultima.banco, fecha: ultima.fecha } : null };
 }
 
-export interface OcParaMandar extends Disponible { folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor; /** Si no tiene cuenta guardada: la de una cotización ya leída, para que la persona la confirme. */ cuentaPropuesta?: CuentaPropuesta | null; /** SII y quiebras, al día. */ riesgo?: Riesgo; conocido?: Conocido }
+/** Lo ya pagado y lo que espera en el banco, para no pedir dos veces lo mismo. `proveedor` = sus últimas transferencias, de todas las órdenes. `esperan` = null si todavía no se lee el banco con lo pendiente. */
+export interface Historial {
+  oc: { fecha: string; monto: number; nota: string | null }[]; proveedor: { fecha: string; monto: number; banco: string; asunto: string }[];
+  /** Lo que ya se mandó a pago de esta orden y sigue sin pagarse. */ mandadas: { fecha: string; monto: number; porNombre: string | null; subida: boolean }[];
+  esperan: (Pick<PendienteLeida, 'numero' | 'fecha' | 'monto' | 'referencia' | 'espera'> & { banco: string; deEstaOc: boolean; visto: string })[] | null;
+}
+const ULTIMAS = 5;
+/** Lo que esperaba en cada banco la última vez que se leyó con lo pendiente. No entra al banco. */
+async function esperanEnBancos(clienteId: number): Promise<{ banco: string; visto: string; filas: PendienteLeida[] }[]> {
+  const [rows] = await pool.query(`SELECT banco, DATE_FORMAT(inicio, '%Y-%m-%d %H:%i') AS visto, saldos_json AS j FROM banco_lectura
+      WHERE id IN (SELECT MAX(id) FROM banco_lectura WHERE cliente_id = ? AND estado = 'OK' AND saldos_json IS NOT NULL AND periodo LIKE ? GROUP BY banco)`, [clienteId, `%${CON_PENDIENTES}`]) as any;
+  return (rows as { banco: string; visto: string; j: string }[]).map(r => ({ banco: r.banco, visto: r.visto, filas: (JSON.parse(r.j).pendientes ?? []) as PendienteLeida[] }));
+}
+async function ultimasTransferencias(clienteId: number, rut: string): Promise<Historial['proveedor']> {
+  const [rows] = await pool.query(`SELECT DATE_FORMAT(fecha, '%Y-%m-%d') AS fecha, cargo AS monto, banco, IF(LOCATE('Asunto: ', descripcion), SUBSTRING_INDEX(descripcion, 'Asunto: ', -1), '') AS asunto FROM banco_movimiento
+      WHERE cliente_id = ? AND cargo > 0 AND descripcion LIKE ? ORDER BY fecha DESC, id DESC LIMIT ${ULTIMAS}`, [clienteId, `%· RUT ${rut} %`]) as any;
+  return (rows as any[]).map(r => ({ fecha: r.fecha, monto: Number(r.monto), banco: r.banco, asunto: r.asunto }));
+}
+
+export interface OcParaMandar extends Disponible { /** Solo al mandar un pago; un proveedor extranjero trae solo lo de la orden. */ historial?: Historial; folio: string; conFactura: boolean; avisosOc: string[]; proveedor: RevisionProveedor; /** Si no tiene cuenta guardada: la de una cotización ya leída, para que la persona la confirme. */ cuentaPropuesta?: CuentaPropuesta | null; /** SII y quiebras, al día. */ riesgo?: Riesgo; conocido?: Conocido }
 
 export const SIN_FACTURA = 'Todavía sin factura.';
 export async function revisarOc(oc: OcConFacturas, disp: Disponible): Promise<OcParaMandar & { proveedorId: number | null }> {
@@ -150,6 +172,18 @@ export async function revisarParaMandar(clienteId: number, negocioId: number, fo
     return [clave(o), { riesgo: admin ? riesgo : resumirRiesgo(riesgo), conocido }] as const;
   })));
   for (const o of out) Object.assign(o, datos.get(clave(o)));
+  const bancos = await esperanEnBancos(clienteId), ruts = [...new Set(out.filter(o => o.proveedor.rut && !o.proveedor.extranjero).map(o => rutPlanoProveedor(o.proveedor.rut!)))];
+  const ultimas = new Map(await Promise.all(ruts.map(async r => [r, await ultimasTransferencias(clienteId, r)] as const)));
+  const vivas = conPagado(solicitudes, pagos).filter(s => (s.estado === 'POR_REVISAR' || s.estado === 'SUBIDO') && s.pagado < s.monto);
+  for (const o of out) {
+    const rut = o.proveedor.rut && !o.proveedor.extranjero ? rutPlanoProveedor(o.proveedor.rut) : null;
+    o.historial = {
+      mandadas: vivas.filter(s => s.ocFolio === o.folio).map(s => ({ fecha: s.createdAt, monto: s.monto - s.pagado, porNombre: s.creadoPorNombre, subida: s.estado === 'SUBIDO' })),
+      oc: pagos.filter(p => p.ocFolio === o.folio).map(p => ({ fecha: p.fecha, monto: p.monto, nota: p.nota })), proveedor: (rut && ultimas.get(rut)) || [],
+      esperan: !rut || !bancos.length ? null : bancos.flatMap(b => b.filas.filter(f => rutPlanoProveedor(f.rut) === rut)
+        .map(f => ({ numero: f.numero, fecha: f.fecha, monto: f.monto, referencia: f.referencia, espera: f.espera, banco: b.banco, visto: b.visto, deEstaOc: foliosDelAsunto(`· Asunto: ${f.referencia}`).includes(o.folio.toUpperCase()) }))),
+    };
+  }
   return out;
 }
 
@@ -236,7 +270,7 @@ export async function crearSolicitudes(
       await con.query(
         `INSERT INTO compras_solicitud_pago (cliente_id, negocio_id, lote, oc_folio, proveedor_id, proveedor_nombre, proveedor_rut, tipo, monto, razon, adjuntos_json, revision_json, creado_por, creado_por_nombre, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [clienteId, negocioId, lote, oc.folio, l.proveedorId, l.proveedor.nombre, l.proveedor.rut, p.tipo, monto, p.razon.trim(),
+        [clienteId, negocioId, lote, oc.folio, l.proveedorId, l.proveedor.nombre, l.proveedor.rut, p.tipo, monto, '',   // `razon` ya no se pide (dueño, 31-dic-2026); la columna conserva las antiguas
           adj.length ? JSON.stringify(adj) : null, JSON.stringify(l.cuentaNueva ? { ...l.proveedor, cuentaEscritaPor: actor.nombre ?? 'el asistente' } : l.proveedor), actor.id, actor.nombre, fecha]);
     }
     await con.commit();

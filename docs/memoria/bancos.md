@@ -1,5 +1,56 @@
 # Bancos — saldos y movimientos
 
+## 2026-12-31 — Al abrir un pago, Security se lee solo; la ventana muestra los pagos hechos de la orden (en código, sin commit ni desplegar)
+**Pedido del dueño (OC 4148):** que al abrir el pago se lea el banco solo y se vea qué está haciendo; ver los pagos ya hechos de la orden antes de mandar otro; que «en qué va» se entienda a la primera; y no decir «jefe».
+- **Regla de texto:** a quien aprueba y paga en el banco se le dice **«el administrador»**, nunca «el jefe», en pagos, avisos y extensión. El «jefe de ventas» de Compras es otro rol y no cambia.
+- **Lectura al abrir (`leerAlAbrir`):** pago abierto de Security, por subir o subido, si no se leyó completo en la última hora. También al elegir Security. Muestra 4 pasos (`PASOS_LECTURA`). El resultado queda en la ventana, sin alerta al centro. Dos personas a la vez comparten la misma lectura.
+- **No insiste:** si el último ingreso fue rechazado por el banco, no se lee solo (puede bloquear la cuenta). Queda el botón «Leer Security».
+- **La ventana:** a la izquierda, «Pagos hechos de la OC» con total, pagado y falta. A la derecha, la lectura y tres etapas: Por subir → Esperando al administrador → Pagado.
+- **Monto para copiar:** con una parte ya cargada, es solo lo que falta (antes daba el total: se prestaba para pagar doble). Con todo cargado, los datos quedan plegados en «Datos de la transferencia».
+- **Límites:** BancoEstado no se lee solo, necesita la extensión con la sesión de la persona. El robot solo entra desde el servidor publicado.
+- **Verificado:** batería completa (3.165; una de Soporte falló al correr en paralelo sobre la misma base local y sola pasa), robot contra un Security simulado con la base local (`_robot-abrir.mts`) y pantalla con datos inventados a 1366 y 375, claro y oscuro (`_abrir-captura.mjs`). **Sin probar** en Security real.
+- **Visto en producción (31-dic, solo lectura):** el último ingreso del robot a Security falló a las 09:27 («El banco no dejó entrar»). Mientras no haya una lectura buena, la automática no parte: hay que apretar «Leer Security» una vez.
+- **Extensión:** cambió un texto de `security.js`, sin subir versión; se ve al recargarla.
+
+## 2026-12-31 — Antes de subir otro pago se pregunta por las transferencias que la orden ya tenía sin pagar (en código, sin commit ni desplegar)
+**Caso:** OC 4148 (2495-17-B226). El abono de $5.000.000 se mandó el 30-dic y el robot se detuvo sin cargar nada: en Security seguían vivas dos de $5.000.000 del 11-dic (N° 22792005 y 22792012). Por eso al jefe no le llegó ninguna nueva.
+**Pedido del dueño:** que diga «ojo, hay dos pagos pendientes de tal monto, ¿seguro que lo vas a subir?», que compruebe si se pagaron, que la OC muestre los pagos hechos, y una alerta al centro que diga si resultó o no.
+- **Anteriores (`previas`):** pendientes en Security con fecha anterior a la solicitud, solo mientras está por subir. No cuentan como avance de este pago; se muestran aparte. El robot se detiene, la pantalla pregunta. **Regla:** el sistema no adivina, una persona dice qué son y queda su nombre.
+  - «Son otros pagos: subir igual» → `revision_json.aparte` (sin migración). Cada lectura de Security las pone al día: esperan, pagadas o ya no están. El aviso al jefe las nombra. No deja si con ellas se pasa el total de la orden.
+  - «Es este mismo pago» → solo si suman justo lo mismo; queda subido sin cargar otro.
+  - «Comprobar en Security» → lee el banco y responde por esas transferencias.
+- **Por aprobar y por pagar ya se distinguen** (`espera`, del título de la tabla del banco). BancoEstado siempre es «por aprobar».
+- **Al apretar «Pagar» / «Mandar a pago»:** lo pagado de la orden, las últimas 5 transferencias al proveedor y lo que espera en el banco con la hora de la lectura. También lo ya mandado a pago y sin pagar (`historial.mandadas`). Si el monto se repite (mandado, en el banco o pagado), avisa junto al monto; no frena. Lo que espera se guarda en `banco_lectura.saldos_json` (existía sin uso): **empieza a verse después de la primera lectura completa tras desplegar.**
+- **Límites:** BancoEstado no da la fecha de lo que espera aprobación, así que ahí no hay pregunta de «anteriores». Con un pago con transferencias aparte, nada se registra solo (`registrarSolos`): hay que apretar «Registrar».
+- **Verificado:** batería completa (3.163), rutas reales en la base local (`_prueba-previas.mts`), robot de punta a punta contra un Security simulado (`_robot-previas.mts`) y pantalla con datos inventados a 1366 claro y 375 oscuro. **Sin probar:** en Security real ni con sesión real.
+- **Pendiente del dueño:** decidir si las dos del 11-dic van. Si no, eliminarlas en Security antes de que alguien las firme. Igual con la OC 4172 (1278-28-LE26): pagada y con otra pendiente de $5.000.000 (N° 22852025).
+
+## 2026-12-30 — Botón «Se eliminó en el banco»: libera un pago cargado (en código, sin commit ni desplegar)
+**Pedido del dueño:** después de corregir la OC 4189 a mano, tener un botón para liberar un pago cuya transferencia se eliminó en el banco.
+- **Qué hace:** en la ventana del pago, dentro de «Pagos por hacer». Vuelve a «Por subir», se borran quién lo subió, `robot`, `tomado` y `revisadoEnBanco`, y se puede elegir otro banco. Lo pagado no cambia. Queda quién lo liberó y qué decía antes (`revision_json.liberado`, sin migración), a la vista en la ventana. Lo puede hacer quien sube ese pago.
+- **Regla:** no vale la palabra de nadie. Hace falta una lectura de ese banco «con pendientes», posterior a la carga y de menos de 1 hora (`porLiberar`, `liberar`). No se libera si algo sigue esperando, aparece pagado, ya salió sin registrar o hay una duda sin aclarar (se aclara ahí mismo).
+- **También:** la extensión ofrece en BancoEstado lo que falta cuando en Security solo se ve lo ya pagado (`ofrecidos`). Antes, leer Security escondía el pago. Si algo espera en Security, sigue sin ofrecerse.
+- **Límites:** si Security no se puede leer, no se libera. Un proveedor extranjero tampoco.
+- **Verificado:** ruta real en la base local (`_prueba-liberar.mts`, con `_loc.sh`), batería completa (3.158) y pantalla con datos inventados a 1366 y 375. **Sin probar:** en los bancos reales ni con sesión real.
+
+## 2026-12-30 — OC 4189 liberada de Security para pagarla por BancoEstado (dato corregido en producción; código sin cambiar)
+**Pedido del dueño:** la transferencia de $284.400 (727202-72-LP26, N° 22884586) se eliminó en Security y se manda por BancoEstado.
+- **Hecho:** solicitud 12 pasó de «En el banco» a «Por subir», con BancoEstado; se borraron quién la subió, `robot` y `enBanco`. Los $3.000.000 ya pagados no se tocaron. Estado anterior en `scripts/scratch/_oc4189-antes.json` (solo en este PC).
+- **RIESGO DE PAGO DOBLE (visto en el banco 23:29):** N° 22884586 NO se eliminó: sigue en Security, «Pendiente de Aprobación». Y la solicitud 12 se marcó subida a BancoEstado a las 19:07 con la extensión. Hay que eliminarla en Security y no aprobarla.
+- **Hueco (corregido el mismo día, ver la entrada de arriba; falta desplegar):** la pantalla no tenía cómo hacerlo. `elegirBanco` no deja cambiar de banco si el robot envió una parte, y `devolver` no deja rechazar si ya hay algo pagado.
+- **Ojo, hasta que se despliegue:** si después se lee Security, anota ahí los $2.000.000 pagados y el pago sale de la lista de la extensión en BancoEstado (`ofrecidos`); vuelve al apretar «Buscar pagos» en BancoEstado.
+
+## 2026-12-30 — Security tiene dos pendientes: «de Aprobación» y «de Pago» (visto en el banco, solo lectura; código sin cambiar)
+**Qué pasó:** 727202-72-LP26, OC 4189 (N° 22884586, $284.400) y OC 4186 (N° 22884747, $1.000), cargadas hoy por el robot, no le aparecen al jefe para pagar. En «Estado de transferencias» están en «Transferencias Pendientes de Aprobación»; la de la OC 4189 no tiene «Aprobada por».
+- **El recorrido del banco tiene 3 pasos:** Creada por → Aprobada por → Pagada por. Las del robot del 29-dic (22871496 y 22873385) dicen creada y aprobada por Carolina Gonzalez, pagada por Santiago Lopez.
+- **Licitank no los distingue:** `leerCargadas` junta todo lo que dice «Pendientes» y la pantalla dice «Falta que el jefe lo realice», aunque primero falte aprobar.
+- **Dónde se aprueba (visto 23:29):** Banco → Operaciones → «Transacciones unitarias», que lista «pendientes de aprobación» y «de pago». Con Carolina dice «No tienes transacciones pendientes de aprobación», aunque hay dos: hoy no le tocan a ese usuario.
+- **No es el robot ni la extensión:** el paso de envío no cambió entre el 29 y el 30-dic, y 22856559 (24-dic, antes del robot) también dice aprobada por Carolina. Sin saber: si antes el banco aprobaba solo o alguien lo hacía a mano con ese usuario. El usuario de Carolina no muestra su perfil ni sus permisos. El 30-dic, a mano y con Carolina, el paso 2 muestra «Enviar a aprobación», igual que al robot el 29-dic: el botón no cambió; lo que falta es lo que venía después (la aprobación).
+- **Dónde se aprueba según el banco (preguntas frecuentes de empresas):** caja «Operaciones pendientes», menú izquierdo, eligiendo la operación e ingresando la clave dinámica; lo hacen los apoderados. También la App Empresas. El supervisor de la empresa crea y perfila usuarios. Con el usuario de Carolina la caja no trae las transferencias en línea (visto 18:38).
+- **Causa probable (dicho por el usuario; la fecha calza, falta ver los permisos en el banco):** el jefe cambió el nombre y el perfil de la cuenta de Security, que quedó «auditor contable»; antes estaba a nombre de Santiago. Al jefe tampoco le salen para aprobar. Se cambió la noche del 29-dic: la última aprobada se subió ese día a las 17:55 y la primera pegada el 30 a las 18:05. Falta que el supervisor devuelva el permiso de aprobar (no el de pagar). Si el nuevo perfil muestra «Enviar a pago», el robot se detiene: solo acepta «Enviar a aprobación».
+- **Pendiente:** separar los dos estados en Licitank (sin aprobar por el dueño).
+- En «Pendientes de Pago» había dos del 24-dic: N° 22856559, OC 4166 Dicran, $4.764.404 (ya pagada por Santiago, visto 23:29) y N° 22852025, que sigue ahí, OC 4172 Hormibal, $5.000.000 (OC ya pagada completa: si se paga, es doble).
+
 ## 2026-12-30 — Evitar pagos dobles: lectura con pendientes, reserva al llenar y dudas a la vista; extensión 0.16.0 (en código, sin commit ni desplegar)
 **Pedido del dueño:** mejorar cómo se evita duplicar en Security y BancoEstado. De 6 huecos eligió corregir los 3 primeros; «el resto después».
 - **1. Lectura con pendientes:** solo habilita copiar y «Llenar» una lectura que vio también lo que espera aprobación. Se marca en `banco_lectura.periodo` con « · con pendientes» (`CON_PENDIENTES`, sin migración). La pone «Revisar Security», y BancoEstado si llegó «En Autorización» y quedó anotado en todos los pagos. La lectura sola (11, 15 y 18 h) sigue trayendo lo pagado, pero ya no habilita. El botón «Leer Security» de un pago ahora hace lo mismo que «Revisar Security»; si falla, queda la lectura con ERROR y se puede declarar «no está hecho ni esperando aprobación».

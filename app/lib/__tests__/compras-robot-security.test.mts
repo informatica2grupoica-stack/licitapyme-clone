@@ -1,7 +1,7 @@
 // Reglas del robot que sube pagos a Banco Security. Correr: npx tsx --test app/lib/__tests__/compras-robot-security.test.mts
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conciliar, conciliarCerrado, deMasEnCerrado, dudaAbierta, enviaAAprobacion, opcionDeBanco, situacionRobot, tipoEnSecurity, type CargadaSecurity, type EnBanco, type ParteRobot, type RobotSecurity } from '../compras-robot-security-core';
+import { alDia, pasaDelTotal, previas, separar, sinPrevias, textoPrevias, conciliar, conciliarCerrado, deMasEnCerrado, dudaAbierta, enviaAAprobacion, opcionDeBanco, pasoDeLectura, PASOS_LECTURA, situacionRobot, tipoEnSecurity, type CargadaSecurity, type EnBanco, type ParteRobot, type RobotSecurity } from '../compras-robot-security-core';
 
 const parte = (monto: number, estado: ParteRobot['estado']): ParteRobot => ({ monto, estado, operacion: null });
 const robot = (estado: RobotSecurity['estado'], partes: ParteRobot[]): RobotSecurity => ({ estado, at: '2026-12-29 10:00:00', por: null, paso: '', error: null, partes });
@@ -97,4 +97,48 @@ test('cerrado: no cuenta lo de otro pago, otra OC ni otro proveedor; sí una car
 });
 test('cerrado: el otro pago de la misma OC, ya pagado, no se toma como de más', () => {
   assert.deepEqual(deMas(conciliarCerrado(cerrado({ cubierto: 44_519_978 }), [...pagadas4172, f4172('50', '2026-12-30 10:00:00', 22_259_989)])), [0, 0]);
+});
+
+// ── Transferencias anteriores a este pago (caso real: OC 4148, 31-dic-2026) ──
+const f4148 = (numero: string, espera?: 'aprobacion' | 'pago', estado: CargadaSecurity['estado'] = 'PENDIENTE'): CargadaSecurity => ({ ...fila(numero, '2026-12-11 17:42:13', 5_000_000, 'ABONO OC 4148', estado), ...(espera ? { espera } : {}) });
+const dos4148 = [f4148('22792005', 'aprobacion'), f4148('22792012', 'pago')];
+const mandado = (cargadas: CargadaSecurity[], ajenas: string[] = [], estado = 'POR_REVISAR') => {
+  const createdAt = '2026-12-30 18:41:03';
+  return { estado, createdAt, enBanco: { at: '2026-12-30 18:43:08', ...conciliar(pago({ folio: '4148', monto: 5_000_000, ocPagado: 900_000, createdAt, ajenas: new Set(ajenas) }), cargadas) } as EnBanco };
+};
+test('la orden ya tenía dos sin pagar: se preguntan, y este pago sigue entero por subir', () => {
+  const p = mandado(dos4148);
+  assert.equal(p.enBanco.sobra, 5_000_000);
+  assert.deepEqual(previas(p).map(f => [f.numero, f.espera]), [['22792005', 'aprobacion'], ['22792012', 'pago']]);
+  assert.equal(sinPrevias(p), null, 'sin ellas no hay nada de este pago en el banco');
+  assert.match(textoPrevias(previas(p)), /2 transferencias sin pagar en Security: \$5\.000\.000 del 11-12-2026, N° 22792005, falta aprobarla; .*22792012, aprobada, falta pagarla\./);
+});
+test('si son otros pagos, no cuentan: falta cargar este completo', () => {
+  const p = mandado(dos4148, ['22792005', '22792012']);
+  assert.deepEqual([p.enBanco.falta, p.enBanco.sobra, p.enBanco.filas.length, previas(p).length], [5_000_000, 0, 0, 0]);
+});
+test('no se pregunta por lo cargado después de mandarlo, ni por un pago ya subido, ni por BancoEstado', () => {
+  const nueva = { ...f4148('9'), fecha: '2026-12-30 18:50:00' };
+  assert.equal(previas(mandado([nueva])).length, 0);
+  assert.equal(previas(mandado(dos4148, [], 'SUBIDO')).length, 0);
+  const be = mandado(dos4148); be.enBanco.banco = 'bancoestado'; assert.equal(previas(be).length, 0);
+  const mezcla = mandado([dos4148[0], nueva]), queda = sinPrevias(mezcla)!;
+  assert.deepEqual([queda.falta, queda.sobra, queda.filas.map(f => f.numero)], [0, 0, ['9']], 'separa solo la anterior');
+  assert.deepEqual(separar(mezcla.enBanco, []), mezcla.enBanco);
+});
+test('al volver a mirar dice si siguen, se pagaron o ya no están', () => {
+  const a = { filas: [...previas(mandado(dos4148)), { ...f4148('3', 'pago') }], porNombre: 'Ana', at: '' };
+  assert.deepEqual(alDia(a, [f4148('22792005', 'pago'), f4148('22792012', undefined, 'PAGADA')]).filas.map(f => [f.numero, f.estado, f.espera]), [['22792005', 'PENDIENTE', 'pago'], ['22792012', 'PAGADA', undefined], ['3', 'NO_ESTA', undefined]]);
+});
+test('con las otras no se puede pasar el total de la orden', () => {
+  const oc = { total: 45_571_764, pagado: 900_000, pedido: 5_000_000 };
+  assert.equal(pasaDelTotal(oc, previas(mandado(dos4148))), 0);
+  assert.equal(pasaDelTotal({ ...oc, total: 12_000_000 }, previas(mandado(dos4148))), 3_900_000);
+  assert.equal(pasaDelTotal({ ...oc, total: 12_000_000 }, dos4148.map(f => ({ ...f, estado: 'PAGADA' }))), 0, 'las pagadas ya cuentan en lo pagado');
+  assert.equal(pasaDelTotal({ ...oc, total: null }, dos4148), 0);
+});
+
+test('lectura al abrir un pago: los avisos del robot van en el orden de los pasos', () => {
+  const pasos = ['Abriendo la página de ingreso', 'Mirando lo que ya está cargado', 'Abriendo la Cartola de transferencias', 'Cerrando la sesión del banco'].map(pasoDeLectura);
+  assert.deepEqual(pasos, [null, 1, 2, 3]); assert.equal(PASOS_LECTURA.length, 4);
 });

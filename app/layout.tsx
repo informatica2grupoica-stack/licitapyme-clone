@@ -4,6 +4,7 @@ import './globals.css';
 import { SessionProvider } from '@/app/lib/session-context';
 import { ToastProvider }   from '@/app/components/ui/toast';
 import { ConfirmProvider } from '@/app/components/ui/confirm';
+import { AlertaProvider }  from '@/app/components/ui/alerta';
 import { ThemeProvider }   from '@/app/lib/theme-context';
 import { CosteoFlotanteProvider } from '@/app/components/CosteoFlotanteContext';
 import { CosteoFlotanteHost }     from '@/app/components/CosteoFlotanteHost';
@@ -41,12 +42,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <SessionProvider>
             <ToastProvider>
               <ConfirmProvider>
-                <CosteoFlotanteProvider>
-                  {children}
-                  <CosteoFlotanteHost />
-                  <ReportarErrorBoton />
-                  <ChatFlotante />
-                </CosteoFlotanteProvider>
+                <AlertaProvider>
+                  <CosteoFlotanteProvider>
+                    {children}
+                    <CosteoFlotanteHost />
+                    <ReportarErrorBoton />
+                    <ChatFlotante />
+                  </CosteoFlotanteProvider>
+                </AlertaProvider>
               </ConfirmProvider>
             </ToastProvider>
           </SessionProvider>
