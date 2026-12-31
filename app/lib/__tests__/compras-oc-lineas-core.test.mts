@@ -69,11 +69,10 @@ test('4187: en la tarjeta, cantidad, precio y subtotal salen de la misma línea,
   const lineas = [copia('SIERRA', 2, 54613, '60262'), copia('ROTOMARTILLO', 2, 42008, '60263'), copia('SIERRA INALÁMBRICA', 1, 115084, '60379'), copia('SIERRA 150', 1, 54613, '60294')];
   const guardados = [guardado(707, '60262', 1, 54613), guardado(1153, '60262', 1, 54613, 707), guardado(708, '60263', 2, 42008), guardado(730, '60379', 1, 115084), guardado(824, '60294', 1, 54613)];
   // El 1153 tiene en Licitank el SKU 60294, pero en la orden va en la línea 60262. El 730 se eligió con otro proveedor: no está en la tarjeta.
-  const { enOrden, sueltas } = lineasParaTarjeta([prod(707, '60262'), prod(708, '60263'), prod(824, '60294'), prod(1153, '60294')], guardados, lineas);
-  assert.deepEqual([...enOrden].map(([id, l]) => [id, l.cantidad, l.precio, l.subtotal, l.codigoComercial]),
-    [[707, 1, 54613, 54613, '60262'], [708, 2, 42008, 84016, '60263'], [824, 1, 54613, 54613, '60294'], [1153, 1, 54613, 54613, '60262']]);
-  assert.deepEqual(sueltas.map(s => [s.productoId, s.linea.subtotal]), [[730, 115084]]);
-  assert.equal([...enOrden.values()].reduce((s, l) => s + l.subtotal, 0) + sueltas[0].linea.subtotal!, lineas.reduce((s, l) => s + l.subtotal, 0));
+  const { enOrden, porLinea } = lineasParaTarjeta([prod(707, '60262'), prod(708, '60263'), prod(824, '60294'), prod(1153, '60294')], guardados, lineas);
+  // Las mismas líneas y cantidades de Obuma; la de 2 sierras cubre los dos productos y no se parte en dos filas.
+  assert.deepEqual(porLinea.map(x => [x.linea, x.productos, x.productoId]), [[lineas[0], [707, 1153], 707], [lineas[1], [708], 708], [lineas[2], [], 730], [lineas[3], [824], 824]]);
+  assert.deepEqual([...enOrden].map(([id, l]) => [id, l.cantidad, l.precio]), [[707, 1, 54613], [708, 2, 42008], [824, 1, 54613], [1153, 1, 54613]]);
 });
 
 test('una línea borrada de verdad sale de la orden; si la línea junta baja, el agregado se suelta', () => {

@@ -62,10 +62,8 @@ export interface ItemOrdenCompra {
   enOcObuma?: boolean;
   /** Folios de las OC que de verdad traen este producto (por SKU / lo que emitió Licitank). Vacío = ninguna. Ausente = no se pudo verificar. */
   foliosOc?: string[];
-  /** Cantidad, precio neto unitario y subtotal de la línea tal como están en la OC de Obuma (solo en tarjetas con OC). Mandan sobre la cotización: lo que vale es la OC. */
-  cantidadOc?: number; precioOc?: number; subtotalOc?: number;
-  /** El SKU y el nombre con que la línea está en la OC, si no son los del producto (dos productos juntos en la línea de uno). */
-  skuOc?: string; nombreOc?: string;
+  /** Cantidad y precio neto unitario de este producto en la OC de Obuma (solo en tarjetas con OC), para avisar si no son los de la compra elegida. */
+  cantidadOc?: number; precioOc?: number;
   /** Otras OC vigentes, de otro proveedor, que también llevan este producto (lo pone la ruta). Solo avisa. */
   enOtraOc?: OtraOc[];
   /** Solo sin OC: las líneas con que saldrá en la orden cuando parte de las unidades tiene otro precio (talla 45). */
@@ -82,8 +80,8 @@ export interface ProveedorOrdenCompra {
   proveedorDireccion: string | null; proveedorComuna: string | null; proveedorEmail: string | null; proveedorTelefono: string | null;
   proveedorGiro: string | null; proveedorContacto: string | null;
   items: ItemOrdenCompra[]; subtotal: number;
-  /** Líneas que la OC trae en Obuma y que no son de ningún producto de la tarjeta: se muestran y suman, así el total es el de la orden. */
-  lineasSueltas?: Array<{ descripcion: string; sku: string | null; cantidad: number; precio: number; subtotal: number; otroProveedor: string | null; otrasOc: string[] }>;
+  /** Solo con OC: sus líneas tal como están en Obuma. Es lo que muestra la tarjeta. `productos`: los de la tarjeta que cubre cada una; vacío = de ninguno. */
+  lineasOc?: Array<{ descripcion: string; sku: string | null; cantidad: number; precio: number; subtotal: number; productos: number[]; otroProveedor: string | null; otrasOc: string[] }>;
   /** Flete neto de la compra directa a este proveedor (se precarga en el formulario de la OC). */
   fleteSugerido?: number | null;
   /** La parte de `fleteSugerido` que no es de una cotización de la tarjeta (compras rápidas): al separar por cotización va con ellas. */
@@ -415,18 +413,16 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       const estado = real?.estado ?? null;
       // Cada línea según la OC de Obuma (visi-cooler 290 de 759-30-LE26: la cotización elegida decía $300.967 y la OC, la buena, $280.447).
       // Si la línea no se reconoce, se queda lo de la cotización.
-      let lineasSueltas: ProveedorOrdenCompra['lineasSueltas'];
-      if (real) {
-        const { enOrden, sueltas } = lineasParaTarjeta(items, oc.guardados, real.items);
+      let lineasOc: ProveedorOrdenCompra['lineasOc'];
+      if (real?.items.length) {
+        const { enOrden, porLinea } = lineasParaTarjeta(items, oc.guardados, real.items);
         for (const it of items) {
           const l = enOrden.get(it.productoId);
           if (!l) continue;
-          it.cantidadOc = l.cantidad; it.precioOc = Math.round(l.precio); it.subtotalOc = Math.round(l.subtotal);
-          if (l.codigoComercial && l.codigoComercial !== it.obumaCodigoComercial) { it.skuOc = l.codigoComercial; if (l.nombre) it.nombreOc = l.nombre; }
+          it.cantidadOc = l.cantidad; it.precioOc = Math.round(l.precio);
         }
-        // Si no se sabe qué productos lleva la OC, tampoco cuáles de sus líneas sobran.
-        if (oc.productos && sueltas.length) lineasSueltas = sueltas.map(({ linea: l, productoId }) => ({
-          descripcion: l.descripcion, sku: l.codigoComercial ?? null, cantidad: l.cantidad ?? 0, precio: Math.round(l.precio ?? 0), subtotal: Math.round(l.subtotal ?? (l.precio ?? 0) * (l.cantidad ?? 0)),
+        lineasOc = porLinea.map(({ linea: l, productos, productoId }) => ({
+          descripcion: l.descripcion, sku: l.codigoComercial ?? null, cantidad: l.cantidad ?? 0, precio: Math.round(l.precio ?? 0), subtotal: Math.round(l.subtotal ?? (l.precio ?? 0) * (l.cantidad ?? 0)), productos,
           otroProveedor: productoId != null ? cubiertos.find(c => c.productoId === productoId && !g.items.some(i => i.productoId === productoId))?.proveedor ?? null : null,
           otrasOc: productoId == null ? [] : [...new Set([...ocsLicitankPorProveedor.values()].flat()
             .filter(o => o.obumaCompraOcId !== oc.obumaCompraOcId && o.guardados.some(i => Number(i.productoId) === productoId) && !todasObuma.some(c => c.compraOcId === o.obumaCompraOcId && /anulad/i.test(c.estado || '')))
@@ -435,7 +431,7 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
       }
       // El monto es el de la OC como está HOY en Obuma, no el que se guardó al emitirla (OC 4068: se emitió por $1.406.000 y es $1.770.801).
       const totalHoy = real?.totalOriginal ?? real?.total;
-      return { ...g, items, lineasSueltas, subtotal: items.reduce((s, it) => s + it.subtotal, 0),
+      return { ...g, items, lineasOc, subtotal: items.reduce((s, it) => s + it.subtotal, 0),
         yaCreada: { obumaCompraOcId: oc.obumaCompraOcId, folio: oc.folio, total: totalHoy != null && totalHoy > 0 ? Math.round(totalHoy) : oc.total,fechaOc: oc.fechaOc, estado, creadoPor: oc.creadoPor ?? null } };
     });
     const faltan = g.items.filter(it => !asignados.has(it.productoId));
@@ -457,11 +453,8 @@ export async function proveedoresParaOrdenCompra(negocioId: number, { buscarDupl
     } else {
       const ultima = tarjetas[tarjetas.length - 1];
       ultima.items.push(...faltan); ultima.subtotal += faltan.reduce((s, it) => s + it.subtotal, 0);
-      // Si uno de estos ya venía como línea de la orden (el flete de la OC 3998, con SKU genérico), se reconoce por el monto y no se cuenta dos veces.
-      for (const it of faltan) {
-        const n = ultima.lineasSueltas?.findIndex(l => Math.abs(l.subtotal - it.subtotal) <= 1) ?? -1;
-        if (n >= 0) ultima.lineasSueltas!.splice(n, 1);
-      }
+      // Si uno de estos ya venía como línea de la orden (el flete de la OC 3998, con SKU genérico), se reconoce por el monto.
+      for (const it of faltan) ultima.lineasOc?.find(l => !l.productos.length && Math.abs(l.subtotal - it.subtotal) <= 1)?.productos.push(it.productoId);
       lista.push(...tarjetas);
     }
   }

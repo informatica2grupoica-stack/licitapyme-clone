@@ -107,14 +107,14 @@ export function repartirLineasOc(
 }
 
 interface LineaCopia { descripcion: string; cantidad: number | null; precio: number | null; subtotal: number | null; productoId?: string | null; codigoComercial?: string | null }
-export interface EnLaOrden { cantidad: number; precio: number; subtotal: number; codigoComercial: string | null; nombre: string | null }
+export interface EnLaOrden { cantidad: number; precio: number }
 
-/** Lo que muestra la tarjeta de una OC emitida: cantidad, precio y subtotal salen de la MISMA línea de Obuma (OC 4187: cantidad 1 de la compra elegida
- *  con el subtotal de 2 de la orden). `enOrden`: lo de cada producto; sin él, la línea no se pudo reconocer y queda lo de la compra elegida.
- *  `sueltas`: líneas de la orden que no son de ningún producto de la tarjeta (p. ej. ahora elegido con otro proveedor); sin ellas el total no cuadra. */
+/** Lo que muestra la tarjeta de una OC emitida: las MISMAS líneas de Obuma, con sus cantidades (OC 4187: 2 rotomartillos en una línea, no dos filas de 1).
+ *  `porLinea`: cada línea y los productos de la tarjeta que cubre; sin productos, `productoId` es el que tenía (p. ej. ahora elegido con otro proveedor).
+ *  `enOrden`: la parte de cada producto, para avisar si la compra pide otra cantidad u otro precio. */
 export function lineasParaTarjeta(
   productos: { productoId: number; obumaProductoId: string | null; obumaCodigoComercial: string | null }[], guardados: ItemOc[], lineas: LineaCopia[],
-): { enOrden: Map<number, EnLaOrden>; sueltas: { linea: LineaCopia; productoId: number | null }[] } {
+): { enOrden: Map<number, EnLaOrden>; porLinea: { linea: LineaCopia; productos: number[]; productoId: number | null }[] } {
   const enOrden = new Map<number, EnLaOrden>();
   const generico = (k: string) => /^\d{1,4}$/.test(k);   // «100 · TRANSPORTE»: lo comparten todos los fletes
   const claves = (x: { obumaProductoId?: string | null; obumaCodigoComercial?: string | null }) =>
@@ -132,16 +132,24 @@ export function lineasParaTarjeta(
     // Comparte la línea con otro producto: su parte, no la línea entera.
     const compartida = comparten.has(id) || (!!linea && [...suyas].some(([otro, o]) => otro !== id && o.ls.includes(linea)));
     if (compartida) {
-      if (g.length === 1) enOrden.set(id, { cantidad: Number(g[0].cantidad), precio: Number(g[0].precioUnitario), subtotal: Number(g[0].subtotal), codigoComercial: linea?.codigoComercial ?? g[0].obumaCodigoComercial ?? null, nombre: linea?.descripcion ?? null });
+      if (g.length === 1) enOrden.set(id, { cantidad: Number(g[0].cantidad), precio: Number(g[0].precioUnitario) });
     } else if (linea?.precio != null && linea.cantidad != null) {
-      enOrden.set(id, { cantidad: linea.cantidad, precio: linea.precio, subtotal: linea.subtotal ?? linea.precio * linea.cantidad, codigoComercial: linea.codigoComercial ?? null, nombre: linea.descripcion });
+      enOrden.set(id, { cantidad: linea.cantidad, precio: linea.precio });
     }
   }
   const calce = emparejarLineasOc(guardados, lineas.map(l => ({ nombre: l.descripcion, cantidad: l.cantidad ?? 0, precio: l.precio ?? 0, productoId: l.productoId ?? '0', codigoComercial: l.codigoComercial ?? '' })));
-  const enTarjeta = new Set(productos.map(p => p.productoId));
-  const sueltas = lineas.map((linea, n) => ({ linea, productoId: calce[n] >= 0 && guardados[calce[n]].productoId != null ? Number(guardados[calce[n]].productoId) : null }))
-    .filter(({ linea, productoId }) => !(productoId != null && enTarjeta.has(productoId)) && ![...suyas.values()].some(s => s.ls.includes(linea)));
-  return { enOrden, sueltas };
+  // La línea es del producto con que se guardó y de los que van unidos a él; si no se reconoce, de los que tienen su SKU.
+  const raiz = (i: ItemOc) => Number(i.unidoA ?? i.productoId);
+  const porLinea = lineas.map((linea, n) => {
+    const g = calce[n] >= 0 && guardados[calce[n]].productoId != null ? guardados[calce[n]] : null;
+    const suyos = g ? productos.filter(p => guardados.some(i => Number(i.productoId) === p.productoId && raiz(i) === raiz(g))).map(p => p.productoId) : [];
+    return { linea, productos: suyos, productoId: g ? Number(g.productoId) : null };
+  });
+  for (const x of porLinea) if (!x.productos.length) x.productos = [...suyas].filter(([, s]) => s.ls.includes(x.linea)).map(([id]) => id);
+  for (const [id, { ls }] of suyas) if (!porLinea.some(x => x.productos.includes(id))) porLinea.find(x => ls.includes(x.linea))?.productos.push(id);
+  // El impuesto específico del combustible va en su propia línea: es del producto de la línea anterior (4143, 4159).
+  porLinea.forEach((x, n) => { if (!x.productos.length && n > 0 && /impuesto\s+espec/i.test(x.linea.descripcion)) x.productos = [...porLinea[n - 1].productos]; });
+  return { enOrden, porLinea };
 }
 
 export interface YaIncluido { productoId: number; descripcion: string; cantidad: number; unidoA: number; lineaDescripcion: string; cantidadLinea: number; precioLinea: number }

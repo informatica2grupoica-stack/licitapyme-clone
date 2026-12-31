@@ -6,6 +6,14 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 > Historial: `docs/memoria/historial/compras.md` (no leerlo entero: buscar con grep el código de licitación, negocio o archivo).
 > «Sin commit / sin desplegar» vale solo para el día en que se escribió: comprobar con `git log`.
 
+## 2026-12-31 · La tabla de una OC emitida es un reflejo de Obuma, línea por línea (sin commit ni desplegar, sin migración)
+
+**Decisión del dueño:** con «Actualizar desde Obuma» la orden se tiene que ver igual que en Obuma. Antes, una línea de 2 rotomartillos salía en dos filas de 1.
+- **Regla:** cada fila es una línea de Obuma, con su nombre, SKU, cantidad, precio y orden (`lineasOc`, reemplaza a `lineasSueltas`; `lineasParaTarjeta` devuelve `porLinea`). Debajo dice qué productos de la licitación cubre. El total es la suma de esas líneas.
+- Un producto de la tarjeta que no esté en ninguna línea sale al final, con aviso, y no suma (hoy ninguno). Siguen los avisos «se piden: N», «cotización: $X» y «También está en la OC X». Las tarjetas «Sin emitir» y las OC hechas directo en Obuma no cambian.
+- **Verificado:** en las 125 OC emitidas, con datos reales en solo lectura, las líneas son las mismas que en Obuma; batería completa y tipos; tabla de la 4187 vista a 1366, y sin desborde a 800 y 375. No visto con sesión real.
+**Multiempresa:** regla común, sin datos de empresa en el código.
+
 ## 2026-12-31 · Avisos al elegir, aprobar y emitir: «Ya va en otra orden» (sin commit ni desplegar, sin migración)
 
 **Decisión del dueño:** el sistema deja seguir con la licitación y da alertas. **Regla:** estos avisos nunca impiden elegir, aprobar ni emitir.
@@ -22,7 +30,7 @@ personal el 2026-10-27; las fechas son de cuando se decidió.
 - `lineasParaTarjeta` (`compras-oc-lineas-core.ts`): cantidad, precio, subtotal y SKU salen de la misma línea de Obuma; si la compra pide otra cantidad, dice «se piden: N». Las líneas sin producto en la tarjeta salen al final (`lineasSueltas`), con aviso si el producto ya está en otra OC. **Regla:** el total de la tarjeta es el de la orden.
 - `repartirLineasOc`: si los productos son idénticos (SKU de la línea y misma cantidad), entran los que alcanzan y queda pendiente solo lo que falta. Antes quedaban todos pendientes. También suma si la línea sube después.
 - **Verificado:** 3.167 pruebas y tipos; las 125 OC emitidas, con datos reales en solo lectura, suman igual que Obuma (antes 122); tabla vista a 1366 con los datos de la 4187.
-**Pendiente:** desplegar y «Actualizar desde Obuma» en la 4187 (simulado: queda pendiente 1 rotomartillo, el 1152: la OC trae 2 y el costeo pide 3). Decidir qué se hace con ese tercero. La sierra inalámbrica (730, se pide 1) está en la 4187 ($115.084) y en la 4188 ($330.076, ya pagada). **Decisión del dueño (31-dic):** la placa compactadora (790) ya no se compra a MARSELLA. Ya no está en la OC de Obuma ni en la compra elegida; falta otro proveedor (costeada en $121.849 neto; la de MARSELLA era una Lifan a $538.287, y su SKU 6026434286 sigue guardado en el producto).
+**Pendiente:** desplegada y actualizada la 4187 (31-dic): queda «Sin emitir» 1 rotomartillo (1152, APR La Calera). «Eliminar» no lo saca y está bien: las bases piden 3 (Punta Azul, La Calera y el último APR; el 1152 se agregó el 11-dic porque faltaba) y la OC trae 2. Falta que el dueño decida: agregarlo a la 4187 o comprarlo en otra parte. La sierra inalámbrica (730, se pide 1) está en la 4187 ($115.084) y en la 4188 ($330.076, ya pagada). **Decisión del dueño (31-dic):** la placa compactadora (790) ya no se compra a MARSELLA. Ya no está en la OC de Obuma ni en la compra elegida; falta otro proveedor (la de MARSELLA era una Lifan a $538.287 neto; ojo: los $148.655 de venta son iguales en todas las filas por ser suma alzada, no son el precio de la placa, y su SKU 6026434286 sigue guardado en el producto).
 **Multiempresa:** regla común, sin datos de empresa en el código.
 
 ## 2026-12-31 · «Mandar a pago» ordenado y sin razón del pago (sin commit ni desplegar, sin migración)
